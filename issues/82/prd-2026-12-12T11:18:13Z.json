@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 82,
+  "prd_sha256": "1f91bb3aa4ffb627028a0ea60b043416aca00e5ee2ecd1648d70ee99e87dc5d1",
+  "prd": "### Problem\n\nThe organisation's workflow templates (workflow-templates/issues.yml in DiluxOne/.github) have jobs or settings that .github/workflows/issues.yml, .github/workflows/issues-fork.yml here lack. Each caller is brought in step job by job, keeping the values that are this repository's (its support URL, slug, version constant, profile) and its own jobs and inputs.\n\n### Scope\n\n- `.github/workflows/issues.yml`, as DiluxOne/.github keeps it for this repository.\n- `.github/workflows/issues-fork.yml`, as DiluxOne/.github keeps it for this repository.\n\n### Out of scope\n\n- Any other file.\n\n### Acceptance criteria\n\n- C1: Given the pull request merged, when `scripts/sync-repos.py` in DiluxOne/.github runs again for this repository, then it finds these files in step.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-12T11:18:13Z",
+  "policy": "DiluxOne/.github@070b7e5c8d9f"
+}
