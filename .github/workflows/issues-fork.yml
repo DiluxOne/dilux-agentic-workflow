@@ -1,0 +1,73 @@
+name: Issues (forks)
+
+# A fork's pull request, step two (#1043), from the shared workflows in
+# DiluxOne/.github. The engine never runs on pull_request_target: a fork's
+# `pull_request` run of `Issues` has no secrets, and its `fork-record` job
+# only records the pull request's number and action. When that run
+# completes, this one, from the default branch's file and with the secrets,
+# checks them against what GitHub recorded on the run and the pull request
+# the API returns (`pull-request`), then claims, updates the board and
+# sweeps as `Issues` does for a branch of this repository. Nothing here
+# checks out the pull request's code, and its branch name and title never
+# reach a shell. Every other completed `Issues` run (issues, comments, the
+# daily run, a branch of this repository) ends here skipped at once.
+
+on:
+  workflow_run:
+    workflows: [Issues]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  # The pull request the fork's run speaks for, checked (fork-pr.py read):
+  # with GITHUB_TOKEN alone, read only.
+  pull-request:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name != github.repository
+    permissions:
+      actions: read
+      pull-requests: read
+    uses: DiluxOne/.github/.github/workflows/fork-pull-request.yml@v7
+    with:
+      mode: workflow_run
+
+  # Its claim (#488): a person's pull request stops their claim's clock,
+  # and a third open one by an outside contributor is closed, on any
+  # action but closed: the action is the fork's own run's to write, and
+  # the daily sweep closes one a fork never sent.
+  claim:
+    needs: pull-request
+    if: needs.pull-request.outputs.number != ''
+    permissions:
+      contents: read
+    uses: DiluxOne/.github/.github/workflows/issue-claim.yml@v7
+    with:
+      pull-request: ${{ needs.pull-request.outputs.number }}
+      pull-request-action: ${{ needs.pull-request.outputs.action }}
+    secrets: inherit
+
+  # Whom it waits on, on its board (#564).
+  waiting:
+    needs: pull-request
+    if: needs.pull-request.outputs.number != ''
+    permissions:
+      contents: read
+    uses: DiluxOne/.github/.github/workflows/waiting-update.yml@v7
+    with:
+      pull-request: ${{ needs.pull-request.outputs.number }}
+    secrets:
+      DILUX_BOT_PRIVATE_KEY: ${{ secrets.DILUX_BOT_PRIVATE_KEY }}
+
+  # Merged into the default branch (#669): the open autopilot pull requests
+  # it leaves behind or in conflict come back in step.
+  autopilot-sweep:
+    needs: pull-request
+    if: needs.pull-request.outputs.sweep == 'true'
+    permissions:
+      contents: read
+    uses: DiluxOne/.github/.github/workflows/autopilot-sweep.yml@v7
+    with:
+      repo: ${{ github.repository }}
+    secrets:
+      DILUX_BOT_PRIVATE_KEY: ${{ secrets.DILUX_BOT_PRIVATE_KEY }}
