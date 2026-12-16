@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=716
+EXPECT_CHECKS=717
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -2781,7 +2781,7 @@ ROW = r"^\|\s*Loops since (?:the )?last human decision\s*\|"
 # skill with two copies of its template (one in the protocol, one in the example)
 # had the row in one of them, and "it is in the file somewhere" is not what the
 # validator reads — it reads the header of the document that gets written.
-for skill, total in (("daw-create-prd", r"^\|\s*PRD loops\s*\|"),
+for skill, total in (("daw-create-prd", r"^\|\s*(?:PRD|Define) loops\s*\|"),
                      ("daw-create-spec", r"^\|\s*Spec loops\s*\|")):
     t = open(os.path.join(src, "skills", skill, "SKILL.md"), encoding="utf-8").read()
     totals = len(re.findall(total, t, re.M | re.I))
