@@ -391,3 +391,68 @@ def test_an_own_value_is_the_lowest_levels():
     effective, origin = resolve(("organization", ORG, {"version": 2, "test-command": "make"}),
                                 ("repository", REPO, {"version": 2, "test-command": "npm t"}))
     assert effective["test-command"] == "npm t" and origin["test-command"] == "repository"
+
+
+# ── C6: a level sets only the keys its x-daw-levels allows ────────────────────
+
+def test_a_user_file_setting_an_organization_key_is_refused():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2}),
+                ("user", USER, {"version": 2, "sizes": ["large"]}))
+    said = str(exc.value)
+    assert "`sizes`" in said and USER in said and "user" in said, said
+
+
+def test_a_level_check_reaches_nested_keys_and_the_lower_levels():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("user", USER, {"version": 2, "models": {"parallel": 2}}))
+    assert "`models.parallel`" in str(exc.value) and USER in str(exc.value)
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "editor": "vim"}))
+    assert "`editor`" in str(exc.value) and ORG in str(exc.value)
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("repository", REPO, {"version": 2, "spec-format": "openspec"}))
+    assert "`spec-format`" in str(exc.value) and REPO in str(exc.value)
+    effective, origin = resolve(("user", USER, {"version": 2, "editor": "vim",
+                                                "models": {"names": ["m"]}}))
+    assert effective["models"]["names"] == ["m"] and origin["models.names"] == "user"
+    assert origin["editor"] == "user"
+
+
+def test_the_real_user_file_is_read_from_home(repo, home):
+    write(repo, "version: 1\nspec-format: openspec\n")
+    user = write(home, "version: 1\nspec-format: daw\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.spec_format(str(repo))
+    assert "`spec-format`" in str(exc.value) and user in str(exc.value)
+
+
+def test_a_broken_user_file_is_named(repo, home):
+    write(repo, "version: 1\n")
+    user = write(home, "version: 1\nspec-format: &x daw\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.load(str(repo))
+    assert user in str(exc.value) and "line 2" in str(exc.value)
+
+
+def test_a_symlinked_user_file_is_refused(repo, home, tmp_path):
+    write(repo, "version: 1\n")
+    real = tmp_path / "elsewhere.yml"
+    real.write_text("version: 1\n")
+    (home / ".daw").mkdir()
+    os.symlink(real, home / ".daw" / "config.yml")
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.load(str(repo))
+    assert "not a regular file" in str(exc.value)
+
+
+def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):
+    write(home, "version: 1\nspec-format: openspec\n")
+    assert [lv for lv, _, _ in daw_config.levels_for(str(home))] == ["organization"]
+    assert daw_config.spec_format(str(home)) == "openspec"
+
+
+def test_a_user_file_alone_applies(repo, home):
+    write(home, "version: 1\n")
+    assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
+    assert daw_config.spec_format(str(repo)) == "daw"

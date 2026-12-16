@@ -537,6 +537,10 @@ def resolve(levels, schema=None):
         if errors:
             raise Invalid("%s: %s" % (path, "; ".join(errors)))
         for dotted, value, rule in _leaves(data, schema):
+            allowed = rule.get("x-daw-levels", [])
+            if level not in allowed:
+                raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it"
+                              % (dotted, path, level, ", ".join(allowed) or "no level"))
             if isinstance(value, dict) and rule.get("x-daw-merge") != "fixed":
                 continue
             if dotted in setter:
