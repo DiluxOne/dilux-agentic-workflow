@@ -86,3 +86,115 @@ def test_the_bundled_schema_declares_both_keywords(repo):
     assert props["version"]["enum"] == [1, 2]
     assert props["spec-format"]["x-daw-levels"] == ["organization"]
     assert props["spec-format"]["x-daw-merge"] == "fixed"
+
+
+# ── C2: version 2 reads nesting and lists, and still refuses the rest ─────────
+
+NESTED = """\
+version: 2  # nested
+models:
+  sizes:
+    claude:
+      small: haiku
+      large: "opus"
+  parallel: 3
+tools:
+  - a
+  - 'b'
+compact:
+- x
+- y
+flow: [one, "two, three", 4, true]
+empty: []
+"""
+
+
+def test_a_nested_mapping_and_a_block_list_parse_into_structure():
+    assert daw_config.parse(NESTED) == {
+        "version": 2,
+        "models": {"sizes": {"claude": {"small": "haiku", "large": "opus"}}, "parallel": 3},
+        "tools": ["a", "b"],
+        "compact": ["x", "y"],
+        "flow": ["one", "two, three", 4, True],
+        "empty": [],
+    }
+
+
+def _line(text, needle):
+    return text.splitlines().index(needle) + 1
+
+
+@pytest.mark.parametrize("old,new,why", [
+    ("models:", "models: &m", "does not read"),
+    ("      small: haiku", "      small: !!str haiku", "does not read"),
+    ("      small: haiku", "      small: *alias", "does not read"),
+    ("      small: haiku", "\tsmall: haiku", "tab"),
+    ("      small: haiku", "    \tsmall: haiku", "tab"),
+    ('      large: "opus"', "      small: opus", "written twice"),
+    ("  parallel: 3", "  sizes: 3", "written twice"),
+    ("  - 'b'", "   - 'b'", "indent"),
+    ("  parallel: 3", "   parallel: 3", "indent"),
+    ("  - 'b'", "  - key: value", "list of"),
+    ("  - 'b'", "  - [x]", "list of"),
+    ("  - 'b'", "  -", "list of"),
+    ("      small: haiku", "      small: |", "does not read"),
+    ("      small: haiku", "      small: {a: 1}", "does not read"),
+    ("flow: [one, \"two, three\", 4, true]", "flow: [one, [two]]", "list of"),
+    ("flow: [one, \"two, three\", 4, true]", "flow: [one, two", "never closed"),
+    ("empty: []", "---", "second document"),
+])
+def test_what_version_2_still_refuses_names_the_line(old, new, why):
+    text = NESTED.replace(old, new, 1)
+    assert text != NESTED
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.parse(text)
+    said = str(exc.value)
+    assert why in said, said
+    assert ("line %d:" % _line(text, new)) in said, said
+
+
+def test_nesting_deeper_than_four_levels_is_refused():
+    text = "version: 2\na:\n  b:\n    c:\n      d: 1\n"
+    assert daw_config.parse(text) == {"version": 2, "a": {"b": {"c": {"d": 1}}}}
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.parse("version: 2\na:\n  b:\n    c:\n      d:\n        e: 1\n")
+    assert "line 6:" in str(exc.value) and "four levels" in str(exc.value)
+
+
+def test_a_key_with_nothing_under_it_is_refused():
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.parse("version: 2\nmodels:\nother: 1\n")
+    assert "line 2:" in str(exc.value) and "no value" in str(exc.value)
+
+
+def test_a_document_marker_before_any_content_is_still_read():
+    assert daw_config.parse("---\nversion: 1\n") == {"version": 1}
+
+
+@pytest.mark.parametrize("text,why", [
+    ("version: 1\nmodels:\n  parallel: 3\n", "line 2:"),
+    ("version: 1\ntools:\n  - a\n", "line 2:"),
+    ("version: 1\ntools: [a]\n", "line 2:"),
+])
+def test_a_version_1_file_stays_flat(repo, text, why):
+    write(repo, text)
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.load(str(repo))
+    assert why in str(exc.value) and "version 1 is flat; write `version: 2`" in str(exc.value)
+
+
+def test_the_validator_reads_nested_objects_items_and_bounds():
+    rules = schema()
+    ok = {"version": 2, "limit": 5, "tools": ["a"], "models": {"parallel": 2}}
+    assert daw_config.validate(ok, rules) == []
+    said = " ".join(daw_config.validate(
+        {"version": 2, "limit": 101, "floor": True, "tools": ["a", 3],
+         "models": {"parallel": "2", "other": 1}}, rules))
+    for part in ("`limit` must be at most 100", "`floor` must be an integer",
+                 "`tools[1]` must be a string", "`models.parallel` must be an integer",
+                 "`models.other` is not a setting"):
+        assert part in said, said
+    assert "`limit` must be at least 0" in " ".join(
+        daw_config.validate({"version": 2, "limit": -1}, rules))
+    assert "`tools` must be an array" in " ".join(
+        daw_config.validate({"version": 2, "tools": "a"}, rules))

@@ -7,11 +7,14 @@ one file, committed in the project, validated against `daw/config.schema.json`
 by this reader and by no other. A script that parses the file on its own is the
 second copy that drifts.
 
-The method's scripts run without PyYAML, so this is not YAML: it is the flat
-`key: value` subset the schema needs. Comments and quoted values are read;
-nesting, lists, anchors, aliases, flow and block scalars and a key written twice
-are refused, because a reader that guesses at them reads a file differently
-from the person who wrote it.
+The method's scripts run without PyYAML, so this is not YAML: it is the subset
+the schema needs. Version 1 is flat `key: value` lines; version 2 also reads
+mappings nested up to four levels and lists of scalars (`- item` and `[a, b]`).
+Comments, quoted values, integers and true/false are read; anchors, aliases,
+tags, block scalars, flow mappings, a second document, a key written twice at
+any depth and a tab in the indentation are refused with their line, because a
+reader that guesses at them reads a file differently from the person who wrote
+it.
 
 There are three levels, and where a file is decides its level, never what it
 says: `organization` (the workspace's `.daw/config.yml`; until a workspace is
@@ -40,6 +43,8 @@ SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
 # Far above anything the schema can hold; a file past it is not settings.
 MAX_BYTES = 64 * 1024
 KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+# `models.sizes.<adapter>.<size>` is the deepest key the roadmap needs.
+MAX_DEPTH = 4
 # Highest first: a level may only move what the levels above it set.
 LEVELS = ("organization", "repository", "user")
 MERGES = ("lower", "higher", "subset", "superset", "allowed-in", "stricter-enum",
@@ -51,7 +56,7 @@ class Invalid(ValueError):
 
 
 def _scalar(raw, lineno):
-    """One value: a quoted string, an integer, or a bare word."""
+    """One value: a quoted string, an integer, true or false, or a bare word."""
     raw = raw.strip()
     if raw[:1] in ("'", '"'):
         quote = raw[0]
@@ -62,35 +67,160 @@ def _scalar(raw, lineno):
         if rest and not rest.startswith("#"):
             raise Invalid("line %d: text after the closing quote" % lineno)
         return raw[1:end]
-    raw = re.split(r"\s#", raw, 1)[0].strip()
+    raw = re.split(r"\s#", raw, maxsplit=1)[0].strip()
     if not raw:
-        raise Invalid("line %d: a key with no value (nesting is not read here)" % lineno)
+        raise Invalid("line %d: a key with no value" % lineno)
     if re.fullmatch(r"-?\d+", raw):
         return int(raw)
+    if raw in ("true", "false"):
+        return raw == "true"
     if raw[0] in "&*!|>[{-@`%":
         raise Invalid("line %d: `%s` is YAML this reader does not read (anchors, aliases, "
-                      "tags, block or flow values, lists); write a plain value" % (lineno, raw))
+                      "tags, block scalars, flow mappings); write a plain value" % (lineno, raw))
     return raw
 
 
-def parse(text):
-    """The flat mapping `text` writes, or `Invalid` saying which line is not."""
-    out = {}
+def _flow(raw, lineno):
+    """A flow list of scalars, `[a, "b, c", 3]`, and nothing after it but a comment."""
+    items, buf, quote, i = [], "", None, 1
+    while i < len(raw):
+        ch = raw[i]
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            buf += ch
+            quote = ch
+        elif ch in "[{":
+            raise Invalid("line %d: a list of anything other than scalars is not read" % lineno)
+        elif ch == ",":
+            items.append(buf)
+            buf = ""
+        elif ch == "]":
+            rest = raw[i + 1:].strip()
+            if rest and not rest.startswith("#"):
+                raise Invalid("line %d: text after the closing `]`" % lineno)
+            if buf.strip() or items:
+                items.append(buf)
+            for item in items:
+                if not item.strip():
+                    raise Invalid("line %d: an empty item in the list" % lineno)
+            return [_scalar(item, lineno) for item in items]
+        else:
+            buf += ch
+        i += 1
+    raise Invalid("line %d: the list is never closed" % lineno)
+
+
+def _value(raw, lineno):
+    raw = raw.strip()
+    return _flow(raw, lineno) if raw.startswith("[") else _scalar(raw, lineno)
+
+
+def _empty(raw):
+    raw = raw.strip()
+    return not raw or raw.startswith("#")
+
+
+def _parse(text):
+    """The mapping `text` writes, and the line of each dotted key in it.
+
+    A line parser over indentation, with no recursion over the input and no
+    alias to expand: nested mappings up to MAX_DEPTH keys deep, lists of
+    scalars (block `- item`, flow `[a, b]`), and nothing else.
+    """
+    root, lines = {}, {}
+    # Each frame: [indent, container, dotted prefix, depth of its keys]. A list
+    # frame holds a list; `compact` marks one written at its key's own indent.
+    stack = [[0, root, "", 1, False]]
+    pending = None  # (key, parent mapping, indent, line, depth, dotted)
+    seen = ended = False
     for lineno, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
+        if not line.strip():
             continue
-        if line in ("---", "..."):
+        lead = line[:len(line) - len(line.lstrip(" \t"))]
+        if "\t" in lead:
+            raise Invalid("line %d: a tab in the indentation; indent with spaces" % lineno)
+        body = line.strip()
+        if body.startswith("#"):
             continue
-        if line[0].isspace():
-            raise Invalid("line %d: indented — nesting is not part of this file" % lineno)
-        key, sep, value = line.partition(":")
+        if line.rstrip() in ("---", "..."):
+            if seen and line.rstrip() == "---":
+                raise Invalid("line %d: a second document; one file holds one" % lineno)
+            ended = ended or (seen and line.rstrip() == "...")
+            continue
+        if ended:
+            raise Invalid("line %d: text after the end of the document (`...`)" % lineno)
+        seen = True
+        indent = len(lead)
+        item = body == "-" or body.startswith("- ")
+        if pending is not None:
+            key, parent, pindent, pline, depth, dotted = pending
+            if indent > pindent or (indent == pindent and item):
+                if item:
+                    block = []
+                    stack.append([indent, block, dotted, depth, indent == pindent])
+                else:
+                    if depth + 1 > MAX_DEPTH:
+                        raise Invalid("line %d: nested deeper than four levels" % lineno)
+                    block = {}
+                    stack.append([indent, block, dotted + ".", depth + 1, False])
+                parent[key] = block
+                pending = None
+            else:
+                raise Invalid("line %d: `%s` has no value" % (pline, key))
+        while len(stack) > 1 and (indent < stack[-1][0]
+                                  or (stack[-1][4] and indent == stack[-1][0] and not item)):
+            stack.pop()
+        frame = stack[-1]
+        if indent != frame[0]:
+            raise Invalid("line %d: the indentation does not match any level above it" % lineno)
+        container = frame[1]
+        if isinstance(container, list):
+            if not item:
+                raise Invalid("line %d: expected a list item, `- value`" % lineno)
+            raw = body[1:].strip()
+            if (_empty(raw) or raw[0] in "[{-"
+                    or re.match(r"^[A-Za-z][A-Za-z0-9_-]*:(\s|$)", raw)):
+                raise Invalid("line %d: a list of anything other than scalars is not read"
+                              % lineno)
+            container.append(_scalar(raw, lineno))
+            continue
+        if item:
+            raise Invalid("line %d: a list item where `key: value` was expected" % lineno)
+        key, sep, rest = body.partition(":")
         key = key.strip()
         if not sep or not KEY.match(key):
             raise Invalid("line %d: expected `key: value`" % lineno)
-        if key in out:
-            raise Invalid("line %d: `%s` is written twice" % (lineno, key))
-        out[key] = _scalar(value, lineno)
-    return out
+        if key in container:
+            raise Invalid("line %d: `%s%s` is written twice" % (lineno, frame[2], key))
+        lines[frame[2] + key] = lineno
+        if _empty(rest):
+            container[key] = None
+            pending = (key, container, indent, lineno, frame[3], frame[2] + key)
+            continue
+        container[key] = _value(rest, lineno)
+    if pending is not None:
+        raise Invalid("line %d: `%s` has no value" % (pending[3], pending[0]))
+    return root, lines
+
+
+def parse(text):
+    """The mapping `text` writes, or `Invalid` saying which line is not."""
+    return _parse(text)[0]
+
+
+def _flat(data, lines):
+    """A version 1 file is flat `key: value` lines, as it always was."""
+    for key in sorted(data, key=lambda k: lines.get(k, 0)):
+        if isinstance(data[key], dict):
+            raise Invalid("line %d: `%s` has no value of its own (it nests a mapping), and "
+                          "version 1 is flat; write `version: 2`" % (lines.get(key, 0), key))
+        if isinstance(data[key], list):
+            raise Invalid("line %d: `%s` is a list, which this reader does not read in "
+                          "version 1: version 1 is flat; write `version: 2`"
+                          % (lines.get(key, 0), key))
 
 
 def load_schema():
@@ -211,7 +341,9 @@ def read(path):
             text = fh.read()
     except (OSError, UnicodeDecodeError) as exc:
         raise Invalid("cannot read it (%s)" % type(exc).__name__)
-    data = parse(text)
+    data, lines = _parse(text)
+    if _same(data.get("version"), 1):
+        _flat(data, lines)
     schema = load_schema()
     errors = validate(data, schema)
     if errors:
