@@ -105,3 +105,59 @@ def test_an_unmatched_start_is_a_run_with_no_duration(tmp_path):
     got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
     define = next(p for p in got["phases"] if p["phase"] == "DEFINE")
     assert define["subagents"]["daw-reviewer"] == {"runs": 1, "total": 0, "untimed_runs": 1}
+
+
+# ── C5: what the tool cannot measure is said, never shown as zero ────────────
+
+def _codex_journal():
+    """The same ticket, worked on a tool whose hooks see no prompt and no
+    subagent: its session record says so, and it wrote no turn or subagent."""
+    out = []
+    for r in _fixture_journal():
+        if r.get("record") == "session":
+            r = dict(r, tool="codex", model="unknown",
+                     measures={"human_wait": False, "subagents": False, "model": False})
+        if r.get("record") in ("turn", "subagent"):
+            continue
+        out.append(r)
+    return out
+
+
+def test_a_tool_with_no_prompt_or_subagent_event_lists_them_as_not_measured(tmp_path):
+    repo = _repo(tmp_path, _codex_journal())
+    got = json.loads(_run(repo, "FEAT-001", "--json").stdout)
+    assert got["not_measured"] == ["human_wait", "subagents", "model"], got["not_measured"]
+    for p in got["phases"]:
+        assert p["human_wait"] == "not measured" and p["agent"] == "not measured", p
+        assert p["subagents"] == "not measured", p
+        assert isinstance(p["wall"], int), "wall time is always measured"
+    assert got["totals"]["human_wait"] == "not measured"
+    assert got["models"] == "not measured"
+
+    text = _run(repo, "FEAT-001").stdout
+    section = text.split("Not measured on this tool", 1)
+    assert len(section) == 2, text
+    for words in ("human wait", "subagents", "model"):
+        assert words in section[1], (words, section[1])
+    for p in got["phases"]:
+        row = re.search(r"^%s\s+(\S+)\s+(.*)$" % p["phase"], text, re.M)
+        assert row and "0s" not in row.group(2) and "not measured" in row.group(2), row
+
+
+def test_no_session_record_at_all_is_nothing_measured_never_zero(tmp_path):
+    journal = [r for r in _codex_journal() if r.get("record") != "session"]
+    got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
+    assert got["not_measured"] == ["human_wait", "subagents", "model"]
+    assert all(p["human_wait"] == "not measured" for p in got["phases"])
+
+
+def test_one_measure_missing_leaves_the_others_reported(tmp_path):
+    journal = []
+    for r in _fixture_journal():
+        if r.get("record") == "session":
+            r = dict(r, measures={"human_wait": "last-tool", "subagents": False, "model": True})
+        journal.append(r)
+    got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
+    assert got["not_measured"] == ["subagents"]
+    classify = got["phases"][0]
+    assert classify["human_wait"] == 180 and classify["subagents"] == "not measured"
