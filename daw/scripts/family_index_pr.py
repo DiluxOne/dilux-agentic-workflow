@@ -223,7 +223,15 @@ def _merged_child_pr(child_slug, ticket):
                            "--json", "number,headRefName", "--limit", "200"])
     if code != 0:
         return None, ((err or out).strip() or "gh failed")[:200]
-    for row in json.loads(out or "[]"):
+    try:
+        rows = json.loads(out or "[]")
+    except ValueError:
+        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]
+    if not isinstance(rows, list):
+        return None, "gh answered JSON that is not a list: %r" % (out or "")[:120]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
         if _ticket_names_branch(ticket, row.get("headRefName")):
             return row.get("number"), None
     return None, None

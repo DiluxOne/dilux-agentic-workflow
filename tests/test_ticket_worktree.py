@@ -252,3 +252,10 @@ def test_close_sin_merge_sigue_ofreciendo_el_drop(tmp_path):
     r, wt = _close_with(tmp_path, "empty", "T-7")
     assert r.returncode == 2 and "no MERGED" in r.stderr and "--drop" in r.stderr, r.stderr[:300]
     assert "could not be asked" not in r.stderr, r.stderr[:300]
+
+
+def test_close_con_una_respuesta_que_no_es_json_no_estalla(tmp_path):
+    r, wt = _close_with(tmp_path, "notjson", "T-8")
+    assert "Traceback" not in r.stderr, "non-JSON output raised: " + r.stderr[-300:]
+    assert r.returncode == 2 and wt.is_dir(), r.stdout + r.stderr[-300:]
+    assert "could not be asked" in r.stderr and "--drop" not in r.stderr, r.stderr[:300]

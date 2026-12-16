@@ -349,3 +349,34 @@ def test_done_sin_merge_sigue_diciendo_que_ninguno_nombra_el_ticket(tmp_path):
     failed = _done_with(tmp_path / "b", "fail")
     assert failed.stderr != r.stderr, \
         "a failed question and an empty answer read the same: " + failed.stderr[:300]
+
+
+def test_done_con_una_respuesta_que_no_es_json_no_estalla(tmp_path):
+    # C4: output that is not JSON is a question that could not be asked —
+    # a refusal, never a traceback.
+    r = _done_with(tmp_path, "notjson")
+    assert "Traceback" not in r.stderr, "non-JSON output raised: " + r.stderr[-300:]
+    assert r.returncode == 2, r.stdout + r.stderr[-300:]
+    assert "could not be asked" in r.stderr and "retry" in r.stderr, r.stderr[:300]
+    assert "unverified" not in r.stderr, r.stderr[:300]
+
+
+def _ask(fip):
+    try:
+        return fip._merged_child_pr("acme/child", "T-1")
+    except Exception as e:  # the failure under test, reported as one
+        raise AssertionError("the forge's answer raised: %r" % e)
+
+
+def test_una_respuesta_que_no_es_lista_tampoco_es_un_no():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fip96", SCRIPT)
+    fip = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fip)
+    for out in ('{"number": 1}', "not json", "null"):
+        fip._run = lambda *a, _o=out, **k: (0, _o, "")
+        pr, err = _ask(fip)
+        assert pr is None and err, "%r read as an answer: %r" % (out, (pr, err))
+    # Rows that are not objects are skipped, and an object row still counts.
+    fip._run = lambda *a, **k: (0, '[1, "x", {"number": 3, "headRefName": "feat/T-1-a"}]', "")
+    assert _ask(fip) == (3, None)
