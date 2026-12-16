@@ -23,6 +23,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+from datetime import datetime, timezone
 
 JOURNAL = ".daw-journal.jsonl"
 SESSIONS = ".daw-sessions"
@@ -55,6 +57,53 @@ def _tiers():
 
 
 TIERS = _tiers()
+
+
+def now_iso():
+    """The one clock every DAW record is stamped with: UTC, to the second.
+
+    Transitions, journal records and the hooks' bookkeeping all read it, so a
+    report that subtracts one record's moment from another's is subtracting
+    two readings of the same clock. Explicit Z suffix: `isoformat()` would give
+    +00:00, and the history's validator expects Z.
+    """
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _git_config(key, cwd):
+    try:
+        r = subprocess.run(["git", "config", "--get", key], cwd=cwd or None,
+                           capture_output=True, text=True, timeout=2,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def author(cwd=None):
+    """Who the session says it is: `user.name <user.email>`, as git reports them.
+
+    Self-declared, so it is recorded and never trusted: no rule reads it. Two
+    seconds at most, and `unknown` when either half is missing or git cannot
+    answer, because naming the author must never cost a transition.
+    """
+    name = _git_config("user.name", cwd)
+    email = _git_config("user.email", cwd)
+    if not name or not email:
+        return "unknown"
+    return "%s <%s>" % (name, email)
+
+
+def without_at(record):
+    """The record as a repeat is compared: its moment left out.
+
+    Every record carries the moment it was written, so comparing whole records
+    would make every repeat look new — the dedupes compare what happened, not
+    when.
+    """
+    if not isinstance(record, dict):
+        return record
+    return {k: v for k, v in record.items() if k != "at"}
 
 
 
@@ -277,6 +326,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None):
             record["asof"] = asof
         if openspec:
             record["openspec"] = openspec
+        record["at"] = now_iso()
         line = json.dumps(record, sort_keys=True)
         with open(os.path.join(root, JOURNAL), "a+", encoding="utf-8") as fh:
             # Re-validating unchanged bytes is legitimate and common — the same
@@ -284,12 +334,17 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None):
             # has to explain (measured: lines 48/49 of a live journal, identical
             # and consecutive, one validator run). Skip only the exact repeat of
             # the LAST line: a later re-validation after other records is a real
-            # event and stays.
+            # event and stays. Compared without `at`: a repeat differs from
+            # the last line only in its moment, and that is still a repeat.
             fh.seek(0)
             tail = ""
             for tail in fh:
                 pass
-            if tail.strip() != line:
+            try:
+                last = json.loads(tail) if tail.strip() else None
+            except ValueError:
+                last = None
+            if without_at(last) != without_at(record):
                 fh.write(line + "\n")
     except OSError:
         pass
