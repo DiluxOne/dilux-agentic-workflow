@@ -372,7 +372,7 @@ sys.exit(1)
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "PR #3" in r.stdout and "--repo acme/ws" in r.stdout, r.stdout
-    show = subprocess.run(["git", "-C", str(bare), "show",
+    show = subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(bare), "show",
                            "chore/daw-family-bootstrap:daw-family.md"],
                           capture_output=True, text=True).stdout
     assert "| api |" in show and "| web |" in show, show
