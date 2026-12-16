@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=698
+EXPECT_CHECKS=699
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=841
+EXPECT_MUTATIONS=842
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -8244,6 +8244,31 @@ grep -q 'SHALL' "$SELF/skills/daw-create-prd/SKILL.md" \
 grep -q 'F-PRD-09\|F-PRD-01 to F-PRD-09' "$SELF/skills/daw-validate-prd/SKILL.md" \
   && ok "and daw-validate-prd applies it" \
   || bad "F-PRD-09 is catalogued but the PRD validator never evaluates it"
+
+# One shape, said once. F-PRD-02 kept "Given [context], when [action], then
+# [measurable result]" beside F-PRD-09's EARS, and a user asked which of the two
+# was right (#85): a model that follows the first writes criteria the second
+# refuses. Read over everything DAW installs, so a template, a skill or an agent
+# that teaches Gherkin for an AC is caught wherever it lands.
+python3 - "$SELF" <<'PYGWT' && ok "and nothing DAW installs prescribes Given/When/Then for an AC — EARS is the only shape taught" || bad "a rule, skill or agent still teaches Given/When/Then for an AC, beside F-PRD-09's EARS"
+import os, re, sys
+root = sys.argv[1]
+GWT = re.compile(r"\bgiven\b[^\n]{0,120}?\bwhen\b[^\n]{0,120}?\bthen\b", re.I)
+hits, read = [], 0
+for top in ("daw", "skills", "agents", "adapters"):
+    for d, _, files in os.walk(os.path.join(root, top)):
+        for f in files:
+            if not f.endswith((".md", ".json", ".yml", ".yaml", ".toml")):
+                continue
+            path = os.path.join(d, f)
+            read += 1
+            for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+                if GWT.search(line):
+                    hits.append("%s:%d" % (os.path.relpath(path, root), n))
+# The catalog itself has to be among what was read, or the walk proved nothing.
+assert read and os.path.exists(os.path.join(root, "daw/rules/validation-rules.instructions.md")), "nothing was read"
+assert not hits, "Given/When/Then taught at: " + ", ".join(hits)
+PYGWT
 
 # ── Work that was defined and never run ───────────────────────────────────────
 section "A split PRD does not lose its unfinished sub-tickets"
