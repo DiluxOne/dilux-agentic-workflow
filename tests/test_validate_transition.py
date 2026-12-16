@@ -1893,3 +1893,11 @@ def test_c1_t11_merge_does_not_close_t1(tmp_path):
                    GH_LIST_OUT=out)
     assert why and "tienda-back" in why and "T-1" in why, \
         "the index said T-1 done on T-11's merge: %r" % why
+
+
+def test_c2_the_index_row_branch_is_not_the_work(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=_merged_only("chore/T-1-row-abc"))
+    assert merged is False, "the index's own row update answered for T-1: %r" % merged
