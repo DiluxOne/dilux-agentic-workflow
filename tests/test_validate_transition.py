@@ -1901,3 +1901,25 @@ def test_c2_the_index_row_branch_is_not_the_work(tmp_path):
                       lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
                       GH_LIST_OUT=_merged_only("chore/T-1-row-abc"))
     assert merged is False, "the index's own row update answered for T-1: %r" % merged
+
+
+def test_c3_the_ticket_own_merge_closes_it_and_the_forge_is_asked_about_it(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    out = _merged_only("feat/T-1-the-work")
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=out)
+    assert merged is True, "the ticket's own merged PR was not read as merged: %r" % merged
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   GH_LIST_OUT=out)
+    assert why is None, "a forge-confirmed done was refused: %r" % why
+    calls = _gh_calls(log)
+    assert calls, "the gate never asked the forge"
+    for args in calls:
+        assert "--state" in args and args[args.index("--state") + 1] == "merged", args
+        assert "--search" in args and "T-1" in args[args.index("--search") + 1], args
+        assert "all" not in args, "the gate still lists PRs of any state: %r" % args

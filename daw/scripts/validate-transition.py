@@ -3461,10 +3461,19 @@ def _family_child_merged(root, repo_slug, ticket):
     opened for, so the child PR is the one whose head carries the child
     ticket's id. The forge stays the sole authority; nothing local can vouch
     for another repository.
+
+    The forge is asked only for MERGED pull requests whose head carries the
+    ticket (`--search head:<ticket>`), never for the repository's last 100 of
+    any state: a child merged before that window closed must still count.
+    The search only narrows the question; the matcher has the last word, so
+    a search that returns too much (T-11, `-row-`) cannot open the gate.
     """
+    if not ticket or "\x00" in ticket:
+        return False                     # no branch names a row with no ticket
     try:
         out = subprocess.run(
-            ["gh", "pr", "list", "--repo", repo_slug, "--state", "all",
+            ["gh", "pr", "list", "--repo", repo_slug, "--state", "merged",
+             "--search", "head:%s" % ticket,
              "--limit", "100", "--json", "headRefName,state,number"],
             cwd=root, capture_output=True, text=True, timeout=20,
             stdin=subprocess.DEVNULL)
