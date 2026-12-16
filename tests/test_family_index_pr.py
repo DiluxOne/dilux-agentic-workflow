@@ -286,3 +286,51 @@ if args[:2] == ["pr", "merge"]:''')
                           capture_output=True, text=True).stdout
     assert "| done |" in show and "active" not in show, \
         "the row edit never landed on the update branch: " + show
+
+
+# --- #96: a forge that cannot be asked is not a forge that said "no" -------
+
+FORGE_ERR = "HTTP 502: the forge is down (fake)"
+
+
+def _gh_says(tmp_path, mode):
+    """A `gh` for the merged-PR question alone: `fail` exits 1 with
+    FORGE_ERR on stderr, `empty` answers `[]`, `notjson` prints `not json`.
+    Every other call (the index read at the forge) fails, so the row keeps
+    the initiative's ticket."""
+    bin_dir = tmp_path / ("bin-" + mode)
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(f"""#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args[:2] == ["pr", "list"]:
+    mode = {mode!r}
+    if mode == "fail":
+        sys.stderr.write({FORGE_ERR!r} + "\\n"); sys.exit(1)
+    print("[]" if mode == "empty" else "not json"); sys.exit(0)
+sys.exit(1)
+""", encoding="utf-8")
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    return str(bin_dir)
+
+
+def _done_with(tmp_path, mode):
+    ws = _ws_repo(tmp_path)
+    bin_dir = _gh_says(tmp_path, mode)
+    return subprocess.run([sys.executable, SCRIPT, "update-row", "--ticket", "T-1",
+                           "--repo-row", "acme/child", "--status", "done", "--root", ws],
+                          capture_output=True, text=True,
+                          env=dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"]))
+
+
+def test_done_con_el_forge_caido_dice_que_no_se_pudo_preguntar(tmp_path):
+    # C1: a failed question is not the forge's "none merged".
+    r = _done_with(tmp_path, "fail")
+    assert r.returncode == 2, "`done` passed with the forge unreachable: " + r.stdout
+    assert FORGE_ERR in r.stderr, "the refusal hides the forge's error: " + r.stderr[:300]
+    assert "could not be asked" in r.stderr and "retry" in r.stderr, r.stderr[:300]
+    assert "no MERGED" not in r.stderr, \
+        "a failed question reads as the forge's 'no merged PR': " + r.stderr[:300]
+    assert "unverified" not in r.stderr, \
+        "a failed question steers the person to abandon finished work: " + r.stderr[:300]

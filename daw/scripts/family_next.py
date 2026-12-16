@@ -210,7 +210,7 @@ def main():
     for r in rows:
         short = r["repo"].rsplit("/", 1)[-1]
         child = r["repo"] if "/" in r["repo"] else "%s/%s" % (owner, short)
-        merged[short] = _fip._merged_child_pr(child, r["ticket"] or args.ticket)
+        merged[short] = _fip._merged_child_pr(child, r["ticket"] or args.ticket)[0]
 
     print("Iniciativa %s — %d parte(s), según el forge:" % (args.ticket, len(rows)))
     for r in rows:
