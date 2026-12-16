@@ -175,6 +175,32 @@ def test_comments_and_quotes_are_read(repo):
     assert daw_config.spec_format(str(repo)) == "openspec"
 
 
+# ── The forge override (#84) ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("value", ["github", "azure"])
+def test_the_forge_key_validates(repo, value):
+    (repo / ".daw").mkdir()
+    (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
+    assert daw_config.forge(str(repo)) == value
+    assert daw_config.spec_format(str(repo)) == "daw", "the forge key changed the spec format"
+
+
+def test_no_forge_key_lets_the_remote_decide(repo):
+    assert daw_config.forge(str(repo)) is None
+    (repo / ".daw").mkdir()
+    (repo / ".daw" / "config.yml").write_text("version: 1\n")
+    assert daw_config.forge(str(repo)) is None
+
+
+@pytest.mark.parametrize("value", ["gitlab", "GitHub", "1"])
+def test_an_unknown_forge_is_refused(repo, value):
+    (repo / ".daw").mkdir()
+    (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.forge(str(repo))
+    assert "`forge` must be one of github, azure" in str(exc.value), str(exc.value)
+
+
 # ── C1: who may write it (the gate's carve-out) ───────────────────────────────
 
 def test_the_config_is_writable_at_idle_and_sealed_once_a_ticket_runs(repo):

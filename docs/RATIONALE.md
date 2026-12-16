@@ -384,7 +384,7 @@ purpose, and the grade is written down rather than implied:
 | `sast` | A **receipt** naming the SAST report's current bytes — the report, never the code |
 | `tests` | A **receipt** naming the run report's current bytes — the account of the run, never the run |
 | `commit` | **git**, asked directly: tracked changes in the working tree contradict "this is committed" |
-| `pr` | **the forge**, asked through `gh`: the branch has a pull request or it does not |
+| `pr` | **the forge**, asked through `gh` or `az`: the branch has a pull request or it does not |
 
 **What the five added receipts say, and what they do not.** Each one attests that a validator ran
 over those exact bytes and found zero FAILs against the catalog's rules for that artifact — that the
@@ -461,6 +461,13 @@ blurred — no remote means no pull request is owed; a remote with `gh` answerin
 remote with `gh` missing is not verifiable here and falls back to the record, which the skill says
 out loud. **The cycle is complete; the evidence is not uniform, and the table above is where you
 find out which is which.**
+
+The forge is asked through a provider, `daw/scripts/forge.py`: `gh` on GitHub, `az` on Azure DevOps,
+chosen by the origin remote or by `forge:` in `.daw/config.yml`. A provider only translates — Azure's
+`active` is open, `completed` with a merge that succeeded is merged, `abandoned` is closed — and the
+verdict is decided once, in the gate, for both. So is the no-verdict rule: a CLI missing, signed
+out, slow or answering a shape it should not is no verdict on either forge, and so is a state the
+provider cannot map. A failure is never read as "no pull request".
 
 **The cost.** Six of the eight rest on a receipt over a document the model wrote, and **a complete
 report can be a complete fiction — the receipt will not know.** That is the sentence this section

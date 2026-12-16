@@ -275,6 +275,35 @@ setting written as a line in `AGENTS.md` (`Spec format: OpenSpec`) was never rea
 it here with `/daw-init`. The file is written at IDLE only — the settings decide which rules a ticket
 is held to, so they do not change under one that is running.
 
+## Pull requests on Azure DevOps
+
+The `pr` gate and the open-PR line at session start ask the forge. On GitHub that is `gh`; on
+**Azure DevOps Services** (`dev.azure.com`) it is the Azure CLI, `az`, with its `azure-devops`
+extension. DAW reads which forge from the `origin` remote: `github.com` is GitHub, and
+`dev.azure.com`, `ssh.dev.azure.com` and `*.visualstudio.com` are Azure DevOps. What it needs there:
+
+```bash
+az extension add --name azure-devops   # the `az repos` commands
+az login                               # or: export AZURE_DEVOPS_EXT_PAT=<a personal access token>
+```
+
+DAW never reads, prints or passes the token; `az` reads it from the environment. It only reads from
+the forge (`az repos pr list`, `az repos pr show`, `az account show`), and never asks `az` to bypass
+a branch policy. Listing *your* open pull requests needs the signed-in account `az account show`
+names: with a PAT alone, the session start says it could not check, instead of saying you have none.
+When `az` is missing, signed out or failing, the gate gets no verdict and falls back to the model's
+record, as it does when `gh` cannot answer — never "there is no pull request".
+
+When the remote does not say which forge it is (a mirror, a proxy), set it in `.daw/config.yml`:
+
+```yaml
+version: 1
+forge: azure   # or github
+```
+
+Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
+only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
+
 ## The file you have to write
 
 `AGENTS.md` is the one part of the install you own — your stack, your architecture conventions, your
@@ -286,6 +315,8 @@ pipeline runs on, knowing nothing about your project.
 
 - **Python 3** on your PATH — the transition validator and the hook gate.
 - **Git.** The pipeline assumes a real repository.
+- **`gh`** (GitHub) or **`az` with the `azure-devops` extension** (Azure DevOps) for the `pr` gate.
+  Without it the gate falls back to the model's record.
 - One of the six supported tools.
 
 > **Codex and Gemini quarantine project hooks.** Both fingerprint what a repo brings and refuse to
