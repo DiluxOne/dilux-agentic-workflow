@@ -320,6 +320,7 @@ FAILURES = [
     ("unauthenticated", {"RC": "1", "ERR": "ERROR: Before you can run Azure DevOps commands, "
                                            "you need to run the login command (az login)\n"}),
     ("extension missing", {"RC": "2", "ERR": "az: 'repos' is misspelled or not recognized\n"}),
+    ("failed with output", {"RC": "1", "OUT": "[]", "ERR": "ERROR: TF400813: not authorized\n"}),
     ("unparseable", {"OUT": "<html>proxy says no</html>"}),
     ("wrong shape", {"OUT": '{"value": "not a list"}'}),
     ("timeout", {"SLEEP": "3", "OUT": "[]"}),
@@ -348,6 +349,17 @@ def test_c4_a_failing_show_is_no_verdict(fakes, monkeypatch, name, env):
     _fail(monkeypatch, "SHOW", env)
     assert vt._pr_by_number_missing(repo, "T-1", {"number": 41}) is vt._NO_VERDICT, \
         f"az {name} on the receipt's PR was read as a verdict"
+
+
+@pytest.mark.parametrize("item", [{"status": "active"},
+                                  {"pullRequestId": "41", "status": "active",
+                                   "sourceRefName": "refs/heads/feat/T-1-x"},
+                                  "41"])
+def test_c4_a_list_with_an_item_of_the_wrong_shape_is_no_verdict(fakes, monkeypatch, item):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([item]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None, "a PR az described in a shape it never uses was read as none"
 
 
 def test_c4_az_not_installed_is_no_verdict(fakes, monkeypatch, tmp_path):
@@ -510,3 +522,54 @@ def test_c5_a_github_slug_keeps_its_two_parts(url, slug):
 def test_c5_the_family_slug_stays_github_only_until_stage_2():
     fip = _load("fip_forge2", "daw/scripts/family_index_pr.py")
     assert fip._slug_from_url("https://dev.azure.com/o/p/_git/r") is None
+
+
+def test_c4_a_value_that_reads_as_a_flag_never_reaches_az(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    assert forge.pr_list_by_head(repo, "--help") is forge.NO_VERDICT
+    assert forge.pr_view(repo, "-1") is forge.NO_VERDICT
+    assert calls(fakes, "az") == []
+
+
+def test_c4_a_pr_of_another_repository_is_no_verdict(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, repo="payments")))
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+
+
+# ── C6: every Azure path has a mutation the suite is measured against ────────
+
+# One mutation of `forge.py` for each Azure path: host detection (one per host
+# form), each state mapping, the `refs/heads/` strip, failure → no verdict, the
+# three-part slug and the config override. Each must name its path in its label.
+AZURE_PATHS = [
+    "dev.azure.com https remote", "ssh.dev.azure.com remote", "vs-ssh.visualstudio.com remote",
+    "*.visualstudio.com remote", "host matched as a substring",
+    "`active`", "`completed`", "`abandoned`", "unknown state",
+    "`refs/heads/`", "gate: az exits non-zero", "az cannot run", "az answers the wrong shape",
+    "three-part slug", "percent-encoded", "DefaultCollection",
+    "`forge:` override", "invalid .daw/config.yml",
+    "a GitHub remote", "a value starting with `-`", "another repository",
+    "boot: az exits non-zero", "boot: votes",
+]
+
+
+def test_c6_the_azure_tests_run_with_no_azure_devops_reachable(fakes):
+    # The fake az is the only az on PATH: nothing above reached a network.
+    import shutil
+    assert shutil.which("az") == str(fakes / "bin" / "az")
+
+
+def test_c6_mutate_names_one_mutation_per_azure_path():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    mut = _load("mutate_forge", "scripts/mutate.py")
+    on_forge = [label for label, apply in mut.MUTATIONS
+                if getattr(apply, "probe", (None, None))[1] == "daw/scripts/forge.py"
+                and label.startswith("Azure DevOps")]
+    for path in AZURE_PATHS:
+        hits = [label for label in on_forge if path in label]
+        assert len(hits) == 1, f"the Azure path {path!r} has {len(hits)} mutations: {hits}"
+        assert hits[0] in out.stdout, f"--list does not name {hits[0]!r}"
