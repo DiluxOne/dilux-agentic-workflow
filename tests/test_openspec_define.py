@@ -285,3 +285,30 @@ def test_c5_a_scenario_with_no_then_fails_f_prd_02(repo):
         ""))
     rows = failed(validate(repo), "F-PRD-02")
     assert rows and "AC-03 has no THEN" in rows[0], rows
+
+
+# ── C6: an NFR with no number fails F-PRD-03; an empty Out of Scope fails F-PRD-04 ──
+
+def test_c6_an_nfr_with_no_number_fails_f_prd_03(repo):
+    write_change(repo, spec=SPEC_MD.replace(
+        "THE system SHALL return an export of 10000 invoices in under 5 seconds at p95.",
+        "THE system SHALL return a large export quickly."))
+    out = validate(repo)
+    rows = failed(out, "F-PRD-03")
+    assert out.returncode == 2 and rows and "NFR-01" in rows[0], out.stdout[-1500:]
+
+
+def test_c6_the_nfr_label_alone_is_not_a_number(repo):
+    # `NFR-01` carries digits; the rule asks the statement, never the label.
+    write_change(repo, spec=SPEC_MD.replace(
+        "### Requirement: NFR-01 Export time\nTHE system SHALL return an export of 10000 "
+        "invoices in under 5 seconds at p95.",
+        "### Requirement: NFR-01 Export time 2\nTHE system SHALL return a large export quickly."))
+    assert failed(validate(repo), "F-PRD-03")
+
+
+def test_c6_an_empty_out_of_scope_fails_f_prd_04(repo):
+    write_change(repo, proposal=PROPOSAL.replace(
+        "- Exporting to PDF or to an accounting package.\n", ""))
+    out = validate(repo)
+    assert out.returncode == 2 and failed(out, "F-PRD-04"), out.stdout[-1500:]
