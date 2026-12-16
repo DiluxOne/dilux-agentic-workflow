@@ -466,3 +466,63 @@ def test_opencode_times_its_task_tool():
     assert 'SUBAGENT_TOOLS = new Set(["task"])' in js
     assert js.count('subagent("start"') == 2 and js.count('subagent("end"') == 2, \
         "both of OpenCode's interfaces time the task tool before and after"
+
+
+def test_a_wait_is_counted_once_two_prompts_with_nothing_between(tmp_path, monkeypatch):
+    repo = _idle_repo(tmp_path)
+    _gate(monkeypatch, "2026-01-01T10:00:00Z", *_args(repo, "stop"))
+    _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn"))
+    _gate(monkeypatch, "2026-01-01T10:09:00Z", *_args(repo, "turn"))
+    turns = [r for r in _journal(repo) if r.get("record") == "turn"]
+    assert len(turns) == 1, "the same idle stretch was counted again: %r" % turns
+
+
+# ── C9: every change to a hook or a record has a fault the suite catches ─────
+
+def _mutations():
+    spec = importlib.util.spec_from_file_location(
+        "daw_mutate_timing", os.path.join(ROOT, "scripts", "mutate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MUTATIONS
+
+
+# (file, a piece of the anchor) for each record or hook #97 added: the fault
+# that undoes it must be in the list, so `scripts/mutate.py` proves this file
+# and test_daw_report.py catch it.
+GUARDED = [
+    ("daw/scripts/validate-transition.py", "line = dict(line, at=_now_at())"),
+    ("daw/scripts/daw_receipt.py", "if without_at(last) != without_at(record):"),
+    ("daw/scripts/daw_receipt.py", 'record["at"] = now_iso()'),
+    ("daw/scripts/transition.py", '"by": _author()}'),
+    ("daw/scripts/transition.py", '"by": _author()}'),
+    ("daw/scripts/hook-gate.py", "record_subagent(args.state, args.dialect, args.event, raw)"),
+    ("daw/scripts/hook-gate.py", "record_turn(args.repo, args.state)"),
+    ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "stop")'),
+    ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "last-tool")'),
+    ("daw/scripts/hook-gate.py", "os.unlink(_last_activity_path(repo))"),
+    ("daw/scripts/hook-gate.py", '"idle_since": since, "idle_from": source}'),
+    ("daw/scripts/session-boot.py", "record_session(repo, args.tool, args.measures, event)"),
+    ("daw/scripts/daw.py", 'row["human_wait"] = NOT_MEASURED'),
+    ("daw/scripts/daw.py", "untimed += 1"),
+    ("daw/scripts/daw.py", "phases[phase][\"human_wait\"] += _overlap(a0, a1, t0, t1)"),
+    ("adapters/claude/settings.json", "stop.sh"),
+    ("adapters/claude/settings.json", "subagent.sh"),
+]
+
+
+def test_each_timing_change_has_a_mutation_in_the_list():
+    probes = []
+    for _, fault in _mutations():
+        probe = getattr(fault, "probe", None)
+        parts = getattr(fault, "parts", None) or [fault]
+        for f in parts:
+            p = getattr(f, "probe", None) or probe
+            if p and p[0] == "text":
+                probes.append((p[1], p[2]))
+    for rel, anchor in GUARDED:
+        hits = [old for r, old in probes if r == rel and anchor in old]
+        assert hits, "no mutation in scripts/mutate.py undoes %s in %s" % (anchor, rel)
+    # Two `by` faults: the edge and the claim.
+    assert len([1 for r, old in probes
+                if r == "daw/scripts/transition.py" and '"by": _author()}' in old]) >= 2
