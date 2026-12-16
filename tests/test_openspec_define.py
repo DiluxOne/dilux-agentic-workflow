@@ -187,3 +187,23 @@ def test_c1_the_transition_summary_names_the_change(repo):
     tr = _load("tr_define", "daw/scripts/transition.py")
     root = os.path.realpath(str(repo))
     assert CHANGE in tr.define_artifact(root, {"ticket": TICKET, "tier": "FEATURE"})
+
+
+def without_scenario(spec, ac):
+    """The spec with one scenario (heading and bullets) removed."""
+    head = "#### Scenario: %s" % ac
+    start = spec.index(head)
+    end = spec.find("\n###", start + len(head))
+    return spec[:start] + (spec[end + 1:] if end != -1 else "")
+
+
+# ── C2: an FR requirement with no scenario fails F-PRD-01, named ──────────────
+
+def test_c2_an_fr_with_no_scenario_fails_f_prd_01_naming_it(repo):
+    write_change(repo, spec=without_scenario(SPEC_MD, "AC-03"))
+    out = validate(repo)
+    assert out.returncode == 2, out.stdout[-1500:]
+    rows = failed(out, "F-PRD-01")
+    assert rows and "FR-02" in rows[0] and "FR-01" not in rows[0], out.stdout[-1500:]
+    assert not list((repo / ".daw-sessions").glob("prd-validated-*")) \
+        if (repo / ".daw-sessions").exists() else True
