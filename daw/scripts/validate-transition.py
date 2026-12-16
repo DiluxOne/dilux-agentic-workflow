@@ -29,11 +29,16 @@ import importlib.util as _ilu
 
 # The one matcher of "does this branch name this ticket" (#95): both gates
 # below and the index's row update ask it, so no two of them can disagree.
-_bspec = _ilu.spec_from_file_location(
-    "daw_branch",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
-_branch = _ilu.module_from_spec(_bspec)
-_bspec.loader.exec_module(_branch)
+# Loaded once per process and registered, so every module that asks holds
+# the SAME function: one matcher, not two copies that happen to agree today.
+_branch = sys.modules.get("daw_branch")
+if _branch is None:
+    _bspec = _ilu.spec_from_file_location(
+        "daw_branch",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
+    _branch = _ilu.module_from_spec(_bspec)
+    _bspec.loader.exec_module(_branch)
+    sys.modules["daw_branch"] = _branch
 
 # Verbs that mean a tool is writing. Matched as substrings because every tool
 # spells it differently — `Write`, `write_file`, `create_file`, `apply_patch`,

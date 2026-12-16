@@ -49,11 +49,16 @@ _spec = _ilu.spec_from_file_location(
 _catalog = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(_catalog)
 
-_bspec = _ilu.spec_from_file_location(
-    "daw_branch",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
-_branch = _ilu.module_from_spec(_bspec)
-_bspec.loader.exec_module(_branch)
+# Loaded once per process and registered, so every module that asks holds
+# the SAME function: one matcher, not two copies that happen to agree today.
+_branch = sys.modules.get("daw_branch")
+if _branch is None:
+    _bspec = _ilu.spec_from_file_location(
+        "daw_branch",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
+    _branch = _ilu.module_from_spec(_bspec)
+    _bspec.loader.exec_module(_branch)
+    sys.modules["daw_branch"] = _branch
 
 ALLOWED = re.compile(r"^(docs/daw/.*|\.gitignore|daw-family\.md)$")
 
