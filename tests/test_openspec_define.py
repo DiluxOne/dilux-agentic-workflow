@@ -312,3 +312,46 @@ def test_c6_an_empty_out_of_scope_fails_f_prd_04(repo):
         "- Exporting to PDF or to an accounting package.\n", ""))
     out = validate(repo)
     assert out.returncode == 2 and failed(out, "F-PRD-04"), out.stdout[-1500:]
+
+
+# ── C7: an edit to any file of an approved change drops the define gate ───────
+
+def test_c7_editing_the_capability_spec_drops_the_gate_until_validated_again(repo):
+    assert validate(repo).returncode == 0
+    assert define_gate(repo) is None
+    spec = repo / CHANGE / CAPABILITY
+    spec.write_text(spec.read_text(encoding="utf-8").replace("10000", "20000"), encoding="utf-8")
+    why = define_gate(repo)
+    assert why and CHANGE in why and "validate" in why, why
+    out = validate(repo)
+    assert out.returncode == 0, out.stdout[-1500:]
+    assert define_gate(repo) is None
+
+
+def test_c7_adding_a_file_to_the_change_drops_the_gate(repo):
+    assert validate(repo).returncode == 0
+    (repo / CHANGE / "specs" / "billing").mkdir(parents=True)
+    (repo / CHANGE / "specs" / "billing" / "spec.md").write_text("## ADDED Requirements\n")
+    assert define_gate(repo), "a file added after the approval went unsealed"
+
+
+def test_c7_the_report_beside_the_proposal_is_not_sealed(repo):
+    assert validate(repo).returncode == 0
+    (repo / CHANGE / "proposal.validation.md").write_text("rewritten\n")
+    assert define_gate(repo) is None
+
+
+def test_c7_a_symlink_in_the_change_is_refused_by_the_gate(repo, tmp_path):
+    assert validate(repo).returncode == 0
+    outside = tmp_path / "outside.md"
+    outside.write_text("x\n")
+    os.symlink(str(outside), str(repo / CHANGE / "notes.md"))
+    why = define_gate(repo)
+    assert why and "symlink" in why, why
+
+
+def test_c7_a_prd_on_disk_still_wins_over_a_change(repo):
+    assert validate(repo).returncode == 0
+    (repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text("# PRD\n")
+    why = define_gate(repo)
+    assert why and ("prd-%s.md" % TICKET) in why, why
