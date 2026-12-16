@@ -63,3 +63,11 @@ def test_los_cuatro_pasan_con_safe_bare_repository_explicit(tmp_path):
         and not counts.get("failed") and not counts.get("error") and not counts.get("errors"), \
         "the tests that read a bare remote depend on the global git config:\n" + out[-2000:]
 
+
+
+def test_los_cuatro_pasan_sin_la_clave(tmp_path):
+    code, out = _run_four(tmp_path, "")
+    counts = _summary(out)
+    assert code == 0 and counts.get("passed") == 4 \
+        and not counts.get("failed") and not counts.get("error") and not counts.get("errors"), \
+        "the four tests stopped passing with a plain global config:\n" + out[-2000:]
