@@ -355,3 +355,82 @@ def test_c7_a_prd_on_disk_still_wins_over_a_change(repo):
     (repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text("# PRD\n")
     why = define_gate(repo)
     assert why and ("prd-%s.md" % TICKET) in why, why
+
+
+# ── C8: the spec's coverage reads the change's FR and AC ids ─────────────────
+
+def _suite_fixture(marker, tag):
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    at = suite.index(marker)
+    return suite[suite.index("\n", at) + 1:suite.index("\n" + tag, at)]
+
+
+SPEC_FEAT = _suite_fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF").replace(
+    "| PRD | docs/daw/prd/prd-FEAT-001.md |\n", "").replace(
+    "test_email_invalido_devuelve_422 — email con formato invalido",
+    "test_email_invalido_devuelve_422 — validates AC-04")
+
+
+def linked(spec, change=CHANGE):
+    head, sep, rest = spec.partition("\n\n")
+    return "%s\n\n**OpenSpec change:** `%s`\n%s%s" % (head, change, sep, rest)
+
+
+def validate_spec(repo, text, *extra):
+    (repo / ".daw").mkdir(exist_ok=True)
+    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
+    path = repo / "docs" / "daw" / "specs" / ("spec-%s.md" % TICKET)
+    path.write_text(text, encoding="utf-8")
+    return subprocess.run([sys.executable, VALIDATE_SPEC, str(path), "--tier", "FEATURE"]
+                          + list(extra), capture_output=True, text=True, cwd=str(repo))
+
+
+def test_c8_a_spec_missing_fr_02_and_ac_03_of_the_change_fails_naming_them(repo):
+    out = validate_spec(repo, linked(SPEC_FEAT))
+    assert out.returncode == 2, out.stdout[-2000:]
+    r01 = failed(out, "F-SPEC-01")
+    assert r01 and "FR-02" in r01[0] and "FR-01" not in r01[0], out.stdout[-2000:]
+    r02 = failed(out, "F-SPEC-02")
+    assert r02 and "AC-03" in r02[0], out.stdout[-2000:]
+    assert "AC-01" not in r02[0] and "AC-04" not in r02[0], r02[0]
+    assert "✅ F-SPEC-OS-01" in out.stdout, out.stdout[-2000:]
+
+
+def test_c8_covering_fr_02_and_ac_03_clears_both_rules(repo):
+    full = SPEC_FEAT.replace("| FR-01 | Block 1 |", "| FR-01 | Block 1 |\n| FR-02 | Block 1 |") \
+        .replace("- [ ] test_form_visible — validates AC-01",
+                 "- [ ] test_form_visible — validates AC-01\n- [ ] test_columnas — validates AC-03")
+    out = validate_spec(repo, linked(full))
+    assert "✅ F-SPEC-01" in out.stdout and "✅ F-SPEC-02" in out.stdout, out.stdout[-2000:]
+
+
+def test_c8_a_spec_naming_another_tickets_change_fails_f_spec_os_01(repo):
+    write_change(repo, change="openspec/changes/feat-002-other")
+    out = validate_spec(repo, linked(SPEC_FEAT, change="openspec/changes/feat-002-other"))
+    rows = failed(out, "F-SPEC-OS-01")
+    assert out.returncode == 2 and rows and CHANGE in rows[0], out.stdout[-2000:]
+
+
+def test_c8_an_explicit_prd_still_wins(repo):
+    prd = repo / "docs" / "daw" / "prd" / "other-FEAT-001.md"
+    prd.write_text("- FR-01: x\n- AC-01 (FR-01): WHEN x, THE system SHALL y.\n"
+                   "- AC-02 (FR-01): IF x, THEN THE system SHALL y.\n")
+    out = validate_spec(repo, linked(SPEC_FEAT), "--prd", str(prd))
+    assert "✅ F-SPEC-01" in out.stdout and "✅ F-SPEC-02" in out.stdout, out.stdout[-2000:]
+
+
+def test_c8_what_of_reads_the_change_and_falls_back_to_the_prd(repo, tmp_path):
+    import daw_change
+    what, source = daw_change.what_of(str(repo), TICKET)
+    assert source == CHANGE
+    assert [i["id"] for i in what["FR"]] == ["FR-01", "FR-02"]
+    assert [i["id"] for i in what["NFR"]] == ["NFR-01"]
+    assert [i["id"] for i in what["AC"]] == ["AC-01", "AC-02", "AC-03", "AC-04"]
+    assert what["AC"][2]["fr"] == "FR-02"
+    old = tmp_path / "old"
+    (old / "docs" / "daw" / "prd").mkdir(parents=True)
+    (old / "docs" / "daw" / "prd" / "prd-FEAT-007.md").write_text(
+        "- FR-01: x\n- NFR-01: 3 s\n- AC-01 (FR-01): WHEN x, THE system SHALL y.\n")
+    what, source = daw_change.what_of(str(old), "FEAT-007")
+    assert source.endswith("prd-FEAT-007.md")
+    assert [i["id"] for k in ("FR", "NFR", "AC") for i in what[k]] == ["FR-01", "NFR-01", "AC-01"]

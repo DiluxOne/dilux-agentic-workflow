@@ -419,8 +419,8 @@ def _emit(args, state, seen=None, vt=None, graph=None):
         # On stderr, like every note here: stdout is the state, and the box is
         # for whoever is reading the run — printed by the tool so it exists on
         # every harness, whatever the model does with its prose.
-        print(_status_box(state, vt, graph,
-                          root=os.path.dirname(os.path.abspath(args.state))), file=sys.stderr)
+        root = os.path.dirname(os.path.abspath(args.state))
+        print(_status_box(state, vt, graph, root), file=sys.stderr)
     if not args.write:
         # The helper PRINTS by design: the state has to land through a `Write`,
         # because that is the door PreToolUse guards. What it did not do was say

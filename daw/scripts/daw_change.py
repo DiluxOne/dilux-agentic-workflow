@@ -255,7 +255,7 @@ def what_of(root, ticket, prd_path=None):
     one, else `docs/daw/prd/prd-<ticket>.md` — tickets classified before
     DEFINE wrote changes keep their PRD. Returns `(what, source)` with source
     the repo-relative path read, or `(None, None)` when there is nothing to
-    read. ChangeError propagates (two changes for one ticket), and so does a
+    read. ChangeError is raised for two changes for one ticket, and for a
     change whose files cannot be read: unknown is never empty.
     """
     if prd_path:
@@ -266,7 +266,11 @@ def what_of(root, ticket, prd_path=None):
             return None, None
     change = find_change(root, ticket)
     if change:
-        return what_from_change(parse_change(root, change)), change
+        try:
+            return what_from_change(parse_change(root, change)), change
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ChangeError("%s cannot be read (%s: %s), so its requirements are unknown, "
+                              "never empty" % (change, type(exc).__name__, exc))
     prd = os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)
     try:
         with open(prd, encoding="utf-8") as fh:
