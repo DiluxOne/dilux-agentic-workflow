@@ -24,6 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
+import daw_change  # noqa: E402 — the change model, beside it
 
 
 def _familia_members(mapa_path):
@@ -270,11 +271,337 @@ def _loops_since_human(text):
                   text, re.IGNORECASE | re.MULTILINE)
     return int(m.group(1)) if m else None
 
+
+# ── The closest EARS pattern, named ───────────────────────────────────────────
+#
+# "matches no EARS pattern" tells the writer that the shape is wrong and not
+# which shape they were reaching for. The leading keyword says it: a sentence
+# that opens with IF wants the unwanted-behaviour pattern, one with WHEN the
+# event-driven one. What is missing from that pattern is then named too, which
+# is nearly always SHALL — the one word every pattern turns on.
+EARS_PATTERNS = (
+    ("IF", "unwanted behaviour (IF <trigger>, THEN THE <system> SHALL <response>)"),
+    ("WHILE", "state-driven (WHILE <precondition>, THE <system> SHALL <response>)"),
+    ("WHERE", "optional feature (WHERE <feature is included>, THE <system> SHALL <response>)"),
+    ("WHEN", "event-driven (WHEN <trigger>, THE <system> SHALL <response>)"),
+)
+UBIQUITOUS = "ubiquitous (THE <system> SHALL <response>)"
+
+
+def closest_ears(sentence):
+    """The EARS pattern this sentence most likely wants, and what it lacks."""
+    s = sentence or ""
+    name = UBIQUITOUS
+    if re.search(r"\bIF\b", s, re.IGNORECASE):
+        name = EARS_PATTERNS[0][1]
+    else:
+        lead = re.match(r"\W*(\w+)", s)
+        word = lead.group(1).upper() if lead else ""
+        for kw, pretty in EARS_PATTERNS[1:]:
+            if word == kw or re.search(r"\b%s\b" % kw, s, re.IGNORECASE):
+                name = pretty
+                break
+    lacks = []
+    if not re.search(r"\bSHALL\b", s, re.IGNORECASE):
+        lacks.append("SHALL")
+    if name == EARS_PATTERNS[0][1] and not re.search(r"\bTHEN\b", s, re.IGNORECASE):
+        lacks.append("THEN")
+    return name + (" — it has no " + " and no ".join(lacks) if lacks else "")
+
+
+# F-PRD-02, read mechanically where the change makes it readable: a scenario's
+# THEN is the result a test will look for, and these phrases name no result
+# anyone can observe. The list is short on purpose: it catches the sentence
+# the catalog names ("works correctly") and its siblings, and leaves the
+# judgement of everything else to the reader, as the MANUAL line says.
+UNMEASURABLE = re.compile(
+    r"\b(works?|working|behaves?|functions?|runs?|performs?)\s+(correctly|properly|fine|well|"
+    r"as expected|appropriately|as intended|normally)\b|\bas expected\b|\bappropriate(?:ly)?\b|"
+    r"\bcorrectly\b|\bproperly\b|\buser[- ]friendly\b|\bseamless(?:ly)?\b|\bintuitive(?:ly)?\b|"
+    r"\bfunciona(?:r)? (?:bien|correctamente)\b|\bcorrectamente\b", re.IGNORECASE)
+BINDING = re.compile(r"\b(SHALL|MUST)\b", re.IGNORECASE)
+
+# The proposal's sections, as `daw-create-prd` writes them. Risks and
+# Mitigations is a WARNING (W-PRD-05) here as it was in the PRD.
+CHANGE_REQUIRED = ("Why", "Goals", "What Changes", "Out of Scope", "Dependencies", "Impact")
+
+
+def _quote(text, limit=90):
+    text = " ".join((text or "").split())
+    return "\"%s\"" % (text if len(text) <= limit else text[:limit - 1] + "…")
+
+
+def _judge_change(parsed, tier, fail, ok, warn, rows):
+    """F-PRD-01…09 and W-PRD-01…06 on a parsed change — the PRD's rules, with
+    their ids, on the elements that now carry what the PRD carried (the
+    catalog's §1 table says which)."""
+    reqs = parsed["requirements"]
+    sections = parsed["sections"]
+    live = [r for r in reqs if r["delta"] != "REMOVED"]
+    frs = [r for r in reqs if r["kind"] == "FR"]
+    nfrs = [r for r in reqs if r["kind"] == "NFR"]
+    scenarios = [s for r in reqs for s in r["scenarios"]]
+
+    # F-PRD-08: the proposal's sections, written in, and at least one requirement.
+    needed = [n for n in CHANGE_REQUIRED if tier == "FEATURE" or n != "Out of Scope"]
+    missing = [n for n in needed if not sections.get(n)]
+    unwritten = [n for n in needed if n not in missing and _unfilled(sections.get(n))]
+    if missing:
+        fail("F-PRD-08", "proposal.md is missing section(s): %s" % ", ".join(missing))
+    elif unwritten:
+        fail("F-PRD-08", "proposal.md section(s) still carrying the template's placeholder and "
+                         "nothing else: " + ", ".join(unwritten))
+    elif not reqs:
+        fail("F-PRD-08", "the change has no `### Requirement:` under specs/<capability>/spec.md, "
+                         "so it says nothing anyone can build or test")
+    else:
+        ok("F-PRD-08", "the proposal's sections are written in and %d requirement(s) exist in %s"
+           % (len(reqs), ", ".join(parsed["files"]) or "specs/"))
+
+    # F-PRD-05: unique, gapless ids across the whole change — of which there must BE some.
+    problems = []
+    unnamed = ["`%s` (%s)" % (r["header"], r["file"]) for r in reqs if not r["id"]]
+    if unnamed:
+        problems.append("requirement(s) with no FR-NN / NFR-NN id: " + ", ".join(unnamed))
+    blank = ["`%s` under %s" % (s["header"], s["fr"] or "a requirement")
+             for s in scenarios if not s["id"]]
+    if blank:
+        problems.append("scenario(s) with no AC-NN id: " + ", ".join(blank))
+    groups = (("FR", [r["id"] for r in frs]), ("NFR", [r["id"] for r in nfrs]),
+              ("AC", [s["id"] for s in scenarios if s["id"]]))
+    empty = [p for p, ids in groups if not ids]
+    if empty:
+        problems.append("no %s in the change — a requirement is `### Requirement: FR-01 <name>` "
+                        "or `NFR-01 <name>`, a criterion `#### Scenario: AC-01 <name>`, and a "
+                        "battery that measured nothing must not pass" % ", ".join(empty))
+    for prefix, ids in groups:
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            problems.append("duplicated " + ", ".join(dupes))
+        nums = sorted(int(i.split("-")[1]) for i in set(ids))
+        gaps = ["%s-%02d" % (prefix, n) for n in range(1, nums[-1] + 1) if n not in nums] \
+            if nums else []
+        if gaps:
+            problems.append("missing " + ", ".join(gaps))
+    if problems:
+        fail("F-PRD-05", "; ".join(problems))
+    else:
+        ok("F-PRD-05", "%d FR, %d NFR, %d AC — unique across the change, gapless"
+           % (len(frs), len(nfrs), len(scenarios)))
+
+    # F-PRD-01: every FR requirement carries at least one AC scenario.
+    orphans = [r["id"] for r in frs if r["delta"] != "REMOVED" and not r["scenarios"]]
+    if orphans:
+        fail("F-PRD-01", "FR requirement with no `#### Scenario: AC-NN` under it: "
+             + ", ".join(orphans))
+    else:
+        ok("F-PRD-01", "every FR requirement carries at least one AC scenario")
+
+    # F-PRD-02: every scenario's THEN names an observable, measurable result.
+    vague = []
+    for s in scenarios:
+        if not s["then"]:
+            vague.append("%s has no THEN line — the result a test looks for" % (s["id"] or s["header"]))
+        elif UNMEASURABLE.search(s["then"]):
+            vague.append("%s: THEN %s names no observable result"
+                         % (s["id"] or s["header"], _quote(s["then"])))
+    if vague:
+        fail("F-PRD-02", "; ".join(vague))
+    elif scenarios:
+        ok("F-PRD-02", "every scenario's THEN names a result (judge that it is measurable too)")
+
+    # F-PRD-03: a number in every NFR's statement — the statement, never its label.
+    unmetered = [r["id"] for r in nfrs if r["delta"] != "REMOVED"
+                 and not re.search(r"\d", r["statement"])]
+    if unmetered:
+        fail("F-PRD-03", "NFR requirement with no quantitative value in its statement: "
+             + ", ".join(unmetered))
+    else:
+        ok("F-PRD-03", "every NFR requirement states a quantitative value")
+
+    # F-PRD-04: Out of Scope with explicit items (FEATURE).
+    if tier == "FEATURE":
+        if re.search(r"^[ \t]*[-*]\s+\S", sections.get("Out of Scope", ""), re.MULTILINE) \
+                and not _unfilled(sections.get("Out of Scope")):
+            ok("F-PRD-04", "proposal.md's Out of Scope has explicit items")
+        else:
+            fail("F-PRD-04", "proposal.md's Out of Scope is missing or has no explicit items")
+
+    # F-PRD-06: a binding verb in every statement, and no ambiguous one anywhere.
+    loose = []
+    for r in live:
+        if not r["statement"]:
+            loose.append("%s has no statement under its heading" % (r["id"] or r["header"]))
+        elif AMBIGUOUS.search(r["statement"]):
+            loose.append("%s: %s" % (r["id"] or r["header"], _quote(r["statement"])))
+        elif not BINDING.search(r["statement"]):
+            loose.append("%s states no binding verb (SHALL, MUST, SHALL NOT, MUST NOT): %s"
+                         % (r["id"] or r["header"], _quote(r["statement"])))
+        for s in r["scenarios"]:
+            if AMBIGUOUS.search(s["sentence"]):
+                loose.append("%s: %s" % (s["id"] or s["header"], _quote(s["sentence"])))
+    if loose:
+        fail("F-PRD-06", "ambiguous or missing binding verb (should/could/may are never binding): "
+             + "; ".join(loose))
+    else:
+        ok("F-PRD-06", "every requirement binds with SHALL or MUST, and nothing says should/could/may")
+
+    # F-PRD-09: every scenario, read as one sentence, in one of the five EARS shapes.
+    if tier == "DISCOVERY":
+        ok("F-PRD-09", "not applied (DISCOVERY)")
+    else:
+        off = ["%s %s, closest: %s" % (s["id"] or s["header"], _quote(s["sentence"], 70),
+                                       closest_ears(s["sentence"]))
+               for s in scenarios if not EARS.search(s["sentence"])]
+        if off:
+            fail("F-PRD-09", "scenario matching no EARS pattern: " + "; ".join(off))
+        else:
+            ok("F-PRD-09", "every scenario, read as one sentence, matches an EARS pattern")
+
+    # The warnings, on the same elements.
+    heavy = [r["id"] for r in frs if len(r["scenarios"]) > 5]
+    if heavy:
+        warn("W-PRD-02", "more than 5 scenarios on: " + ", ".join(heavy))
+    if not any(UNWANTED.search(s["sentence"]) for s in scenarios):
+        warn("W-PRD-04", "no IF…THEN…SHALL scenario — nobody wrote the failure modes down")
+    if tier == "FEATURE" and len(scenarios) > 7:
+        warn("W-PRD-06", "%d acceptance criteria, over the 5–7 that Scope Control names as the "
+                         "point to reassess" % len(scenarios))
+    if not sections.get("Risks and Mitigations") or _unfilled(sections.get("Risks and Mitigations")):
+        warn("W-PRD-05", "proposal.md's Risks and Mitigations missing or empty")
+
+    rows.append("  👁  F-PRD-02 (is each THEN measurable, beyond the phrases this script knows),")
+    rows.append("      F-PRD-07 (what a requirement depends on is under Dependencies),")
+    rows.append("      W-PRD-01 (requirement with no rationale) and W-PRD-03 (passive voice) are")
+    rows.append("      MANUAL: judge them and say so explicitly in your report.")
+    rows.append("      A rule the script names and never prints is one nobody judges.")
+
+
+def _change_target(path):
+    """(root, change) when `path` names a change, or a PRD path that does not
+    exist for a ticket that has one. None otherwise. ChangeError propagates."""
+    hit = daw_change.change_of(path)
+    if hit and os.path.isfile(os.path.join(hit[0], *hit[1].split("/"), "proposal.md")):
+        return hit
+    if os.path.exists(path):
+        return None
+    m = re.match(r"^prd-(.+)\.md$", os.path.basename(path))
+    if not m:
+        return None
+    root = daw_receipt.repo_root(path)
+    change = daw_change.find_change(root, m.group(1))
+    return (root, change) if change else None
+
+
+def _loop_rule(text, fail, ok, label="PRD loops"):
+    """F-PRD-LOOP, on whichever header carries the counters."""
+    total_loops = _loop_count(text, label)
+    since = _loops_since_human(text)
+    loops = total_loops if since is None else since
+    if since is not None and since > total_loops:
+        # The running total counts every round; the second number counts a subset
+        # of them. A "since" above the total means one of the two was not being
+        # kept — and the one the ceiling reads is the one that would then let the
+        # document loop forever, which is the failure this ceiling exists to stop.
+        fail("F-PRD-LOOP", f"the header says {since} loop(s) since the last human decision but only "
+             f"{total_loops} in total. The total counts every round and is never reset, so it "
+             "cannot be the smaller of the two: one of the counters was not incremented.")
+    if loops >= LOOP_CEILING:
+        fail("F-PRD-LOOP", f"this artifact has been through {loops} corrective loops "
+                       f"(the ceiling is {LOOP_CEILING}). Three rounds of correcting a document "
+                       "without converging is the signal that what is missing is a decision, not "
+                       "another pass. Stop and put the open question to the user; getting past this "
+                       "means editing it with them and resetting the counter with their answer "
+                       "recorded. Under `autonomy: minimal` this is one of the three stops that do "
+                       "not have a mode.")
+    else:
+        ok("F-PRD-LOOP", f"{loops} loop(s) since a human decided, under the ceiling of "
+                     f"{LOOP_CEILING}; {total_loops} in total for this document")
+
+
+
+def _main_change(args, root, change):
+    """Validate the change DEFINE wrote; returns the exit code."""
+    folder = os.path.join(root, *change.split("/"))
+    proposal_path = os.path.join(folder, "proposal.md")
+    try:
+        parsed = daw_change.parse_change(root, change)
+        # What the receipt seals, taken BEFORE the report is written: the
+        # report is excluded from the seal, and everything else is the change.
+        sealed = daw_receipt.change_sealed(root, change)
+    except (OSError, UnicodeDecodeError, daw_receipt.SealError) as exc:
+        print(f"validate_prd: cannot read the change {change}: {exc}", file=sys.stderr)
+        return 3
+    owner = daw_change.ticket_of(change)
+    rows, counts = [], {"fail": 0, "warn": 0}
+
+    def fail(rule, msg):
+        counts["fail"] += 1
+        rows.append(f"  ❌ {rule}: {msg}")
+
+    def ok(rule, msg):
+        rows.append(f"  ✅ {rule}: {msg}")
+
+    def warn(rule, msg):
+        counts["warn"] += 1
+        rows.append(f"  ⚠️ {rule}: {msg}")
+
+    _judge_change(parsed, args.tier, fail, ok, warn, rows)
+    # The counters live in the proposal's header now; `PRD loops` is still
+    # read, so a header carried over from a PRD keeps counting.
+    label = "Define loops" if re.search(r"^[ \t]*\|\s*Define loops\s*\|", parsed["proposal"],
+                                         re.IGNORECASE | re.MULTILINE) else "PRD loops"
+    _loop_rule(parsed["proposal"], fail, ok, label)
+
+    fails, warns = counts["fail"], counts["warn"]
+    verdict = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
+    report = [f"/daw-validate-prd {change} — {verdict} (OpenSpec change"
+              + (f" of {owner})" if owner else ")"), "─" * 64]
+    report += rows
+    report.append("─" * 64)
+    for line in report:
+        print(line)
+    passed = sum(1 for r in rows if r.strip().startswith("✅"))
+    print(f"Total: {passed} passed, {fails} failed, {warns} warnings")
+    print(f"Result: {verdict}")
+    try:
+        report_path = os.path.join(folder, "proposal.validation.md")
+        with open(report_path, "w", encoding="utf-8") as fh:
+            fh.write("```\n" + "\n".join(report) + "\n"
+                     + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
+                     + f"Result: {verdict}\n```\n")
+        print(f"Report: {change}/proposal.validation.md")
+    except OSError:
+        pass
+    if fails == 0:
+        # One receipt for the whole change, under the `prd-` prefix the define
+        # gate reads, naming the change it seals.
+        print("Receipt: .daw-sessions/" + daw_receipt.write(
+            proposal_path, "prd", sealed, args.tier, openspec=change, root=root))
+        print("Seals: " + change)
+    print("Show the user this table IN FULL — every rule ID, every ✅ / ⚠️ / ❌ — "
+          "and the Report line above it.\n"
+          "This applies to a re-validation of something unchanged too: they are "
+          "approving what they can see, and\na summary is an approval of the "
+          "summary. The receipt says the bytes are the same; it does not say "
+          "anyone read this.")
+    return 0 if fails == 0 else 2
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prd")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
     args = ap.parse_args()
+    # The change DEFINE writes for a FEATURE: judged by the same rules, with
+    # the same ids, on the elements that now carry them.
+    try:
+        target = _change_target(args.prd)
+    except daw_change.ChangeError as why:
+        print(f"validate_prd: {why}", file=sys.stderr)
+        sys.exit(3)
+    if target:
+        sys.exit(_main_change(args, *target))
     try:
         text = open(args.prd, encoding="utf-8").read()
     except (OSError, UnicodeDecodeError) as exc:
@@ -602,7 +929,9 @@ def main():
         if args.tier == "DISCOVERY":
             ok("F-PRD-09", "not applied (DISCOVERY)")
         elif non_ears:
-            fail("F-PRD-09", f"AC matching no EARS pattern: {', '.join(non_ears)}")
+            fail("F-PRD-09", "AC matching no EARS pattern: " + "; ".join(
+                "%s (closest: %s)" % (i, closest_ears(_after_id(i, t)))
+                for i, t in acs if i in non_ears))
         else:
             ok("F-PRD-09", "every AC matches an EARS pattern")
 
@@ -643,28 +972,7 @@ def main():
         rows.append("      MANUAL: judge them and say so explicitly in your report.")
         rows.append("      A rule the script names and never prints is one nobody judges.")
 
-    total_loops = _loop_count(text, "PRD loops")
-    since = _loops_since_human(text)
-    loops = total_loops if since is None else since
-    if since is not None and since > total_loops:
-        # The running total counts every round; the second number counts a subset
-        # of them. A "since" above the total means one of the two was not being
-        # kept — and the one the ceiling reads is the one that would then let the
-        # document loop forever, which is the failure this ceiling exists to stop.
-        fail("F-PRD-LOOP", f"the header says {since} loop(s) since the last human decision but only "
-             f"{total_loops} in total. The total counts every round and is never reset, so it "
-             "cannot be the smaller of the two: one of the counters was not incremented.")
-    if loops >= LOOP_CEILING:
-        fail("F-PRD-LOOP", f"this artifact has been through {loops} corrective loops "
-                       f"(the ceiling is {LOOP_CEILING}). Three rounds of correcting a document "
-                       "without converging is the signal that what is missing is a decision, not "
-                       "another pass. Stop and put the open question to the user; getting past this "
-                       "means editing it with them and resetting the counter with their answer "
-                       "recorded. Under `autonomy: minimal` this is one of the three stops that do "
-                       "not have a mode.")
-    else:
-        ok("F-PRD-LOOP", f"{loops} loop(s) since a human decided, under the ceiling of "
-                     f"{LOOP_CEILING}; {total_loops} in total for this document")
+    _loop_rule(text, fail, ok)
 
     verdict = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     report = [f"/daw-validate-prd {args.prd} — {verdict}", "─" * 64]

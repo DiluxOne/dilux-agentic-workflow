@@ -306,7 +306,32 @@ def _take_state_lock(state_path, vt):
         _LOCK_FH = None
 
 
-def _status_box(state, vt, graph):
+def define_artifact(root, state):
+    """Where the ticket's what is, repo-relative, or None.
+
+    The PRD when there is one (it wins, as it does at the gate), else the
+    OpenSpec change DEFINE wrote for the ticket. FIX's RCA and QUICK-FIX's
+    brief are not a what and are not shown. Never raises: a status line
+    never breaks a write.
+    """
+    ticket = state.get("ticket")
+    if not ticket or (state.get("tier") or "") in ("FIX", "QUICK-FIX"):
+        return None
+    prd = "docs/daw/prd/prd-%s.md" % ticket
+    if os.path.isfile(os.path.join(root, *prd.split("/"))):
+        return prd
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import daw_change
+        change = daw_change.find_change(root, ticket)
+    except Exception:
+        return None
+    return change + "/" if change else None
+
+
+def _status_box(state, vt, graph, root=None):
     """Where the run stands, printed by the tool that just moved it.
 
     The status line lived in prose — the orchestrator was to compose it after
@@ -345,6 +370,9 @@ def _status_box(state, vt, graph):
                  state.get("autonomy") or "assisted",
                  state.get("block") or "—"),
              "   gates earned: %s" % earned]
+    what = define_artifact(root, state) if root else None
+    if what:
+        lines.append("   what: %s" % what)
     if nxt:
         lines.append("   next: %s" % " · ".join(nxt))
     return "\n".join(lines)
@@ -391,7 +419,8 @@ def _emit(args, state, seen=None, vt=None, graph=None):
         # On stderr, like every note here: stdout is the state, and the box is
         # for whoever is reading the run — printed by the tool so it exists on
         # every harness, whatever the model does with its prose.
-        print(_status_box(state, vt, graph), file=sys.stderr)
+        print(_status_box(state, vt, graph,
+                          root=os.path.dirname(os.path.abspath(args.state))), file=sys.stderr)
     if not args.write:
         # The helper PRINTS by design: the state has to land through a `Write`,
         # because that is the door PreToolUse guards. What it did not do was say

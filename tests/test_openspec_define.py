@@ -1,0 +1,189 @@
+"""DEFINE writes the what of a FEATURE as an OpenSpec change (#99).
+
+`openspec/changes/<ticket-lowercase>-<short-name>/` holds `proposal.md` and
+`specs/<capability>/spec.md`. `validate_prd.py` judges it with the rules that
+judged the PRD (same ids), its receipt seals every file of the change, the
+`define` gate reads that receipt, and the spec and VERIFY validators read the
+FR/NFR/AC ids through one accessor, `daw_change.what_of`.
+
+Every test runs the real scripts on a temporary repository: no model runs.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+VALIDATE_PRD = os.path.join(SCRIPTS, "validate_prd.py")
+VALIDATE_SPEC = os.path.join(SCRIPTS, "validate_spec.py")
+VALIDATE_VERIFY = os.path.join(SCRIPTS, "validate_verify.py")
+TICKET = "FEAT-001"
+CHANGE = "openspec/changes/feat-001-invoice-export"
+CAPABILITY = "specs/invoices/spec.md"
+
+sys.path.insert(0, SCRIPTS)
+import daw_receipt  # noqa: E402
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+vt = _load("vt_define", "daw/scripts/validate-transition.py")
+
+# The change exactly as `daw-create-prd`'s template shapes it.
+PROPOSAL = """# Change FEAT-001: Invoice export
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Define loops | 0 |
+| Loops since last human decision | 0 |
+
+## Why
+Customers file their invoices with their accountant and today copy them by hand, one by one.
+
+## Goals
+- An owner gets every invoice of a period in one file their accountant can open.
+
+## What Changes
+- The invoice list gains an export to CSV that keeps the filters the screen shows.
+
+## Out of Scope
+- Exporting to PDF or to an accounting package.
+
+## Dependencies
+- The invoice list and its filters, as they are today.
+
+## Risks and Mitigations
+- A very large export could time out: it is capped and streamed.
+
+## Impact
+- Affected specs: invoices.
+"""
+
+SPEC_MD = """## ADDED Requirements
+
+### Requirement: FR-01 Export the filtered list
+THE system SHALL export the filtered invoice list as a CSV file when the owner asks for it.
+
+#### Scenario: AC-01 Owner exports the filtered list
+- **WHEN** the owner asks for an export of a filtered list
+- **THEN** THE system SHALL return a CSV with one row per invoice the filter shows
+
+#### Scenario: AC-02 Export of an empty list
+- **IF** the filter shows no invoice
+- **THEN** THE system SHALL return a CSV holding only the header row
+
+### Requirement: FR-02 Keep the columns of the screen
+THE system SHALL write the columns in the order the screen shows them.
+
+#### Scenario: AC-03 Columns in screen order
+- **WHEN** the owner exports a list
+- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns
+
+### Requirement: NFR-01 Export time
+THE system SHALL return an export of 10000 invoices in under 5 seconds at p95.
+
+#### Scenario: AC-04 Large export
+- **WHEN** the owner exports 10000 invoices
+- **THEN** THE system SHALL return the file in under 5 seconds at p95
+"""
+
+
+def write_change(repo, proposal=PROPOSAL, spec=SPEC_MD, change=CHANGE):
+    ch = repo / change
+    (ch / os.path.dirname(CAPABILITY)).mkdir(parents=True, exist_ok=True)
+    (ch / "proposal.md").write_text(proposal, encoding="utf-8")
+    (ch / CAPABILITY).write_text(spec, encoding="utf-8")
+    return ch
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    r = tmp_path / "proj"
+    (r / "docs" / "daw" / "prd").mkdir(parents=True)
+    (r / "docs" / "daw" / "specs").mkdir(parents=True)
+    (r / "docs" / "daw" / "reports").mkdir(parents=True)
+    write_change(r)
+    (r / ".daw-state.json").write_text(json.dumps(
+        {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": []}))
+    return r
+
+
+def validate(repo, target=None, tier="FEATURE"):
+    target = target or str(repo / CHANGE)
+    return subprocess.run([sys.executable, VALIDATE_PRD, str(target), "--tier", tier],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def failed(out, rule):
+    return [ln for ln in out.stdout.splitlines() if "❌" in ln and rule in ln]
+
+
+def define_gate(repo, tier="FEATURE"):
+    root = os.path.realpath(str(repo))
+    return vt._prd_receipt_missing(root, {"ticket": TICKET, "tier": tier})
+
+
+# ── C1: the change as the template writes it passes, is sealed whole, opens the gate ──
+
+def test_c1_the_template_change_passes_and_its_receipt_seals_every_file(repo):
+    out = validate(repo)
+    assert out.returncode == 0, out.stdout[-2500:] + out.stderr
+    for rule in ("F-PRD-01", "F-PRD-02", "F-PRD-03", "F-PRD-04", "F-PRD-05", "F-PRD-06",
+                 "F-PRD-08", "F-PRD-09", "F-PRD-LOOP"):
+        assert "✅ " + rule in out.stdout, (rule, out.stdout[-2500:])
+    root = os.path.realpath(str(repo))
+    sealed = daw_receipt.change_sealed(root, CHANGE)
+    for rel in ("proposal.md", CAPABILITY):
+        assert "%s/%s\0" % (CHANGE, rel) in sealed, rel
+    assert "proposal.validation.md" not in sealed, "the report would break its own seal"
+    name = "prd-validated-" + daw_receipt.digest_of(sealed)
+    receipt = repo / ".daw-sessions" / name
+    assert receipt.is_file(), os.listdir(repo / ".daw-sessions")
+    lines = receipt.read_text().splitlines()
+    assert "tier: FEATURE" in lines and "openspec: %s" % CHANGE in lines, lines
+    assert (repo / CHANGE / "proposal.validation.md").is_file()
+    records = [json.loads(ln) for ln in open(repo / ".daw-journal.jsonl")]
+    assert any(r.get("name") == name and r.get("openspec") == CHANGE for r in records)
+    assert define_gate(repo) is None, "the define gate does not open on the change's receipt"
+
+
+def test_c1_the_validator_finds_the_change_from_the_prd_path_it_was_given(repo):
+    out = validate(repo, target=repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET))
+    assert out.returncode == 0, out.stdout[-1500:] + out.stderr
+    assert CHANGE in out.stdout
+    assert define_gate(repo) is None
+
+
+def test_c1_the_gate_refuses_a_change_never_validated_and_names_its_path(repo):
+    why = define_gate(repo)
+    assert why and CHANGE in why, why
+
+
+def test_c1_two_changes_for_one_ticket_are_refused_never_picked(repo):
+    write_change(repo, change="openspec/changes/feat-001-other")
+    out = validate(repo, target=repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET))
+    assert out.returncode == 3, out.stdout[-800:] + out.stderr
+    why = define_gate(repo)
+    assert why and "exactly one" in why, why
+
+
+def test_c1_a_folder_of_another_ticket_is_not_this_tickets_change(repo):
+    import daw_change
+    write_change(repo, change="openspec/changes/feat-0011-other")
+    assert daw_change.find_change(str(repo), TICKET) == CHANGE
+
+
+def test_c1_the_transition_summary_names_the_change(repo):
+    tr = _load("tr_define", "daw/scripts/transition.py")
+    root = os.path.realpath(str(repo))
+    assert CHANGE in tr.define_artifact(root, {"ticket": TICKET, "tier": "FEATURE"})
