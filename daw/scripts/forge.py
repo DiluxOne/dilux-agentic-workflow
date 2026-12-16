@@ -300,8 +300,76 @@ def _az_view(root, remote, number):
     return out
 
 
+def _az_call(argv, root, timeout):
+    """`(stdout, None)`, or `(None, why)` naming `az` and the way it failed:
+    a missing CLI, a timeout and a refusal are different sentences."""
+    try:
+        out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return None, "`az` is not installed."
+    except subprocess.TimeoutExpired:
+        return None, f"the forge did not answer in {timeout}s."
+    except Exception as exc:
+        return None, f"{type(exc).__name__} while running az."
+    if out.returncode != 0:
+        # The first line, cut short, as for gh. A PAT lives in the environment
+        # `az` reads, never in anything DAW passes, prints or logs.
+        why = (out.stderr or "").strip().splitlines()
+        return None, "az: " + (why[0][:120] if why else f"exited {out.returncode}")
+    return out.stdout, None
+
+
+def _az_review(reviewers):
+    """gh's `reviewDecision`, from the votes: a rejection or a wait (≤ −5) asks
+    for changes; every required reviewer approving (≥ 5), with at least one
+    approval, is approved; anything else has no decision yet."""
+    votes = [r for r in reviewers if isinstance(r, dict) and isinstance(r.get("vote"), int)] \
+        if isinstance(reviewers, list) else []
+    if any(r["vote"] <= -5 for r in votes):
+        return "CHANGES_REQUESTED"
+    if any(r["vote"] >= 5 for r in votes) and \
+            all(r["vote"] >= 5 for r in votes if r.get("isRequired")):
+        return "APPROVED"
+    return None
+
+
 def _az_mine(root, remote, limit, timeout):
-    return None, "Azure DevOps is not asked yet."
+    if not remote or remote.get("provider") != "azure":
+        return None, ("`forge: azure` is set in .daw/config.yml and the origin remote is not "
+                      "an Azure DevOps repository.")
+    if not _az_safe(remote["org"], remote["project"], remote["repo"]):
+        return None, "the origin remote names an Azure DevOps repository az is not given."
+    # "Me" for az is the signed-in account. A PAT-only setup has none, and that
+    # is a reason to say so, not an empty list.
+    me, why = _az_call(["az", "account", "show", "--query", "user.name", "-o", "tsv"],
+                       root, timeout)
+    if why:
+        return None, "az could not say who you are (`az account show`): " + why
+    me = (me or "").strip()
+    if not _az_safe(me):
+        return None, "az could not say who you are (`az account show` named no user)."
+    out, why = _az_call(["az", "repos", "pr", "list", "--org", _az_org(remote),
+                         "--project", remote["project"], "--repository", remote["repo"],
+                         "--creator", me, "--status", "active", "--top", str(limit),
+                         "--detect", "false", "-o", "json"], root, timeout)
+    if why:
+        return None, why
+    try:
+        prs = json.loads(out or "[]")
+    except ValueError:
+        return None, "az returned something unparseable."
+    if not isinstance(prs, list):
+        return None, "az returned something that is not a list of pull requests."
+    mine = []
+    for pr in prs:
+        norm = _az_pr(pr)
+        if norm is None:
+            continue
+        mine.append({"number": norm["number"], "title": pr.get("title"),
+                     "headRefName": norm["head"],
+                     "reviewDecision": _az_review(pr.get("reviewers"))})
+    return mine, None
 
 
 # ── the questions ────────────────────────────────────────────────────────────

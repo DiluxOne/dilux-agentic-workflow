@@ -308,3 +308,155 @@ def test_c3_the_wording_is_the_github_one(fakes, monkeypatch):
     write_receipt(az_repo, 41)
     monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, "abandoned")))
     assert gate(az_repo) == gate(gh_repo)
+
+
+# ── C4: a failing az is no verdict, never "no PR" or "not merged" ─────────────
+
+CANNOT = "could not check your open pull requests"
+PAT = "pat-that-must-never-be-printed"
+
+# Each way az can fail, as the env of the fake: (name, env for the route).
+FAILURES = [
+    ("unauthenticated", {"RC": "1", "ERR": "ERROR: Before you can run Azure DevOps commands, "
+                                           "you need to run the login command (az login)\n"}),
+    ("extension missing", {"RC": "2", "ERR": "az: 'repos' is misspelled or not recognized\n"}),
+    ("unparseable", {"OUT": "<html>proxy says no</html>"}),
+    ("wrong shape", {"OUT": '{"value": "not a list"}'}),
+    ("timeout", {"SLEEP": "3", "OUT": "[]"}),
+]
+
+
+def _fail(monkeypatch, route, env):
+    for k, v in env.items():
+        monkeypatch.setenv("AZ_%s_%s" % (route, k), v)
+    if "SLEEP" in env:
+        monkeypatch.setattr(forge, "TIMEOUT", 1)
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_a_failing_list_is_no_verdict(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE)
+    _fail(monkeypatch, "LIST", env)
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None, f"az {name} was read as a verdict"
+    assert not os.path.exists(os.path.join(repo, ".daw-sessions", "pr-T-1.json"))
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_a_failing_show_is_no_verdict(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE, branch="main")
+    _fail(monkeypatch, "SHOW", env)
+    assert vt._pr_by_number_missing(repo, "T-1", {"number": 41}) is vt._NO_VERDICT, \
+        f"az {name} on the receipt's PR was read as a verdict"
+
+
+def test_c4_az_not_installed_is_no_verdict(fakes, monkeypatch, tmp_path):
+    repo = make_repo(fakes, AZURE)
+    only_git = tmp_path / "only-git"
+    only_git.mkdir()
+    import shutil
+    os.symlink(shutil.which("git"), str(only_git / "git"))
+    monkeypatch.setenv("PATH", str(only_git))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    assert gate(repo) is None
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "`az` is not installed" in said[0], said
+
+
+def test_c4_an_unknown_state_is_no_verdict_never_closed(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned"),
+                                                  az_pr(42, "completed", "conflicts")]))
+    assert gate(repo) is None, "a merge that did not succeed was read as 'the forge has none'"
+    write_receipt(repo, 42)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(42, "completed", "rejectedByPolicy")))
+    assert vt._pr_by_number_missing(repo, "T-1", {"number": 42}) is vt._NO_VERDICT
+
+
+def test_c4_forge_azure_on_a_github_remote_is_no_verdict(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    write_config(repo, "version: 1\nforge: azure\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
+
+
+def test_c4_an_invalid_config_asks_nothing(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    write_config(repo, "version: 1\nforge: gitlab\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0], said
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_the_boot_says_it_could_not_look(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", PAT)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    if "SLEEP" in env:
+        monkeypatch.setenv("AZ_LIST_SLEEP", env["SLEEP"])
+        said = sb.awaiting_review(repo, timeout=1)
+        assert said and "did not answer in 1s" in said[0], said
+        return
+    _fail(monkeypatch, "LIST", env)
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0], f"az {name} at boot read as no pull requests: {said}"
+    assert "az" in said[0], f"the line does not name the CLI that failed: {said}"
+    assert not any(PAT in line for line in said)
+
+
+def test_c4_the_boot_cannot_say_who_you_are(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", PAT)
+    monkeypatch.setenv("AZ_ME_RC", "1")
+    monkeypatch.setenv("AZ_ME_ERR", "ERROR: Please run 'az login' to setup account.\n")
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "az account show" in said[0], said
+    assert not any(PAT in line for line in said)
+    assert [c[:3] for c in calls(fakes, "az")] == [["account", "show", "--query"]], \
+        "the list ran without knowing whose pull requests to ask for"
+
+
+def test_c4_the_boot_lists_and_reads_the_votes(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    prs = [az_pr(1, branch="feat/a", title="a",
+                 reviewers=[{"vote": 10, "isRequired": True}, {"vote": -10}]),
+           az_pr(2, branch="feat/b", title="b",
+                 reviewers=[{"vote": 10, "isRequired": True}, {"vote": 0}]),
+           az_pr(3, branch="feat/c", title="c",
+                 reviewers=[{"vote": 5, "isRequired": True}, {"vote": 0, "isRequired": True}]),
+           az_pr(4, branch="feat/d", title="d", reviewers=[]),
+           az_pr(5, branch="feat/e", title="e", reviewers=[{"vote": 0}])]
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps(prs))
+    said = sb.awaiting_review(repo, timeout=5)
+    text = "\n".join(said)
+    assert "5 open pull request(s)" in text, said
+    line = {n: next(l for l in said if "#%d " % n in l) for n in range(1, 6)}
+    assert "changes requested" in line[1]
+    assert "approved" in line[2]
+    assert "approved" not in line[3] and "changes" not in line[3]
+    assert "approved" not in line[4] and "approved" not in line[5]
+    assert calls(fakes, "az")[1] == [
+        "repos", "pr", "list", "--org", "https://dev.azure.com/acme", "--project", "Shop",
+        "--repository", "checkout", "--creator", "dev@acme.example", "--status", "active",
+        "--top", "30", "--detect", "false", "-o", "json"]
+
+
+def test_c4_gh_timeouts_keep_their_own_sentence(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_SLEEP", "3")
+    said = sb.awaiting_review(repo, timeout=1)
+    assert said and "did not answer in 1s" in said[0], said
+
+
+def test_c4_no_write_to_the_forge_and_no_policy_bypass():
+    src = open(os.path.join(SCRIPTS, "forge.py"), encoding="utf-8").read()
+    assert "bypass" not in src, "forge.py names a policy bypass"
+    for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
+        assert verb not in src, f"forge.py builds a command that writes: {verb}"
