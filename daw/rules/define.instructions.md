@@ -179,7 +179,8 @@ start with `{ticket-lowercase}-` are refused, never picked.
 
 Under `spec-format: daw`, or with no `.daw/config.yml`, DEFINE writes the PRD exactly as above. A
 ticket that already has its PRD keeps it, whatever the setting says now: the validator, the gate and
-PLAN go by what is on disk, and when both exist the PRD wins. FIX, QUICK-FIX, DISCOVERY and FREE, and
+PLAN go by what is on disk, never by the setting. Never write both for one ticket: the `define` gate
+holds the PRD when there is one, while PLAN and VERIFY read the change. FIX, QUICK-FIX, DISCOVERY and FREE, and
 the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
 `openspec archive` after the merge stays the user's step.
 
