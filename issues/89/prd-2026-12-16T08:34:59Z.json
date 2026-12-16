@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 89,
+  "prd_sha256": "09490377103ba3ab6aee320ccff497a5f8a22130bae2b24178fdf8554d80a555",
+  "prd": "### Problem\n\nThis repository has no `AGENTS.md` and no `CLAUDE.md`, so `scripts/sync-repos.py` skips it (\"no AGENTS.md: the organisation's block waits until the repository has one\") and the organisation's rules never reach an agent working here. Pull requests #86 and #87 failed the conventions check for the AI footer, a rule the block states and the agent never read.\n\n### Scope\n\n- `AGENTS.md` at the root, carrying the organisation's block as `DiluxOne/.github/agents-block.md` has it, and a short section pointing at `CONTRIBUTING.md` and `docs/DEVELOPMENT.md` for this repository's own rules.\n- `CLAUDE.md` at the root with `@AGENTS.md`, so Claude Code loads the same file.\n\n### Out of scope\n\n- The `AGENTS.md` that DAW writes into the repositories it is installed in.\n- Any change to the organisation's block itself.\n\n### Acceptance criteria\n\n- C1: Given this repository, when an agent starts in it, then `AGENTS.md` (directly, or through `CLAUDE.md`) gives it the organisation's rules, the AI footer among them.\n- C2: Given the daily drift check, when it reads this repository, then it finds the block in step and proposes no change.\n- C3: Given the suite, when it runs, then nothing DAW installs or packages changes.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-16T08:34:59Z",
+  "policy": "DiluxOne/.github@beb3b6eeaf72"
+}
