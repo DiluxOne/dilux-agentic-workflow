@@ -456,3 +456,51 @@ def test_a_user_file_alone_applies(repo, home):
     write(home, "version: 1\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
     assert daw_config.spec_format(str(repo)) == "daw"
+
+
+# ── C7: `daw config show` says what is in force and who set it ────────────────
+
+DAW = os.path.join(SCRIPTS, "daw.py")
+
+
+def daw(home, *args):
+    env = dict(os.environ, HOME=str(home))
+    return subprocess.run([sys.executable, DAW, *args], capture_output=True, text=True, env=env)
+
+
+def test_config_show_json_prints_each_value_with_its_level(tmp_path, home):
+    ws, repo = tmp_path / "ws", tmp_path / "ws" / "repo"
+    write(ws, "version: 1\nspec-format: openspec\n")
+    write(repo, "version: 2\n")
+    out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"spec-format": {"value": "openspec",
+                                                      "level": "organization"}}
+    levels = daw_config.levels_for(str(repo), workspace=str(ws))
+    assert [lv for lv, _, _ in levels] == ["organization", "repository"]
+
+
+def test_config_show_reads_the_repository_level_against_the_organization(tmp_path, home):
+    ws, repo = tmp_path / "ws", tmp_path / "ws" / "repo"
+    write(ws, "version: 1\nspec-format: openspec\n")
+    write(repo, "version: 1\nspec-format: daw\n")
+    out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
+    assert out.returncode == 2 and "`spec-format`" in out.stderr, out.stderr
+    assert str(repo / ".daw" / "config.yml") in out.stderr
+
+
+def test_config_show_prints_lines_and_defaults(repo, home):
+    out = daw(home, "config", "show", "--repo", str(repo))
+    assert out.returncode == 0 and "none" in out.stdout, out.stdout + out.stderr
+    write(repo, "version: 1\n")
+    out = daw(home, "config", "show", "--repo", str(repo))
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "spec-format: daw  (default)"
+    out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))
+    assert json.loads(out.stdout) == {"spec-format": {"value": "daw", "level": "default"}}
+
+
+def test_config_show_exits_2_on_a_config_it_cannot_read(repo, home):
+    write(repo, "version: 1\nspec-format: markdown\n")
+    out = daw(home, "config", "show", "--json", "--repo", str(repo))
+    assert out.returncode == 2 and "markdown" in out.stderr and out.stdout == ""

@@ -576,24 +576,66 @@ def user_config():
     return os.path.join(os.path.expanduser("~"), CONFIG)
 
 
-def levels_for(repo):
+def levels_for(repo, workspace=None):
     """The `(level, path, data)` of every file that applies to `repo`, highest
-    first. The repository's own file is the organization level until the
-    workspace is found (a later issue); the user's file comes last."""
-    out = []
+    first.
+
+    The workspace's file is the organization level and the repository's the
+    repository level; with no workspace (finding it is a later issue), or when
+    the repository is the workspace, the repository's own file is the
+    organization level. The user's file, `~/.daw/config.yml`, comes last.
+    """
+    out, files = [], []
     own = os.path.join(repo, CONFIG)
-    data = _level_file(own, CONFIG)
-    if data is not None:
-        out.append(("organization", own, data))
+    if workspace is not None and os.path.realpath(workspace) != os.path.realpath(repo):
+        top = os.path.join(workspace, CONFIG)
+        chain = [("organization", top, top), ("repository", own, CONFIG)]
+    else:
+        chain = [("organization", own, CONFIG)]
+    for level, path, label in chain:
+        data = _level_file(path, label)
+        if data is not None:
+            out.append((level, path, data))
+        files.append(os.path.realpath(path))
     user = user_config()
-    if os.path.lexists(user) and not (os.path.lexists(own)
-                                      and os.path.realpath(user) == os.path.realpath(own)):
+    if os.path.lexists(user) and os.path.realpath(user) not in files:
         try:
             data = _level_file(user, user)
         except Invalid as why:
             raise Invalid("%s (the user level): %s" % (user, why))
         out.append(("user", user, data))
     return out
+
+
+def _flat_view(effective, origin):
+    """Each value `origin` names, by dotted key, with the level that set it."""
+    return {dotted: {"value": _get(effective, dotted), "level": origin[dotted]}
+            for dotted in sorted(origin)}
+
+
+def show(repo, as_json=False, workspace=None, out=None):
+    """`daw config show`: the effective settings and the level that set each.
+
+    Returns the exit code: 0, or 2 with the reason on stderr when a file
+    cannot be read or the levels do not agree.
+    """
+    out = out or sys.stdout
+    try:
+        levels = levels_for(repo, workspace)
+        view = _flat_view(*resolve(levels)) if levels else {}
+    except Invalid as why:
+        print("the config cannot be read: %s" % why, file=sys.stderr)
+        return 2
+    if as_json:
+        out.write(json.dumps(view, indent=2, sort_keys=True) + "\n")
+    elif not levels:
+        out.write("%s: none at any level — today's flow (spec-format: daw)\n" % CONFIG)
+    else:
+        for dotted, entry in view.items():
+            value = entry["value"]
+            shown = json.dumps(value) if isinstance(value, (list, bool)) else value
+            out.write("%s: %s  (%s)\n" % (dotted, shown, entry["level"]))
+    return 0
 
 
 def load(repo):
