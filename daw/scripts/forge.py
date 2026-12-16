@@ -240,11 +240,14 @@ def _az_head(ref):
 
 
 def _az_state(pr):
-    """`active` → OPEN; `completed` with a merge that succeeded → MERGED. Any
-    other combination is unknown (None), which the gate reads as no verdict."""
+    """`active` → OPEN; `completed` with a merge that succeeded → MERGED;
+    `abandoned` → CLOSED. Any other combination is unknown (None), which the
+    gate reads as no verdict, never as closed."""
     status = str(pr.get("status") or "").lower()
     if status == "active":
         return "OPEN"
+    if status == "abandoned":
+        return "CLOSED"
     if status == "completed" and str(pr.get("mergeStatus") or "").lower() == "succeeded":
         return "MERGED"
     return None

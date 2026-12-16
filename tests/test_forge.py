@@ -273,3 +273,38 @@ def test_c2_a_visualstudio_remote_asks_its_org(fakes, monkeypatch):
     assert gate(repo) is None
     argv = calls(fakes, "az")[0]
     assert argv[argv.index("--org") + 1] == "https://dev.azure.com/acme", argv
+
+
+# ── C3: an abandoned Azure DevOps PR refuses, as a closed GitHub one does ─────
+
+def test_c3_abandoned_maps_to_closed(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned")]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == [
+        {"number": 41, "state": "CLOSED", "head": "feat/T-1-x"}]
+
+
+def test_c3_an_abandoned_pr_refuses_on_the_branch(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned")]))
+    why = gate(repo)
+    assert why and "the forge has none" in why and "CLOSED one" in why, why
+    assert not os.path.exists(os.path.join(repo, ".daw-sessions", "pr-T-1.json"))
+
+
+def test_c3_an_abandoned_pr_refuses_on_the_receipt(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, "abandoned")))
+    why = gate(repo)
+    assert why and "PR #41" in why and "CLOSED" in why, why
+
+
+def test_c3_the_wording_is_the_github_one(fakes, monkeypatch):
+    gh_repo = make_repo(fakes / "gh", GITHUB, branch="main")
+    write_receipt(gh_repo, 41)
+    monkeypatch.setenv("GH_VIEW_OUT", '{"state":"CLOSED","headRefName":"feat/T-1-x"}')
+    az_repo = make_repo(fakes / "az", AZURE, branch="main")
+    write_receipt(az_repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, "abandoned")))
+    assert gate(az_repo) == gate(gh_repo)
