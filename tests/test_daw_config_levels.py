@@ -198,3 +198,90 @@ def test_the_validator_reads_nested_objects_items_and_bounds():
         daw_config.validate({"version": 2, "limit": -1}, rules))
     assert "`tools` must be an array" in " ".join(
         daw_config.validate({"version": 2, "tools": "a"}, rules))
+
+
+# ── C3: a schema key that does not say who may change it does not load ────────
+
+def _without(dotted, keyword):
+    rules = schema()
+    node = rules
+    for part in dotted.split("."):
+        node = node["properties"][part]
+    del node[keyword]
+    return rules
+
+
+@pytest.mark.parametrize("dotted", ["limit", "models.parallel", "models"])
+@pytest.mark.parametrize("keyword", ["x-daw-levels", "x-daw-merge"])
+def test_a_key_missing_a_daw_keyword_fails_to_load_naming_it(dotted, keyword):
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(_without(dotted, keyword))
+    assert "`%s`" % dotted in str(exc.value) and keyword in str(exc.value), str(exc.value)
+
+
+def test_the_test_schema_and_the_bundled_one_load():
+    assert daw_config.check_schema(schema())["properties"]["limit"]["x-daw-merge"] == "lower"
+    assert daw_config.load_schema()["properties"]["spec-format"]["x-daw-merge"] == "fixed"
+
+
+def test_the_bundled_schema_is_checked_when_it_loads(tmp_path, monkeypatch):
+    bad = json.load(open(daw_config.SCHEMA))
+    del bad["properties"]["spec-format"]["x-daw-levels"]
+    path = tmp_path / "config.schema.json"
+    path.write_text(json.dumps(bad))
+    monkeypatch.setattr(daw_config, "SCHEMA", str(path))
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.load_schema()
+    assert "`spec-format`" in str(exc.value)
+
+
+def _with(dotted, **change):
+    rules = schema()
+    node = rules
+    for part in dotted.split("."):
+        node = node["properties"][part]
+    for k, v in change.items():
+        k = k.replace("_", "-")
+        if v is None:
+            node.pop(k, None)
+        else:
+            node[k] = v
+    return rules
+
+
+@pytest.mark.parametrize("dotted,change,why", [
+    ("limit", {"x_daw_levels": []}, "x-daw-levels"),
+    ("limit", {"x_daw_levels": ["team"]}, "x-daw-levels"),
+    ("limit", {"x_daw_levels": ["user", "user"]}, "x-daw-levels"),
+    ("limit", {"x_daw_merge": "sideways"}, "x-daw-merge"),
+    ("limit", {"type": "string"}, "`lower` needs type: integer"),
+    ("floor", {"type": "string"}, "`higher` needs type: integer"),
+    ("tools", {"type": "string", "items": None}, "`subset` needs type: array"),
+    ("checks", {"type": "string", "items": None}, "`superset` needs type: array"),
+    ("review", {"enum": None, "type": "string"}, "`stricter-enum` needs an enum"),
+    ("size", {"x_daw_allowed_in": None}, "x-daw-allowed-in"),
+    ("size", {"x_daw_allowed_in": "nothing"}, "x-daw-allowed-in"),
+    ("size", {"x_daw_allowed_in": "tools"}, "x-daw-allowed-in"),
+    ("size", {"x_daw_allowed_in": "limit"}, "x-daw-allowed-in"),
+    ("limit", {"x_daw_allowed_in": "sizes"}, "x-daw-allowed-in"),
+    ("models", {"x_daw_merge": "lower"}, "an object"),
+    ("models.names", {"x_daw_levels": ["user", "team"]}, "x-daw-levels"),
+    ("editor", {"x_daw_merge": "fixed"}, "`fixed`"),
+])
+def test_a_key_whose_daw_keywords_do_not_fit_fails_to_load(dotted, change, why):
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(_with(dotted, **change))
+    assert "`%s`" % dotted in str(exc.value) and why in str(exc.value), str(exc.value)
+
+
+def test_a_leaf_may_not_be_set_where_its_parent_may_not():
+    rules = _with("models", x_daw_levels=["organization", "repository"])
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(rules)
+    assert "`models.names`" in str(exc.value) and "`models`" in str(exc.value)
+
+
+def test_an_unknown_schema_keyword_is_still_refused():
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(_with("limit", pattern="x"))
+    assert "pattern" in str(exc.value)

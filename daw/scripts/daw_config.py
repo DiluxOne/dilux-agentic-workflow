@@ -229,8 +229,86 @@ def load_schema():
 
 
 def check_schema(schema):
-    """`schema`, once every key in it says who may change it; else `Invalid`."""
+    """`schema`, once every key in it, at every depth, says who may change it.
+
+    Each key carries `x-daw-levels` (the levels whose file may set it) and
+    `x-daw-merge` (how a lower level may move it), and they have to fit the
+    key: a key missing either, or declaring one its type cannot honour, raises
+    `Invalid` naming the dotted key. No key can be added without saying who
+    may change it, so none falls back to "anyone may set anything".
+    """
+    if not isinstance(schema, dict):
+        raise Invalid("the schema is not an object")
+    unknown = sorted(set(schema) - TOP_KEYWORDS)
+    if unknown:
+        raise Invalid("the schema uses %s, which this reader does not check" % ", ".join(unknown))
+    _check_keys(schema.get("properties", {}), None, "")
     return schema
+
+
+def _check_keys(props, parent, prefix):
+    """`parent` is (dotted key, its levels) for keys nested in an object."""
+    for name, rule in props.items():
+        dotted = prefix + name
+        if not isinstance(rule, dict):
+            raise Invalid("the schema's `%s` is not an object" % dotted)
+        bad = set(rule) - RULE_KEYWORDS
+        if bad:
+            raise Invalid("the schema's `%s` uses %s, which this reader does not check"
+                          % (dotted, ", ".join(sorted(bad))))
+        if "x-daw-levels" not in rule:
+            raise Invalid("the schema's `%s` has no x-daw-levels: say which levels may set it"
+                          % dotted)
+        levels = rule["x-daw-levels"]
+        if (not isinstance(levels, list) or not levels or len(set(levels)) != len(levels)
+                or any(lv not in LEVELS for lv in levels)):
+            raise Invalid("the schema's `%s` has x-daw-levels %s: it must list some of %s, "
+                          "each once" % (dotted, json.dumps(levels), ", ".join(LEVELS)))
+        if "x-daw-merge" not in rule:
+            raise Invalid("the schema's `%s` has no x-daw-merge: say how a lower level may "
+                          "move it" % dotted)
+        how = rule["x-daw-merge"]
+        if how not in MERGES:
+            raise Invalid("the schema's `%s` has x-daw-merge %s: it must be one of %s"
+                          % (dotted, json.dumps(how), ", ".join(MERGES)))
+        if parent is not None and not set(levels) <= set(parent[1]):
+            raise Invalid("the schema's `%s` may be set at %s, where its parent `%s` may not"
+                          % (dotted, ", ".join(sorted(set(levels) - set(parent[1]))),
+                             parent[0]))
+        if how == "fixed" and levels != ["organization"]:
+            raise Invalid("the schema's `%s` is `fixed`, which only the organization sets: its "
+                          "x-daw-levels must be [organization]" % dotted)
+        if "items" in rule:
+            bad = set(rule["items"]) - ITEM_KEYWORDS
+            if bad:
+                raise Invalid("the schema's `%s` items use %s, which this reader does not "
+                              "check" % (dotted, ", ".join(sorted(bad))))
+        if "properties" in rule or rule.get("type") == "object":
+            if how not in ("own", "fixed"):
+                raise Invalid("the schema's `%s` is an object, so its x-daw-merge is `own` or "
+                              "`fixed`, not `%s`" % (dotted, how))
+            _check_keys(rule.get("properties", {}), (dotted, levels), dotted + ".")
+            continue
+        if how in ("lower", "higher") and rule.get("type") != "integer":
+            raise Invalid("the schema's `%s` uses `%s`, and `%s` needs type: integer"
+                          % (dotted, how, how))
+        if how in ("subset", "superset") and rule.get("type") != "array":
+            raise Invalid("the schema's `%s` uses `%s`, and `%s` needs type: array"
+                          % (dotted, how, how))
+        if how == "stricter-enum" and not (isinstance(rule.get("enum"), list) and rule["enum"]):
+            raise Invalid("the schema's `%s` uses `stricter-enum`, and `stricter-enum` needs an "
+                          "enum, written from the loosest value to the strictest" % dotted)
+        if how == "allowed-in":
+            sibling = rule.get("x-daw-allowed-in")
+            other = props.get(sibling) if isinstance(sibling, str) else None
+            if (other is None or other.get("type") != "array"
+                    or other.get("x-daw-levels") != ["organization"]):
+                raise Invalid("the schema's `%s` uses `allowed-in`, so its x-daw-allowed-in "
+                              "names the sibling array only the organization sets, which holds "
+                              "the allowed values (it names %s)" % (dotted, json.dumps(sibling)))
+        elif "x-daw-allowed-in" in rule:
+            raise Invalid("the schema's `%s` has x-daw-allowed-in, which only an `allowed-in` "
+                          "key reads" % dotted)
 
 
 def _same(a, b):
