@@ -337,3 +337,57 @@ def test_a_value_set_only_below_is_taken_from_there():
     effective, origin = resolve(("organization", ORG, {"version": 2}),
                                 ("repository", REPO, {"version": 2, "limit": 9}))
     assert effective["limit"] == 9 and origin["limit"] == "repository"
+
+
+# ── C5: lists, allowed values and ordered enums ───────────────────────────────
+
+def test_a_subset_list_may_only_lose_items():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "tools": ["a", "b", "c"]}),
+                ("user", USER, {"version": 2, "tools": ["a", "d"]}))
+    said = str(exc.value)
+    assert "`tools`" in said and "`d`" in said and USER in said, said
+    effective, origin = resolve(("organization", ORG, {"version": 2, "tools": ["a", "b", "c"]}),
+                                ("user", USER, {"version": 2, "tools": ["c", "a"]}))
+    assert effective["tools"] == ["c", "a"] and origin["tools"] == "user"
+
+
+def test_a_superset_list_may_only_gain_items():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "checks": ["a"]}),
+                ("repository", REPO, {"version": 2, "checks": ["b"]}))
+    said = str(exc.value)
+    assert "`checks`" in said and "`a`" in said and REPO in said, said
+    effective, _ = resolve(("organization", ORG, {"version": 2, "checks": ["a"]}),
+                           ("repository", REPO, {"version": 2, "checks": ["b", "a"]}))
+    assert effective["checks"] == ["b", "a"]
+
+
+def test_an_allowed_in_value_must_be_in_the_organizations_list():
+    org = ("organization", ORG, {"version": 2, "sizes": ["small", "medium"]})
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(org, ("repository", REPO, {"version": 2, "size": "large"}))
+    said = str(exc.value)
+    assert "`size`" in said and "large" in said and REPO in said and ORG in said, said
+    with pytest.raises(daw_config.Invalid):
+        resolve(("organization", ORG, {"version": 2, "sizes": ["small"], "size": "medium"}))
+    effective, origin = resolve(org, ("repository", REPO, {"version": 2, "size": "medium"}))
+    assert effective["size"] == "medium" and origin["size"] == "repository"
+    effective, _ = resolve(("repository", REPO, {"version": 2, "size": "large"}))
+    assert effective["size"] == "large", "no list declared, so nothing restricts it"
+
+
+def test_a_stricter_enum_moves_only_towards_strict():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "review": "normal"}),
+                ("repository", REPO, {"version": 2, "review": "loose"}))
+    assert "`review`" in str(exc.value) and "loose" in str(exc.value)
+    effective, _ = resolve(("organization", ORG, {"version": 2, "review": "normal"}),
+                           ("repository", REPO, {"version": 2, "review": "strict"}))
+    assert effective["review"] == "strict"
+
+
+def test_an_own_value_is_the_lowest_levels():
+    effective, origin = resolve(("organization", ORG, {"version": 2, "test-command": "make"}),
+                                ("repository", REPO, {"version": 2, "test-command": "npm t"}))
+    assert effective["test-command"] == "npm t" and origin["test-command"] == "repository"

@@ -444,6 +444,12 @@ def _put(data, dotted, value):
     data[parts[-1]] = value
 
 
+def _rule(schema, dotted):
+    for part in dotted.split("."):
+        schema = schema.get("properties", {}).get(part, {})
+    return schema
+
+
 def _leaves(data, rule, prefix=""):
     """(dotted key, value, rule) for each value a file sets, a `fixed`
     mapping counted as one value: nothing inside it moves on its own."""
@@ -477,6 +483,39 @@ def _merge(dotted, rule, value, mine, theirs):
         refuse("a lower level may only lower it (`lower`)")
     elif how == "higher" and value < before:
         refuse("a lower level may only raise it (`higher`)")
+    elif how == "subset":
+        extra = [v for v in value if not any(_same(v, b) for b in before)]
+        if extra:
+            refuse("a lower level may only drop items (`subset`), and %s is not in it"
+                   % ", ".join("`%s`" % v for v in extra))
+    elif how == "superset":
+        missing = [b for b in before if not any(_same(v, b) for v in value)]
+        if missing:
+            refuse("a lower level may only add items (`superset`), and it leaves out %s"
+                   % ", ".join("`%s`" % b for b in missing))
+    elif how == "stricter-enum":
+        order = rule["enum"]
+        if order.index(value) < order.index(before):
+            refuse("a lower level may only move it towards `%s` (`stricter-enum`: %s)"
+                   % (order[-1], ", ".join(order)))
+
+
+def _allowed(dotted, rule, setter, schema_defaults):
+    """An `allowed-in` value has to be one of the list its sibling holds."""
+    level, path, value = setter[dotted]
+    prefix = dotted.rpartition(".")[0]
+    sibling = (prefix + "." if prefix else "") + rule["x-daw-allowed-in"]
+    if sibling in setter:
+        where, allowed = "%s (%s)" % (setter[sibling][1], setter[sibling][0]), setter[sibling][2]
+    elif sibling in schema_defaults:
+        where, allowed = "the schema's default", schema_defaults[sibling]
+    else:
+        return  # nobody declared the list, so nothing narrows it
+    if not any(_same(value, a) for a in allowed):
+        raise Invalid("`%s` in %s (%s) is %s, which is not in `%s` as %s sets it (%s): it must "
+                      "be one of those (`allowed-in`)"
+                      % (dotted, path, level, json.dumps(value), sibling, where,
+                         json.dumps(allowed)))
 
 
 def resolve(levels, schema=None):
@@ -505,7 +544,12 @@ def resolve(levels, schema=None):
             setter[dotted] = (level, path, value)
             _put(effective, dotted, value)
             origin[dotted] = level
-    for dotted, value in _defaults(schema, "", {}).items():
+    defaults = _defaults(schema, "", {})
+    for dotted in sorted(setter):
+        rule = _rule(schema, dotted)
+        if rule.get("x-daw-merge") == "allowed-in":
+            _allowed(dotted, rule, setter, defaults)
+    for dotted, value in defaults.items():
         if dotted not in origin:
             _put(effective, dotted, value)
             origin[dotted] = "default"
