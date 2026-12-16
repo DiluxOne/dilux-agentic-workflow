@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 85,
+  "prd_sha256": "3c3e92045414af2a75d408157c4d275c7df9d3f1683dbd50c9231d220ece5716",
+  "prd": "### Problem\n\nThe catalog gives two contradictory shapes for one thing. EARS is the one enforced; the Given/When/Then sentence in F-PRD-02 is a leftover that sends the model the wrong way.\n\n### Scope\n\n- F-PRD-02 keeps its job (an AC is binary and measurable) and stops prescribing a shape: it points at F-PRD-09 for the EARS form.\n- A check in the suite fails when any rule, skill or agent DAW installs prescribes Given/When/Then for an acceptance criterion, with a mutation that puts the sentence back.\n- The rule file's `version:` moves.\n\n### Out of scope\n\n- What F-PRD-09 accepts as EARS.\n- The acceptance criteria of issues in this repository, which follow the organisation's issue schema.\n\n### Acceptance criteria\n\n- C1: Given the validation catalog, when F-PRD-02 is read, then it requires a binary, measurable AC and names F-PRD-09 (EARS) as the shape, with no Given/When/Then pattern.\n- C2: Given any file under `daw/`, `skills/` or `agents/`, when the suite runs, then a Given/When/Then pattern prescribed for an AC fails a named check.\n- C3: Given the mutation that restores the Gherkin sentence to F-PRD-02, when the mutation run executes, then the suite catches it.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-16T07:16:31Z",
+  "policy": "DiluxOne/.github@beb3b6eeaf72"
+}
