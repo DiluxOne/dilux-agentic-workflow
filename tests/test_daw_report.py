@@ -225,3 +225,60 @@ def test_the_report_never_writes_even_when_it_succeeds(tmp_path):
     assert _run(repo, "FEAT-001").returncode == 0
     assert _run(repo, "FEAT-001", "--json").returncode == 0
     assert {p: (repo / p).read_bytes() for p in os.listdir(repo)} == before
+
+
+# ── C8: the reference ticket, fixed so speed work measures the same thing ────
+
+REFERENCE = os.path.join(ROOT, "evals", "reference", "feature-001")
+
+
+def test_the_reference_ticket_has_its_files_and_they_are_well_formed():
+    yaml = pytest.importorskip("yaml")
+    for name in ("README.md", "request.md", "answers.yaml"):
+        p = os.path.join(REFERENCE, name)
+        assert os.path.isfile(p), "evals/reference/feature-001/%s is missing" % name
+        with open(p, encoding="utf-8") as fh:
+            assert fh.read().strip(), "%s is empty" % name
+    with open(os.path.join(REFERENCE, "answers.yaml"), encoding="utf-8") as fh:
+        answers = yaml.safe_load(fh)
+    assert answers.get("ticket") == "FEAT-001" and answers.get("tier") == "FEATURE", answers
+    steps = answers.get("answers")
+    assert isinstance(steps, list) and steps, "no answer for any approval"
+    for i, step in enumerate(steps):
+        assert isinstance(step, dict), (i, step)
+        assert isinstance(step.get("at"), str) and step["at"].strip(), (i, step)
+        assert isinstance(step.get("answer"), str) and step["answer"].strip(), (i, step)
+    # Every approval FEATURE asks for, in pipeline order, has its answer.
+    order = [s["at"] for s in steps]
+    for gate in ("classify", "prd", "spec", "commit", "pr"):
+        assert gate in order, "no answer for the %s approval: %r" % (gate, order)
+
+    fixture = os.path.join(REFERENCE, "fixture")
+    assert os.path.isdir(fixture)
+    files = [os.path.relpath(os.path.join(b, f), fixture)
+             for b, _, fs in os.walk(fixture) for f in fs]
+    assert any(f.endswith(".py") for f in files), "the starting repository holds no code"
+    assert any(f.startswith("tests" + os.sep) for f in files), "the starting repository has no tests"
+    for f in files:
+        if f.endswith(".py"):
+            with open(os.path.join(fixture, f), encoding="utf-8") as fh:
+                compile(fh.read(), f, "exec")
+    with open(os.path.join(REFERENCE, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    assert "daw report FEAT-001" in readme and "paid" in readme.lower(), \
+        "the README does not say how to run it by hand and what to record"
+
+
+def test_no_ci_job_runs_the_reference_ticket():
+    wf = os.path.join(ROOT, ".github", "workflows")
+    named = []
+    for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else []:
+        with open(os.path.join(wf, name), encoding="utf-8") as fh:
+            if "evals/reference" in fh.read():
+                named.append(name)
+    assert named == [], "a workflow names evals/reference: %s" % named
+    for rel in ("Makefile", "dx.mk"):
+        p = os.path.join(ROOT, rel)
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as fh:
+                assert "evals/reference" not in fh.read(), rel
