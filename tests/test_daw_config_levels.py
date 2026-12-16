@@ -285,3 +285,55 @@ def test_an_unknown_schema_keyword_is_still_refused():
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.check_schema(_with("limit", pattern="x"))
     assert "pattern" in str(exc.value)
+
+
+# ── C4: a number moves only the way its key allows ────────────────────────────
+
+ORG, REPO, USER = "/ws/.daw/config.yml", "/ws/repo/.daw/config.yml", "/home/me/.daw/config.yml"
+
+
+def resolve(*levels):
+    return daw_config.resolve(list(levels), schema())
+
+
+def test_a_limit_raised_below_is_refused_naming_key_files_and_values():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "limit": 4}),
+                ("repository", REPO, {"version": 2, "limit": 6}))
+    said = str(exc.value)
+    for part in ("`limit`", ORG, REPO, "4", "6"):
+        assert part in said, said
+
+
+def test_a_limit_lowered_below_is_the_effective_value():
+    effective, origin = resolve(("organization", ORG, {"version": 2, "limit": 4}),
+                                ("repository", REPO, {"version": 2, "limit": 2}))
+    assert effective["limit"] == 2 and origin["limit"] == "repository"
+    effective, origin = resolve(("organization", ORG, {"version": 2, "limit": 4}),
+                                ("repository", REPO, {"version": 2, "limit": 4}))
+    assert effective["limit"] == 4 and origin["limit"] == "repository"
+
+
+def test_a_floor_moves_only_up():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "floor": 3}),
+                ("user", USER, {"version": 2, "floor": 2}))
+    assert "`floor`" in str(exc.value) and USER in str(exc.value)
+    effective, origin = resolve(("organization", ORG, {"version": 2, "floor": 3}),
+                                ("user", USER, {"version": 2, "floor": 5}))
+    assert effective["floor"] == 5 and origin["floor"] == "user"
+
+
+def test_a_nested_number_follows_its_own_rule_and_the_default_fills_in():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "models": {"parallel": 2}}),
+                ("repository", REPO, {"version": 2, "models": {"parallel": 3}}))
+    assert "`models.parallel`" in str(exc.value)
+    effective, origin = resolve(("organization", ORG, {"version": 2}))
+    assert effective["models"] == {"parallel": 1} and origin["models.parallel"] == "default"
+
+
+def test_a_value_set_only_below_is_taken_from_there():
+    effective, origin = resolve(("organization", ORG, {"version": 2}),
+                                ("repository", REPO, {"version": 2, "limit": 9}))
+    assert effective["limit"] == 9 and origin["limit"] == "repository"

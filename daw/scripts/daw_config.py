@@ -473,6 +473,10 @@ def _merge(dotted, rule, value, mine, theirs):
 
     if how == "fixed":
         refuse("only the organization sets it (`fixed`)")
+    elif how == "lower" and value > before:
+        refuse("a lower level may only lower it (`lower`)")
+    elif how == "higher" and value < before:
+        refuse("a lower level may only raise it (`higher`)")
 
 
 def resolve(levels, schema=None):
