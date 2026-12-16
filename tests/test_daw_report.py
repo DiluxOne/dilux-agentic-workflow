@@ -161,3 +161,38 @@ def test_one_measure_missing_leaves_the_others_reported(tmp_path):
     assert got["not_measured"] == ["subagents"]
     classify = got["phases"][0]
     assert classify["human_wait"] == 180 and classify["subagents"] == "not measured"
+
+
+# ── C6: records written before `at` existed are untimed, and counted ────────
+
+def test_records_without_a_moment_are_untimed_and_the_totals_say_how_many(tmp_path):
+    journal, dropped = [], 0
+    for r in _fixture_journal():
+        # A gates, block, spent and receipt record from before #97: no `at`.
+        if r.get("record") in ("gates", "block", "spent", "receipt") and r.get("at"):
+            r = {k: v for k, v in r.items() if k != "at"}
+            dropped += 1
+        journal.append(r)
+    # And two turns written by an older hook, also without a moment.
+    old_turn = {"record": "turn", "idle_since": "2026-03-02T09:21:00Z", "idle_from": "stop"}
+    at = next(i for i, r in enumerate(journal) if r.get("to") == "PLAN")
+    journal[at:at] = [old_turn, dict(old_turn)]
+    dropped += 2
+    got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
+    assert got["untimed"] == dropped == 6, got["untimed"]
+    assert got["totals"]["untimed"] == dropped
+    define = next(p for p in got["phases"] if p["phase"] == "DEFINE")
+    assert define["human_wait"] == 600, "an untimed turn was counted as some wait: %r" % define
+    assert got["retries"]["spent"] == 0, "an untimed spent record was placed anyway"
+
+    (tmp_path / "t").mkdir()
+    text = _run(_repo(tmp_path / "t", journal), "FEAT-001").stdout
+    assert "6 records untimed, left out" in text, text
+
+
+def test_an_untimed_record_of_another_ticket_is_not_counted_here(tmp_path):
+    journal = _fixture_journal() + [{"record": "gates", "gates": {}, "ticket": "FIX-002",
+                                     "phase": "CLASSIFY"}]
+    got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
+    assert got["untimed"] == 0
+
