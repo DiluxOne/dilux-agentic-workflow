@@ -12,8 +12,10 @@ without it (C2) they pass. Remove the scoping from any of them and the run
 under `explicit` goes red, which is what the mutations in scripts/mutate.py
 inject (C3).
 """
+import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -31,9 +33,10 @@ NEUTRAL = (
     "[commit]\n\tgpgsign = false\n"
     "[init]\n\tdefaultBranch = main\n"
 )
+EXPLICIT = "[safe]\n\tbareRepository = explicit\n"
 
 
-def _run_four(tmp_path, extra_config):
+def _run_four(tmp_path, extra_config, root=ROOT):
     cfg = tmp_path / "gitconfig"
     cfg.write_text(NEUTRAL + extra_config, encoding="utf-8")
     env = dict(os.environ)
@@ -46,7 +49,7 @@ def _run_four(tmp_path, extra_config):
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
          "--basetemp", str(tmp_path / "child"), *FOUR],
-        cwd=ROOT, env=env, capture_output=True, text=True)
+        cwd=root, env=env, capture_output=True, text=True)
     out = r.stdout + r.stderr
     return r.returncode, out
 
@@ -57,7 +60,7 @@ def _summary(out):
 
 
 def test_los_cuatro_pasan_con_safe_bare_repository_explicit(tmp_path):
-    code, out = _run_four(tmp_path, "[safe]\n\tbareRepository = explicit\n")
+    code, out = _run_four(tmp_path, EXPLICIT)
     counts = _summary(out)
     assert code == 0 and counts.get("passed") == 4 \
         and not counts.get("failed") and not counts.get("error") and not counts.get("errors"), \
@@ -71,3 +74,39 @@ def test_los_cuatro_pasan_sin_la_clave(tmp_path):
     assert code == 0 and counts.get("passed") == 4 \
         and not counts.get("failed") and not counts.get("error") and not counts.get("errors"), \
         "the four tests stopped passing with a plain global config:\n" + out[-2000:]
+
+
+SCOPE = '"-c", "safe.bareRepository=all", '
+
+
+def _scoping_mutations():
+    spec = importlib.util.spec_from_file_location(
+        "daw_mutate", os.path.join(ROOT, "scripts", "mutate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    found = []
+    for label, fault in mod.MUTATIONS:
+        probe = getattr(fault, "probe", None)
+        if probe and probe[0] == "text" and SCOPE in probe[2] and SCOPE not in probe[3]:
+            found.append((label, fault, probe[1]))
+    return found
+
+
+def test_quitar_el_alcance_lo_caza_la_suite_y_su_mutacion(tmp_path):
+    muts = _scoping_mutations()
+    # One mutation per scoped read: removing it from any single test is a fault
+    # of its own, never hidden behind another.
+    files = sorted(rel for _, _, rel in muts)
+    assert files == ["tests/test_family_catalog.py", "tests/test_family_index_pr.py",
+                     "tests/test_family_index_pr.py", "tests/test_validators.py"], \
+        "scripts/mutate.py must remove each of the four scopings, one mutation each: " + repr(files)
+    copy = tmp_path / "daw"
+    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(
+        ".git", "__pycache__", ".pytest_cache", ".dx-central", ".dx-io"))
+    for label, fault, _ in muts:
+        problem = fault(str(copy))
+        assert problem is None, label + ": " + problem
+    code, out = _run_four(tmp_path, EXPLICIT, root=str(copy))
+    counts = _summary(out)
+    assert code != 0 and counts.get("failed") == 4 and not counts.get("passed"), \
+        "with the scoping removed the suite check under explicit stayed green:\n" + out[-2000:]

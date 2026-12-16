@@ -3891,6 +3891,29 @@ MUTATIONS = [
      edit("daw/scripts/family_impact.py",
           '                member["row_behind"] = bool(',
           '                member["row_behind"] = False and bool(')),
+    # ── The suite stops depending on the user's global git config (#124) ──
+    #
+    # Each test that reads its own bare remote back scopes
+    # safe.bareRepository=all to that one git command. Without it, a machine
+    # with safe.bareRepository=explicit set globally fails the test while the
+    # script it measures is fine. tests/test_bare_remote_scoping.py runs the
+    # four under that config, so dropping any one scoping goes red.
+    ('the bootstrap test reads its bare remote through the global config again, and fails where safe.bareRepository=explicit is set',
+     edit('tests/test_family_catalog.py',
+          '["git", "-c", "safe.bareRepository=all", "-C", str(bare), "show",',
+          '["git", "-C", str(bare), "show",')),
+    ('the publish test reads its bare remote through the global config again, and fails where safe.bareRepository=explicit is set',
+     edit('tests/test_family_index_pr.py',
+          '["git", "-c", "safe.bareRepository=all", "-C", str(bare), "branch", "--list"]',
+          '["git", "-C", str(bare), "branch", "--list"]')),
+    ('the update-row test reads its bare remote through the global config again, and fails where safe.bareRepository=explicit is set',
+     edit('tests/test_family_index_pr.py',
+          '["git", "-c", "safe.bareRepository=all", "-C", str(bare), "show",',
+          '["git", "-C", str(bare), "show",')),
+    ('the install-push test reads its bare remote through the global config again, and fails where safe.bareRepository=explicit is set',
+     edit('tests/test_validators.py',
+          '["git", "-c", "safe.bareRepository=all", "-C", str(bare), "rev-parse", _rama(r)]',
+          '["git", "-C", str(bare), "rev-parse", _rama(r)]')),
 ]
 
 
