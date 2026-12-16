@@ -573,3 +573,12 @@ def test_c6_mutate_names_one_mutation_per_azure_path():
         hits = [label for label in on_forge if path in label]
         assert len(hits) == 1, f"the Azure path {path!r} has {len(hits)} mutations: {hits}"
         assert hits[0] in out.stdout, f"--list does not name {hits[0]!r}"
+
+
+def test_c1_an_empty_gh_answer_still_reads_as_it_did(fakes, monkeypatch):
+    # Before the forge layer, `gh pr list` printing nothing read as `[]`: the
+    # branch has no pull request, and the gate refused. GitHub keeps that.
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_OUT", "")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == []
+    assert gate(repo) and "the forge has none" in gate(repo)

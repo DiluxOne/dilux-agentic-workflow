@@ -164,11 +164,13 @@ def _run(argv, root, timeout):
         return None
 
 
-def _json(out):
+def _json(out, empty="null"):
+    """The parsed stdout, or NO_VERDICT. `empty` is what an empty stdout reads
+    as: gh's callers always read it as `[]` / `{}`, and keep doing so."""
     if out is None or out.returncode != 0:
         return NO_VERDICT
     try:
-        return json.loads(out.stdout or "null")
+        return json.loads(out.stdout or empty)
     except ValueError:
         return NO_VERDICT
 
@@ -182,7 +184,7 @@ def _gh_list(root, branch):
     # `gh pr list --head`, never `gh pr view <branch>`: `view` takes a number, a
     # URL or a branch, so a branch named `123` resolved to PR #123, whatever it was.
     prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",
-                      "--json", "number,state"], root, TIMEOUT))
+                      "--json", "number,state"], root, TIMEOUT), "[]")
     if prs is NO_VERDICT or not isinstance(prs, list) or \
             not all(isinstance(p, dict) for p in prs):
         return NO_VERDICT
@@ -192,7 +194,7 @@ def _gh_list(root, branch):
 
 def _gh_view(root, number):
     pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
-                    root, TIMEOUT))
+                    root, TIMEOUT), "{}")
     if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
         return NO_VERDICT               # not the shape `gh pr view` answers with
     return {"number": number, "state": _gh_state(pr.get("state")),

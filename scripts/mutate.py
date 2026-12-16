@@ -2356,9 +2356,9 @@ MUTATIONS = [
     ("the pr gate goes back to `gh pr view`, where a branch named 123 is PR #123",
      edit("daw/scripts/forge.py",
           '    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",\n'
-          '                      "--json", "number,state"], root, TIMEOUT))',
+          '                      "--json", "number,state"], root, TIMEOUT), "[]")',
           '    prs = _json(_run(["gh", "pr", "view", branch,\n'
-          '                      "--json", "number,state"], root, TIMEOUT))')),
+          '                      "--json", "number,state"], root, TIMEOUT), "[]")')),
     ("the tier chain is walked the wrong way, so a child cannot override its parent",
      edit("daw/scripts/validate-transition.py",
           "    for name in reversed(chain):", "    for name in chain:")),
