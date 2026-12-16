@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 88,
+  "prd_sha256": "0abefb34a7dcb41ceb470c061bef56fd1b7715011ed744bc96daea12a4f6d210",
+  "prd": "### Problem\n\nSince 2026-12-01 the suite fails three checks on every pull request (#83, #87): the SAST receipt that records its clock, and the sast and tests gates re-validated without `--today`. The SAST fixture in `scripts/verify_install.sh` is dated `2026-08-02` with a review date of `2026-12-01`. F-SAST-19 accepts a review date between today and six months out, so once the calendar passed it, the fixture's suppression read as expired against the real clock. No fixed pair of dates can stay inside that window.\n\n### Scope\n\n- The SAST fixture is dated relative to the day the suite runs: written yesterday, due in ninety days, and its expired variant thirty days overdue.\n- Every `--today` in that section follows the same date.\n\n### Out of scope\n\n- F-SAST-19 itself and its six-month window.\n- Any product file: nothing anyone installs changes.\n\n### Acceptance criteria\n\n- C1: Given any day the suite runs, when the SAST section runs, then the fixture report passes and the three checks that age it against today are green.\n- C2: Given the expired variant, when it is validated, then F-SAST-19 still refuses it.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-16T08:03:25Z",
+  "policy": "DiluxOne/.github@beb3b6eeaf72"
+}
