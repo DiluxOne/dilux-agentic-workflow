@@ -39,7 +39,7 @@ _SCN = re.compile(r"^####[ \t]+Scenario:[ \t]*(.*?)[ \t]*$")
 _REQ_ID = re.compile(r"^((?:FR|NFR)-\d+)\b[ \t:.-]*(.*)$")
 _AC_ID = re.compile(r"^(AC-\d+)\b[ \t:.-]*(.*)$")
 _BULLET = re.compile(r"^[ \t]*[-*][ \t]+(.*)$")
-_KEYWORD = re.compile(r"^\**[ \t]*(WHEN|THEN|AND|IF|WHILE|WHERE|GIVEN|BUT)[ \t]*\**[ \t]*[:,]?[ \t]*(.*)$",
+_KEYWORD = re.compile(r"^\**[ \t]*(WHEN|THEN|AND|IF|WHILE|WHERE)[ \t]*\**[ \t]*[:,]?[ \t]*(.*)$",
                       re.I)
 
 

@@ -479,3 +479,40 @@ def test_c9_two_changes_for_the_ticket_are_not_read_as_no_criteria(repo):
     out = verify(repo, REPORT)
     rows = failed(out, "F-VER-01")
     assert rows and "exactly one" in rows[0], out.stdout[-2000:]
+
+
+# ── C11: every moved rule has a fault the suite catches, and the totals are pinned ──
+
+MOVED = ("F-PRD-01", "F-PRD-02", "F-PRD-03", "F-PRD-04", "F-PRD-05", "F-PRD-06", "F-PRD-09",
+         "F-PRD-LOOP", "W-PRD-04", "F-SPEC-OS-01", "F-VER-01")
+
+
+def _mutations():
+    mod = _load("mutate_osd", "scripts/mutate.py")
+    return mod.MUTATIONS
+
+
+def test_c11_every_moved_rule_has_a_mutation_and_a_suite_check():
+    labels = [label for label, _ in _mutations() if "(#99)" in label]
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    block = suite[suite.index("<<'PYOSD'"):suite.index("osd ver && ok")]
+    for rule in MOVED:
+        assert any(rule in label for label in labels), "no #99 mutation for " + rule
+    for what in ("seal", "receipt", "two OpenSpec changes", "digits alone", "spec's coverage"):
+        assert any(what in label for label in labels), "no #99 mutation for the " + what
+    for rule in ("F-PRD-01", "F-PRD-02", "F-PRD-03", "F-PRD-04", "F-PRD-05", "F-PRD-06",
+                 "F-PRD-09", "F-PRD-LOOP", "W-PRD-04"):
+        assert ("osd %s" % {"F-PRD-LOOP": "loop", "W-PRD-04": "w04"}.get(
+            rule, "f" + rule[-2:])) in suite, "no suite line for " + rule
+    assert "validate_prd.py" in block and "validate_spec.py" in block and "validate_verify.py" in block
+
+
+def test_c11_the_suite_pins_the_new_totals():
+    import re
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    pinned = int(re.search(r"^EXPECT_MUTATIONS=(\d+)$", suite, re.M).group(1))
+    assert pinned == len(_mutations()), (pinned, len(_mutations()))
+    checks = int(re.search(r"^EXPECT_CHECKS=(\d+)$", suite, re.M).group(1))
+    lines = re.findall(r"^osd \w+ && ok ", suite, re.M)
+    assert len(lines) == 17 and checks >= 716, (len(lines), checks)
+

@@ -326,7 +326,7 @@ BINDING = re.compile(r"\b(SHALL|MUST)\b", re.IGNORECASE)
 CHANGE_REQUIRED = ("Why", "Goals", "What Changes", "Out of Scope", "Dependencies", "Impact")
 
 
-def _quote(text, limit=90):
+def _quote(text, limit=200):
     text = " ".join((text or "").split())
     return "\"%s\"" % (text if len(text) <= limit else text[:limit - 1] + "…")
 
