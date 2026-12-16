@@ -224,12 +224,77 @@ def _gh_mine(root, limit, timeout):
 
 # ── azure ────────────────────────────────────────────────────────────────────
 
+def _az_org(remote):
+    return "https://dev.azure.com/%s" % remote["org"]
+
+
+def _az_safe(*values):
+    """Every value reaches `az` as its own argv element, never through a shell;
+    one that starts with `-` would still be read as a flag, so it is refused."""
+    return all(isinstance(v, str) and v and not v.startswith("-") for v in values)
+
+
+def _az_head(ref):
+    ref = str(ref or "")
+    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+
+
+def _az_state(pr):
+    """`active` → OPEN; `completed` with a merge that succeeded → MERGED. Any
+    other combination is unknown (None), which the gate reads as no verdict."""
+    status = str(pr.get("status") or "").lower()
+    if status == "active":
+        return "OPEN"
+    if status == "completed" and str(pr.get("mergeStatus") or "").lower() == "succeeded":
+        return "MERGED"
+    return None
+
+
+def _az_pr(pr):
+    """A normalized PR, or None when `pr` is not the shape `az` answers with."""
+    if not isinstance(pr, dict) or not isinstance(pr.get("pullRequestId"), int) \
+            or not pr.get("status") or not pr.get("sourceRefName"):
+        return None
+    return {"number": pr["pullRequestId"], "state": _az_state(pr),
+            "head": _az_head(pr.get("sourceRefName"))}
+
+
 def _az_list(root, remote, branch):
-    return NO_VERDICT
+    if not remote or remote.get("provider") != "azure":
+        return NO_VERDICT                # `forge: azure` on a remote that is not Azure's
+    if not _az_safe(remote["org"], remote["project"], remote["repo"], branch):
+        return NO_VERDICT
+    # `--detect false`: az never infers an organisation from the cwd's config.
+    prs = _json(_run(["az", "repos", "pr", "list", "--org", _az_org(remote),
+                      "--project", remote["project"], "--repository", remote["repo"],
+                      "--source-branch", "refs/heads/" + branch, "--status", "all",
+                      "--top", "100", "--detect", "false", "-o", "json"], root, TIMEOUT))
+    if not isinstance(prs, list):
+        return NO_VERDICT
+    out = [_az_pr(p) for p in prs]
+    if any(p is None for p in out):
+        return NO_VERDICT
+    return out
 
 
 def _az_view(root, remote, number):
-    return NO_VERDICT
+    if not remote or remote.get("provider") != "azure":
+        return NO_VERDICT
+    number = str(number)
+    if not number.isdigit() or not _az_safe(remote["org"]):
+        return NO_VERDICT
+    pr = _json(_run(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
+                     "--detect", "false", "-o", "json"], root, TIMEOUT))
+    out = _az_pr(pr)
+    if out is None:
+        return NO_VERDICT
+    # An id is unique across the organisation, not the repository: a PR of
+    # another repository is not this one's, as `gh pr view` would not find it.
+    name = ((pr.get("repository") or {}).get("name") if isinstance(pr.get("repository"), dict)
+            else None)
+    if name is not None and str(name).lower() != remote["repo"].lower():
+        return NO_VERDICT
+    return out
 
 
 def _az_mine(root, remote, limit, timeout):

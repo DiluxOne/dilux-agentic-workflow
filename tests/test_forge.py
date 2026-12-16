@@ -193,3 +193,83 @@ def test_c1_an_azure_repo_never_asks_gh(fakes, monkeypatch):
     gate(repo)
     sb.awaiting_review(repo, timeout=5)
     assert calls(fakes, "gh") == [], "an Azure DevOps repository asked gh"
+
+
+# ── C2: an active or completed Azure DevOps PR passes the gate ────────────────
+
+def az_pr(number=7, status="active", merge=None, branch="feat/T-1-x", repo="checkout",
+          **extra):
+    pr = {"pullRequestId": number, "status": status,
+          "sourceRefName": "refs/heads/" + branch,
+          "repository": {"name": repo, "project": {"name": "Shop"}}}
+    if merge:
+        pr["mergeStatus"] = merge
+    pr.update(extra)
+    return pr
+
+
+@pytest.mark.parametrize("status,merge", [("active", None), ("completed", "succeeded")])
+def test_c2_a_live_azure_pr_passes_on_the_branch_and_writes_the_receipt(
+        fakes, monkeypatch, status, merge):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, status, merge)]))
+    assert gate(repo) is None
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json")) as fh:
+        assert json.load(fh) == {"number": 41, "head": "feat/T-1-x"}
+    argv = calls(fakes, "az")[0]
+    assert argv == ["repos", "pr", "list", "--org", "https://dev.azure.com/acme",
+                    "--project", "Shop", "--repository", "checkout",
+                    "--source-branch", "refs/heads/feat/T-1-x", "--status", "all",
+                    "--top", "100", "--detect", "false", "-o", "json"], argv
+
+
+@pytest.mark.parametrize("status,merge", [("active", None), ("completed", "succeeded")])
+def test_c2_the_receipt_path_asks_az_pr_show_and_passes(fakes, monkeypatch, status, merge):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, status, merge)))
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    assert gate(repo) is None
+    assert calls(fakes, "az")[0] == ["repos", "pr", "show", "--id", "41",
+                                     "--org", "https://dev.azure.com/acme",
+                                     "--detect", "false", "-o", "json"]
+
+
+def test_c2_refs_heads_is_stripped_before_the_ticket_check(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, branch="feat/T-1-x")))
+    assert forge.pr_view(repo, 41) == {"number": 41, "state": "OPEN", "head": "feat/T-1-x"}
+    # A branch `refs/heads/T-1` would name the ticket even unstripped; this one
+    # only matches once the prefix is gone and the head is compared whole.
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, branch="feat/T-1-x")]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == [
+        {"number": 41, "state": "OPEN", "head": "feat/T-1-x"}]
+
+
+def test_c2_the_mapping_of_every_state(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    cases = [(az_pr(1, "active"), "OPEN"),
+             (az_pr(2, "completed", "succeeded"), "MERGED"),
+             (az_pr(4, "completed", "conflicts"), None),
+             (az_pr(5, "completed"), None),
+             (az_pr(6, "notSet"), None)]
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([pr for pr, _ in cases]))
+    got = forge.pr_list_by_head(repo, "feat/T-1-x")
+    assert [p["state"] for p in got] == [want for _, want in cases]
+
+
+def test_c2_an_azure_repo_asks_az_and_never_gh(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    assert calls(fakes, "gh") == []
+    assert calls(fakes, "az"), "an Azure DevOps repository never asked az"
+
+
+def test_c2_a_visualstudio_remote_asks_its_org(fakes, monkeypatch):
+    repo = make_repo(fakes, "https://acme.visualstudio.com/Shop/_git/checkout")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    argv = calls(fakes, "az")[0]
+    assert argv[argv.index("--org") + 1] == "https://dev.azure.com/acme", argv
