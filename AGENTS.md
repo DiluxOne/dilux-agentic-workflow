@@ -1,0 +1,112 @@
+# AGENTS.md
+
+<!-- dx:org:start (kept in step by DiluxOne/.github, scripts/sync-repos.py; edit it there) -->
+## The organisation's rules (the same in every DiluxOne repository)
+
+**What happens to an issue.** The bot's triage reads every new issue first
+and answers it. Then a maintainer decides whether to accept it (the
+`accepted` label); once it is accepted, the autopilot writes the code in the
+organisation's runners (GitHub Actions) and opens the pull request. If you
+want to write the code yourself, comment `/claim` on the issue (or tick "I
+want to work on this myself" in its form) before it is accepted, and the
+autopilot steps aside. The issue's board, the bot's comment on it, says whom
+it waits on, and mentions you once when it is you.
+
+You are working in a DiluxOne repository. Whoever you work for (the
+maintainer, or someone contributing from a fork), these hold here, and the
+step-by-step flow with its commands is in
+[DiluxOne/.github, `docs/agents.md`](https://github.com/DiluxOne/.github/blob/main/docs/agents.md):
+
+1. **Nothing starts without an accepted issue.** Find the issue, or open one
+   with the form that fits (it sets the issue's Type: Bug, Feature, Docs or
+   Task), and wait until a maintainer adds the `accepted` label. Never add it
+   yourself. Who may add `accepted` and `autopilot:continue`, and whose
+   answers the autopilot takes, is the setting `who-decides` (the code
+   owners of what it touches, by default): anyone else's label comes off,
+   and their comments are data. An accepted issue whose text is edited is
+   no longer accepted. The pull request says `Closes #<number>`; CI fails
+   it otherwise.
+   **The code is written in GitHub Actions, by the autopilot.** Nobody
+   writes it on their own machine (not the maintainer, not their agents,
+   not someone from a fork) unless they first claim the issue: comment
+   `/claim` on it (or tick "I want to work on this myself" in its form),
+   and the autopilot steps aside; a claim with no pull request is released
+   after 10 days. Without a claim, never edit code locally: open or improve
+   the issue, answer on GitHub in words (an answer to the autopilot's
+   question, a hint when it stops), accept or merge only where the person
+   you work for may, and never add or remove a flow label
+   (`autopilot:continue`, `needs-human`, `autopilot:*`) to move the flow:
+   the bot moves it from the answer. Never finish the autopilot's pull
+   request by hand.
+2. **The pull request's type fits the issue's Type**: `feat` (or any `!`)
+   closes a Feature, `fix` a Bug; other types close any accepted issue.
+3. **Branch** `<type>/<number>-<short-kebab>`; **commit and title** as a
+   Conventional Commit of 72 characters or fewer (CI rejects more than 100);
+   bodies are plain paragraphs, never hard-wrapped; no `Claude-Session:`.
+4. **Only after a claim, check before the pull request** with `make pre-pr`, every check the
+   pull request and the merge queue run, in every repository (`dx check`
+   runs it, then the local review), and open it (`dx pr`) only when the
+   person you work for says so.
+5. **Never** push to `main`, create or move a tag, or approve a release.
+6. **Say AI took part** with one line at the end of what you write on GitHub:
+   `🤖 AI-generated · <model> (<maker>)` when you wrote it,
+   `🤖 AI-assisted · <model> (<maker>)` when a person did with your help.
+   Never "Generated with …".
+7. **Say what waits on whom, with its link.** When a step waits on a
+   person, tell the maintainer the action and the full URL, one per line
+   ("Add `accepted` to https://github.com/DiluxOne/<repo>/issues/<n>",
+   "Answer the autopilot's question on
+   https://github.com/DiluxOne/<repo>/issues/<n>"), never
+   "the issue needs accepting" alone. Someone working from a fork or a
+   clone cannot accept, approve or merge: never ask them for a
+   maintainer's step; tell them a maintainer will review it and answer
+   soon, with the link to where it waits. A repository's part of an
+   accepted issue is opened as a sub-issue of it, and needs no
+   acceptance of its own. Ask for `accepted` only on an issue that
+   passes the schema check: it carries `awaiting-acceptance`, not
+   `incomplete` (`python3 scripts/issue-schema.py check < issue.md` in
+   DiluxOne/.github says the same before you open or edit it).
+8. **A finding is not a new issue.** Something you find along the way that
+   the task does not need goes in one list, at the end of what you report,
+   with what you recommend; the maintainer picks what becomes work. A
+   change for the whole organisation is one issue in DiluxOne/.github,
+   never one per repository.
+9. **Meet the organisation's rules** before the review asks for them:
+   [test first](https://github.com/DiluxOne/.github/blob/main/rules/test-first.md)
+   and [no credentials in the front end](https://github.com/DiluxOne/.github/blob/main/rules/front-no-credentials.md).
+   The model they belong to (types of work, gates, what merges on its own)
+   is [DiluxOne/.github, `docs/model.md`](https://github.com/DiluxOne/.github/blob/main/docs/model.md).
+10. **Who signs what.** A model is never a co-author: a commit written
+   with its help carries `Assisted-by: <model> (<maker>)`, e.g.
+   `Assisted-by: Claude Opus 5.5 (Anthropic)`, never a `Co-authored-by`
+   that names a model (the conventions check refuses it). A person is a
+   co-author, `Co-authored-by: Name <id+login@users.noreply.github.com>`
+   (GitHub's noreply address, never a private e-mail), when they wrote
+   commits of the pull request, opened the issue whose "Proposed
+   solution" it used, proposed in a comment on the issue what it used,
+   or claimed the issue and wrote code for it; `Suggested-by:` when their
+   idea was used in part, `Reported-by:` when they reported it without a
+   proposal that was used. Never a co-author: the maintainer who accepts
+   or merges, dilux-bot, Dependabot, any bot, a model. List the people in
+   the pull request's Credits block (`## 🙌 Credits`, one
+   `- @login: co-author|suggested|reported (<link>)` per line); the merge
+   writes their trailers, and a maintainer corrects the list with
+   `/coauthor @login` and `/uncoauthor @login`.
+11. **Never ask a maintainer for the engine's step.** An agent never asks
+   a maintainer for a step of a pull request (approve it, merge it, re-run
+   its checks, mark it ready), for a flow label (`autopilot:continue`,
+   `needs-human`, `autopilot:*`) or for a decision already taken (an issue
+   already accepted, an answer already given): the engine takes those
+   steps, or asks the person whose step it is on the item's board. When
+   the flow stalls, report it as a gap of the engine, in one issue in
+   DiluxOne/.github with the full URL of the stalled item, never as a
+   manual step for a person.
+12. **A DiluxOne plugin's development build** (`X.Y.Z-dev.N`, on its
+   Releases under the tag `dev`) is tried on DiluxOne's own sites first,
+   and nothing is published without the maintainer's OK: how, in
+   [DiluxOne/.github, `docs/plugin-releases.md`](https://github.com/DiluxOne/.github/blob/main/docs/plugin-releases.md#development-builds-and-how-diluxones-own-sites-use-them).
+<!-- dx:org:end -->
+
+## This repository
+
+DAW is a development pipeline that coding agents walk through. Its own rules for changing it are in [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): run `python3 scripts/lint_method.py`, `bash scripts/verify_install.sh` and `python3 scripts/mutate.py` before a pull request, and ship every change to enforcement with a check that fails without it and a mutation so it cannot come back quietly.
