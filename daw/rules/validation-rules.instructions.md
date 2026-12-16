@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.18.0
+version: 1.18.1
 ---
 
 # Validation Rules — Central Catalog
@@ -75,7 +75,7 @@ Valuable, Estimable, Small, Testable), EARS (Easy Approach to Requirements Synta
 | ID | Check | Precise description | Basis |
 |---|---|---|---|
 | F-PRD-01 | FR with no AC | Every functional requirement (FR-xx) must have at least one acceptance criterion (AC-xx) validating it, and the AC must **name** it — the check looks for the FR's own identifier inside the criterion's text, because "validates it" is not something a script can read any other way. Write `- AC-01 (FR-01): …`. If an FR is named by no AC → FAIL. | IEEE 830 §4.3.1: every requirement must be verifiable. INVEST: Testable. If you cannot verify it, you cannot ship it. |
-| F-PRD-02 | Non-binary AC | Every acceptance criterion must be evaluable as PASS or FAIL without ambiguity. It must follow the pattern: "Given [context], when [action], then [measurable result]". If an AC says "works correctly", "behaves appropriately" or uses any unmeasurable adjective → FAIL. | BDD: acceptance criteria are verifiable contracts. An ambiguous AC produces divergent implementations. |
+| F-PRD-02 | Non-binary AC | Every acceptance criterion must be evaluable as PASS or FAIL without ambiguity: its response names an observable, measurable result. Its shape is EARS (F-PRD-09); this rule judges what the shape holds. If an AC says "works correctly", "behaves appropriately" or uses any unmeasurable adjective → FAIL. | Acceptance criteria are verifiable contracts. An ambiguous AC produces divergent implementations. |
 | F-PRD-03 | NFR with no metric | Every non-functional requirement (NFR-xx) must include a quantitative value. Valid examples: "< 500ms p95", "99.9% uptime", "≥ 80% coverage". Invalid examples: "fast", "secure", "scalable", "highly available". | IEEE 830 §3.4: NFRs must be measurable. "Fast" is not a requirement, it is a wish. Without a number there is no possible acceptance criterion. |
 | F-PRD-04 | Empty "Out of Scope" | For tier FEATURE: the "Out of Scope" section must exist and contain at least one explicit item. If the section is missing or empty → FAIL. | The #1 cause of scope creep is not defining what is NOT included. Whatever is not explicitly excluded is assumed to be included. |
 | F-PRD-05 | Non-unique IDs | Every FR, NFR and AC must have a unique identifier (FR-01, NFR-01, AC-01). If there are duplicate or missing IDs → FAIL. A **split child** (`prd-{TICKET}{letter}.md` with a sibling `prd-{TICKET}.md` that has `\| Status \| Split \|` and a row for it) keeps the global AC ids its index assigns (F-PRD-11), so its ACs are checked against exactly that row instead of from AC-01: an assigned AC absent, or an AC the row does not assign → FAIL, naming it. Its FR and NFR still count from 01. | Without unique IDs there is no traceability. You cannot link PRD → spec → test → code. |
