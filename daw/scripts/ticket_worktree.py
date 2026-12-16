@@ -211,7 +211,9 @@ def close_wt(root, ticket, drop):
                          "your forge, close with `--drop \"merged en <forge>: "
                          "<link>\"` so the record says where."
                          % (url[:80] or "?", ticket))
-        pr, _forge_err = _fip._merged_child_pr(slug, ticket)
+        pr, forge_err = _fip._merged_child_pr(slug, ticket)
+        if forge_err:
+            return _fail(_fip._unasked(slug, ticket, forge_err))
         if pr is None:
             return _fail("no MERGED pull request names %s at the forge — a worktree "
                          "does not close on anyone's word. If the work is being "
