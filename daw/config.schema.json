@@ -15,6 +15,10 @@
       "description": "How a ticket's spec is written. `daw`: the spec carries the what and the how, as it always has. `openspec`: the spec names one `openspec/changes/<name>`, writes only the how (blocks, tests, order, gates), and its receipt seals that change too.",
       "enum": ["daw", "openspec"],
       "default": "daw"
+    },
+    "forge": {
+      "description": "Where the project's pull requests live, when the origin remote does not say it. `github`: asked through `gh`. `azure`: Azure DevOps Services, asked through `az` with the `azure-devops` extension. Unset: the origin remote's host decides (github.com, dev.azure.com, ssh.dev.azure.com, *.visualstudio.com), and any other host is asked through `gh`.",
+      "enum": ["github", "azure"]
     }
   }
 }

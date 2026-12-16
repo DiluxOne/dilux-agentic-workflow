@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Which forge a repository lives on, and what it says about pull requests.
+
+The `pr` gate and the boot's open-PR line are the two places DAW asks the forge
+rather than the disk. They used to call `gh` directly, so a repository hosted in
+Azure DevOps Repos got no verdict on every ticket. This module sits between them
+and the CLIs: it picks the provider and NORMALIZES what it answers. It decides
+nothing — the live states, the ticket-names-the-branch check and the receipt
+stay in `validate-transition.py`, so both providers share one verdict path.
+
+Providers:
+
+- `github`: `gh`, with today's argv byte for byte.
+- `azure`: `az` with the `azure-devops` extension, Azure DevOps Services only.
+
+The provider is `forge:` in `.daw/config.yml` when it is set, else the origin
+remote's host. A host this does not recognise keeps today's path, `gh`, which is
+what asked every forge before this module existed (GitHub Enterprise hosts
+included). An invalid config is no provider: nothing is asked, and no verdict.
+
+Every question has three answers, never two: the PRs, or `NO_VERDICT` when the
+CLI is missing, unauthenticated, slow, failing or answers a shape it should not.
+An error is never read as "no pull request". Read-only commands only; nothing
+here writes to a forge.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from urllib.parse import unquote
+
+NO_VERDICT = object()
+TIMEOUT = 15
+STATES = ("OPEN", "MERGED", "CLOSED")
+
+# Hosts are matched whole, at the authority position of the URL, never as a
+# substring: `evil.example/dev.azure.com/...` is not Azure DevOps.
+_HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", re.I)
+_SCP = re.compile(r"^(?:[^@/]+@)?([^/:]+):(?!//)(.*)$")
+
+
+def _strip_git(name):
+    return name[:-4] if name.lower().endswith(".git") else name
+
+
+def _github(path):
+    parts = [p for p in path.split("/") if p]
+    if len(parts) != 2:
+        return None
+    owner, repo = parts[0], _strip_git(parts[1])
+    if not owner or not repo:
+        return None
+    return {"provider": "github", "owner": owner, "repo": repo, "slug": "%s/%s" % (owner, repo)}
+
+
+def _azure(org, project, repo):
+    if not (org and project and repo):
+        return None
+    return {"provider": "azure", "org": org, "project": project, "repo": repo,
+            "slug": "%s/%s/%s" % (org, project, repo)}
+
+
+def parse_remote(url):
+    """The forge a remote URL names, with its slug, or None.
+
+    `{"provider": "github", "owner", "repo", "slug": "owner/repo"}` or
+    `{"provider": "azure", "org", "project", "repo", "slug": "org/project/repo"}`.
+    """
+    url = (url or "").strip()
+    m = _HTTPS.match(url) or _SCP.match(url)
+    if not m:
+        return None
+    host, path = m.group(1).lower(), m.group(2).strip("/")
+    parts = [p for p in path.split("/") if p]
+    if host == "github.com":
+        return _github(path)
+    if host == "dev.azure.com":
+        # https://dev.azure.com/<org>/<project>/_git/<repo>
+        if len(parts) == 4 and parts[2] == "_git":
+            return _azure(parts[0], parts[1], parts[3])
+        return None
+    if host in ("ssh.dev.azure.com", "vs-ssh.visualstudio.com"):
+        # git@ssh.dev.azure.com:v3/<org>/<project>/<repo>
+        if len(parts) == 4 and parts[0] == "v3":
+            return _azure(parts[1], parts[2], parts[3])
+        return None
+    if host.endswith(".visualstudio.com"):
+        # https://<org>.visualstudio.com/<project>/_git/<repo>
+        org = host[:-len(".visualstudio.com")]
+        if len(parts) == 3 and parts[1] == "_git":
+            return _azure(org, parts[0], parts[2])
+        return None
+    return None
+
+
+def _git(root, *args):
+    try:
+        out = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
+                             timeout=10, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def _configured(root):
+    """`forge:` from `.daw/config.yml`: a name, None when unset, or NO_VERDICT
+    when the file is invalid or its reader cannot be loaded."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_config
+    except ImportError:
+        return NO_VERDICT
+    try:
+        return daw_config.forge(root)
+    except daw_config.Invalid:
+        return NO_VERDICT
+
+
+def resolve(root):
+    """`github`, `azure`, or None: the configured forge first, then the origin
+    remote's host. None (no remote, an unknown host, an invalid config) is no
+    provider, which is not a verdict."""
+    chosen = _configured(root)
+    if chosen is NO_VERDICT:
+        return None
+    if chosen:
+        return chosen
+    remote = parse_remote(_git(root, "remote", "get-url", "origin"))
+    return remote["provider"] if remote else None
+
+
+def _target(root):
+    """(provider, remote) the questions go to, or None when nothing may be asked.
+
+    Unlike `resolve`, an unknown host goes to `gh`: that is the path every
+    remote took before this module, and GitHub Enterprise hosts live there.
+    """
+    chosen = _configured(root)
+    if chosen is NO_VERDICT:
+        return None
+    remote = parse_remote(_git(root, "remote", "get-url", "origin"))
+    if not chosen:
+        chosen = remote["provider"] if remote else "github"
+    return chosen, remote
+
+
+# ── github ───────────────────────────────────────────────────────────────────
+
+def _run(argv, root, timeout):
+    """The finished process, or None when it could not run or finish."""
+    try:
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+
+
+def _json(out):
+    if out is None or out.returncode != 0:
+        return NO_VERDICT
+    try:
+        return json.loads(out.stdout or "null")
+    except ValueError:
+        return NO_VERDICT
+
+
+def _gh_state(raw):
+    state = str(raw or "").upper()
+    return state if state in STATES else None
+
+
+def _gh_list(root, branch):
+    # `gh pr list --head`, never `gh pr view <branch>`: `view` takes a number, a
+    # URL or a branch, so a branch named `123` resolved to PR #123, whatever it was.
+    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",
+                      "--json", "number,state"], root, TIMEOUT))
+    if prs is NO_VERDICT or not isinstance(prs, list) or \
+            not all(isinstance(p, dict) for p in prs):
+        return NO_VERDICT
+    return [{"number": p.get("number"), "state": _gh_state(p.get("state")), "head": branch}
+            for p in prs]
+
+
+def _gh_view(root, number):
+    pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
+                    root, TIMEOUT))
+    if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
+        return NO_VERDICT               # not the shape `gh pr view` answers with
+    return {"number": number, "state": _gh_state(pr.get("state")),
+            "head": str(pr.get("headRefName"))}
+
+
+def _gh_mine(root, limit, timeout):
+    try:
+        out = subprocess.run(["gh", "pr", "list", "--author", "@me", "--state", "open",
+                              # Explicit, because gh's default page size is its
+                              # business and not ours. The count the boot prints is
+                              # what the user acts on, so it has to be a count of
+                              # the same thing every time.
+                              "--limit", str(limit),
+                              "--json", "number,title,headRefName,reviewDecision,updatedAt"],
+                             cwd=root, capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return None, "`gh` is not installed."
+    except subprocess.TimeoutExpired:
+        return None, f"the forge did not answer in {timeout}s."
+    except Exception as exc:
+        # A locale that cannot decode the output, a permission error on the
+        # executable: not a timeout, which is a statement about the network.
+        return None, f"{type(exc).__name__} while running gh."
+    if out.returncode != 0:
+        why = (out.stderr or "").strip().splitlines()
+        return None, why[0][:120] if why else f"gh exited {out.returncode}"
+    try:
+        prs = json.loads(out.stdout or "[]")
+    except ValueError:
+        return None, "gh returned something unparseable."
+    if not isinstance(prs, list):
+        return None, "gh returned something that is not a list of pull requests."
+    return [p for p in prs if isinstance(p, dict)], None
+
+
+# ── azure ────────────────────────────────────────────────────────────────────
+
+def _az_list(root, remote, branch):
+    return NO_VERDICT
+
+
+def _az_view(root, remote, number):
+    return NO_VERDICT
+
+
+def _az_mine(root, remote, limit, timeout):
+    return None, "Azure DevOps is not asked yet."
+
+
+# ── the questions ────────────────────────────────────────────────────────────
+
+def pr_list_by_head(root, branch):
+    """The PRs whose source branch is `branch`, any state, as
+    `[{"number", "state": OPEN|MERGED|CLOSED|None, "head"}]`, or NO_VERDICT."""
+    target = _target(root)
+    if target is None:
+        return NO_VERDICT
+    provider, remote = target
+    if provider == "azure":
+        return _az_list(root, remote, branch)
+    return _gh_list(root, branch)
+
+
+def pr_view(root, number):
+    """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT."""
+    target = _target(root)
+    if target is None:
+        return NO_VERDICT
+    provider, remote = target
+    if provider == "azure":
+        return _az_view(root, remote, number)
+    return _gh_view(root, number)
+
+
+def open_prs_by_me(root, limit=30, timeout=5):
+    """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
+    `reviewDecision`, or `(None, why)` when the forge could not be asked."""
+    target = _target(root)
+    if target is None:
+        return None, ".daw/config.yml is invalid, so the forge it names is unknown."
+    provider, remote = target
+    if provider == "azure":
+        return _az_mine(root, remote, limit, timeout)
+    return _gh_mine(root, limit, timeout)

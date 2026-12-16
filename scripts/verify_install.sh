@@ -6656,7 +6656,7 @@ PYRESUME
 # Four rules the mutation run found uncovered: a tool nobody mapped, the pr
 # gate's `list` vs `view`, the tier chain's direction, and a skill named in the
 # prose that does not exist.
-python3 - "$SELF" <<'PYFOUR' && ok "an unmapped tool cannot write the state, the pr gate asks by branch, a child tier overrides its parent, and a dangling skill reference is caught" || bad "one of the four: an unknown tool writes the state unexamined, `gh pr view` takes any PR, the tier chain is inverted, or the linter stopped reading the prose"
+python3 - "$SELF" <<'PYFOUR' && ok "an unmapped tool cannot write the state, the pr gate asks by branch, a child tier overrides its parent, and a dangling skill reference is caught" || bad "one of the four: an unknown tool writes the state unexamined, gh pr view takes any PR, the tier chain is inverted, or the linter stopped reading the prose"
 import importlib.util, json, os, subprocess, sys, tempfile
 src = sys.argv[1]
 spec = importlib.util.spec_from_file_location("vt", os.path.join(src, "daw/scripts/validate-transition.py"))
@@ -6671,8 +6671,9 @@ except m.Block:
 
 # 2. The pr gate asks `gh pr list --head <branch>`, never `gh pr view <branch>`:
 #    `view` takes a number OR a branch, so a branch named `123` resolved to PR
-#    #123 — any state, any topic — and opened the gate.
-source = open(os.path.join(src, "daw/scripts/validate-transition.py"), encoding="utf-8").read()
+#    #123 — any state, any topic — and opened the gate. The argv lives in the
+#    forge layer, which asks `gh` for the gate.
+source = open(os.path.join(src, "daw/scripts/forge.py"), encoding="utf-8").read()
 assert '"gh", "pr", "list", "--head"' in source, \
     "the pr gate no longer asks by branch; `gh pr view <branch>` opens on someone else's PR"
 

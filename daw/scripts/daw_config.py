@@ -169,6 +169,13 @@ def spec_format(repo):
     return "daw" if data is None else data.get("spec-format", "daw")
 
 
+def forge(repo):
+    """`github`, `azure`, or None when the file does not set one (the origin
+    remote decides then). An invalid file raises."""
+    data = load(repo)
+    return None if data is None else data.get("forge")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=".")

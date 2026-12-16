@@ -305,8 +305,8 @@ MUTATIONS = [
           "    if False:")),
     ("a pull request closed without merging satisfies the receipt check",
      edit("daw/scripts/validate-transition.py",
-          '    if str(pr.get("state", "")).upper() in ("OPEN", "MERGED"):',
-          '    if str(pr.get("state", "")).upper() in ("OPEN", "MERGED", "CLOSED"):')),
+          '    if pr.get("state") in ("OPEN", "MERGED"):',
+          '    if pr.get("state") in ("OPEN", "MERGED", "CLOSED"):')),
     # The merge gate (round 4: the irreversible act ran with no hook watching it).
     ("gh pr merge goes back to running with no hook watching",
      edit("daw/scripts/hook-gate.py",
@@ -2168,8 +2168,8 @@ MUTATIONS = [
     ("pull requests are dropped without a word again",
      edit("daw/scripts/session-boot.py", "    if len(prs) > SHOWN:", "    if False:")),
     ("every way gh can fail is reported as a timeout again",
-     edit("daw/scripts/session-boot.py",
-          "    except subprocess.TimeoutExpired:\n        return [CANNOT + f\"the forge did not answer in {timeout}s.\"]\n"
+     edit("daw/scripts/forge.py",
+          "    except subprocess.TimeoutExpired:\n        return None, f\"the forge did not answer in {timeout}s.\"\n"
           "    except Exception as exc:\n",
           "    except Exception as exc:\n")),
     ("git failing to read the remotes becomes silence again",
@@ -2354,11 +2354,11 @@ MUTATIONS = [
           '    raise Block(f"tool {tool_name!r} is not supported',
           '    return old_text\n    raise Block(f"tool {tool_name!r} is not supported')),
     ("the pr gate goes back to `gh pr view`, where a branch named 123 is PR #123",
-     edit("daw/scripts/validate-transition.py",
-          '        out = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "all",\n'
-          '                              "--json", "number,state"],',
-          '        out = subprocess.run(["gh", "pr", "view", branch,\n'
-          '                              "--json", "number,state"],')),
+     edit("daw/scripts/forge.py",
+          '    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",\n'
+          '                      "--json", "number,state"], root, TIMEOUT))',
+          '    prs = _json(_run(["gh", "pr", "view", branch,\n'
+          '                      "--json", "number,state"], root, TIMEOUT))')),
     ("the tier chain is walked the wrong way, so a child cannot override its parent",
      edit("daw/scripts/validate-transition.py",
           "    for name in reversed(chain):", "    for name in chain:")),
@@ -3003,9 +3003,9 @@ MUTATIONS = [
               "LEGACY_MANIFEST = \".daw-installed.json\"")),
     ("a gh that fails is read as 'the forge has none', which is a fact the guard never established",
          edit("daw/scripts/validate-transition.py",
-              "    if out.returncode != 0:\n"
+              "    if prs is _NO_VERDICT:\n"
               "        # An error is not an answer. Offline, rate-limited, unauthenticated, a",
-              "    if False:\n"
+              "    if prs is _NO_VERDICT:\n        prs = []\n    if False:\n"
               "        # An error is not an answer. Offline, rate-limited, unauthenticated, a")),
     # It used to be: "stops standing down, and every write is judged twice".
     # That fault died with the stand-down, and its place is taken by the one
