@@ -460,3 +460,53 @@ def test_c4_no_write_to_the_forge_and_no_policy_bypass():
     assert "bypass" not in src, "forge.py names a policy bypass"
     for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
         assert verb not in src, f"forge.py builds a command that writes: {verb}"
+
+
+# ── C5: the slug is org/project/repo on Azure DevOps, owner/repo on GitHub ───
+
+@pytest.mark.parametrize("url,org,project,repo", [
+    ("git@ssh.dev.azure.com:v3/o/p/r", "o", "p", "r"),
+    ("https://dev.azure.com/o/p/_git/r", "o", "p", "r"),
+    ("https://o@dev.azure.com/o/My%20Proj/_git/r.git", "o", "My Proj", "r"),
+    ("https://o.visualstudio.com/DefaultCollection/p/_git/r", "o", "p", "r"),
+    ("https://o.visualstudio.com/p/_git/r", "o", "p", "r"),
+    ("o@vs-ssh.visualstudio.com:v3/o/p/r", "o", "p", "r"),
+    ("ssh://git@ssh.dev.azure.com/v3/o/p/r", "o", "p", "r"),
+    ("https://dev.azure.com/o/p/_git/web.app", "o", "p", "web.app"),
+    ("https://dev.azure.com/o/p/_git/r/", "o", "p", "r"),
+])
+def test_c5_azure_remotes_name_org_project_and_repo(url, org, project, repo):
+    got = forge.parse_remote(url)
+    assert got == {"provider": "azure", "org": org, "project": project, "repo": repo,
+                   "slug": "%s/%s/%s" % (org, project, repo)}, got
+
+
+@pytest.mark.parametrize("url", [
+    "https://dev.azure.com/o/p/r",                    # no _git
+    "https://dev.azure.com/o/_git/r",                 # no project
+    "git@ssh.dev.azure.com:v2/o/p/r",                 # not v3
+    "git@ssh.dev.azure.com:v3/o/p",                   # two parts
+    "https://dev.azure.com/o/p/_git/r/extra",
+])
+def test_c5_a_malformed_azure_remote_is_no_slug(url):
+    assert forge.parse_remote(url) is None, url
+
+
+@pytest.mark.parametrize("url,slug", [
+    ("https://github.com/a/next.js.git", "a/next.js"),
+    ("https://github.com/a/next.js", "a/next.js"),
+    ("git@github.com:acme/ws.git", "acme/ws"),
+    ("ssh://git@github.com/acme/ws.git", "acme/ws"),
+    ("https://github.com/acme/ws/", "acme/ws"),
+])
+def test_c5_a_github_slug_keeps_its_two_parts(url, slug):
+    got = forge.parse_remote(url)
+    assert got == {"provider": "github", "owner": slug.split("/")[0],
+                   "repo": slug.split("/")[1], "slug": slug}, got
+    fip = _load("fip_forge", "daw/scripts/family_index_pr.py")
+    assert fip._slug_from_url(url) == slug, "family_index_pr's GitHub slug moved"
+
+
+def test_c5_the_family_slug_stays_github_only_until_stage_2():
+    fip = _load("fip_forge2", "daw/scripts/family_index_pr.py")
+    assert fip._slug_from_url("https://dev.azure.com/o/p/_git/r") is None

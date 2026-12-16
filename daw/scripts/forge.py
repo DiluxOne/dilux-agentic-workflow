@@ -55,6 +55,10 @@ def _github(path):
 
 
 def _azure(org, project, repo):
+    # Azure DevOps percent-encodes names in its URLs (`My%20Project`), and az
+    # wants them as written. `.git` is stripped by name, never by forbidding
+    # dots: `web.app` is a legal repository name.
+    org, project, repo = unquote(org), unquote(project), _strip_git(unquote(repo))
     if not (org and project and repo):
         return None
     return {"provider": "azure", "org": org, "project": project, "repo": repo,
@@ -76,7 +80,7 @@ def parse_remote(url):
     if host == "github.com":
         return _github(path)
     if host == "dev.azure.com":
-        # https://dev.azure.com/<org>/<project>/_git/<repo>
+        # https://[<user>@]dev.azure.com/<org>/<project>/_git/<repo>
         if len(parts) == 4 and parts[2] == "_git":
             return _azure(parts[0], parts[1], parts[3])
         return None
@@ -86,8 +90,12 @@ def parse_remote(url):
             return _azure(parts[1], parts[2], parts[3])
         return None
     if host.endswith(".visualstudio.com"):
-        # https://<org>.visualstudio.com/<project>/_git/<repo>
+        # https://<org>.visualstudio.com/[DefaultCollection/]<project>/_git/<repo>
         org = host[:-len(".visualstudio.com")]
+        if not org or "." in org:
+            return None
+        if len(parts) == 4 and parts[0].lower() == "defaultcollection":
+            parts = parts[1:]           # the collection the old URLs still carry
         if len(parts) == 3 and parts[1] == "_git":
             return _azure(org, parts[0], parts[2])
         return None
