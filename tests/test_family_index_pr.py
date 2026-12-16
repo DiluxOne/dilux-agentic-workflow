@@ -334,3 +334,18 @@ def test_done_con_el_forge_caido_dice_que_no_se_pudo_preguntar(tmp_path):
         "a failed question reads as the forge's 'no merged PR': " + r.stderr[:300]
     assert "unverified" not in r.stderr, \
         "a failed question steers the person to abandon finished work: " + r.stderr[:300]
+
+
+def test_done_sin_merge_sigue_diciendo_que_ninguno_nombra_el_ticket(tmp_path):
+    # C2: the forge answered `[]` — today's refusal, with its declared out —
+    # and it is a different sentence from the failed question's.
+    (tmp_path / "a").mkdir()
+    r = _done_with(tmp_path / "a", "empty")
+    assert r.returncode == 2, "`done` landed with no merged PR: " + r.stdout
+    assert "no MERGED pull request in acme/child names ticket T-1" in r.stderr, r.stderr[:300]
+    assert "unverified" in r.stderr, "the declared out vanished: " + r.stderr[:300]
+    assert "could not be asked" not in r.stderr, r.stderr[:300]
+    (tmp_path / "b").mkdir()
+    failed = _done_with(tmp_path / "b", "fail")
+    assert failed.stderr != r.stderr, \
+        "a failed question and an empty answer read the same: " + failed.stderr[:300]
