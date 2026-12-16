@@ -1,0 +1,10 @@
+{
+  "kind": "prd-seal",
+  "issue": 124,
+  "prd_sha256": "474111fe439b06119b833f2532205b8da7efa9b36c733a2d173590a3dd21355c",
+  "prd": "### Problem\n\nThe suite depends on the user's global git config: tests that build their own bare remote break where `safe.bareRepository=explicit` is set, on a developer's machine as much as on the autopilot's runner (the engine side is DiluxOne/.github#1259).\n\n### Scope\n\n- The tests that create a bare remote run git against it with `safe.bareRepository=all` scoped to the test only (the git commands' own `-c` or the test process's environment), never through the global config.\n- A suite check that runs those tests with a global config that sets `safe.bareRepository=explicit` and expects them to pass, and a mutation that removes the scoping and is caught.\n\n### Out of scope\n\n- DAW's own scripts' behaviour against a user's bare repositories.\n- The engine's runner configuration (DiluxOne/.github#1259).\n\n### Acceptance criteria\n\n- C1: Given a global git config with `safe.bareRepository=explicit`, when the four tests run, then they pass.\n- C2: Given a global git config without that key, when the four tests run, then they pass as today.\n- C3: Given the scoping removed from the tests, when the suite runs with `safe.bareRepository=explicit` set globally, then the suite check fails, and the mutation that removes it is caught.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-16T17:00:55Z",
+  "policy": "DiluxOne/.github@e8cee1fe2ad679ce181eed0e00c53c1346ae1054",
+  "how": "own-bug"
+}
