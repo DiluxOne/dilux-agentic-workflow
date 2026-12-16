@@ -1,0 +1,107 @@
+"""`daw report`: where a ticket's time went, read from what the hooks recorded.
+
+The fixture under `tests/fixtures/report/feat-001/` is a FEATURE ticket whose
+every moment is known (CLASSIFY → … → CLOSEOUT, one corrective VERIFY → CODE
+loop, three subagents, four waits for the person, and a later ticket that
+must not leak in), and `expected.json` is what the report must say about it,
+worked out by hand. The fixture's state and journal are stored without their
+leading dot (the repository ignores those names) and copied into a scratch
+repository for each run, which is also how the tests check the report writes
+nothing.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DAW_PY = os.path.join(ROOT, "daw", "scripts", "daw.py")
+FIXTURE = os.path.join(ROOT, "tests", "fixtures", "report", "feat-001")
+
+
+def _repo(tmp_path, journal=None):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    shutil.copy(os.path.join(FIXTURE, "state.json"), repo / ".daw-state.json")
+    if journal is None:
+        shutil.copy(os.path.join(FIXTURE, "journal.jsonl"), repo / ".daw-journal.jsonl")
+    else:
+        with open(repo / ".daw-journal.jsonl", "w", encoding="utf-8") as fh:
+            for rec in journal:
+                fh.write(json.dumps(rec, sort_keys=True) + "\n")
+    return repo
+
+
+def _fixture_journal():
+    with open(os.path.join(FIXTURE, "journal.jsonl"), encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def _run(repo, *args):
+    return subprocess.run([sys.executable, DAW_PY, "report", *args, "--repo", str(repo)],
+                          capture_output=True, text=True)
+
+
+def _expected():
+    with open(os.path.join(FIXTURE, "expected.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _dur(v):
+    h, rest = divmod(v, 3600)
+    m, s = divmod(rest, 60)
+    return "%dh%02dm%02ds" % (h, m, s) if h else ("%dm%02ds" % (m, s) if m else "%ds" % s)
+
+
+# ── C4: the fixture's figures, in --json and in text ─────────────────────────
+
+def test_the_json_report_has_the_fixtures_figures_for_every_phase(tmp_path):
+    r = _run(_repo(tmp_path), "FEAT-001", "--json")
+    assert r.returncode == 0, r.stderr
+    got, want = json.loads(r.stdout), _expected()
+    assert [p["phase"] for p in got["phases"]] == [p["phase"] for p in want["phases"]]
+    for g, w in zip(got["phases"], want["phases"]):
+        assert g == w, "phase %s: %r != %r" % (w["phase"], g, w)
+    for key in ("totals", "retries", "not_measured", "untimed", "models", "tier"):
+        assert got[key] == want[key], (key, got[key], want[key])
+
+
+def test_the_text_report_says_the_same_figures(tmp_path):
+    r = _run(_repo(tmp_path), "FEAT-001")
+    assert r.returncode == 0, r.stderr
+    text = r.stdout
+    for p in _expected()["phases"]:
+        row = re.search(r"^%s\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)$" % p["phase"], text, re.M)
+        assert row, "no row for %s in:\n%s" % (p["phase"], text)
+        assert row.groups() == (_dur(p["wall"]), _dur(p["agent"]), _dur(p["human_wait"]),
+                                str(p["retries"])), (p["phase"], row.groups())
+        for name, s in p["subagents"].items():
+            line = "  subagent %s: %d run%s, %s" % (name, s["runs"], "" if s["runs"] == 1 else "s",
+                                                   _dur(s["total"]))
+            assert line in text, (line, text)
+    t = _expected()["totals"]
+    assert re.search(r"^total\s+%s\s+%s\s+%s\s+%d$" % (_dur(t["wall"]), _dur(t["agent"]),
+                                                      _dur(t["human_wait"]), t["retries"]),
+                     text, re.M), text
+    assert "retries: 2 (1 backward edge, 1 spent)" in text
+    assert "Not measured on this tool" not in text
+
+
+def test_the_next_tickets_records_stay_out_of_this_one(tmp_path):
+    got = json.loads(_run(_repo(tmp_path), "FEAT-001", "--json").stdout)
+    code = next(p for p in got["phases"] if p["phase"] == "CODE")
+    assert code["subagents"]["daw-implementer"]["runs"] == 2, \
+        "FIX-002's implementer run, an hour after FEAT-001 closed, was counted in it"
+
+
+def test_an_unmatched_start_is_a_run_with_no_duration(tmp_path):
+    journal = [r for r in _fixture_journal()
+               if not (r.get("record") == "subagent" and r.get("name") == "daw-reviewer"
+                       and r.get("event") == "end")]
+    got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
+    define = next(p for p in got["phases"] if p["phase"] == "DEFINE")
+    assert define["subagents"]["daw-reviewer"] == {"runs": 1, "total": 0, "untimed_runs": 1}
