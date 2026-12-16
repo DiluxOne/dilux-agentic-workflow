@@ -1824,6 +1824,7 @@ def test_c10_fix_and_quick_fix_are_validated_and_gated_as_before(tmp_path, rel, 
                                       {"ticket": ticket, "tier": tier}) is None
     # …and the status box after a transition does not offer the decoy change
     # as this ticket's what: an RCA or a fix-brief is not one.
+    assert hasattr(_tr99, "define_artifact"), "transition.py names no define artifact"
     assert _tr99.define_artifact(os.path.realpath(str(repo)),
                                  {"ticket": ticket, "tier": tier}) is None
 
@@ -1842,6 +1843,7 @@ def test_c10_a_split_index_is_validated_as_before(tmp_path):
     assert r.returncode == 0 and "(split index)" in r.stdout, r.stdout[-800:]
     assert "✅ F-PRD-10" in r.stdout and "OpenSpec change" not in r.stdout
     # The index on disk is the ticket's DEFINE document, never the decoy change.
+    assert hasattr(_tr99, "define_artifact"), "transition.py names no define artifact"
     assert _tr99.define_artifact(os.path.realpath(str(repo)),
                                  {"ticket": "FEAT-001", "tier": "FEATURE"}) \
         == "docs/daw/prd/prd-FEAT-001.md"

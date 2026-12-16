@@ -29,6 +29,13 @@ sys.path.insert(0, SCRIPTS)
 import daw_receipt  # noqa: E402
 
 
+def _change_module():
+    """`daw_change`, asserted present: at a tree without it the test fails on
+    that assertion, not on an ImportError that says nothing about the feature."""
+    assert importlib.util.find_spec("daw_change") is not None, "daw/scripts/daw_change.py is missing"
+    return importlib.import_module("daw_change")
+
+
 def _load(name, rel):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
     mod = importlib.util.module_from_spec(spec)
@@ -178,7 +185,7 @@ def test_c1_two_changes_for_one_ticket_are_refused_never_picked(repo):
 
 
 def test_c1_a_folder_of_another_ticket_is_not_this_tickets_change(repo):
-    import daw_change
+    daw_change = _change_module()
     write_change(repo, change="openspec/changes/feat-0011-other")
     assert daw_change.find_change(str(repo), TICKET) == CHANGE
 
@@ -186,6 +193,7 @@ def test_c1_a_folder_of_another_ticket_is_not_this_tickets_change(repo):
 def test_c1_the_transition_summary_names_the_change(repo):
     tr = _load("tr_define", "daw/scripts/transition.py")
     root = os.path.realpath(str(repo))
+    assert hasattr(tr, "define_artifact"), "transition.py names no define artifact"
     assert CHANGE in tr.define_artifact(root, {"ticket": TICKET, "tier": "FEATURE"})
 
 
@@ -521,7 +529,7 @@ def test_c8_an_explicit_prd_still_wins(repo):
 
 
 def test_c8_what_of_reads_the_change_and_falls_back_to_the_prd(repo, tmp_path):
-    import daw_change
+    daw_change = _change_module()
     what, source = daw_change.what_of(str(repo), TICKET)
     assert source == CHANGE
     assert [i["id"] for i in what["FR"]] == ["FR-01", "FR-02"]
@@ -561,7 +569,7 @@ REPORT = """# Verify FEAT-001
 
 def test_c9_a_report_passing_only_ac_01_fails_f_ver_01_naming_ac_02(repo):
     write_change(repo, spec=TWO_ACS)
-    import daw_change
+    daw_change = _change_module()
     what, _ = daw_change.what_of(str(repo), TICKET)
     assert [i["id"] for i in what["AC"]] == ["AC-01", "AC-02"]
     out = verify(repo, REPORT)
@@ -596,6 +604,7 @@ def _mutations():
 def test_c11_every_moved_rule_has_a_mutation_and_a_suite_check():
     labels = [label for label, _ in _mutations() if "(#99)" in label]
     suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    assert "<<'PYOSD'" in suite and "osd ver && ok" in suite, "the suite has no #99 block"
     block = suite[suite.index("<<'PYOSD'"):suite.index("osd ver && ok")]
     for rule in MOVED:
         assert any(rule in label for label in labels), "no #99 mutation for " + rule
