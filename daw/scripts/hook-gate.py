@@ -726,6 +726,29 @@ def record_turn(repo, state):
                             "idle_since": since, "idle_from": source})
 
 
+def record_subagent(state, dialect, event_name, raw):
+    """A subagent call started or ended: journal it, by name.
+
+    The name is what the orchestrator dispatched (`subagent_type`), else the
+    call's description, else `unknown`. This never decides anything and has no
+    refusal path: whatever goes wrong, the call goes ahead untimed.
+    """
+    try:
+        try:
+            event = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            event = {}
+        if not isinstance(event, dict):
+            event = {}
+        _, tool_input, _, _, _ = normalize(event, dialect)
+        name = tool_input.get("subagent_type") or tool_input.get("description")
+        name = name.strip() if isinstance(name, str) and name.strip() else "unknown"
+        _journal_record(state, {"record": "subagent", "name": name[:200],
+                                "event": event_name, "at": daw_receipt.now_iso()})
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
 def allow(dialect):
     # Tools that read a JSON verdict want a well-formed one; the rest treat any
     # stdout on an allow as noise, so they get silence. Cursor is explicit
@@ -747,8 +770,10 @@ def main():
     # The choices come off the table itself, so the two cannot disagree: a name
     # the table does not carry is a mistake, not a quiet fall back to generic.
     ap.add_argument("--dialect", choices=tuple(DIALECTS), default="standard")
-    ap.add_argument("--mode", choices=("pre", "post", "commit", "turn", "stop"),
+    ap.add_argument("--mode", choices=("pre", "post", "commit", "turn", "stop", "subagent"),
                     default="pre")
+    ap.add_argument("--event", choices=("start", "end"), default="start",
+                    help="--mode subagent: the call is starting or has ended")
     ap.add_argument("--state", required=True)
     ap.add_argument("--graph", required=True)
     ap.add_argument("--repo", default=None,
@@ -763,6 +788,21 @@ def main():
     ap.add_argument("--method", default=None,
                     help="the method root (.daw, or the plugin's copy); no phase writes inside it")
     args = ap.parse_args()
+
+    if args.mode == "subagent":
+        # Timing, separate from the write gate: it records and always allows.
+        # There is no deny on this path, so it cannot be used to block a
+        # subagent, and it fails open on anything (see the guard at the bottom).
+        try:
+            _VALIDATOR = _load_validator()
+        except Exception:                                     # noqa: BLE001
+            _VALIDATOR = None
+        try:
+            raw = sys.stdin.read()
+        except Exception:                                     # noqa: BLE001
+            raw = ""
+        record_subagent(args.state, args.dialect, args.event, raw)
+        allow(args.dialect)
 
     if args.mode == "stop":
         # The agent's turn ended. Recorded, and nothing else: no verdict, no
@@ -949,6 +989,12 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:                                  # noqa: BLE001
+        _argv = sys.argv[1:]
+        if any(a == "--mode" and _argv[i + 1:i + 2] == ["subagent"] for i, a in enumerate(_argv)) \
+                or "--mode=subagent" in _argv:
+            # The timing hook fails OPEN: it has no verdict to give, and a
+            # subagent refused over bookkeeping would be the bigger fault.
+            sys.exit(0)
         _d = "standard"
         if "--dialect" in sys.argv:
             try:

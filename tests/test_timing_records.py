@@ -388,3 +388,81 @@ def test_a_session_whose_hook_names_no_model_records_unknown(tmp_path):
                    input="{}", capture_output=True, text=True)
     s = [x for x in _journal(repo) if x.get("record") == "session"][0]
     assert s["model"] == "unknown", s
+
+
+# ── C3: subagent runs, timed and never refused ───────────────────────────────
+
+def _subagent_event(**tool_input):
+    return json.dumps({"tool_name": "Agent", "tool_input": tool_input, "session_id": "s1"})
+
+
+def test_claude_dispatching_daw_implementer_journals_its_start_and_end(tmp_path, monkeypatch, capsys):
+    repo = _idle_repo(tmp_path)
+    ev = _subagent_event(subagent_type="daw-implementer", description="implement block B1",
+                         prompt="…")
+    assert _gate(monkeypatch, "2026-01-01T10:00:00Z",
+                 *_args(repo, "subagent", "--event", "start"), stdin=ev) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:04:10Z",
+                 *_args(repo, "subagent", "--event", "end"), stdin=ev) == 0
+    subs = [r for r in _journal(repo) if r.get("record") == "subagent"]
+    assert subs == [
+        {"record": "subagent", "name": "daw-implementer", "event": "start",
+         "at": "2026-01-01T10:00:00Z"},
+        {"record": "subagent", "name": "daw-implementer", "event": "end",
+         "at": "2026-01-01T10:04:10Z"}], subs
+    out = capsys.readouterr().out
+    assert "deny" not in out and "block" not in out, out
+
+
+def test_the_subagent_name_falls_back_to_the_description_then_unknown(tmp_path, monkeypatch):
+    repo = _idle_repo(tmp_path)
+    _gate(monkeypatch, "2026-01-01T10:00:00Z", *_args(repo, "subagent", "--event", "start"),
+          stdin=_subagent_event(description="look around"))
+    _gate(monkeypatch, "2026-01-01T10:00:01Z", *_args(repo, "subagent", "--event", "start"),
+          stdin="not json")
+    names = [r["name"] for r in _journal(repo) if r.get("record") == "subagent"]
+    assert names == ["look around", "unknown"], names
+
+
+@pytest.mark.parametrize("dialect", ["standard", "codex", "cursor", "gemini", "copilot"])
+def test_the_subagent_hook_never_refuses_even_when_it_cannot_record(tmp_path, dialect):
+    """The journal's directory does not exist, the envelope is garbage: still
+    an allow, in every dialect, never a refusal."""
+    missing = tmp_path / "nowhere" / ".daw-state.json"
+    for stdin in (_subagent_event(subagent_type="daw-implementer"), "{{{", ""):
+        r = subprocess.run([sys.executable, GATE, "--dialect", dialect, "--mode", "subagent",
+                            "--event", "start", "--state", str(missing), "--graph", GRAPH,
+                            "--repo", str(tmp_path / "nowhere")],
+                           input=stdin, capture_output=True, text=True)
+        assert r.returncode == 0, (dialect, r.returncode, r.stdout, r.stderr)
+        assert "deny" not in r.stdout and "block" not in r.stdout.lower(), r.stdout
+        assert "DAW" not in r.stderr, r.stderr
+
+
+def test_claude_wires_the_subagent_call_before_and_after(tmp_path):
+    for rel, root in (("adapters/claude/settings.json", "${CLAUDE_PROJECT_DIR}/.claude/hooks/"),
+                      ("adapters/claude/plugin-hooks.json",
+                       "${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/")):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            hooks = json.load(fh)["hooks"]
+        for event, arg in (("PreToolUse", "start"), ("PostToolUse", "end")):
+            wired = [h["command"] for block in hooks[event] if block.get("matcher") == "Agent|Task"
+                     for h in block["hooks"]]
+            assert wired == ['bash "%ssubagent.sh" %s' % (root, arg)], (rel, event, wired)
+    repo, env = _claude_project(tmp_path)
+    hook = os.path.join(ROOT, "adapters", "claude", "hooks", "subagent.sh")
+    ev = _subagent_event(subagent_type="daw-implementer")
+    for arg in ("start", "end"):
+        r = subprocess.run(["bash", hook, arg], input=ev, env=env, capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == "", (arg, r.returncode, r.stdout, r.stderr)
+    subs = [(x["name"], x["event"]) for x in _journal(repo) if x.get("record") == "subagent"]
+    assert subs == [("daw-implementer", "start"), ("daw-implementer", "end")], subs
+
+
+def test_opencode_times_its_task_tool():
+    with open(os.path.join(ROOT, "adapters", "opencode", "plugin", "daw.js"),
+              encoding="utf-8") as fh:
+        js = fh.read()
+    assert 'SUBAGENT_TOOLS = new Set(["task"])' in js
+    assert js.count('subagent("start"') == 2 and js.count('subagent("end"') == 2, \
+        "both of OpenCode's interfaces time the task tool before and after"
