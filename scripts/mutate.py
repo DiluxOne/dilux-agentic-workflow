@@ -1420,6 +1420,22 @@ MUTATIONS = [
      edit("daw/scripts/ticket_worktree.py",
           "        if os.path.isdir(path):",
           "        if True:")),
+    ("a gh failure reads as none merged",
+     edit("daw/scripts/family_index_pr.py",
+          '        return None, ((err or out).strip() or "gh failed")[:200]',
+          "        return None, None")),
+    ("non-JSON output raises again",
+     edit("daw/scripts/family_index_pr.py",
+          '    try:\n'
+          '        rows = json.loads(out or "[]")\n'
+          '    except ValueError:\n'
+          '        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]\n',
+          '    rows = json.loads(out or "[]")\n')),
+    ("a failed question at close reads as none merged",
+     edit("daw/scripts/ticket_worktree.py",
+          "        if forge_err:\n"
+          "            return _fail(_fip._unasked(slug, ticket, forge_err))\n",
+          "")),
     ("the forge question forgets the row's own ticket",
      edit("daw/scripts/family_index_pr.py",
           "        pr, forge_err = _merged_child_pr(child_slug, row_ticket)",
