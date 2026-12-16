@@ -1923,3 +1923,16 @@ def test_c3_the_ticket_own_merge_closes_it_and_the_forge_is_asked_about_it(tmp_p
         assert "--state" in args and args[args.index("--state") + 1] == "merged", args
         assert "--search" in args and "T-1" in args[args.index("--search") + 1], args
         assert "all" not in args, "the gate still lists PRs of any state: %r" % args
+
+
+def test_c4_a_receipt_for_t11s_pr_does_not_close_t1(tmp_path):
+    repo = _pr_repo(tmp_path)
+    binpath, log = _gh_logging_stub(tmp_path)
+    os.makedirs(os.path.join(repo, ".daw-sessions"), exist_ok=True)
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json"), "w") as fh:
+        json.dump({"number": 11, "head": "feat/T-11-x"}, fh)
+    why = _with_gh(binpath, log,
+                   lambda: vt._pr_evidence_missing(repo, {"ticket": "T-1"}),
+                   GH_VIEW_OUT='{"state":"MERGED","headRefName":"feat/T-11-x"}')
+    assert why and "feat/T-11-x" in why and "T-1" in why, \
+        "T-11's pull request passed as T-1's evidence: %r" % why

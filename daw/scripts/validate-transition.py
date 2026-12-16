@@ -2234,7 +2234,7 @@ def _pr_by_number_missing(root, ticket, rec):
     if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
         return _NO_VERDICT               # not the shape `gh pr view` answers with
     head = str(pr.get("headRefName") or "")
-    if ticket.lower() not in head.lower():
+    if not _branch.ticket_names_branch(ticket, head):
         return ("the pr gate's receipt points at PR #%s, whose branch `%s` does not name "
                 "ticket %s. A receipt for another ticket's pull request is not evidence for "
                 "this one; open this ticket's PR and earn the gate against it."
