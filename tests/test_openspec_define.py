@@ -207,3 +207,61 @@ def test_c2_an_fr_with_no_scenario_fails_f_prd_01_naming_it(repo):
     assert rows and "FR-02" in rows[0] and "FR-01" not in rows[0], out.stdout[-1500:]
     assert not list((repo / ".daw-sessions").glob("prd-validated-*")) \
         if (repo / ".daw-sessions").exists() else True
+
+
+# ── C3: "should" fails F-PRD-06, quoted; a non-EARS scenario names its closest pattern ──
+
+def test_c3_a_statement_with_should_fails_f_prd_06_quoting_it(repo):
+    loose = "The system should write the columns in the order the screen shows them."
+    write_change(repo, spec=SPEC_MD.replace(
+        "THE system SHALL write the columns in the order the screen shows them.", loose))
+    out = validate(repo)
+    assert out.returncode == 2, out.stdout[-1500:]
+    rows = failed(out, "F-PRD-06")
+    assert rows and "FR-02" in rows[0] and '"%s"' % loose in rows[0], out.stdout[-1500:]
+
+
+def test_c3_a_statement_with_no_binding_verb_fails_f_prd_06(repo):
+    write_change(repo, spec=SPEC_MD.replace(
+        "THE system SHALL write the columns in the order the screen shows them.",
+        "The columns follow the order the screen shows them."))
+    out = validate(repo)
+    rows = failed(out, "F-PRD-06")
+    assert out.returncode == 2 and rows and "FR-02" in rows[0], out.stdout[-1500:]
+
+
+def test_c3_a_scenario_matching_no_ears_pattern_fails_f_prd_09_naming_the_closest(repo):
+    write_change(repo, spec=SPEC_MD.replace(
+        "- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns",
+        "- **THEN** the CSV's columns follow the order of the screen's columns"))
+    out = validate(repo)
+    assert out.returncode == 2, out.stdout[-1500:]
+    rows = failed(out, "F-PRD-09")
+    assert rows and "AC-03" in rows[0], out.stdout[-1500:]
+    assert "closest: event-driven" in rows[0] and "no SHALL" in rows[0], rows[0]
+    assert "AC-01" not in rows[0]
+
+
+def test_c3_an_if_scenario_without_shall_is_told_it_wants_unwanted_behaviour(repo):
+    write_change(repo, spec=SPEC_MD.replace(
+        "- **THEN** THE system SHALL return a CSV holding only the header row",
+        "- **THEN** a CSV holding only the header row comes back"))
+    rows = failed(validate(repo), "F-PRD-09")
+    assert rows and "AC-02" in rows[0] and "closest: unwanted behaviour" in rows[0], rows
+
+
+def test_c3_the_prd_branch_names_the_closest_pattern_too(tmp_path):
+    prd = tmp_path / "docs" / "daw" / "prd" / "prd-FEAT-009.md"
+    prd.parent.mkdir(parents=True)
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    marker = 'cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<\'PRDEOF\''
+    at = suite.index(marker)
+    body = suite[suite.index("\n", at) + 1:suite.index("\nPRDEOF", at)]
+    import re
+    first_ac = re.search(r"^- AC-01 .*$", body, re.M).group(0)
+    prd.write_text(body.replace(first_ac, "- AC-01 (FR-01): WHEN the user logs in, the "
+                                          "dashboard opens."), encoding="utf-8")
+    out = subprocess.run([sys.executable, VALIDATE_PRD, str(prd), "--tier", "FEATURE"],
+                         capture_output=True, text=True, cwd=str(tmp_path))
+    rows = failed(out, "F-PRD-09")
+    assert rows and "AC-01 (closest: event-driven" in rows[0], out.stdout[-1500:]
