@@ -265,3 +265,23 @@ def test_c3_the_prd_branch_names_the_closest_pattern_too(tmp_path):
                          capture_output=True, text=True, cwd=str(tmp_path))
     rows = failed(out, "F-PRD-09")
     assert rows and "AC-01 (closest: event-driven" in rows[0], out.stdout[-1500:]
+
+
+# ── C5: a THEN that says "works correctly" fails F-PRD-02, quoted ─────────────
+
+def test_c5_a_then_that_works_correctly_fails_f_prd_02_quoting_it(repo):
+    vague = "THE system SHALL make sure the export works correctly"
+    write_change(repo, spec=SPEC_MD.replace(
+        "THE system SHALL return a CSV with one row per invoice the filter shows", vague))
+    out = validate(repo)
+    assert out.returncode == 2, out.stdout[-1500:]
+    rows = failed(out, "F-PRD-02")
+    assert rows and "AC-01" in rows[0] and '"%s"' % vague in rows[0], out.stdout[-1500:]
+
+
+def test_c5_a_scenario_with_no_then_fails_f_prd_02(repo):
+    write_change(repo, spec=SPEC_MD.replace(
+        "- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns\n",
+        ""))
+    rows = failed(validate(repo), "F-PRD-02")
+    assert rows and "AC-03 has no THEN" in rows[0], rows
