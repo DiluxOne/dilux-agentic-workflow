@@ -1584,7 +1584,16 @@ esac
 # attests is the REPORT — categories judged, findings located, the verdict
 # consistent with the severities, suppressions documented and in date — never
 # the code, which DAW does not read.
-cat > "$VTM/sast-FEAT-001.md" <<'SASTEOF'
+# The report's dates follow the clock. They were written as 2026-08-02 and
+# 2026-12-01, and the checks below that age the suppressions against today
+# (the receipt's `asof`, the gates that re-validate without `--today`) went red
+# for every pull request the day the calendar passed the review date: F-SAST-19
+# allows a review date between today and six months out, so no fixed pair can
+# stay inside it. Written yesterday, due in ninety days, overdue thirty days ago.
+SAST_D=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=1))')
+SAST_RB=$(python3 -c 'import datetime as d; print(d.date.today() + d.timedelta(days=90))')
+SAST_PAST=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=30))')
+cat > "$VTM/sast-FEAT-001.md" <<SASTEOF
 # SAST FEAT-001
 
 | Rule | Verdict | Notes |
@@ -1618,12 +1627,12 @@ Result: PASSED
 | Category | incomplete input validation |
 | Disposition | ACCEPTED_RISK |
 | Reviewer | Pablo Di Loreto |
-| Date | 2026-08-02 |
+| Date | $SAST_D |
 | Justification | El validador de email ya lo acota a 254 caracteres. |
 | Compensating control | Rate limit por IP en el endpoint público. |
-| Review by | 2026-12-01 |
+| Review by | $SAST_RB |
 SASTEOF
-python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-FEAT-001.md" --tier FEATURE --today 2026-08-02 >/dev/null 2>&1 \
+python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-FEAT-001.md" --tier FEATURE --today "$SAST_D" >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/sast-validated-*" >/dev/null \
   && ok "validate_sast.py passes a complete SAST report and leaves the content-hashed receipt" \
   || bad "the SAST validator rejects a complete report or writes no receipt"
@@ -1644,9 +1653,9 @@ open(os.path.join(sys.argv[1], "sast-three-low.md"), "w", encoding="utf-8").writ
               "Total: 16 clean, 1 vulnerability (0 critical, 0 high, 3 low)\nLow: 3 sin registrar"))
 PYWSAST
 WSAZ="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-zero-low.md" --tier FEATURE \
-       --today 2026-08-02 2>/dev/null || true)"
+       --today "$SAST_D" 2>/dev/null || true)"
 WSAT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-three-low.md" --tier FEATURE \
-       --today 2026-08-02 2>/dev/null || true)"
+       --today "$SAST_D" 2>/dev/null || true)"
 case "$WSAZ$WSAT" in
   *"W-SAST-01"*) case "$WSAZ" in
                    *"W-SAST-01"*) bad "a report that says it found zero Low findings is warned about its Low findings" ;;
@@ -1666,7 +1675,7 @@ s = open(p, encoding="utf-8").read().replace(
 open(os.path.join(sys.argv[1], "sast-critical.md"), "w", encoding="utf-8").write(s)
 PYSAST
 VSAOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-critical.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSAOUT" in
   *"❌ F-SAST-VERDICT"*) ok "and a Critical finding above a PASSED verdict is refused, by the rule that fixes severities" ;;
   *) bad "a report listing a hardcoded secret and declaring PASSED earned a receipt" ;;
@@ -1685,7 +1694,7 @@ s = open(p, encoding="utf-8").read().replace(
 open(os.path.join(sys.argv[1], "sast-warned.md"), "w", encoding="utf-8").write(s)
 PYSEV
 VSWOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-warned.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSWOUT" in
   *"❌ F-SAST-SEVERITY"*) ok "and a Critical filed under a warning marker is refused — a marker does not change a severity" ;;
   *) bad "a hardcoded secret marked ⚠️ skipped location, verdict and suppression at once" ;;
@@ -1693,7 +1702,7 @@ esac
 
 # §4.1: Critical and High are not suppressible. The seven fields were being
 # validated for a finding the catalog says has to be fixed.
-python3 - "$VTM" <<'PYSUPC'
+SAST_D="$SAST_D" SAST_RB="$SAST_RB" python3 - "$VTM" <<'PYSUPC'
 import sys, os
 p = os.path.join(sys.argv[1], "sast-FEAT-001.md")
 s = open(p, encoding="utf-8").read() + """
@@ -1706,14 +1715,14 @@ s = open(p, encoding="utf-8").read() + """
 | Category | hardcoded secrets |
 | Disposition | FALSE_POSITIVE |
 | Reviewer | Pablo Di Loreto |
-| Date | 2026-08-02 |
+| Date | %s |
 | Justification | es un fixture de test |
-| Review by | 2026-12-01 |
-"""
+| Review by | %s |
+""" % (os.environ["SAST_D"], os.environ["SAST_RB"])
 open(os.path.join(sys.argv[1], "sast-supcrit.md"), "w", encoding="utf-8").write(s)
 PYSUPC
 VSCOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-supcrit.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSCOUT" in
   *"❌ F-SAST-SUPPRESS"*) ok "and a Critical filed as suppressed is refused — those get fixed, not documented" ;;
   *) bad "a hardcoded secret was suppressed with seven tidy fields and earned the gate" ;;
@@ -1723,7 +1732,7 @@ esac
 # unrun check takes. This is the rule the other nineteen were waiting for.
 grep -v 'F-SAST-07' "$VTM/sast-FEAT-001.md" > "$VTM/sast-gap.md"
 VSGOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-gap.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSGOUT" in
   *"❌ F-SAST-COVERAGE"*F-SAST-07*) ok "and a category left with no verdict is named, not averaged away" ;;
   *) bad "a report that never judged SSRF passed as complete" ;;
@@ -1731,17 +1740,17 @@ esac
 
 # F-SAST-19 reads the clock from the document. A suppression whose review date
 # has passed is an unreviewed finding wearing a review.
-python3 - "$VTM" <<'PYSUP'
+SAST_RB="$SAST_RB" SAST_PAST="$SAST_PAST" python3 - "$VTM" <<'PYSUP'
 import sys, os
 p = os.path.join(sys.argv[1], "sast-FEAT-001.md")
-s = open(p, encoding="utf-8").read().replace("2026-12-01", "2026-01-01")
+s = open(p, encoding="utf-8").read().replace(os.environ["SAST_RB"], os.environ["SAST_PAST"])
 open(os.path.join(sys.argv[1], "sast-expired.md"), "w", encoding="utf-8").write(s)
 PYSUP
 VSEOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-expired.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSEOUT" in
   *"❌ F-SAST-19"*) ok "and a suppression past its review date is refused — six months is the catalog's number" ;;
-  *) bad "a suppression that expired seven months ago still opened the gate" ;;
+  *) bad "a suppression thirty days past its review date still opened the gate" ;;
 esac
 
 # …and the day that rule is measured against is the CALLER'S to choose. `--today`
