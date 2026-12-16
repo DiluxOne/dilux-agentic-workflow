@@ -25,6 +25,15 @@ import os
 import re
 import subprocess
 import sys
+import importlib.util as _ilu
+
+# The one matcher of "does this branch name this ticket" (#95): both gates
+# below and the index's row update ask it, so no two of them can disagree.
+_bspec = _ilu.spec_from_file_location(
+    "daw_branch",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
+_branch = _ilu.module_from_spec(_bspec)
+_bspec.loader.exec_module(_branch)
 
 # Verbs that mean a tool is writing. Matched as substrings because every tool
 # spells it differently — `Write`, `write_file`, `create_file`, `apply_patch`,
@@ -3470,7 +3479,7 @@ def _family_child_merged(root, repo_slug, ticket):
     if not isinstance(prs, list):
         return None
     mine = [p for p in prs if isinstance(p, dict)
-            and ticket.lower() in str(p.get("headRefName", "")).lower()]
+            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]
     if any(str(p.get("state", "")).upper() == "MERGED" for p in mine):
         return True
     return False

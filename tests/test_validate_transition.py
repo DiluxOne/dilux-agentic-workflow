@@ -1825,3 +1825,71 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
         fh.write("\n")
     why = vt._spec_receipt_missing(real, st)
     assert why and "OpenSpec" not in why, why
+
+
+# ── Two gates, one matcher: a branch names a ticket, never contains it (#95) ──
+#
+# Both gates used to ask "does the branch CONTAIN the ticket", so T-1 closed
+# on T-11's merge and on the index's own `chore/T-1-row-*` branch. The gh here
+# is a PATH stub that logs every argument it was called with: no network, no
+# model, and the log is what shows which question the forge was asked.
+
+FAM_T1 = FAM_INDEX.replace("| acme/tienda-back | CHK-1 | api de pagos | none | active |",
+                           "| acme/tienda-back | T-1 | api de pagos | none | done |")
+
+
+def _gh_logging_stub(tmp_path):
+    b = tmp_path / "logbin"
+    b.mkdir(exist_ok=True)
+    gh = b / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'for a in "$@"; do printf "%s\\n" "$a" >> "$GH_ARGS_LOG"; done\n'
+        'echo "--" >> "$GH_ARGS_LOG"\n'
+        'case "$*" in\n'
+        '  *view*) echo "${GH_VIEW_OUT:-{\\}}"; exit "${GH_VIEW_RC:-0}";;\n'
+        '  *)      echo "${GH_LIST_OUT:-[]}"; exit "${GH_LIST_RC:-0}";;\n'
+        "esac\n", encoding="utf-8")
+    gh.chmod(0o755)
+    return str(b), str(tmp_path / "gh-args.log")
+
+
+def _with_gh(binpath, log, fn, **stub_env):
+    old = os.environ.copy()
+    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
+    os.environ["GH_ARGS_LOG"] = log
+    os.environ.update(stub_env)
+    try:
+        return fn()
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
+def _gh_calls(log):
+    try:
+        text = open(log, encoding="utf-8").read()
+    except OSError:
+        return []
+    return [c.strip("\n").split("\n") for c in text.split("--\n") if c.strip()]
+
+
+def _merged_only(head):
+    return json.dumps([{"headRefName": head, "state": "MERGED", "number": 11}])
+
+
+def test_c1_t11_merge_does_not_close_t1(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    out = _merged_only("feat/T-11-other-work")
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=out)
+    assert merged is False, "T-11's merge answered for T-1: %r" % merged
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   GH_LIST_OUT=out)
+    assert why and "tienda-back" in why and "T-1" in why, \
+        "the index said T-1 done on T-11's merge: %r" % why
