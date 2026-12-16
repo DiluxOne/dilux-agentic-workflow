@@ -47,12 +47,16 @@ what the implementation is judged against.
 When `.daw/config.yml` says `spec-format: openspec`, use the **OpenSpec variant** below instead of
 the canonical template: the what is in the OpenSpec change, and the spec links it and writes only
 the how.
-1. Find or write the change: `openspec/changes/<name>/proposal.md`, with its
-   `openspec/changes/<name>/specs/` and `openspec/changes/<name>/tasks.md`.
-2. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`.
+1. Read the change DEFINE wrote and the `define` gate sealed:
+   `openspec/changes/{ticket-lowercase}-{short-name}/proposal.md` and its
+   `specs/{capability}/spec.md`. Its `### Requirement: FR-NN` / `NFR-NN` headings are the
+   requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Do not edit it here:
+   a change to the what goes back to DEFINE. (A ticket that already had its PRD keeps it: cover that.)
+2. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`, naming that
+   change, the ticket's, and no other (`F-SPEC-OS-01`).
 3. Write the blocks, their tests, the dependencies between them and the gates, exactly as the
    canonical template asks — never a `### Requirement:`, a `#### Scenario:` or a line copied from
-   the proposal (`F-SPEC-OS-02`). Every FR and AC of the PRD is still covered.
+   the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by its ID.
 
 ### Creation mode — FIX (lightweight fix-plan)
 1. Read the diagnosis of the problem.

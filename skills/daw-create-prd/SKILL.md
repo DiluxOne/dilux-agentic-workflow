@@ -67,6 +67,100 @@ fix-brief** and mark the `define` gate:
 - Set `gates.define = true` on the DEFINE→CODE transition.
 - Do NOT invoke `daw-validate-prd` with FEATURE rules.
 
+### Branch: tier = FEATURE under `spec-format: openspec`
+
+If `.daw/config.yml` says `spec-format: openspec` and the tier is FEATURE, the what is **not** a PRD:
+it is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/` (e.g.
+`openspec/changes/feat-001-invoice-export/`), holding:
+
+- `proposal.md`, from the proposal template below;
+- `specs/{capability}/spec.md`, one per capability the feature touches, from the capability
+  template below.
+
+Write **no `tasks.md`**: the how stays in DAW's spec, written in PLAN. Everything else in this skill
+holds as it is — the same questions before writing (the Socratic protocol in
+`.daw/rules/define.instructions.md`), the same Scope Control, the same creation and update modes,
+with the change's folder where they say `docs/daw/prd/prd-{ticket}.md` and `Define loops` where they
+say `PRD loops`. Under `spec-format: daw`, or with no `.daw/config.yml`, write the PRD exactly as
+below; and a ticket that already has its PRD keeps it.
+
+The folder's name starts with the ticket in lower case and a hyphen: that prefix is how the
+validator, the `define` gate and PLAN find it, and two folders for one ticket are refused, never
+picked. Run `daw-validate-prd` on the folder; its receipt seals every file of the change, so an edit
+to any of them, after the approval, drops the `define` gate until it is validated and approved again.
+
+The rules are the PRD's, with their IDs, on the elements that now carry what the PRD carried (the
+table in `.daw/rules/validation-rules.instructions.md` §1): every `FR` requirement has at least one
+`AC` scenario, every scenario reads as one EARS sentence, every statement binds with `SHALL` or
+`MUST`, every `NFR` states a number.
+
+#### Proposal template (`proposal.md`)
+
+```markdown
+# Change {ticket}: [Title]
+
+| Field | Value |
+|-------|-------|
+| Ticket | [ticket] |
+| Tracker | [tracker ticket or "none"] |
+| Date | [timestamp] |
+| Define loops | 0 |
+| Loops since last human decision | 0 |
+
+## Why
+[Context and problem: what is wrong today, for whom]
+
+## Goals
+- [What we want to achieve]
+
+## What Changes
+- [What the user will see or be able to do, one item per line — behaviour, never design]
+
+## Out of Scope
+- [what is explicitly NOT included, one item per line]
+
+## Dependencies
+- [Other modules, services or features a requirement depends on]
+
+## Risks and Mitigations
+- [Identified risk]: [how it is mitigated]
+
+## Impact
+- Affected specs: [capability, …]
+```
+
+#### Capability template (`specs/{capability}/spec.md`)
+
+`MODIFIED Requirements` and `REMOVED Requirements` follow the same shape, when the feature changes
+or removes behaviour that exists. Requirement and scenario IDs are unique across the whole change.
+
+```markdown
+## ADDED Requirements
+
+### Requirement: FR-01 [short name]
+THE [system] SHALL [atomic, observable behaviour].
+
+#### Scenario: AC-01 [short name]
+- **WHEN** [trigger]
+- **THEN** THE [system] SHALL [observable, measurable result]
+
+#### Scenario: AC-02 [short name]
+- **IF** [failure or misuse]
+- **THEN** THE [system] SHALL [observable, measurable result]
+
+### Requirement: NFR-01 [short name]
+THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
+
+#### Scenario: AC-03 [short name]
+- **WHILE** [state]
+- **THEN** THE [system] SHALL [result, with the same number]
+```
+
+> A scenario's bullets are read as one sentence — `WHEN …, THEN THE … SHALL …` — and that sentence
+> is the AC F-PRD-09 holds to the five EARS patterns. Start the first bullet with `WHEN`, `WHILE`,
+> `WHERE` or `IF`, or drop it for the ubiquitous `THE … SHALL …`. The keywords and the
+> `### Requirement:` / `#### Scenario:` headings stay in English in every language.
+
 ### Creation mode (new PRD)
 
 1. Search `docs/daw/prd/` for an existing PRD covering this functionality.
@@ -178,9 +272,13 @@ every new install.
 └─────────────────────────────────────────────────────────┘
 ```
 
+Under `spec-format: openspec`, `File:` names the change's folder,
+`openspec/changes/{ticket-lowercase}-{short-name}/`, and `PRD loops` reads `Define loops`.
+
 ## Updating .daw-state.json
 - `gates.define` → `true` once the user approves the PRD. The path is derived from the ticket:
-  `docs/daw/prd/prd-{ticket}.md`.
+  `docs/daw/prd/prd-{ticket}.md` — or, under `spec-format: openspec`, the ticket's change,
+  `openspec/changes/{ticket-lowercase}-*`.
 - `gates.define` → `true` for tier QUICK-FIX, once the 4-section fix-brief is produced and
   validated. The path is derived from the ticket: `docs/daw/prd/fix-{ticket}.md`.
 

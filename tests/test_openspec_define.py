@@ -267,6 +267,107 @@ def test_c3_the_prd_branch_names_the_closest_pattern_too(tmp_path):
     assert rows and "AC-01 (closest: event-driven" in rows[0], out.stdout[-1500:]
 
 
+# ── C4: the change's template teaches EARS, and #87's check still finds no Gherkin ──
+
+def _read(rel):
+    return open(os.path.join(ROOT, rel), encoding="utf-8").read()
+
+
+def _fences(text):
+    import re
+    return re.findall(r"```markdown\n(.*?)\n```", text, re.S)
+
+
+def _change_template():
+    """The two fenced files of daw-create-prd's change template: proposal, capability spec."""
+    blocks = _fences(_read("skills/daw-create-prd/SKILL.md"))
+    proposal = [b for b in blocks if b.startswith("# Change {ticket}")]
+    spec = [b for b in blocks if b.startswith("## ADDED Requirements")]
+    assert len(proposal) == 1 and len(spec) == 1, "daw-create-prd has no change template"
+    return proposal[0], spec[0]
+
+
+def test_c4_daw_create_prd_writes_the_change_under_spec_format_openspec():
+    skill = _read("skills/daw-create-prd/SKILL.md")
+    assert "spec-format: openspec" in skill
+    assert "openspec/changes/{ticket-lowercase}-{short-name}/" in skill
+    assert "tasks.md" in skill  # it says DEFINE writes none
+    proposal, spec = _change_template()
+    for heading in ("Why", "Goals", "What Changes", "Out of Scope", "Dependencies",
+                    "Risks and Mitigations", "Impact"):
+        assert ("\n## %s\n" % heading) in proposal, heading
+    assert "| Define loops | 0 |" in proposal
+    assert "### Requirement: FR-01 " in spec and "### Requirement: NFR-01 " in spec
+    assert "#### Scenario: AC-01 " in spec
+    assert "- **WHEN** " in spec and "- **THEN** " in spec and "- **IF** " in spec
+    assert "SHALL" in spec
+
+
+def test_c4_the_template_has_the_shape_the_validator_was_tested_on():
+    import re
+    proposal, _ = _change_template()
+    heads = lambda t: re.findall(r"^## (.+)$", t, re.M)  # noqa: E731
+    assert heads(proposal) == heads(PROPOSAL)
+
+
+def test_c4_the_template_filled_in_passes_the_validator(tmp_path):
+    import re
+    proposal, spec = _change_template()
+
+    def fill(text):
+        text = text.replace("{ticket}", TICKET)
+        return re.sub(r"\[([^\[\]]*)\]", lambda m: "the app" if m.group(1) == "system"
+                      else "the " + re.sub(r"[^a-z ]", "", m.group(1).lower())[:30] + " 5", text)
+
+    r = tmp_path / "proj"
+    r.mkdir()
+    write_change(r, proposal=fill(proposal), spec=fill(spec))
+    out = validate(r)
+    assert out.returncode == 0, out.stdout[-2500:] + out.stderr
+    assert not failed(out, "F-PRD-")
+
+
+def _gwt_check():
+    """#87's check, as the suite runs it: the Python between <<'PYGWT' and PYGWT."""
+    suite = _read("scripts/verify_install.sh")
+    at = suite.index("<<'PYGWT'")
+    return suite[suite.index("\n", at) + 1:suite.index("\nPYGWT", at)]
+
+
+def test_c4_gwt_check_finds_no_given_when_then_in_anything_installed():
+    out = subprocess.run([sys.executable, "-c", _gwt_check(), ROOT],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_c4_gwt_check_would_catch_gherkin_in_the_change_template(tmp_path):
+    import shutil
+    for top in ("daw", "skills"):
+        shutil.copytree(os.path.join(ROOT, top), str(tmp_path / top))
+    skill = tmp_path / "skills" / "daw-create-prd" / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8").replace(
+        "- **WHEN** [trigger]",
+        "- Given [context], when [trigger], then [result]", 1), encoding="utf-8")
+    out = subprocess.run([sys.executable, "-c", _gwt_check(), str(tmp_path)],
+                         capture_output=True, text=True)
+    assert out.returncode != 0 and "daw-create-prd" in out.stderr, out.stderr
+
+
+def test_c4_the_rules_and_skills_say_where_the_what_is():
+    for rel in ("skills/daw-validate-prd/SKILL.md", "daw/rules/define.instructions.md",
+                "daw/rules/plan.instructions.md", "skills/daw-create-spec/SKILL.md"):
+        text = _read(rel)
+        assert "openspec/changes/" in text and "proposal.md" in text, rel
+    assert "DEFINE and the PRD are unchanged" not in _read("daw/rules/plan.instructions.md")
+    rules = _read("daw/rules/validation-rules.instructions.md")
+    assert "| Rule | Judges, in the change |" in rules
+    table = rules[rules.index("| Rule | Judges, in the change |"):]
+    for rule in ("F-PRD-01", "F-PRD-02", "F-PRD-03", "F-PRD-04", "F-PRD-05", "F-PRD-06",
+                 "F-PRD-07", "F-PRD-08", "F-PRD-09", "F-PRD-LOOP", "W-PRD-01 to 06"):
+        assert ("| `%s` |" % rule in table[:4000]) or ("| %s |" % rule in table[:4000]), rule
+    assert os.path.exists(os.path.join(ROOT, "changelog.d", "99.md"))
+
+
 # ── C5: a THEN that says "works correctly" fails F-PRD-02, quoted ─────────────
 
 def test_c5_a_then_that_works_correctly_fails_f_prd_02_quoting_it(repo):
