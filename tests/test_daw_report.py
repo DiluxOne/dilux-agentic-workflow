@@ -196,3 +196,32 @@ def test_an_untimed_record_of_another_ticket_is_not_counted_here(tmp_path):
     got = json.loads(_run(_repo(tmp_path, journal), "FEAT-001", "--json").stdout)
     assert got["untimed"] == 0
 
+
+# ── C7: a ticket that does not exist ─────────────────────────────────────────
+
+def test_a_ticket_with_no_transition_exits_non_zero_naming_it_and_writes_nothing(tmp_path):
+    repo = _repo(tmp_path)
+    before = {p: (repo / p).read_bytes() for p in os.listdir(repo)}
+    r = _run(repo, "NOPE-404")
+    assert r.returncode == 2, (r.returncode, r.stdout, r.stderr)
+    assert r.stdout == ""
+    assert "daw report: no ticket NOPE-404 in " in r.stderr and ".daw-state.json" in r.stderr, \
+        r.stderr
+    after = {p: (repo / p).read_bytes() for p in os.listdir(repo)}
+    assert after == before, "the report wrote to the repository"
+
+
+def test_a_repo_with_no_state_at_all_names_the_ticket_too(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = _run(empty, "FEAT-001", "--json")
+    assert r.returncode == 2 and "FEAT-001" in r.stderr and r.stdout == ""
+    assert os.listdir(empty) == []
+
+
+def test_the_report_never_writes_even_when_it_succeeds(tmp_path):
+    repo = _repo(tmp_path)
+    before = {p: (repo / p).read_bytes() for p in os.listdir(repo)}
+    assert _run(repo, "FEAT-001").returncode == 0
+    assert _run(repo, "FEAT-001", "--json").returncode == 0
+    assert {p: (repo / p).read_bytes() for p in os.listdir(repo)} == before
