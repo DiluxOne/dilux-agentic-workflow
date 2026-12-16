@@ -434,3 +434,48 @@ def test_c8_what_of_reads_the_change_and_falls_back_to_the_prd(repo, tmp_path):
     what, source = daw_change.what_of(str(old), "FEAT-007")
     assert source.endswith("prd-FEAT-007.md")
     assert [i["id"] for k in ("FR", "NFR", "AC") for i in what[k]] == ["FR-01", "NFR-01", "AC-01"]
+
+
+# ── C9: VERIFY holds the report to the change's ACs ──────────────────────────
+
+TWO_ACS = without_scenario(without_scenario(SPEC_MD, "AC-04"), "AC-03").replace(
+    "### Requirement: FR-02 Keep the columns of the screen\n"
+    "THE system SHALL write the columns in the order the screen shows them.\n\n", "")
+
+
+def verify(repo, body, *extra):
+    report = repo / "docs" / "daw" / "reports" / ("verify-%s.md" % TICKET)
+    report.write_text(body, encoding="utf-8")
+    return subprocess.run([sys.executable, VALIDATE_VERIFY, str(report), "--tier", "FEATURE"]
+                          + list(extra), capture_output=True, text=True, cwd=str(repo))
+
+
+REPORT = """# Verify FEAT-001
+
+| AC | Test | Result |
+|---|---|---|
+| AC-01 | test_export_filtered | ✅ PASS |
+"""
+
+
+def test_c9_a_report_passing_only_ac_01_fails_f_ver_01_naming_ac_02(repo):
+    write_change(repo, spec=TWO_ACS)
+    import daw_change
+    what, _ = daw_change.what_of(str(repo), TICKET)
+    assert [i["id"] for i in what["AC"]] == ["AC-01", "AC-02"]
+    out = verify(repo, REPORT)
+    rows = failed(out, "F-VER-01")
+    assert rows and "AC-02" in rows[0] and "AC-01" not in rows[0], out.stdout[-2000:] + out.stderr
+
+
+def test_c9_a_report_passing_both_clears_f_ver_01(repo):
+    write_change(repo, spec=TWO_ACS)
+    out = verify(repo, REPORT + "| AC-02 | test_export_empty | ✅ PASS |\n")
+    assert "✅ F-VER-01" in out.stdout and "the change" in out.stdout, out.stdout[-2000:]
+
+
+def test_c9_two_changes_for_the_ticket_are_not_read_as_no_criteria(repo):
+    write_change(repo, change="openspec/changes/feat-001-other")
+    out = verify(repo, REPORT)
+    rows = failed(out, "F-VER-01")
+    assert rows and "exactly one" in rows[0], out.stdout[-2000:]
