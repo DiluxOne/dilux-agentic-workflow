@@ -180,3 +180,211 @@ def test_the_validator_accepts_by_on_history_entries_and_refuses_a_non_string(tm
     with pytest.raises(vt.Block):
         vt._check_entry_shape({"timestamp": "2026-01-01T09:00:00Z", "from": "IDLE",
                                "to": "CLASSIFY", "by": 42})
+
+
+# ── C2: human wait, from the end of the agent's turn to the person's next one ─
+
+DAW_PY = os.path.join(SCRIPTS, "daw.py")
+BOOT = os.path.join(SCRIPTS, "session-boot.py")
+CLAUDE_MEASURES = {"human_wait": "stop", "subagents": True, "model": True}
+OPENCODE_MEASURES = {"human_wait": "last-tool", "subagents": True, "model": False}
+
+
+def _gate(monkeypatch, at, *argv, stdin=""):
+    """Run hook-gate.py in this process, its clock pinned to `at`."""
+    import io
+    monkeypatch.setattr(daw_receipt, "now_iso", lambda: at)
+    mod = _load("daw_gate_timing", "daw/scripts/hook-gate.py")
+    monkeypatch.setattr(sys, "argv", ["hook-gate.py", *argv])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    with pytest.raises(SystemExit) as exc:
+        mod.main()
+    return exc.value.code
+
+
+def _idle_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".daw-state.json").write_text(json.dumps(
+        {"phase": "IDLE", "tier": None, "ticket": None, "gates": {}, "history": []}))
+    return repo
+
+
+def _args(repo, mode, *extra):
+    return ("--mode", mode, "--state", str(repo / ".daw-state.json"), "--graph", GRAPH,
+            "--repo", str(repo)) + extra
+
+
+def _report_json(repo, ticket):
+    r = subprocess.run([sys.executable, DAW_PY, "report", ticket, "--repo", str(repo), "--json"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def _ticket_around(repo, turn, measures, tool):
+    """The turn the hooks wrote, inside a CLASSIFY that runs 09:50 → 10:20."""
+    hist = [{"timestamp": "2026-01-01T09:50:00Z", "from": "IDLE", "to": "CLASSIFY",
+             "action": "start", "tier": "FEATURE", "ticket": "FEAT-001"},
+            {"timestamp": "2026-01-01T10:20:00Z", "from": "CLASSIFY", "to": "DEFINE",
+             "action": "classified", "tier": "FEATURE", "ticket": "FEAT-001"}]
+    (repo / ".daw-state.json").write_text(json.dumps(
+        {"phase": "DEFINE", "tier": "FEATURE", "ticket": "FEAT-001", "gates": {},
+         "history": hist}))
+    with open(repo / ".daw-journal.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "session", "at": "2026-01-01T09:49:00Z", "tool": tool,
+                             "model": "unknown", "measures": measures}) + "\n")
+        fh.write(json.dumps(hist[0]) + "\n")
+        fh.write(json.dumps(turn) + "\n")
+        fh.write(json.dumps(hist[1]) + "\n")
+
+
+def test_claude_a_prompt_after_the_stop_records_the_wait_since_the_stop(tmp_path, monkeypatch):
+    repo = _idle_repo(tmp_path)
+    assert _gate(monkeypatch, "2026-01-01T09:59:58Z", *_args(repo, "post")) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:00:00Z", *_args(repo, "stop")) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn")) == 0
+    turns = [r for r in _journal(repo) if r.get("record") == "turn"]
+    assert turns == [{"record": "turn", "at": "2026-01-01T10:07:30Z",
+                      "idle_since": "2026-01-01T10:00:00Z", "idle_from": "stop"}], turns
+
+    _ticket_around(repo, turns[0], CLAUDE_MEASURES, "claude")
+    report = _report_json(repo, "FEAT-001")
+    classify = next(p for p in report["phases"] if p["phase"] == "CLASSIFY")
+    assert classify["human_wait"] == 450, classify
+    assert classify["wall"] == 1800 and classify["agent"] == 1350, classify
+    text = subprocess.run([sys.executable, DAW_PY, "report", "FEAT-001", "--repo", str(repo)],
+                          capture_output=True, text=True).stdout
+    assert "7m30s" in text, text
+
+
+def test_opencode_a_prompt_after_the_last_tool_records_the_wait_since_that_tool(
+        tmp_path, monkeypatch):
+    repo = _idle_repo(tmp_path)
+    assert _gate(monkeypatch, "2026-01-01T10:00:00Z",
+                 *_args(repo, "post", "--dialect", "standard")) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn")) == 0
+    turns = [r for r in _journal(repo) if r.get("record") == "turn"]
+    assert turns == [{"record": "turn", "at": "2026-01-01T10:07:30Z",
+                      "idle_since": "2026-01-01T10:00:00Z", "idle_from": "last-tool"}], turns
+
+    _ticket_around(repo, turns[0], OPENCODE_MEASURES, "opencode")
+    classify = next(p for p in _report_json(repo, "FEAT-001")["phases"]
+                    if p["phase"] == "CLASSIFY")
+    assert classify["human_wait"] == 450, classify
+
+
+def test_a_turn_with_no_recorded_activity_writes_no_turn_record(tmp_path, monkeypatch):
+    repo = _idle_repo(tmp_path)
+    assert _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn")) == 0
+    assert [r for r in _journal(repo) if r.get("record") == "turn"] == []
+    counter = repo / ".daw-sessions" / "turn"
+    assert counter.read_text() == "1", "the turn counter stopped counting"
+
+
+def test_the_stop_and_turn_modes_print_nothing(tmp_path, monkeypatch, capsys):
+    repo = _idle_repo(tmp_path)
+    _gate(monkeypatch, "2026-01-01T10:00:00Z", *_args(repo, "stop"))
+    _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn"))
+    out = capsys.readouterr()
+    assert out.out == "", "a turn hook's stdout is prepended to the user's message: %r" % out.out
+
+
+def _claude_project(tmp_path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    os.symlink(os.path.join(ROOT, "daw"), str(repo / ".daw"))
+    (repo / ".daw-state.json").write_text(json.dumps(
+        {"phase": "IDLE", "tier": None, "ticket": None, "gates": {}, "history": []}))
+    return repo, dict(os.environ, CLAUDE_PROJECT_DIR=str(repo))
+
+
+def test_claude_wires_a_stop_hook_that_records_the_end_of_the_turn(tmp_path):
+    for rel, root in (("adapters/claude/settings.json", "${CLAUDE_PROJECT_DIR}/.claude/hooks/"),
+                      ("adapters/claude/plugin-hooks.json",
+                       "${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/")):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            hooks = json.load(fh)["hooks"]
+        commands = [h["command"] for block in hooks.get("Stop", []) for h in block["hooks"]]
+        assert any(root + "stop.sh" in c for c in commands), (rel, commands)
+    repo, env = _claude_project(tmp_path)
+    hook = os.path.join(ROOT, "adapters", "claude", "hooks")
+    r = subprocess.run(["bash", os.path.join(hook, "stop.sh")], input="{}", env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == "", (r.returncode, r.stdout, r.stderr)
+    with open(repo / ".daw-sessions" / "last-activity", encoding="utf-8") as fh:
+        last = json.load(fh)
+    assert last["idle_from"] == "stop" and AT.match(last["at"]), last
+    r = subprocess.run(["bash", os.path.join(hook, "user-turn.sh")], input="{}", env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == ""
+    turn = [x for x in _journal(repo) if x.get("record") == "turn"]
+    assert len(turn) == 1 and turn[0]["idle_from"] == "stop" \
+        and turn[0]["idle_since"] == last["at"], turn
+
+
+def test_opencode_wires_the_turn_and_the_post_hook_it_is_measured_by():
+    with open(os.path.join(ROOT, "adapters", "opencode", "plugin", "daw.js"),
+              encoding="utf-8") as fh:
+        js = fh.read()
+    assert '"--mode", "turn"' in js and 'runGate("post"' in js
+
+
+# ── The session record: which tool, which model, what it measures ───────────
+
+def _adapter(tool):
+    with open(os.path.join(ROOT, "adapters", tool, "adapter.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def test_every_adapter_declares_what_it_measures():
+    for tool in ("claude", "codex", "copilot", "cursor", "gemini", "opencode"):
+        m = _adapter(tool).get("measures")
+        assert isinstance(m, dict), tool
+        assert m.get("human_wait") in ("stop", "last-tool", False), (tool, m)
+        assert isinstance(m.get("subagents"), bool) and isinstance(m.get("model"), bool), (tool, m)
+    assert _adapter("claude")["measures"] == CLAUDE_MEASURES
+    assert _adapter("opencode")["measures"]["human_wait"] == "last-tool"
+
+
+def test_each_adapter_passes_the_measures_its_adapter_json_declares():
+    """The hook that boots the session hands session-boot the measures; they
+    must be the ones adapter.json documents, or the report says the wrong thing."""
+    shims = {"claude": "adapters/claude/hooks/session-start.sh",
+             "codex": "adapters/codex/hooks/session-start.sh",
+             "copilot": "adapters/copilot/scripts/session-start.sh",
+             "cursor": "adapters/cursor/hooks/session-start.sh",
+             "gemini": "adapters/gemini/hooks/session-start.sh",
+             "opencode": "adapters/opencode/plugin/daw.js"}
+    for tool, rel in shims.items():
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            text = fh.read()
+        m = re.search(r"--measures['\"]?,?\s*['\"]?(\{[^']*?\})['\"]", text)
+        assert m, "%s passes no --measures to the session boot" % rel
+        assert json.loads(m.group(1)) == _adapter(tool)["measures"], (tool, m.group(1))
+        assert re.search(r"--tool['\"]?,?\s*['\"]?%s\b" % tool, text), (tool, rel)
+
+
+def test_the_session_record_names_the_tool_the_model_and_what_it_measures(tmp_path):
+    repo, _ = _claude_project(tmp_path)
+    r = subprocess.run([sys.executable, BOOT, "--repo", str(repo), "--session-id", "s1",
+                        "--tool", "claude", "--measures", json.dumps(CLAUDE_MEASURES),
+                        "--hook-input"],
+                       input=json.dumps({"session_id": "s1", "model": "claude-opus-5-5"}),
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    sessions = [x for x in _journal(repo) if x.get("record") == "session"]
+    assert len(sessions) == 1, sessions
+    s = sessions[0]
+    assert s["tool"] == "claude" and s["model"] == "claude-opus-5-5", s
+    assert s["measures"] == CLAUDE_MEASURES and AT.match(s["at"]), s
+
+
+def test_a_session_whose_hook_names_no_model_records_unknown(tmp_path):
+    repo, _ = _claude_project(tmp_path)
+    subprocess.run([sys.executable, BOOT, "--repo", str(repo), "--session-id", "s1",
+                    "--tool", "codex", "--measures", '{"human_wait": false}', "--hook-input"],
+                   input="{}", capture_output=True, text=True)
+    s = [x for x in _journal(repo) if x.get("record") == "session"][0]
+    assert s["model"] == "unknown", s

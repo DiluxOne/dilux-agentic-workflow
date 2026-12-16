@@ -29,4 +29,5 @@ try: print(json.load(sys.stdin).get('sessionId') or '')
 except Exception: print('')" 2>/dev/null || true)"
 [ -n "$SID" ] || SID="copilot-$$"
 
-exec python3 "$BOOT" --repo "$REPO" --session-id "$SID" --format json --method "$DAW"
+exec python3 "$BOOT" --repo "$REPO" --session-id "$SID" --format json --method "$DAW" \
+  --tool copilot --measures '{"human_wait": false, "subagents": false, "model": false}'

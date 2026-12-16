@@ -23,4 +23,5 @@ try: print(json.load(sys.stdin).get('session_id') or '')
 except Exception: print('')" 2>/dev/null || true)"
 [ -n "$SID" ] || SID="gemini-$$"
 
-exec python3 "$BOOT" --repo "$REPO" --session-id "$SID" --format nested --method "$DAW"
+exec python3 "$BOOT" --repo "$REPO" --session-id "$SID" --format nested --method "$DAW" \
+  --tool gemini --measures '{"human_wait": false, "subagents": false, "model": false}'

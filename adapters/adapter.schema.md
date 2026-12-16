@@ -56,6 +56,11 @@ silently ignores half the framework:
 | `context_file` | no | The file the activation snippet is appended to (`CLAUDE.md`, `AGENTS.md`, …). |
 | `snippet` | no | Only when the tool needs special syntax. Omit it and the shared, tool-neutral `daw/activation.snippet.md` is used. |
 | `choice_prompt` | no | `{tool, note}` — what this tool calls the thing that turns a question into options the user picks from. All six have one and each calls it something different, which is exactly the kind of difference this file exists to absorb: the rule that a choice is offered as a choice is written once, in `daw/orchestrator.md`, and only the name lives here. Omit it and the fallback is a numbered list, which every terminal can render. |
+| `measures` | yes | What `daw report` can measure on this tool, written into the `session` record at each session start (the session-start shim passes it to `session-boot.py --measures`, and the suite keeps the two equal). A figure the tool cannot measure is reported as "not measured", never as zero. See `docs/MEASURING.md`. |
+| `measures.human_wait` | yes | `"stop"` when the tool has an end-of-turn event wired to `hook-gate.py --mode stop` and a user-prompt event wired to `--mode turn`; `"last-tool"` when only the user-prompt event is wired and the wait runs from the last post hook (it overstates the wait by the agent's final reply); `false` when no user-prompt event is wired. |
+| `measures.subagents` | yes | `true` when the tool's hooks see the subagent call and run `hook-gate.py --mode subagent` before and after it. |
+| `measures.model` | yes | `true` when the tool's session-start hook input names the model and the shim passes it (`--hook-input`). Never read from credentials or the tool's private files. |
+| `_measures_note` | no | Why this tool measures what it does, in a sentence: which events are wired, or why none is. |
 
 ## Template placeholders
 

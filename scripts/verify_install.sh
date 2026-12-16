@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=699
+EXPECT_CHECKS=701
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -879,7 +879,7 @@ root = sys.argv[1]
 for name, var in (("settings.json", "CLAUDE_PROJECT_DIR"), ("plugin-hooks.json", "CLAUDE_PLUGIN_ROOT")):
     hooks = json.load(open(f"{root}/adapters/claude/{name}", encoding="utf-8"))["hooks"]
     cmds = [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
-    assert len(cmds) == 7, f"{name}: {len(cmds)} commands"
+    assert len(cmds) == 8, f"{name}: {len(cmds)} commands"
     for c in cmds:
         assert re.fullmatch(r'bash "\$\{%s\}/[^"\s]+\.sh"' % var, c), f"{name}: unquoted {c!r}"
 PY
@@ -910,8 +910,8 @@ for groups in hooks.values():
 print(f"ran={ran} refused={refused}")
 PY
 )
-[ "$SP_OUT" = "ran=7 refused=True" ] \
-  && ok "from a repo whose path has a space, all seven Claude hooks run and the gate still refuses" \
+[ "$SP_OUT" = "ran=8 refused=True" ] \
+  && ok "from a repo whose path has a space, all eight Claude hooks run and the gate still refuses" \
   || bad "from a repo whose path has a space, the Claude hooks do not run ($SP_OUT)"
 
 # ── Upgrading must upgrade, and must not touch what you made yours ────────────
@@ -6436,7 +6436,7 @@ for groups in settings["hooks"].values():
             if '"' in h["command"]:
                 h["command"] = h["command"].replace('"', "")
                 unquoted += 1
-assert unquoted == 7, f"the install wired {unquoted} quoted commands, not 7"
+assert unquoted == 8, f"the install wired {unquoted} quoted commands, not 8"
 mine = {"hooks": [{"type": "command", "command": "bash my-own-hook.sh"}]}
 settings["hooks"]["PreToolUse"].append(mine)
 json.dump(settings, open(spath, "w", encoding="utf-8"), indent=2)

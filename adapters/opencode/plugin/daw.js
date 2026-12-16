@@ -189,7 +189,8 @@ const wire = (directory) => {
   const sessionBoot = (sid) => {
     if (!existsSync(join(daw, "orchestrator.md"))) return
     try {
-      const out = execFileSync("python3", [boot, "--repo", directory, "--session-id", sid], {
+      const out = execFileSync("python3", [boot, "--repo", directory, "--session-id", sid,
+                                              "--tool", "opencode", "--measures", '{"human_wait": "last-tool", "subagents": true, "model": false}'], {
         stdio: ["ignore", "pipe", "pipe"],
       }).toString().trim()
       if (out) console.log(out)
