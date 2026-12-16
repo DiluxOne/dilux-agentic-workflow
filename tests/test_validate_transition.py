@@ -1849,6 +1849,7 @@ def _gh_logging_stub(tmp_path):
         'echo "--" >> "$GH_ARGS_LOG"\n'
         'case "$*" in\n'
         '  *view*) echo "${GH_VIEW_OUT:-{\\}}"; exit "${GH_VIEW_RC:-0}";;\n'
+        '  *--search*) echo "${GH_SEARCH_OUT:-${GH_LIST_OUT:-[]}}"; exit "${GH_LIST_RC:-0}";;\n'
         '  *)      echo "${GH_LIST_OUT:-[]}"; exit "${GH_LIST_RC:-0}";;\n'
         "esac\n", encoding="utf-8")
     gh.chmod(0o755)
@@ -1924,6 +1925,46 @@ def test_c3_the_ticket_own_merge_closes_it_and_the_forge_is_asked_about_it(tmp_p
         assert "--state" in args and args[args.index("--state") + 1] == "merged", args
         assert "--search" in args and "T-1" in args[args.index("--search") + 1], args
         assert "all" not in args, "the gate still lists PRs of any state: %r" % args
+
+
+def test_c3_a_merge_the_head_search_misses_is_found_by_the_plain_listing(tmp_path):
+    # GitHub may read `head:T-1` as the WHOLE branch name, and then the search
+    # returns nothing for `feat/T-1-the-work`. The stub answers the search with
+    # nothing and the plain listing with the merge: the gate must still see it.
+    binpath, log = _gh_logging_stub(tmp_path)
+    env = {"GH_SEARCH_OUT": "[]", "GH_LIST_OUT": _merged_only("feat/T-1-the-work")}
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      **env)
+    assert merged is True, "a merge the head: search missed was refused: %r" % merged
+    calls = _gh_calls(log)
+    assert len(calls) == 2, calls
+    assert "--search" in calls[0], calls
+    plain = calls[1]
+    assert "--search" not in plain, plain
+    assert plain[plain.index("--state") + 1] == "merged", plain
+    assert int(plain[plain.index("--limit") + 1]) >= 1000, plain
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   **env)
+    assert why is None, "a forge-confirmed done was refused: %r" % why
+
+
+def test_c3_the_plain_listing_still_answers_through_the_matcher(tmp_path):
+    # The fallback is no back door: T-11's merge in the plain listing is not
+    # T-1's, and a listing the forge failed to give is unknown, not "no".
+    binpath, log = _gh_logging_stub(tmp_path)
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_SEARCH_OUT="[]", GH_LIST_OUT=_merged_only("feat/T-11-other-work"))
+    assert merged is False, merged
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_SEARCH_OUT="[]", GH_LIST_OUT="not json")
+    assert merged is None, merged
 
 
 def test_c4_a_receipt_for_t11s_pr_does_not_close_t1(tmp_path):
@@ -2008,5 +2049,7 @@ def test_c6_a_mutation_restoring_the_substring_test_is_caught_at_both_gates(tmp_
     # Every answer above came from the stub: the log holds each call, so no
     # real forge and no model was asked.
     calls = _gh_calls(log)
-    assert sum(1 for c in calls if c[:2] == ["pr", "list"]) == 4, calls
+    # The mutant opens on the search (2 calls); the real gate refuses it and
+    # then asks the plain listing too, which refuses again (2 heads x 2).
+    assert sum(1 for c in calls if c[:2] == ["pr", "list"]) == 6, calls
     assert sum(1 for c in calls if c[:2] == ["pr", "view"]) == 2, calls

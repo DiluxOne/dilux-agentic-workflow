@@ -3467,19 +3467,37 @@ def _family_child_merged(root, repo_slug, ticket):
     ticket's id. The forge stays the sole authority; nothing local can vouch
     for another repository.
 
-    The forge is asked only for MERGED pull requests whose head carries the
-    ticket (`--search head:<ticket>`), never for the repository's last 100 of
-    any state: a child merged before that window closed must still count.
-    The search only narrows the question; the matcher has the last word, so
-    a search that returns too much (T-11, `-row-`) cannot open the gate.
+    The forge is asked only for MERGED pull requests, never for the
+    repository's last 100 of any state: a child merged before that window
+    closed must still count. It is asked first with `--search head:<ticket>`
+    to narrow the answer; GitHub's documentation does not promise that
+    `head:` matches a prefix of the branch (`feat/<ticket>-...`) rather than
+    the whole name, so when that search yields no PR the matcher accepts, the
+    gate asks once more with no search at all, over the last 1000 merged PRs.
+    A search that only narrows can then never refuse a genuine merge. The
+    matcher has the last word on both answers, so a search that returns too
+    much (T-11, `-row-`) cannot open the gate.
     """
     if not ticket or "\x00" in ticket:
         return False                     # no branch names a row with no ticket
+    searched = _family_merged_prs(root, repo_slug,
+                                  ["--search", "head:%s" % ticket, "--limit", "100"])
+    if searched is None:
+        return None
+    if _family_mine_merged(ticket, searched):
+        return True
+    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])
+    if listed is None:
+        return None
+    return _family_mine_merged(ticket, listed)
+
+
+def _family_merged_prs(root, repo_slug, narrowing):
+    """The repo's MERGED PRs as the forge lists them, or None for unknown."""
     try:
         out = subprocess.run(
-            ["gh", "pr", "list", "--repo", repo_slug, "--state", "merged",
-             "--search", "head:%s" % ticket,
-             "--limit", "100", "--json", "headRefName,state,number"],
+            ["gh", "pr", "list", "--repo", repo_slug, "--state", "merged"]
+            + narrowing + ["--json", "headRefName,state,number"],
             cwd=root, capture_output=True, text=True, timeout=20,
             stdin=subprocess.DEVNULL)
     except Exception:
@@ -3492,11 +3510,14 @@ def _family_child_merged(root, repo_slug, ticket):
         return None
     if not isinstance(prs, list):
         return None
+    return prs
+
+
+def _family_mine_merged(ticket, prs):
+    """Does a MERGED PR in `prs` have a head branch that names `ticket`?"""
     mine = [p for p in prs if isinstance(p, dict)
             and _branch.ticket_names_branch(ticket, p.get("headRefName"))]
-    if any(str(p.get("state", "")).upper() == "MERGED" for p in mine):
-        return True
-    return False
+    return any(str(p.get("state", "")).upper() == "MERGED" for p in mine)
 
 
 def family_index_write_denied(target, root, tool_name, tool_input):

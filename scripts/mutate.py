@@ -313,6 +313,12 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           '            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]',
           '            and ticket.lower() in str(p.get("headRefName", "")).lower()]')),
+    # #95 review: GitHub's `head:` search may match whole branch names only,
+    # so a merge it misses must still be found by the plain merged listing.
+    ("the family gate trusts the head: search alone and refuses merges it misses",
+     edit("daw/scripts/validate-transition.py",
+          '    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])',
+          "    listed = []")),
     ("a pull request closed without merging satisfies the receipt check",
      edit("daw/scripts/validate-transition.py",
           '    if str(pr.get("state", "")).upper() in ("OPEN", "MERGED"):',
