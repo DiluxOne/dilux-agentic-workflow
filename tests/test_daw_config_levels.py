@@ -8,6 +8,7 @@ allows. Every refusal here has its fault in `scripts/mutate.py`.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -504,3 +505,134 @@ def test_config_show_exits_2_on_a_config_it_cannot_read(repo, home):
     write(repo, "version: 1\nspec-format: markdown\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo))
     assert out.returncode == 2 and "markdown" in out.stderr and out.stdout == ""
+
+
+# ── C8: every refusal is tested and has its fault in scripts/mutate.py ────────
+
+@pytest.mark.parametrize("text,why", [
+    ("version: 2\nflow: [a] b\n", "line 2: text after the closing `]`"),
+    ("version: 2\nflow: [a, , b]\n", "line 2: an empty item"),
+    ("version: 2\n...\nflow: 1\n", "line 3: text after the end of the document"),
+    ("version: 2\ntools:\n  - a\n  b: 1\n", "line 4: expected a list item"),
+    ("- a\n", "line 1: a list item where `key: value` was expected"),
+    ("version: 2\nmodels:\n", "line 2: `models` has no value"),
+    ("version: 2\nmodels:\n  - a: 1\n", "line 3: a list of anything other than scalars"),
+])
+def test_the_rest_of_what_the_parser_refuses(text, why):
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.parse(text)
+    assert why in str(exc.value), str(exc.value)
+
+
+@pytest.mark.parametrize("rules,why", [
+    ([], "the schema is not an object"),
+    ({"type": "object", "pattern": "x", "properties": {}}, "the schema uses pattern"),
+    ({"type": "object", "properties": {"k": 1}}, "`k` is not an object"),
+    ({"type": "object", "properties": {"k": {
+        "type": "array", "items": {"type": "string", "pattern": "x"},
+        "x-daw-levels": ["organization"], "x-daw-merge": "own"}}}, "`k` items use pattern"),
+])
+def test_what_the_schema_check_refuses_at_the_top(rules, why):
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(rules)
+    assert why in str(exc.value), str(exc.value)
+
+
+def test_a_type_the_validator_does_not_know_is_refused():
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.validate({"version": 2, "limit": 1.5}, _with("limit", type="number"))
+    assert "type 'number'" in str(exc.value)
+
+
+def test_two_organization_files_cannot_both_set_a_fixed_key():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "spec-format": "openspec"}),
+                ("organization", REPO, {"version": 2, "spec-format": "daw"}))
+    assert "`fixed`" in str(exc.value) and "`spec-format`" in str(exc.value)
+
+
+def test_resolve_refuses_an_unknown_level_and_an_invalid_file():
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("team", ORG, {"version": 2}))
+    assert "'team' is not a level" in str(exc.value)
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolve(("organization", ORG, {"version": 2, "limit": "many"}))
+    assert ORG in str(exc.value) and "`limit` must be an integer" in str(exc.value)
+
+
+# Each refusal: a piece of its message in daw_config.py, and a piece of the
+# label of the fault in scripts/mutate.py that takes it away.
+REFUSALS = [
+    ("is YAML this reader does not read", "anchors, aliases and tags are read"),
+    ("a list of anything other than scalars is not read\" % lineno)",
+     "a flow list may hold a list"),
+    ("text after the closing `]`", "text after a flow list"),
+    ("an empty item in the list", "an empty flow list item"),
+    ("the list is never closed", "a flow list never closed"),
+    ("a tab in the indentation", "a tab in the indentation"),
+    ("a second document", "a second document"),
+    ("text after the end of the document", "text after `...`"),
+    ("nested deeper than four levels", "nesting deeper than four levels"),
+    ("`%s` has no value\" % (pline", "a key with nothing under it"),
+    ("`%s` has no value\" % (pending", "a last key with nothing under it"),
+    ("does not match any level above it", "uneven indentation"),
+    ("expected a list item", "a mapping line inside a block list"),
+    ("a list of anything other than scalars is not read\"\n", "a block list may hold"),
+    ("a list item where `key: value` was expected", "a list item where a key belongs"),
+    ("is written twice", "a nested key written twice"),
+    ("version 1 is flat", "a version 1 file may nest"),
+    ("the schema is not an object", "a schema that is not an object"),
+    ("the schema's `%s` is not an object", "a schema key that is not an object"),
+    ("the schema's `%s` uses %s, which this reader does not check\"\n                          % (dotted",
+     "a schema key with an unknown keyword"),
+    ("has no x-daw-levels", "a schema key without x-daw-levels"),
+    ("it must list some of", "a schema key with wrong x-daw-levels"),
+    ("has no x-daw-merge", "a schema key without x-daw-merge"),
+    ("it must be one of %s\"", "a schema key with an unknown x-daw-merge"),
+    ("where its parent `%s` may not", "a leaf settable where its parent is not"),
+    ("is `fixed`, which only the organization sets", "a `fixed` key other levels may set"),
+    ("items use %s", "list items with an unknown keyword"),
+    ("is an object, so its x-daw-merge", "an object that merges like a leaf"),
+    ("needs type: integer", "`lower` or `higher` on a non-integer"),
+    ("needs type: array", "`subset` or `superset` on a non-array"),
+    ("needs an \"", "`stricter-enum` without an enum"),
+    ("so its x-daw-allowed-in", "`allowed-in` without its organization list"),
+    ("which only an `allowed-in`", "x-daw-allowed-in on another key"),
+    ("which this reader does not check\"\n                      % (name, rule[\"type\"])",
+     "a type the validator does not know"),
+    ("must be at least", "a value under its minimum"),
+    ("must be at most", "a value over its maximum"),
+    ("\"%s[%d]\"", "list items unchecked"),
+    ("only the organization sets it (`fixed`)", "a second organization file moves a `fixed`"),
+    ("a lower level may only lower it", "a lower level raises a `lower` number"),
+    ("a lower level may only raise it", "a lower level lowers a `higher` number"),
+    ("may only drop items", "a lower level adds to a `subset` list"),
+    ("may only add items", "a lower level drops from a `superset` list"),
+    ("may only move it towards", "a lower level loosens a `stricter-enum`"),
+    ("which is not in `%s`", "an `allowed-in` value outside the organization's list"),
+    ("is not a level", "an unknown level"),
+    ("raise Invalid(\"%s: %s\" % (path", "a file that breaks the schema is resolved"),
+    ("cannot be set at the %s level", "a level sets a key its x-daw-levels leaves out"),
+    ("is not a regular file", "a symlinked config file is read"),
+    ("(the user level)", "a broken user file is not named"),
+]
+
+
+def test_read_alone_refuses_a_file_that_breaks_the_schema(repo):
+    path = write(repo, "version: 1\nspec-format: markdown\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.read(path)
+    assert "markdown" in str(exc.value)
+
+
+def test_every_refusal_has_its_fault_in_mutate():
+    source = open(os.path.join(SCRIPTS, "daw_config.py"), encoding="utf-8").read()
+    mutate = _load("mutate_for_config", "scripts/mutate.py")
+    labels = [label for label, fault in mutate.MUTATIONS
+              if getattr(fault, "probe", (None, None))[1] == "daw/scripts/daw_config.py"]
+    for message, label in REFUSALS:
+        assert message in source, "the refusal %r is gone from daw_config.py" % message
+        assert any(label in got for got in labels), \
+            "no fault in scripts/mutate.py takes away %r (label with %r)" % (message, label)
+    sites = len(re.findall(r"raise Invalid\(|\brefuse\(\"", source))
+    assert len(labels) >= len(REFUSALS) >= 45, (len(labels), len(REFUSALS), sites)
