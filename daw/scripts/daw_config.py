@@ -467,7 +467,8 @@ def _leaves(data, rule, prefix=""):
 
 def _merge(dotted, rule, value, mine, theirs):
     """Refuse `value`, set at level `mine`, when it moves what `theirs` set
-    against the key's `x-daw-merge`. `mine` and `theirs` are (level, path)."""
+    against the key's `x-daw-merge`. `mine` is (level, path); `theirs` is
+    (level, path, value) of the file that set it last."""
     how = rule.get("x-daw-merge")
     before = theirs[2]
 
@@ -633,7 +634,7 @@ def show(repo, as_json=False, workspace=None, out=None):
     else:
         for dotted, entry in view.items():
             value = entry["value"]
-            shown = json.dumps(value) if isinstance(value, (list, bool)) else value
+            shown = json.dumps(value) if isinstance(value, (list, bool, dict)) else value
             out.write("%s: %s  (%s)\n" % (dotted, shown, entry["level"]))
     return 0
 
