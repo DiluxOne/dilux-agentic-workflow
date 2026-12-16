@@ -1436,6 +1436,12 @@ MUTATIONS = [
           "        if forge_err:\n"
           "            return _fail(_fip._unasked(slug, ticket, forge_err))\n",
           "")),
+    ("a failed question in the walk reads as sin merge",
+     edit("daw/scripts/family_next.py",
+          "        if forge_err:\n"
+          "            # A failed question",
+          "        if False:\n"
+          "            # A failed question")),
     ("the forge question forgets the row's own ticket",
      edit("daw/scripts/family_index_pr.py",
           "        pr, forge_err = _merged_child_pr(child_slug, row_ticket)",
