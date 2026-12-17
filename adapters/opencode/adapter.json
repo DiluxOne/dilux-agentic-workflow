@@ -44,5 +44,11 @@
   "choice_prompt": {
     "tool": "question",
     "note": "the question tool — header, question, options, and a free answer"
-  }
+  },
+  "measures": {
+    "human_wait": "last-tool",
+    "subagents": true,
+    "model": false
+  },
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No end-of-turn event is wired, so human wait runs from the last post hook (it overstates the wait by the final reply); tool.execute.before/after on its task tool time subagents; no hook input names the model."
 }

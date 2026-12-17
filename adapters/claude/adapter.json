@@ -37,5 +37,11 @@
   "choice_prompt": {
     "tool": "AskUserQuestion",
     "note": "the AskUserQuestion tool"
-  }
+  },
+  "measures": {
+    "human_wait": "stop",
+    "subagents": true,
+    "model": true
+  },
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). Stop ends the turn, UserPromptSubmit starts the next, PreToolUse/PostToolUse on Agent|Task time subagents, SessionStart's input names the model."
 }

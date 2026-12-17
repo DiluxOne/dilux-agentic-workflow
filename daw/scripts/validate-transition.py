@@ -425,6 +425,11 @@ def _check_entry_shape(entry):
     ts = entry.get("timestamp", "")
     if not isinstance(ts, str) or not _ISO8601.match(ts):
         raise Block(f"non-ISO-8601 timestamp in history: {ts!r}")
+    # `by` is the session's self-declared git identity: recorded, never read by
+    # a rule. Optional (entries written before it existed have none), but when
+    # present it is a name, not a structure something could hide in.
+    if "by" in entry and not isinstance(entry["by"], str):
+        raise Block(f"`by` in a history entry is not a string: {entry['by']!r}")
 
 
 def _check_idle_invariant(new_state):
@@ -2613,6 +2618,30 @@ def _lock(fh):
         pass
 
 
+def _now_at():
+    """The moment a journal record is written, from the clock transitions use.
+
+    One clock (`daw_receipt.now_iso`), so `daw report` subtracts readings of the
+    same thing. Imported late, like the seal, so a validator that cannot load
+    its sibling still writes the record — stamped by the same formula.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import daw_receipt
+        return daw_receipt.now_iso()
+    except Exception:                                         # noqa: BLE001
+        return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stamp(line):
+    """`at` on a record that is not a transition. A transition copied from the
+    history keeps its own `timestamp` and nothing else: it is the history, byte
+    for byte, and `_check_state_not_erased` counts it as such."""
+    if isinstance(line, dict) and not ("from" in line and "to" in line) and "at" not in line:
+        line = dict(line, at=_now_at())
+    return line
+
+
 def _journal_append(state_path, lines):
     """Best effort by design: a journal that cannot be written must not block a
     legal pipeline, it only costs the extra guarantee.
@@ -2623,7 +2652,7 @@ def _journal_append(state_path, lines):
         with open(journal_path(state_path), "a", encoding="utf-8") as fh:
             _lock(fh)
             for line in lines:
-                fh.write(json.dumps(line, sort_keys=True) + "\n")
+                fh.write(json.dumps(_stamp(line), sort_keys=True) + "\n")
     except (OSError, TypeError, ValueError):
         pass
 
@@ -2712,7 +2741,7 @@ def record_journal(state_path):
                               "ticket": state.get("ticket"),
                               "phase": phase_now})
             for line in lines:
-                fh.write(json.dumps(line, sort_keys=True) + "\n")
+                fh.write(json.dumps(_stamp(line), sort_keys=True) + "\n")
     except (OSError, TypeError, ValueError):
         pass
 

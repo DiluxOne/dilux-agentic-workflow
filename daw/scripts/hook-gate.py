@@ -27,6 +27,9 @@ import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import daw_receipt  # noqa: E402  (the one clock every record is stamped with)
 
 
 def _touch_marker(repo, session_id):
@@ -668,6 +671,101 @@ def consume_spent_proposal(repo):
             pass
 
 
+# ── Time, recorded and never judged ──────────────────────────────────────────
+#
+# What `daw report` measures as human wait is the gap between the end of the
+# agent's turn and the person's next prompt. The end is written to
+# `.daw-sessions/last-activity` by the tool's end-of-turn event where it has one
+# (`--mode stop`, idle_from "stop"), and by every post hook otherwise (idle_from
+# "last-tool", which overstates the wait by the agent's final reply). The turn
+# hook reads it and appends a `turn` record. None of this decides anything, and
+# every write is best effort: bookkeeping must never fail a hook.
+
+def _last_activity_path(repo):
+    return os.path.join(repo or ".", ".daw-sessions", "last-activity")
+
+
+def _pipeline_started(repo, state=None):
+    """Whether this project has a DAW pipeline: a state file, or a drop-in
+    install. The same test as `started` in session-boot.py. A plugin's hooks
+    load in every repository the person opens, and DAW stays read-only in one
+    with no pipeline, so the timing bookkeeping writes nothing there."""
+    root = repo or (os.path.dirname(os.path.abspath(state)) if state else ".")
+    if not state:
+        state = os.path.join(root, ".daw-state.json")
+    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))
+
+
+def mark_activity(repo, idle_from):
+    if not _pipeline_started(repo):
+        return
+    try:
+        path = _last_activity_path(repo)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"at": daw_receipt.now_iso(), "idle_from": idle_from}, fh)
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def _journal_record(state, record):
+    """Append one record to the journal through the validator's one writer,
+    which stamps `at`. Best effort."""
+    try:
+        vt = _VALIDATOR or _load_validator()
+        vt._journal_append(state, [record])
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def record_turn(repo, state):
+    """The person spoke: how long had the agent been idle, and since what."""
+    if not _pipeline_started(repo, state):
+        return
+    try:
+        with open(_last_activity_path(repo), encoding="utf-8") as fh:
+            last = json.load(fh)
+        since, source = last.get("at"), last.get("idle_from")
+    except Exception:                                         # noqa: BLE001
+        return
+    # Consumed: the next turn's wait starts from the next activity, never again
+    # from this one, so two prompts with nothing between them are not one wait
+    # counted twice.
+    try:
+        os.unlink(_last_activity_path(repo))
+    except OSError:
+        pass
+    if not isinstance(since, str) or source not in ("stop", "last-tool"):
+        return
+    _journal_record(state, {"record": "turn", "at": daw_receipt.now_iso(),
+                            "idle_since": since, "idle_from": source})
+
+
+def record_subagent(state, dialect, event_name, raw):
+    """A subagent call started or ended: journal it, by name.
+
+    The name is what the orchestrator dispatched (`subagent_type`), else the
+    call's description, else `unknown`. This never decides anything and has no
+    refusal path: whatever goes wrong, the call goes ahead untimed.
+    """
+    if not _pipeline_started(None, state):
+        return
+    try:
+        try:
+            event = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            event = {}
+        if not isinstance(event, dict):
+            event = {}
+        _, tool_input, _, _, _ = normalize(event, dialect)
+        name = tool_input.get("subagent_type") or tool_input.get("description")
+        name = name.strip() if isinstance(name, str) and name.strip() else "unknown"
+        _journal_record(state, {"record": "subagent", "name": name[:200],
+                                "event": event_name, "at": daw_receipt.now_iso()})
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
 def allow(dialect):
     # Tools that read a JSON verdict want a well-formed one; the rest treat any
     # stdout on an allow as noise, so they get silence. Cursor is explicit
@@ -689,7 +787,10 @@ def main():
     # The choices come off the table itself, so the two cannot disagree: a name
     # the table does not carry is a mistake, not a quiet fall back to generic.
     ap.add_argument("--dialect", choices=tuple(DIALECTS), default="standard")
-    ap.add_argument("--mode", choices=("pre", "post", "commit", "turn"), default="pre")
+    ap.add_argument("--mode", choices=("pre", "post", "commit", "turn", "stop", "subagent"),
+                    default="pre")
+    ap.add_argument("--event", choices=("start", "end"), default="start",
+                    help="--mode subagent: the call is starting or has ended")
     ap.add_argument("--state", required=True)
     ap.add_argument("--graph", required=True)
     ap.add_argument("--repo", default=None,
@@ -705,6 +806,27 @@ def main():
                     help="the method root (.daw, or the plugin's copy); no phase writes inside it")
     args = ap.parse_args()
 
+    if args.mode == "subagent":
+        # Timing, separate from the write gate: it records and always allows.
+        # There is no deny on this path, so it cannot be used to block a
+        # subagent, and it fails open on anything (see the guard at the bottom).
+        try:
+            _VALIDATOR = _load_validator()
+        except Exception:                                     # noqa: BLE001
+            _VALIDATOR = None
+        try:
+            raw = sys.stdin.read()
+        except Exception:                                     # noqa: BLE001
+            raw = ""
+        record_subagent(args.state, args.dialect, args.event, raw)
+        allow(args.dialect)
+
+    if args.mode == "stop":
+        # The agent's turn ended. Recorded, and nothing else: no verdict, no
+        # output, exit 0 whatever happens.
+        mark_activity(args.repo, "stop")
+        sys.exit(0)
+
     if args.mode == "turn":
         # The user just spoke. Two things follow from that and nothing else
         # does: whatever was being proposed to them has now been seen, and a
@@ -712,6 +834,7 @@ def main():
         # allowed to take its next arrow. This decides nothing and prints
         # nothing: whatever a hook on this event writes to stdout is prepended
         # to the user's own message.
+        record_turn(args.repo, args.state)
         seal_proposal(args.repo)
         try:
             counter = os.path.join(args.repo or ".", ".daw-sessions", "turn")
@@ -730,6 +853,9 @@ def main():
     _VALIDATOR = vt = _load_validator()
 
     if args.mode == "post":
+        # The last thing the agent did, for the human-wait measure on tools with
+        # no end-of-turn event. Before judgment, and it never fails the hook.
+        mark_activity(args.repo, "last-tool")
         # Bookkeeping before judgment: if the commit the user approved now
         # exists on HEAD — or the merge they approved is MERGED at the forge —
         # its proposal and seal are spent. This decides nothing about the state
@@ -880,6 +1006,12 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:                                  # noqa: BLE001
+        _argv = sys.argv[1:]
+        if any(a == "--mode" and _argv[i + 1:i + 2] == ["subagent"] for i, a in enumerate(_argv)) \
+                or "--mode=subagent" in _argv:
+            # The timing hook fails OPEN: it has no verdict to give, and a
+            # subagent refused over bookkeeping would be the bigger fault.
+            sys.exit(0)
         _d = "standard"
         if "--dialect" in sys.argv:
             try:

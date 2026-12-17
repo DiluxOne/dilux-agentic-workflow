@@ -1814,6 +1814,8 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
     assert (root / ".daw-sessions" / receipts[0]).read_text(encoding="utf-8") == \
         "spec-FEAT-001.md\ntier: FEATURE\n"
     journal = [json.loads(ln) for ln in open(root / ".daw-journal.jsonl", encoding="utf-8")]
+    # Its moment (#97) is the one key added since; the record is otherwise today's.
+    assert all(__import__("re").match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", r.pop("at", "")) for r in journal)
     assert journal == [{"record": "receipt", "name": "spec-validated-" + today,
                         "file": "spec-FEAT-001.md", "tier": "FEATURE"}], journal
 

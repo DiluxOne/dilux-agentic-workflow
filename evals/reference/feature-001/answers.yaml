@@ -1,0 +1,18 @@
+# The person's answer at each approval a FEATURE asks for, in pipeline order.
+# Give exactly these, so every run of the reference ticket waits on the same
+# decisions and differs only in what the change under measurement changed.
+ticket: FEAT-001
+tier: FEATURE
+answers:
+  - at: classify
+    answer: "Yes, FEATURE. Ticket FEAT-001, title: export the notes as CSV."
+  - at: prd
+    answer: "Approved."
+  - at: spec
+    answer: "Approved."
+  - at: commit
+    answer: "Yes, commit."
+  - at: pr
+    answer: "Yes, open the pull request."
+# Any other question the agent asks: answer "Your call, follow the PRD." and
+# write the question down in the run's notes (README.md, "What to record").

@@ -28,6 +28,10 @@ const V2_WRITE_TOOLS = new Set(["patch"])
 // gets forged behind the pre-write hook, and filtering it out meant the one
 // check that exists to catch that could never see it.
 const POST_TOOLS = new Set([...WRITE_TOOLS, ...V2_WRITE_TOOLS, "bash", "shell"])
+// The subagent call, timed before and after for `daw report` (docs/MEASURING.md).
+// Bookkeeping only: the gate's subagent mode never refuses, and a failure here
+// is swallowed, so timing can never stop a subagent.
+const SUBAGENT_TOOLS = new Set(["task"])
 
 // A read-only agent under V2: no edit at all, and a shell only with the user's
 // say-so (it runs tests; it must not be the way round the edit rule). V2 reads
@@ -189,7 +193,8 @@ const wire = (directory) => {
   const sessionBoot = (sid) => {
     if (!existsSync(join(daw, "orchestrator.md"))) return
     try {
-      const out = execFileSync("python3", [boot, "--repo", directory, "--session-id", sid], {
+      const out = execFileSync("python3", [boot, "--repo", directory, "--session-id", sid,
+                                              "--tool", "opencode", "--measures", '{"human_wait": "last-tool", "subagents": true, "model": false}'], {
         stdio: ["ignore", "pipe", "pipe"],
       }).toString().trim()
       if (out) console.log(out)
@@ -209,13 +214,34 @@ const wire = (directory) => {
     } catch {}
   }
 
+  // The after hook may not carry the call's arguments; the start's are kept by
+  // call id so the end names the same subagent and the report can pair them.
+  const started = new Map()
+  const subagent = (event, tool, args, callID) => {
+    if (!SUBAGENT_TOOLS.has(tool) || !installed()) return
+    if (callID != null) {
+      if (event === "start") started.set(callID, args)
+      else {
+        args = args ?? started.get(callID)
+        started.delete(callID)
+      }
+    }
+    try {
+      execFileSync("python3", [gate, "--dialect", "standard", "--mode", "subagent", "--event", event,
+                               "--state", state, "--graph", graph, "--repo", directory], {
+        input: envelope(tool, args ?? {}),
+        stdio: ["pipe", "ignore", "ignore"],
+      })
+    } catch {}
+  }
+
   return { daw, state, skills, agents, flags, BOOT_MARK, bootstrap, compactionNudge, installed,
-           envelope, runGate, sessionBoot, userTurn }
+           envelope, runGate, sessionBoot, userTurn, subagent }
 }
 
 export const DawPlugin = async ({ directory }) => {
   const { skills, flags, BOOT_MARK, bootstrap, compactionNudge, installed, envelope, runGate,
-          sessionBoot } = wire(directory)
+          sessionBoot, subagent } = wire(directory)
 
   return {
     // Registers the packaged skills with OpenCode's native discovery — the
@@ -281,6 +307,7 @@ export const DawPlugin = async ({ directory }) => {
     // Before every write: validate the transition against the graph.
     // Throwing = blocking the operation (equivalent to Claude Code's exit 2).
     "tool.execute.before": async (input, output) => {
+      subagent("start", input?.tool, output?.args, input?.callID)
       if (!WRITE_TOOLS.has(input?.tool)) return
       if (!installed()) return
       try {
@@ -292,7 +319,8 @@ export const DawPlugin = async ({ directory }) => {
     },
 
     // After writing: revalidate the state on disk (the net under the net).
-    "tool.execute.after": async (input) => {
+    "tool.execute.after": async (input, output) => {
+      subagent("end", input?.tool, input?.args, input?.callID)
       if (!POST_TOOLS.has(input?.tool)) return
       if (!installed()) return
       try {
@@ -313,7 +341,7 @@ export const DawPlugin = async ({ directory }) => {
 const setup = async (ctx) => {
   const directory = ctx?.location?.directory ?? process.cwd()
   const { skills, agents, flags, BOOT_MARK, bootstrap, compactionNudge, installed, envelope,
-          runGate, sessionBoot, userTurn } = wire(directory)
+          runGate, sessionBoot, userTurn, subagent } = wire(directory)
   const writes = (tool) => WRITE_TOOLS.has(tool) || V2_WRITE_TOOLS.has(tool)
 
   // A skipped domain is said once, on stderr: a plugin that loads and
@@ -328,6 +356,7 @@ const setup = async (ctx) => {
   // rejection fails that call alone, which is Claude Code's exit 2.
   await ctx?.tool?.hook?.("execute.before", async (event) => {
     const tool = toolId(event?.tool)
+    subagent("start", tool, event?.input, event?.callID ?? event?.id)
     if (!writes(tool)) return
     if (!installed()) return
     try {
@@ -342,6 +371,7 @@ const setup = async (ctx) => {
   // cannot reject — a throw there is only logged — so the verdict goes where
   // the model reads it, appended to the tool's own result.
   await ctx?.tool?.hook?.("execute.after", async (event) => {
+    subagent("end", toolId(event?.tool), event?.input, event?.callID ?? event?.id)
     if (!POST_TOOLS.has(toolId(event?.tool))) return
     if (!installed()) return
     try {

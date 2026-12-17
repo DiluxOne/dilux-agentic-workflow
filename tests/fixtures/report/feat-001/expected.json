@@ -1,0 +1,89 @@
+{
+  "ticket": "FEAT-001",
+  "tier": "FEATURE",
+  "phases": [
+    {
+      "phase": "CLASSIFY",
+      "wall": 600,
+      "agent": 420,
+      "human_wait": 180,
+      "retries": 0,
+      "subagents": {}
+    },
+    {
+      "phase": "DEFINE",
+      "wall": 1800,
+      "agent": 1200,
+      "human_wait": 600,
+      "retries": 0,
+      "subagents": {
+        "daw-reviewer": {
+          "runs": 1,
+          "total": 300,
+          "untimed_runs": 0
+        }
+      }
+    },
+    {
+      "phase": "PLAN",
+      "wall": 1200,
+      "agent": 900,
+      "human_wait": 300,
+      "retries": 0,
+      "subagents": {}
+    },
+    {
+      "phase": "CODE",
+      "wall": 5400,
+      "agent": 5100,
+      "human_wait": 300,
+      "retries": 1,
+      "subagents": {
+        "daw-implementer": {
+          "runs": 2,
+          "total": 2100,
+          "untimed_runs": 0
+        }
+      }
+    },
+    {
+      "phase": "VERIFY",
+      "wall": 1800,
+      "agent": 1800,
+      "human_wait": 0,
+      "retries": 1,
+      "subagents": {
+        "daw-verifier": {
+          "runs": 2,
+          "total": 900,
+          "untimed_runs": 0
+        }
+      }
+    },
+    {
+      "phase": "CLOSEOUT",
+      "wall": 900,
+      "agent": 600,
+      "human_wait": 300,
+      "retries": 0,
+      "subagents": {}
+    }
+  ],
+  "totals": {
+    "wall": 11700,
+    "agent": 10020,
+    "human_wait": 1680,
+    "retries": 2,
+    "untimed": 0
+  },
+  "retries": {
+    "backward_edges": 1,
+    "spent": 1,
+    "total": 2
+  },
+  "not_measured": [],
+  "untimed": 0,
+  "models": [
+    "claude-opus-5-5"
+  ]
+}
