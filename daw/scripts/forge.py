@@ -232,8 +232,9 @@ def _gh_list(root, branch):
 
 def _gh_view(root, number):
     # The receipt's number, checked as az's is: `gh pr view` also takes a URL
-    # or a branch, and a value starting with `-` would read as a flag.
-    if not str(number).isdigit():
+    # or a branch, and a value starting with `-` would read as a flag. ASCII
+    # only: `isdigit()` alone says yes to `²` or an Arabic-Indic digit.
+    if not (str(number).isascii() and str(number).isdigit()):
         return NO_VERDICT
     pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
                     root, TIMEOUT), "{}")
@@ -336,7 +337,7 @@ def _az_view(root, remote, number):
     if not remote or remote.get("provider") != "azure":
         return NO_VERDICT
     number = str(number)
-    if not number.isdigit() or not _az_safe(remote["org"]):
+    if not (number.isascii() and number.isdigit()) or not _az_safe(remote["org"]):
         return NO_VERDICT
     pr = _json(_run(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
                      "--detect", "false", "-o", "json"], root, TIMEOUT))

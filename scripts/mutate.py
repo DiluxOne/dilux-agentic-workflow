@@ -4153,8 +4153,17 @@ MUTATIONS = [
     ("the receipt's PR number reaches `gh pr view` unchecked, where a branch or a flag is "
      "read too",
      edit("daw/scripts/forge.py",
-          "    if not str(number).isdigit():\n        return NO_VERDICT\n    pr = _json(",
+          "    if not (str(number).isascii() and str(number).isdigit()):\n"
+          "        return NO_VERDICT\n    pr = _json(",
           "    pr = _json(")),
+    ("the receipt's PR number reaches `gh pr view` as any Unicode digit, not ASCII only",
+     edit("daw/scripts/forge.py",
+          "    if not (str(number).isascii() and str(number).isdigit()):",
+          "    if not str(number).isdigit():")),
+    ("Azure DevOps: the receipt's PR number reaches `az repos pr show` as any Unicode digit",
+     edit("daw/scripts/forge.py",
+          '    if not (number.isascii() and number.isdigit()) or not _az_safe(remote["org"]):',
+          '    if not number.isdigit() or not _az_safe(remote["org"]):')),
     ("Azure DevOps: a percent-encoded project name reaches az still encoded",
      edit("daw/scripts/forge.py",
           "    org, project, repo = unquote(org), unquote(project), _strip_git(unquote(repo))",

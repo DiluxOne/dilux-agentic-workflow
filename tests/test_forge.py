@@ -552,6 +552,16 @@ def test_c4_a_value_that_reads_as_a_flag_never_reaches_az(fakes, monkeypatch):
     assert calls(fakes, "az") == []
 
 
+@pytest.mark.parametrize("number", ["\u00b2", "\u0664\u0661"])
+def test_c4_az_pr_show_takes_only_an_ascii_number(fakes, monkeypatch, number):
+    # `str.isdigit()` says yes to a superscript or an Arabic-Indic digit too.
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41)))
+    assert forge.pr_view(repo, number) is forge.NO_VERDICT
+    assert calls(fakes, "az") == []
+    assert forge.pr_view(repo, 41)["number"] == 41
+
+
 def test_c4_a_pr_of_another_repository_is_no_verdict(fakes, monkeypatch):
     repo = make_repo(fakes, AZURE, branch="main")
     monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, repo="payments")))
@@ -577,7 +587,8 @@ def test_c4_the_boot_does_not_drop_a_pr_of_the_wrong_shape(fakes, monkeypatch):
         f"a malformed PR was dropped and the count printed anyway: {said}"
 
 
-@pytest.mark.parametrize("number", ["feat/T-1-x", "-R", "https://github.com/a/b/pull/1"])
+@pytest.mark.parametrize("number", ["feat/T-1-x", "-R", "https://github.com/a/b/pull/1",
+                                    "\u00b2", "\u0664\u0661"])
 def test_c4_gh_pr_view_takes_only_a_number(fakes, monkeypatch, number):
     repo = make_repo(fakes, GITHUB, branch="main")
     monkeypatch.setenv("GH_VIEW_OUT", json.dumps({"state": "OPEN", "headRefName": "feat/T-1-x"}))
