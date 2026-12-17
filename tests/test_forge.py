@@ -474,24 +474,26 @@ def test_c4_the_boot_lists_and_reads_the_votes(fakes, monkeypatch):
         "--top", "30", "--detect", "false", "-o", "json"]
 
 
-# The forge layer already shape-checks what `gh` and `az` return, so a fake CLI
-# never reaches the boot's own checks: these hand the boot the forge's answer
-# directly, the way a forge.py that stopped checking would.
+# The shape of what `gh` returns is checked once, in `forge.py` (the one place
+# that reads the CLI's answer); the boot trusts what the forge hands it. These
+# reach that check through a fake `gh`, end to end, so the line the boot prints
+# is the one a forge.py that stopped checking would break.
 
 def test_c4_the_boot_refuses_an_answer_that_is_not_a_list(fakes, monkeypatch):
     repo = make_repo(fakes, GITHUB)
-    monkeypatch.setattr(forge, "open_prs_by_me",
-                        lambda *a, **k: ({"number": 4, "headRefName": "feat/x"}, None))
+    monkeypatch.setenv("GH_LIST_OUT", '{"number": 4, "headRefName": "feat/x"}')
+    prs, why = forge.open_prs_by_me(repo, timeout=5)
+    assert prs is None and why and "not a list" in why, (prs, why)
     said = sb.awaiting_review(repo, timeout=5)
     assert said and CANNOT in said[0] and "not a list" in said[0], \
-        f"an object from the forge was read as pull requests: {said}"
+        f"an object from gh was read as pull requests: {said}"
 
 
 def test_c4_the_boot_skips_entries_that_are_not_pull_requests(fakes, monkeypatch):
     repo = make_repo(fakes, GITHUB)
-    monkeypatch.setattr(forge, "open_prs_by_me",
-                        lambda *a, **k: (["feat/x", 3, {"number": 4, "headRefName": "feat/y"}],
-                                         None))
+    monkeypatch.setenv("GH_LIST_OUT", '["feat/x", 3, {"number": 4, "headRefName": "feat/y"}]')
+    prs, why = forge.open_prs_by_me(repo, timeout=5)
+    assert why is None and prs == [{"number": 4, "headRefName": "feat/y"}], (prs, why)
     said = sb.awaiting_review(repo, timeout=5)
     assert said and "1 open pull request(s)" in said[0], said
     assert any("#4 feat/y" in line for line in said), said
