@@ -4454,9 +4454,8 @@ MUTATIONS = [
           "    if False:\n")),
     ("the workspace reads itself as a member of its own family",
      edit("daw/scripts/daw_workspace.py",
-          '    """The repository is the workspace: its origin is the slug, or it holds the map."""\n',
-          '    """The repository is the workspace: its origin is the slug, or it holds the map."""\n'
-          "    return False\n")),
+          "    own = _own_slug(root)\n",
+          "    return False\n    own = _own_slug(root)\n")),
     ("an untracked family map makes a member read as the workspace, dropping its rules",
      edit("daw/scripts/daw_workspace.py",
           '        listed = _git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS)\n'
