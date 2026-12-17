@@ -2,7 +2,7 @@
 name: daw-init
 description: >
   Sets a project up with DAW: asks which spec format it uses and writes `.daw/config.yml`, the
-  project's DAW settings, validated against its schema. Use it when the session boot offers it,
+  project's DAW settings, validated against its schema, and whether it works alone or in a family. Use it when the session boot offers it,
   or when the user asks to set DAW up, configure it, or use OpenSpec. Trigger: /daw-init.
 ---
 
@@ -52,6 +52,28 @@ wrote. Never write the file by hand from this skill: the script is what the sche
    no network. An existing `openspec/` is never touched. When the `openspec` CLI is on the PATH,
    suggest `openspec init` too, for OpenSpec's own agent files; it is the user's to run.
 
+5. **Ask whether this repository works alone or in a family.** In a family, the organization's
+   rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket
+   leaves CLASSIFY; alone, this repository's own file is the organization level.
+   - Alone:
+
+     ```bash
+     python3 .daw/scripts/daw_init.py --repo . --family alone
+     ```
+
+   - In a family, ask for the workspace (`owner/repo` on GitHub, `org/project/repo` on Azure
+     DevOps) and, optionally, who owns its config (`@org/team`), then:
+
+     ```bash
+     python3 .daw/scripts/daw_init.py --repo . --family family --workspace <slug> [--owners <@team>]
+     ```
+
+     It records the workspace in the `## Repo family` section of `AGENTS.md` (refusing to replace
+     one that exists unless the user asked, with `--force`) and prints how to protect the
+     workspace's `.daw/config.yml`: a CODEOWNERS line on GitHub, a required-reviewer branch
+     policy on Azure DevOps. Show the proposal to the user: applying it is theirs, on the forge;
+     this skill changes no forge setting.
+
 ## If the user declines
 
 Skipping it keeps today's flow. Add `<!-- daw:declined init daw-init -->` to the project's
@@ -59,8 +81,9 @@ Skipping it keeps today's flow. Add `<!-- daw:declined init daw-init -->` to the
 
 ## What this skill does NOT do
 
-- It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one), and nothing
-  outside the repository.
+- It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one) and the
+  `## Repo family` section of `AGENTS.md`, and nothing outside the repository.
+- It changes no forge setting: the protection of the workspace's config is printed as a proposal.
 - It does not change a ticket in flight: run it at IDLE.
 
 ## Language

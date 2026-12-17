@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt                                            # noqa: E402
+import daw_workspace as _workspace                            # noqa: E402
 import importlib.util as _ilu                                 # noqa: E402
 
 _spec = _ilu.spec_from_file_location(
@@ -192,11 +193,22 @@ def gather(root, ticket, siblings=None):
               "flow, nothing to gather.", file=sys.stderr)
         return 3
 
-    ws_slug = re.sub(r"\s*\(.*\)$", "", section.get("workspace", "")).strip()
-    if "/" not in ws_slug:
-        print("family_impact: the Workspace field (%r) is not owner/name — fix "
-              "AGENTS.md § Repo family first." % ws_slug, file=sys.stderr)
+    # The one parser of the Workspace field (#100), never a regex of its own.
+    try:
+        ws = _workspace.declared(agents)
+    except _workspace.Invalid as why:
+        print("family_impact: %s — fix AGENTS.md § Repo family first." % why,
+              file=sys.stderr)
         return 2
+    if ws is None:
+        print("family_impact: the `## Repo family` section names no Workspace — fix "
+              "AGENTS.md § Repo family first.", file=sys.stderr)
+        return 2
+    refused = _workspace.refuse_azure(ws, "family_impact")
+    if refused:
+        print(refused, file=sys.stderr)
+        return 2
+    ws_slug = ws["slug"]
     family = section.get("family", "").strip() or "?"
     siblings = os.path.abspath(siblings or os.path.dirname(os.path.abspath(root)))
     report = {"family": family, "workspace": ws_slug, "ticket": ticket,

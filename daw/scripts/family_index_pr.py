@@ -130,12 +130,19 @@ def _ws_slug(root):
         agents = open(os.path.join(root, "AGENTS.md"), encoding="utf-8").read()
     except OSError:
         agents = ""
-    section = _catalog.family_section(agents)
-    if section:
-        slug = re.sub(r"\s*\(.*\)$", "", section.get("workspace", "")).strip()
-        if "/" in slug:
-            return slug
-    return None
+    # The one parser of the Workspace field (#100). An Azure DevOps workspace,
+    # or a field that is not a slug, is no GitHub workspace to hand to `gh`.
+    import daw_workspace
+    try:
+        ws = daw_workspace.declared(agents)
+    except daw_workspace.Invalid as why:
+        print("family_index_pr: %s." % why, file=sys.stderr)
+        return None
+    refused = daw_workspace.refuse_azure(ws, "family_index_pr")
+    if refused:
+        print(refused, file=sys.stderr)
+        return None
+    return ws["slug"] if ws else None
 
 
 def publish(root, ticket):

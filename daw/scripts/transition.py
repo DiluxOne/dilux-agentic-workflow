@@ -159,6 +159,8 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # nobody made for it. The hook refuses an IDLE state that keeps it.
         for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy"):
             new_state[key] = None
+        # The recorded config ends with the ticket too (#100).
+        new_state["config"] = None
         new_state["gates"] = {}
     else:
         if tier is not None:
@@ -286,6 +288,52 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
 
 
 _LOCK_FH = None      # held for the life of the process; released when it exits
+
+
+def _config_modules():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_config
+    import daw_workspace
+    return daw_config, daw_workspace
+
+
+def config_for_edge(root, old_state, new_state):
+    """The state's `config` for this edge, or None when the edge records none.
+
+    Leaving CLASSIFY (to anything but IDLE) records the config now. Resuming a
+    paused ticket out of IDLE takes back the record it left CLASSIFY with, so a
+    pause does not trade it for the live files. Exits 2 with the reason and the
+    remedies when the config cannot be read.
+    """
+    from_phase = old_state.get("phase", "IDLE")
+    to_phase = new_state.get("phase", "IDLE")
+    ticket = new_state.get("ticket") or old_state.get("ticket")
+    if to_phase in ("IDLE", "FREE") or not ticket:
+        return None
+    daw_config, daw_workspace = _config_modules()
+    if from_phase == "IDLE" and to_phase != "CLASSIFY":
+        try:
+            with open(daw_config.record_path(root, ticket), encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError, daw_config.Invalid):
+            return None
+        ws = rec.get("workspace") if isinstance(rec, dict) else None
+        if not isinstance(rec, dict) or not isinstance(rec.get("digest"), str):
+            return None
+        return {"workspace_sha": ws.get("sha") if isinstance(ws, dict) else None,
+                "digest": rec["digest"]}
+    if from_phase != "CLASSIFY":
+        return None
+    try:
+        return daw_config.record(root, ticket)
+    except daw_workspace.Unreachable as why:
+        print("daw-transition: the organization's config cannot be read, so %s does not leave "
+              "CLASSIFY and nothing was recorded: %s" % (ticket, why), file=sys.stderr)
+        sys.exit(2)
+    except daw_config.Invalid as why:
+        print("daw-transition: the config %s would use does not resolve, so it does not leave "
+              "CLASSIFY and nothing was recorded: %s" % (ticket, why), file=sys.stderr)
+        sys.exit(2)
 
 
 def _take_state_lock(state_path, vt):
@@ -683,6 +731,16 @@ def main():
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker)
 
+    # The config this ticket will use, read once, when it leaves CLASSIFY
+    # (#100): the workspace's file from the forge or a sibling clone, recorded
+    # in `.daw-sessions/` and named by the state's `config`. Only this helper
+    # reads the network; the hook verifies the record. Fail closed: a workspace
+    # that cannot be read, or files that do not resolve, refuse the edge and
+    # write no record.
+    _rec = config_for_edge(os.path.dirname(os.path.abspath(args.state)), old_state, new_state)
+    if _rec is not None:
+        new_state["config"] = _rec
+
     # A gate that rests on evidence is asked for it here too — the same function
     # the hook calls, never a second copy. This helper used to hold the only
     # implementation, which is how the hook came to allow what the helper
@@ -723,6 +781,7 @@ def main():
                    or vt.impact_receipt_missing(_root, old_state, new_state)
                    or vt.decisions_record_missing(_root, old_state, new_state)
                    or vt.family_split_pause_missing(_root, old_state, new_state))
+        _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)
             sys.exit(2)
