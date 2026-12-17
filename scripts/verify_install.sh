@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=721
+EXPECT_CHECKS=722
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=925
+EXPECT_MUTATIONS=926
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -8511,6 +8511,21 @@ def c_ver():
     return red(run("validate_verify.py", r, f), "F-VER-01", "AC-03")
 case("ver", c_ver)
 
+def c_prdwins():
+    # A PRD on disk wins over a change, in the gate and in every reader of
+    # the what: a change beside a sealed PRD never takes over coverage.
+    r = repo()
+    open(os.path.join(r, "docs/daw/prd/prd-FEAT-001.md"), "w").write(
+        "- FR-01: x\n- FR-07: y\n- AC-01 (FR-01): WHEN x, THE system SHALL y.\n"
+        "- AC-07 (FR-07): WHEN z, THE system SHALL w.\n")
+    f = os.path.join(r, "docs/daw/specs/spec-FEAT-001.md"); open(f, "w").write(SPECDOC % CH)
+    v = os.path.join(r, "docs/daw/reports/verify-FEAT-001.md")
+    open(v, "w").write("# Verify\n\n| AC | Result |\n|---|---|\n| AC-01 | ✅ PASS |\n"
+                       "| AC-02 | ✅ PASS |\n| AC-03 | ✅ PASS |\n| AC-04 | ✅ PASS |\n")
+    return (red(run("validate_spec.py", r, f), "F-SPEC-01", "FR-07")
+            and red(run("validate_verify.py", r, v), "F-VER-01", "AC-07"))
+case("prdwins", c_prdwins)
+
 open(res, "w").write("".join("%s=%s\n" % kv for kv in sorted(out.items())))
 PYOSD
 osd() { grep -qx "$1=ok" "$OSD_RES" 2>/dev/null; }
@@ -8548,6 +8563,8 @@ osd os01 && ok "F-SPEC-OS-01: a spec naming another ticket's change fails, namin
   || bad "a spec naming another ticket's OpenSpec change passes F-SPEC-OS-01"
 osd ver && ok "F-VER-01 reads the change: an AC with no verdict in the report is named" \
   || bad "VERIFY does not hold the report to the change's acceptance criteria"
+osd prdwins && ok "a PRD on disk wins over a change beside it in F-SPEC-01 and F-VER-01, as it does in the define gate" \
+  || bad "a change dropped in beside a sealed PRD takes over the spec's and the verdict's coverage"
 
 # ── Work that was defined and never run ───────────────────────────────────────
 section "A split PRD does not lose its unfinished sub-tickets"

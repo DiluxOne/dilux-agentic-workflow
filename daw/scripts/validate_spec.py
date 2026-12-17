@@ -345,14 +345,14 @@ def main():
         units = [("Fix-plan", text)]
 
     # ── PRD → spec coverage (F-SPEC-01/02/03) ────────────────────────────────
-    # Through the one accessor, `daw_change.what_of`: the ticket's change when
-    # DEFINE wrote one, else its PRD. `--prd` still wins when given, and the
+    # Through the one accessor, `daw_change.what_of`: the ticket's PRD when one
+    # is on disk (the define gate's rule, `define_change`), else its change. `--prd` still wins when given, and the
     # PRD the header names still answers for a ticket that has no change.
     m_ticket = re.match(r"(?:spec|fix)-(.+)\.md$", os.path.basename(args.spec))
     ticket = m_ticket.group(1) if m_ticket else None
     what, source, expected, what_error = None, None, None, None
     try:
-        expected = daw_change.find_change(repo, ticket) if ticket else None
+        expected = daw_change.define_change(repo, ticket) if ticket else None
         if args.prd or not expected:
             prd_path = _find_prd(args.spec, text, args.prd)
             if prd_path:

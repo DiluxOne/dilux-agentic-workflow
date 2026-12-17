@@ -614,7 +614,8 @@ def test_c11_every_moved_rule_has_a_mutation_and_a_suite_check():
     block = suite[suite.index("<<'PYOSD'"):suite.index("osd ver && ok")]
     for rule in MOVED:
         assert any(rule in label for label in labels), "no #99 mutation for " + rule
-    for what in ("seal", "receipt", "two OpenSpec changes", "digits alone", "spec's coverage"):
+    for what in ("seal", "receipt", "two OpenSpec changes", "digits alone", "spec's coverage",
+                 "takes over the what"):
         assert any(what in label for label in labels), "no #99 mutation for the " + what
     for rule in ("F-PRD-01", "F-PRD-02", "F-PRD-03", "F-PRD-04", "F-PRD-05", "F-PRD-06",
                  "F-PRD-09", "F-PRD-LOOP", "W-PRD-04"):
@@ -630,5 +631,38 @@ def test_c11_the_suite_pins_the_new_totals():
     assert pinned == len(_mutations()), (pinned, len(_mutations()))
     checks = int(re.search(r"^EXPECT_CHECKS=(\d+)$", suite, re.M).group(1))
     lines = re.findall(r"^osd \w+ && ok ", suite, re.M)
-    assert len(lines) == 17 and checks >= 716, (len(lines), checks)
+    assert len(lines) == 18 and checks >= 722, (len(lines), checks)
 
+
+# The define gate gives a PRD on disk priority over a change; the what that
+# PLAN and VERIFY read through `what_of` follows the same rule, so a change
+# dropped in beside a sealed PRD cannot take over coverage.
+
+BESIDE_PRD = ("- FR-01: x\n- FR-07: the one only the PRD has\n- NFR-01: 3 s\n"
+              "- AC-01 (FR-01): WHEN x, THE system SHALL y.\n"
+              "- AC-07 (FR-07): WHEN z, THE system SHALL w.\n")
+
+
+def test_c8_a_prd_on_disk_wins_over_a_change_in_what_of(repo):
+    (repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text(BESIDE_PRD)
+    daw_change = _change_module()
+    assert daw_change.define_change(str(repo), TICKET) is None
+    what, source = daw_change.what_of(str(repo), TICKET)
+    assert source.endswith("prd-%s.md" % TICKET), source
+    assert [i["id"] for i in what["FR"]] == ["FR-01", "FR-07"]
+    assert define_gate(repo) is not None and "PRD" in define_gate(repo)
+
+
+def test_c8_a_prd_on_disk_wins_over_a_change_in_the_spec_s_coverage(repo):
+    (repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text(BESIDE_PRD)
+    out = validate_spec(repo, linked(SPEC_FEAT))
+    rows = failed(out, "F-SPEC-01")
+    assert rows and "FR-07" in rows[0] and "the PRD" in rows[0], out.stdout[-2000:]
+
+
+def test_c9_a_prd_on_disk_wins_over_a_change_in_f_ver_01(repo):
+    (repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text(BESIDE_PRD)
+    out = verify(repo, REPORT + "".join("| AC-0%d | test_%d | ✅ PASS |\n" % (n, n)
+                                        for n in (2, 3, 4)))
+    rows = failed(out, "F-VER-01")
+    assert rows and "AC-07" in rows[0], out.stdout[-2000:] + out.stderr

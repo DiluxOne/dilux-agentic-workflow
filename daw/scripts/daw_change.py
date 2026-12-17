@@ -77,6 +77,25 @@ def find_change(root, ticket):
     return found[0] if found else None
 
 
+def define_change(root, ticket):
+    """The change that IS the ticket's what, or None: `find_change`, unless a
+    PRD (`docs/daw/prd/prd-<ticket>.md` or `fix-<ticket>.md`) is on disk.
+
+    The define gate's own rule: a PRD on disk wins, and the gate then seals
+    the PRD, not the change. Every reader of the what (`what_of`, the spec's
+    and the verdict's coverage) decides through this, so a change dropped in
+    beside a sealed PRD cannot take over coverage with a document no gate
+    sealed.
+    """
+    if not ticket:
+        return None
+    for stem in ("prd", "fix"):
+        if os.path.isfile(os.path.join(root, "docs", "daw", "prd",
+                                       "%s-%s.md" % (stem, ticket))):
+            return None
+    return find_change(root, ticket)
+
+
 def change_of(path):
     """(root, `openspec/changes/<name>`) when `path` is a change folder or a
     file directly inside one (its `proposal.md`), else None."""
@@ -251,8 +270,9 @@ def what_of(root, ticket, prd_path=None):
     """THE accessor: a ticket's FRs, NFRs and ACs, with their text.
 
     `prd_path`, when given and readable, wins: it is what `--prd` names, and
-    whoever passed it chose it. Otherwise the ticket's change when there is
-    one, else `docs/daw/prd/prd-<ticket>.md` — tickets classified before
+    whoever passed it chose it. Otherwise `docs/daw/prd/prd-<ticket>.md`
+    when it is on disk (the define gate's rule, `define_change`), else the
+    ticket's change, else nothing — tickets classified before
     DEFINE wrote changes keep their PRD. Returns `(what, source)` with source
     the repo-relative path read, or `(None, None)` when there is nothing to
     read. ChangeError is raised for two changes for one ticket, and for a
@@ -264,7 +284,7 @@ def what_of(root, ticket, prd_path=None):
                 return what_from_prd(fh.read()), prd_path
         except (OSError, UnicodeDecodeError):
             return None, None
-    change = find_change(root, ticket)
+    change = define_change(root, ticket)
     if change:
         try:
             return what_from_change(parse_change(root, change)), change

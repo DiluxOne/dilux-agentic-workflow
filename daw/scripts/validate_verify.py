@@ -329,13 +329,13 @@ def main():
                 sys.exit(3)
 
     # F-VER-01: every AC of the ticket's what accounted for, and none reported
-    # failing — read through `daw_change.what_of`: the change DEFINE wrote when
-    # there is one, else the PRD. `--prd` still wins when given.
+    # failing — read through `daw_change.what_of`: the PRD when one is on disk
+    # (the define gate's rule, `define_change`), else the change DEFINE wrote. `--prd` still wins when given.
     ticket = _ticket.group(1) if _ticket else None
     change, what, source, what_error = None, None, None, None
     try:
         if ticket and not args.prd:
-            change = daw_change.find_change(daw_receipt.repo_root(args.report), ticket)
+            change = daw_change.define_change(daw_receipt.repo_root(args.report), ticket)
         if change:
             what, source = daw_change.what_of(daw_receipt.repo_root(args.report), ticket)
         elif prd_path:
