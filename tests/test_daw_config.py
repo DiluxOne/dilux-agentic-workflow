@@ -70,7 +70,7 @@ def test_a_declined_offer_stays_quiet(repo):
 
 
 def test_a_project_with_a_config_is_not_offered_init(repo):
-    assert init(repo, "--spec-format", "daw").returncode == 0
+    assert init(repo).returncode == 0
     assert "/daw-init" not in boot(repo)
 
 
@@ -84,7 +84,7 @@ def test_an_invalid_config_is_reported_at_boot_with_its_reason(repo):
 def test_a_dot_daw_holding_only_the_config_is_not_a_dropin(repo):
     """Under a plugin `.daw/` may hold nothing but the project's settings. Read
     as "DAW is copied in", the boot warned that the install manifest was gone."""
-    assert init(repo, "--spec-format", "daw").returncode == 0
+    assert init(repo).returncode == 0
     boot_mod = _load("boot_cfg", "daw/scripts/session-boot.py")
     assert boot_mod.enforcement_drift(str(repo)) == []
     said = boot(repo)
@@ -93,30 +93,28 @@ def test_a_dot_daw_holding_only_the_config_is_not_a_dropin(repo):
 
 # ── C1: daw_init.py writes a file the schema accepts ──────────────────────────
 
-@pytest.mark.parametrize("fmt", ["daw", "openspec"])
-def test_init_writes_a_config_that_passes_its_schema(repo, fmt):
-    out = init(repo, "--spec-format", fmt)
+def test_init_writes_a_config_that_passes_its_schema(repo):
+    out = init(repo)
     assert out.returncode == 0, out.stderr
     path = repo / ".daw" / "config.yml"
     data = daw_config.parse(path.read_text())
     assert daw_config.validate(data, json.load(open(daw_config.SCHEMA))) == []
-    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": fmt}
-    assert daw_config.spec_format(str(repo)) == fmt
+    assert daw_config.load(str(repo)) == {"version": 1}
 
 
 def test_init_never_replaces_a_config_without_force(repo):
-    assert init(repo, "--spec-format", "daw").returncode == 0
-    before = (repo / ".daw" / "config.yml").read_text()
-    out = init(repo, "--spec-format", "openspec")
+    assert init(repo).returncode == 0
+    (repo / ".daw" / "config.yml").write_text("version: 1\nforge: azure\n")
+    out = init(repo)
     assert out.returncode == 1 and "--force" in out.stderr
-    assert (repo / ".daw" / "config.yml").read_text() == before
-    assert init(repo, "--spec-format", "openspec", "--force").returncode == 0
-    assert daw_config.spec_format(str(repo)) == "openspec"
+    assert daw_config.forge(str(repo)) == "azure"
+    assert init(repo, "--force").returncode == 0
+    assert daw_config.load(str(repo)) == {"version": 1}
 
 
 def test_init_refuses_while_a_ticket_is_running(repo):
     (repo / ".daw-state.json").write_text(json.dumps({"phase": "PLAN", "tier": "FEATURE"}))
-    out = init(repo, "--spec-format", "openspec")
+    out = init(repo)
     assert out.returncode == 1 and "PLAN" in out.stderr
     assert not (repo / ".daw" / "config.yml").exists()
 
@@ -125,7 +123,7 @@ def test_init_does_not_write_through_a_symlink(repo, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     os.symlink(elsewhere, repo / ".daw")
-    assert init(repo, "--spec-format", "daw").returncode == 1
+    assert init(repo).returncode == 1
     assert not (elsewhere / "config.yml").exists()
 
 
@@ -134,10 +132,10 @@ def test_init_does_not_write_through_a_leftover_temp_symlink(repo, tmp_path):
     victim.write_text("untouched\n")
     (repo / ".daw").mkdir()
     os.symlink(victim, repo / ".daw" / "config.yml.tmp")
-    assert init(repo, "--spec-format", "daw").returncode == 0
+    assert init(repo).returncode == 0
     assert victim.read_text() == "untouched\n"
     assert not os.path.islink(repo / ".daw" / "config.yml")
-    assert "spec-format: daw" in (repo / ".daw" / "config.yml").read_text()
+    assert "version: 1" in (repo / ".daw" / "config.yml").read_text()
 
 
 def test_no_config_is_todays_flow(repo):
@@ -237,31 +235,10 @@ def test_uninstall_keeps_the_projects_settings(repo):
     assert "Kept .daw/config.yml" in out.stdout
 
 
-# ── C2: an existing openspec/ is what init proposes ───────────────────────────
+# ── C3: init without openspec/ leaves it ready (#101: always, no format asked) ───────────────────
 
-def test_detect_proposes_openspec_where_an_openspec_folder_exists(repo):
-    (repo / "openspec" / "changes").mkdir(parents=True)
-    out = init(repo, "--detect")
-    assert out.returncode == 0 and out.stdout.strip() == "openspec", out.stdout + out.stderr
-    assert not (repo / ".daw").exists(), "--detect wrote something"
-
-
-def test_detect_proposes_daw_without_one(repo):
-    out = init(repo, "--detect")
-    assert out.returncode == 0 and out.stdout.strip() == "daw", out.stdout + out.stderr
-    (repo / "openspec").write_text("not a folder\n")
-    assert init(repo, "--detect").stdout.strip() == "daw"
-
-
-def test_detect_and_a_format_are_one_question_or_the_other(repo):
-    assert init(repo, "--detect", "--spec-format", "daw").returncode == 2
-    assert init(repo).returncode == 2
-
-
-# ── C3: choosing OpenSpec without openspec/ leaves it ready ───────────────────
-
-def test_choosing_openspec_without_a_folder_creates_its_layout(repo):
-    out = init(repo, "--spec-format", "openspec")
+def test_init_without_a_folder_creates_its_layout(repo):
+    out = init(repo)
     assert out.returncode == 0, out.stderr
     assert (repo / "openspec" / "project.md").is_file()
     assert (repo / "openspec" / "specs").is_dir()
@@ -287,12 +264,13 @@ def test_an_existing_openspec_folder_is_left_byte_identical(repo):
     (repo / "openspec" / "changes" / "add-x" / "proposal.md").write_text("## Why\nx\n")
     (repo / "openspec" / "AGENTS.md").write_bytes(b"theirs\r\n")
     before = _tree(repo / "openspec")
-    out = init(repo, "--spec-format", "openspec")
+    out = init(repo)
     assert out.returncode == 0, out.stderr
     assert _tree(repo / "openspec") == before
     assert not (repo / "openspec" / "project.md").exists()
 
 
-def test_choosing_daw_creates_no_openspec(repo):
-    assert init(repo, "--spec-format", "daw").returncode == 0
-    assert not (repo / "openspec").exists()
+def test_an_openspec_file_is_not_replaced_by_a_folder(repo):
+    (repo / "openspec").write_text("not a folder\n")
+    assert init(repo).returncode == 0
+    assert (repo / "openspec").read_text() == "not a folder\n"

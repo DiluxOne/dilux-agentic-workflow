@@ -12103,7 +12103,7 @@ CLAIMS = {
     "daw-family-status":     ["family_next.py", "origin/main", "update-row", "Never improvise"],
     "daw-eject":             [".daw/", "The repo wins", "CLAUDE_PLUGIN_ROOT"],
     "daw-help":              ["/daw-status", "/daw-self-check"],
-    "daw-init":              ["daw_init.py", "--detect", "--spec-format", "daw:declined init"],
+    "daw-init":              ["daw_init.py", "openspec init", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],
     "daw-self-check":        ["INCONSISTENCY", "```bash"],
     "daw-status":            [".daw-state.json"],

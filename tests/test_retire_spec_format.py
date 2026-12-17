@@ -366,3 +366,61 @@ def test_c3_with_no_config_nothing_promises_spec_format(tmp_path):
     home.mkdir()
     out = show_config(repo, home)
     assert out.returncode == 0 and "spec-format" not in out.stdout + out.stderr, out.stdout
+
+
+# ── C4: /daw-init asks nothing about a format and lays out openspec/ ─────────
+
+INIT = os.path.join(SCRIPTS, "daw_init.py")
+
+
+def init(repo, *args, home=None):
+    env = dict(os.environ)
+    if home is not None:
+        env["HOME"] = str(home)
+    return subprocess.run([sys.executable, INIT, "--repo", str(repo), *args],
+                          capture_output=True, text=True, env=env)
+
+
+def test_c4_init_writes_only_the_version_and_lays_out_openspec(tmp_path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    out = init(repo, home=tmp_path)
+    assert out.returncode == 0, out.stderr
+    config = (repo / ".daw" / "config.yml").read_text()
+    assert "spec-format" not in config and "version: 1" in config, config
+    assert "spec-format" not in out.stdout + out.stderr, out.stdout + out.stderr
+    assert (repo / "openspec" / "project.md").is_file()
+    assert (repo / "openspec" / "specs").is_dir() and (repo / "openspec" / "changes").is_dir()
+    assert "openspec init" in out.stdout, "init does not suggest `openspec init`: " + out.stdout
+    assert config_module().load(str(repo)) == {"version": 1}
+
+
+def test_c4_init_takes_no_format_flag_and_no_detect(tmp_path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    for args in (("--spec-format", "daw"), ("--spec-format", "openspec"), ("--detect",)):
+        out = init(repo, *args)
+        assert out.returncode == 2, (args, out.stdout, out.stderr)
+    assert not (repo / ".daw").exists()
+
+
+def test_c4_an_existing_openspec_folder_is_left_and_not_re_initialised(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / "openspec" / "changes").mkdir(parents=True)
+    out = init(repo, home=tmp_path)
+    assert out.returncode == 0, out.stderr
+    assert not (repo / "openspec" / "project.md").exists()
+    assert "openspec init" not in out.stdout, out.stdout
+
+
+def test_c4_init_never_runs_openspec_itself():
+    source = open(INIT, encoding="utf-8").read()
+    for word in ("subprocess", "npx", "os.system", "FORMATS", "def detect"):
+        assert word not in source, "daw_init.py still has %r" % word
+
+
+def test_c4_the_skill_asks_no_question_about_a_format():
+    skill = open(os.path.join(ROOT, "skills", "daw-init", "SKILL.md"), encoding="utf-8").read()
+    for word in ("spec-format", "--detect", "spec format"):
+        assert word not in skill, "skills/daw-init/SKILL.md still has %r" % word
+    assert "openspec init" in skill and "daw_init.py --repo ." in skill
