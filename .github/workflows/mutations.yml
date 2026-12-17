@@ -154,7 +154,7 @@ jobs:
   # The cost, stated and not discovered: the pull request gate goes from about
   # twenty minutes to about forty-seven. Measured on 20-Aug-2026, not estimated.
   kill-map:
-    name: which checks can never fail? (shard ${{ matrix.shard }}/24)
+    name: which checks can never fail? (shard ${{ matrix.shard }}/25)
     needs: anchors
     runs-on: ubuntu-latest
     # 75, same as the mutations job and by the same arithmetic: twenty-eight
@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+        shard: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -186,7 +186,7 @@ jobs:
           # The suite checks for this, and it told me so here.
           npm install -g @anthropic-ai/claude-code
       - run: |
-          python3 scripts/mutate.py --shard ${{ matrix.shard }}/24 --no-fast \
+          python3 scripts/mutate.py --shard ${{ matrix.shard }}/25 --no-fast \
                   --kill-map "kill-map-${{ matrix.shard }}.json"
       - uses: actions/upload-artifact@v7
         with:
