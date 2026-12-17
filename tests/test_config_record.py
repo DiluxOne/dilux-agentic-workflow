@@ -165,3 +165,56 @@ def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
     assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
     with open(alpha / ".daw-state.json") as fh:
         assert json.load(fh)["phase"] == "CLASSIFY"
+
+
+# ── C4: an unreachable workspace refuses, with the remedies ──────────────────
+
+def test_c4_an_unreachable_workspace_refuses_and_records_nothing(tmp_path, home, fakes):
+    fakes.add("gh", {"api": {"err": "gh: could not resolve host api.github.com\n", "rc": 1}})
+    alpha = repo(tmp_path)
+    classify(alpha)
+    r = leave_classify(alpha)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "acme/ws" in r.stderr and "no clone of it at %s" % (tmp_path / "ws") in r.stderr
+    assert "gh auth login" in r.stderr
+    assert "git fetch" in r.stderr
+    assert "clone the workspace acme/ws next to this repository" in r.stderr
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    with open(alpha / ".daw-state.json") as fh:
+        state = json.load(fh)
+    assert state["phase"] == "CLASSIFY" and not state.get("config")
+    assert fakes.calls("gh"), "the forge was never asked"
+
+
+def test_c4_a_sibling_clone_that_cannot_be_fetched_refuses_too(tmp_path, home, fakes):
+    fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
+    alpha = repo(tmp_path)
+    ws = repo(tmp_path, name="ws", workspace=None, own="version: 1\nspec-format: openspec\n")
+    fakes.git()
+    import daw_workspace
+    os.environ["FAKE_GIT_FETCH_RC"] = "1"
+    try:
+        with pytest.raises(daw_workspace.Unreachable) as exc:
+            daw_config.record(str(alpha), "T-1")
+    finally:
+        del os.environ["FAKE_GIT_FETCH_RC"]
+    assert "could not be fetched" in str(exc.value)
+    assert str(ws) in str(exc.value)
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+
+
+def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
+    fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
+    alpha = repo(tmp_path)
+    upstream = repo(tmp_path, name="upstream", workspace=None,
+                    own="version: 1\nspec-format: openspec\n")
+    subprocess.run(["git", "clone", "-q", str(upstream), str(tmp_path / "ws")], check=True)
+    sha = subprocess.run(["git", "-C", str(upstream), "rev-parse", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
+    fakes.git()
+    config = daw_config.record(str(alpha), "T-1")
+    rec = recorded(alpha)
+    assert config["workspace_sha"] == sha
+    assert rec["workspace"]["how"] == "clone at %s" % (tmp_path / "ws")
+    assert rec["effective"]["spec-format"] == "openspec"
+    assert any("fetch" in c for c in fakes.calls("git"))
