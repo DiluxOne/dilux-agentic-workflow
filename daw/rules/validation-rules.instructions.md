@@ -70,6 +70,11 @@ test + a clean SAST remain mandatory.
 **Basis:** IEEE 830 (Software Requirements Specification), INVEST (Independent, Negotiable,
 Valuable, Estimable, Small, Testable), EARS (Easy Approach to Requirements Syntax).
 
+A new FEATURE's what is an OpenSpec change, and these rules judge it with their IDs (the table under
+"On an OpenSpec change" below). As written, on a PRD, they apply to a ticket whose `.daw-state.json`
+has no `what`: one classified before 0.58.0, which keeps its PRD until its CLOSEOUT (its format is
+in `docs/LEGACY-PRD.md`), and to the split and multirepo index files.
+
 ### FAIL rules
 
 | ID | Check | Precise description | Basis |
@@ -125,11 +130,10 @@ AC-04  IF the classifier is unavailable, THEN THE system SHALL queue the ticket 
 `SHALL` and not "should": F-PRD-06 already forbids the ambiguous verbs, and EARS uses the one it
 demands.
 
-### On an OpenSpec change (`spec-format: openspec`)
+### On an OpenSpec change
 
-Under `spec-format: openspec` a FEATURE's what is the OpenSpec change
-`openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`)
-instead of a PRD. The rules below move onto it **with their IDs**, so everything that cites them
+A FEATURE's what is the OpenSpec change
+`openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`). The rules below move onto it **with their IDs**, so everything that cites them
 holds; each judges, in the change:
 
 | Rule | Judges, in the change |
@@ -149,7 +153,7 @@ holds; each judges, in the change:
 F-PRD-10, 11 and 12 stay on DAW's split and multirepo index files, unchanged: each sub-ticket of a
 split, or of a family, gets its own change. The report is `proposal.validation.md` inside the change,
 and the `define` receipt seals every other file of the change, so an edit to any of them drops the
-gate. Under `spec-format: daw`, or with no config, the rules judge the PRD exactly as written above.
+gate. For a ticket with no `what` in its state, the rules judge its PRD exactly as written above.
 
 ---
 
@@ -202,12 +206,13 @@ completeness principle (every design decision must be documented).
 | F-SPEC-14 | Fix with no regression test | Every fix-plan must include at least one test reproducing the original bug. If there is no regression test → FAIL. | A fix with no regression test will break again. The test must fail BEFORE the fix and pass AFTER. Standard practice in every engineering team. |
 | F-SPEC-15 | Fix-plan with no rollback plan | For tier FIX: the fix-plan must include rollback steps and the indicators for when to apply them. If reverting really is trivial, the section still has to exist and say so explicitly. Absent → FAIL. | A fix that reaches production with no thought about reverting it can end up worse than the defect. Standard in incident management (ITIL, Google SRE). If a change is too small to deserve a rollback plan, it is a QUICK-FIX, not a FIX. |
 
-### 2.6 The OpenSpec bridge (only under `spec-format: openspec`)
+### 2.6 The OpenSpec bridge
 
-Run only when the project's `.daw/config.yml` says `spec-format: openspec` (`/daw-init`). A project
-without the file, or with `spec-format: daw`, never sees them. Like `F-SPEC-LOOP`, they sit outside
-the numbered rules and the summary below. They hold every FEATURE spec; a FIX fix-plan answers to
-an RCA, not to a change, and is held to them only when it names a change itself.
+Like `F-SPEC-LOOP`, these sit outside the numbered rules and the summary below. They hold every
+FEATURE spec of a ticket whose `.daw-state.json` records `what: openspec`. A FIX fix-plan answers to
+an RCA, not to a change, and a ticket with no `what` (classified before 0.58.0) to its PRD: each is
+held to them only when its spec names a change itself. A state that cannot be read fails
+`F-SPEC-OS-01`; it is never read as the legacy path.
 
 | ID | Check | Precise description | Basis |
 |---|---|---|---|

@@ -242,18 +242,18 @@ completed blocks) and output format.
   spec, appends new blocks at the end with sequential numbering, preserves completed blocks (`[x]`),
   and increments `Spec loops`.
 
-### Under `spec-format: openspec`
-When the project's `.daw/config.yml` says `spec-format: openspec`, the what is the OpenSpec change
-DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (its `proposal.md` and
+### The what is an OpenSpec change
+For a FEATURE, the what is the OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (its `proposal.md` and
 `specs/{capability}/spec.md`, validated and sealed by the `define` gate), and the spec writes only
 the how: the blocks, their tests, the order between them and the gates. The spec carries one line,
 `**OpenSpec change:** openspec/changes/<name>`, naming that change and no other (`F-SPEC-OS-01`), and
 never copies a requirement, a scenario or a line of the proposal (`F-SPEC-OS-02`). Create the spec
-with `daw-create-spec`, which has the OpenSpec variant of the template. The spec covers every
+with `daw-create-spec`, whose template names the change. The spec covers every
 `FR-NN`, `NFR-NN` and `AC-NN` of the change, read from its `### Requirement:` and `#### Scenario:`
 headings (F-SPEC-01, 02, 03, 12, 13, and F-VER-01 in VERIFY). If PLAN shows the what is wrong, go
-back to DEFINE and change it there, through `daw-create-prd`. A ticket that already had its PRD
-before DEFINE wrote changes keeps it, and the spec covers the PRD.
+back to DEFINE and change it there, through `daw-create-prd`. A ticket whose `.daw-state.json` has
+no `what` was classified before 0.58.0 and keeps its PRD: its spec covers the PRD, from the PRD
+variant of the template in `docs/LEGACY-PRD.md`.
 
 A FIX is not held to it: a fix-plan answers to its RCA and needs no OpenSpec change. If it names
 one anyway (`**OpenSpec change:**`), both rules apply to it and its receipt seals that change.
@@ -262,8 +262,6 @@ The spec's receipt seals the change with it. **Editing the change after the spec
 the approval**: the spec gate refuses until `daw-validate-spec` passes again and the user approves
 again. Archive the change (`openspec archive`) only after the merge: archiving moves the folder the
 sealed spec names, and the gate refuses before CLOSEOUT.
-
-With no `.daw/config.yml`, or `spec-format: daw`, none of this applies: the spec is written as below.
 
 ### Canonical template
 The spec's template is defined by the `daw-create-spec` skill. **It is not duplicated here**, to

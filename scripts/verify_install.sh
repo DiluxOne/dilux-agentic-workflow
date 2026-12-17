@@ -4644,7 +4644,9 @@ PYCLSCMD
 # once somebody validates it.
 python3 - "$SELF" <<'PYTEMPLATE' && ok "the shipped PRD template names an FR in every acceptance criterion, so the first PRD of a new install passes F-PRD-01" || bad "the canonical PRD template cannot pass the define gate — every new install fails on the document DAW told it to write"
 import re, sys, os
-tpl = open(os.path.join(sys.argv[1], "skills/daw-create-prd/SKILL.md"), encoding="utf-8").read()
+# The PRD template lives on the legacy page since #101: a ticket classified before
+# it still writes its PRD from there, so it still has to pass its own gate.
+tpl = open(os.path.join(sys.argv[1], "docs/LEGACY-PRD.md"), encoding="utf-8").read()
 frs = re.findall(r"^- (FR-\d+):", tpl, re.MULTILINE)
 acs = re.findall(r"^- (AC-\d+)([^\n]*)", tpl, re.MULTILINE)
 assert frs and acs, "the template no longer shows an FR and AC section to check"
@@ -4672,9 +4674,11 @@ python3 - "$SELF" <<'PYPRDSHAPE' && ok "a PRD and a fix-brief written the way da
 import os, re, subprocess, sys, tempfile
 src = sys.argv[1]
 skill = open(os.path.join(src, "skills/daw-create-prd/SKILL.md"), encoding="utf-8").read()
+legacy = open(os.path.join(src, "docs/LEGACY-PRD.md"), encoding="utf-8").read()
 fenced = [m.group(1) for m in re.finditer(r"```markdown\n(.*?)```", skill, re.S)]
-assert len(fenced) >= 2, "daw-create-prd no longer carries both templates"
-brief, prd = fenced[0], fenced[1]
+old = [m.group(1) for m in re.finditer(r"```markdown\n(.*?)```", legacy, re.S)]
+assert fenced and old, "daw-create-prd lost its fix-brief, or docs/LEGACY-PRD.md its PRD template"
+brief, prd = fenced[0], old[0]
 d = tempfile.mkdtemp(dir=os.environ["WORK"])
 
 
@@ -4841,13 +4845,24 @@ m = re.search(r"```markdown\n(.*?)```", text[at:], re.S)
 assert m, "daw-create-spec no longer carries a worked FEATURE spec"
 d = tempfile.mkdtemp(dir=os.environ["WORK"])
 os.makedirs(os.path.join(d, "docs/daw/specs"))
-os.makedirs(os.path.join(d, "docs/daw/prd"))
-open(os.path.join(d, "docs/daw/prd/prd-T-9.md"), "w", encoding="utf-8").write(
-    "# PRD T-9\n\n- **FR-01**: el formulario publico da de alta un ticket.\n"
-    "- **NFR-01**: p95 bajo 3 s.\n"
-    "- **AC-01**: WHEN se envia el formulario THEN se devuelve el id.\n")
+# A ticket classified since #101: `what: openspec`, its what an OpenSpec change.
+import json
+open(os.path.join(d, ".daw-state.json"), "w", encoding="utf-8").write(json.dumps(
+    {"phase": "PLAN", "tier": "FEATURE", "ticket": "T-9", "what": "openspec", "gates": {},
+     "history": []}))
+ch = os.path.join(d, "openspec/changes/t-9-alta-publica")
+os.makedirs(os.path.join(ch, "specs/tickets"))
+open(os.path.join(ch, "proposal.md"), "w", encoding="utf-8").write(
+    "# Change T-9: Alta publica\n\n## Why\nHoy los tickets se cargan a mano.\n")
+open(os.path.join(ch, "specs/tickets/spec.md"), "w", encoding="utf-8").write(
+    "## ADDED Requirements\n\n### Requirement: FR-01 Alta\n"
+    "THE system SHALL dar de alta un ticket desde el formulario publico.\n\n"
+    "#### Scenario: AC-01 Alta\n- **WHEN** se envia el formulario\n"
+    "- **THEN** THE system SHALL devolver el id\n\n"
+    "### Requirement: NFR-01 Latencia\nTHE system SHALL responder en p95 bajo 3 s.\n")
 path = os.path.join(d, "docs/daw/specs/spec-T-9.md")
-open(path, "w", encoding="utf-8").write(m.group(1).replace("{ticket}", "T-9"))
+open(path, "w", encoding="utf-8").write(
+    m.group(1).replace("{ticket-lowercase}", "t-9").replace("{ticket}", "T-9"))
 r = subprocess.run([sys.executable, os.path.join(src, "daw/scripts/validate_spec.py"), path,
                     "--tier", "FEATURE"], capture_output=True, text=True, cwd=d)
 refused = [ln for ln in r.stdout.splitlines() if ln.strip().startswith("❌")]
@@ -12095,7 +12110,7 @@ CLAIMS = {
     "daw-commit":            ["AI-assisted:", "gitmoji", "git status"],
     "daw-create-adr":        ["docs/adr/", "ADR"],
     "daw-create-pr":         ["gh pr create", "gates.pr"],
-    "daw-create-prd":        ["docs/daw/prd/", "PRD loops"],
+    "daw-create-prd":        ["docs/daw/prd/fix-", "Define loops", "docs/LEGACY-PRD.md"],
     "daw-create-spec":       ["docs/daw/specs/", "Spec loops"],
     "daw-context-check":     ["AGENTS.md", "## Stack"],
     "daw-family-catalog":    ["family_catalog.py", "## Repo family", "--write-members"],

@@ -212,7 +212,11 @@ def test_the_report_the_skill_teaches_passes_as_written(tmp_path):
 # anything.
 
 def _worked(skill, heading, ticket="T-1"):
-    text = open(os.path.join(ROOT, "skills", skill, "SKILL.md"), encoding="utf-8").read()
+    # The PRD's template lives on the legacy page since #101 retired it for new
+    # tickets; a legacy ticket's PRD is still written and judged from it.
+    where = (os.path.join(ROOT, "docs", "LEGACY-PRD.md") if heading == "## PRD Template"
+             else os.path.join(ROOT, "skills", skill, "SKILL.md"))
+    text = open(where, encoding="utf-8").read()
     at = text.index(heading)
     m = re.search(r"```markdown\n(.*?)```", text[at:], re.S)
     assert m, f"{skill} no longer carries a worked document under {heading!r}"

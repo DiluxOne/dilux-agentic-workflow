@@ -61,7 +61,8 @@ the method works, rather than only use it. Both ways, and what each one costs, a
 
 Then open your agent in the project and ask it for something. The pipeline starts on its own. The
 first time, it offers **`/daw-init`**, which writes the project's DAW settings to `.daw/config.yml`
-(the spec format: DAW's own, or OpenSpec); skipping it keeps the default flow
+and lays out `openspec/`, where a new ticket's what is written as an OpenSpec change; skipping it
+keeps the default flow
 ([`docs/INSTALL.md`](docs/INSTALL.md#set-the-project-up-daw-init)).
 
 > 🌍 **On language.** This repo is in English; DAW is not. Its files are **prompts**, and they carry

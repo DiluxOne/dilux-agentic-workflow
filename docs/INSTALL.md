@@ -262,18 +262,25 @@ The project's own settings, `.daw/config.yml`, are kept as well: they are the pr
 A project's DAW settings live in **`.daw/config.yml`**, committed with the project and validated
 against [`daw/config.schema.json`](../daw/config.schema.json). The plugin stays the same on every
 machine and for every project; this file is what makes one project different. When DAW starts in a
-repository without it, it offers **`/daw-init`**, which asks which spec format the project uses and
-writes the file:
+repository without it, it offers **`/daw-init`**, which asks nothing and writes the file:
 
 ```yaml
 version: 1
-spec-format: daw   # or openspec
 ```
 
-Skipping it keeps today's flow: a project that sets nothing runs exactly as `spec-format: daw`. A
-setting written as a line in `AGENTS.md` (`Spec format: OpenSpec`) was never read by any code; move
-it here with `/daw-init`. The file is written at IDLE only — the settings decide which rules a ticket
-is held to, so they do not change under one that is running.
+Where the repository has no `openspec/` folder, `/daw-init` also lays out OpenSpec's:
+`openspec/project.md`, `openspec/specs/` and `openspec/changes/`. A new ticket's what is an OpenSpec
+change, `openspec/changes/<ticket>-<name>/`, and the ticket's state records that (`what: openspec`)
+when it leaves CLASSIFY; there is no format to choose. Running `openspec init`, for the OpenSpec
+CLI's own agent files, stays your step: `/daw-init` only suggests it, and never reaches the network.
+
+Skipping it keeps today's flow: a project that sets nothing runs on the schema's defaults. The file
+is written at IDLE only, so the settings do not change under a ticket that is running.
+
+**`spec-format` is retired (0.58.0).** It used to choose between DAW's own PRD and an OpenSpec
+change. A file that still sets it loads, with a warning on stderr naming the file and the key, and
+the key is ignored. A ticket classified before 0.58.0 has no `what` in its state and keeps the PRD
+path until its CLOSEOUT; the format of its PRD is described in [`LEGACY-PRD.md`](LEGACY-PRD.md).
 
 ### Version 2: nested settings
 
@@ -296,7 +303,7 @@ The same file can be written at three levels, and where it is decides its level,
 | `user` | `~/.daw/config.yml` (`HOME` decides where) | you, for every repository you open |
 
 Every key of the schema says which levels may set it (`x-daw-levels`); a file that sets a key its
-level may not, such as a user file setting `spec-format`, is refused naming the key and the file.
+level may not, such as a user file setting `forge`, is refused naming the key and the file.
 And every key says how a lower level may move what a higher one set (`x-daw-merge`):
 
 | Direction | What a lower level may do | For example |
@@ -307,7 +314,7 @@ And every key says how a lower level may move what a higher one set (`x-daw-merg
 | `superset` | only add items to a list | the checks that must pass, `[lint]`, may become `[lint, test]` but never lose `lint` |
 | `allowed-in` | pick one of a list the organization declares beside it | a role's model size must be one of the organization's `[small, medium]` |
 | `stricter-enum` | move an ordered value only towards its strict end | a review level `normal` may become `strict`, not `loose` |
-| `fixed` | nothing: only the organization sets it | `spec-format` |
+| `fixed` | nothing: only the organization sets it | a policy no repository may override |
 | `own` | set its own value, which wins | a repository's test command, a person's model names |
 
 A move against its direction is refused, naming the key, the file that tried, the file that set it

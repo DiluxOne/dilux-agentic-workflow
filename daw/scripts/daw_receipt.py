@@ -127,8 +127,8 @@ def digest_of(text):
 
 # ── The method version a ticket was classified under ─────────────────────────
 #
-# The what of a ticket used to be chosen by the project's config
-# (`spec-format`), which could change under a running ticket. It is the
+# The what of a ticket used to be chosen by a project setting, which could
+# change under a running ticket. It is the
 # ticket's now: `transition.py` writes `what: "openspec"` on the edge out of
 # CLASSIFY, and a state with no `what` is a ticket classified before that, which
 # keeps the PRD path until its CLOSEOUT. This is the one place a script reads it

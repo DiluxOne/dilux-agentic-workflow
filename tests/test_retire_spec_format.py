@@ -424,3 +424,70 @@ def test_c4_the_skill_asks_no_question_about_a_format():
     for word in ("spec-format", "--detect", "spec format"):
         assert word not in skill, "skills/daw-init/SKILL.md still has %r" % word
     assert "openspec init" in skill and "daw_init.py --repo ." in skill
+
+
+# ── C5: nothing installed offers `spec-format`; the PRD format is one page ───
+
+INSTALLED = ("daw", "skills", "agents", "adapters")
+LEGACY = os.path.join(ROOT, "docs", "LEGACY-PRD.md")
+# The PRD template's own lines, and the PRD variant of the spec's header row:
+# what makes a text a description of the PRD format rather than a mention.
+PRD_FORMAT = ("# PRD {ticket}: [Title]", "| PRD loops | 0 |", "## Functional Requirements\n- FR-01:",
+              "| PRD | docs/daw/prd/prd-{ticket}.md |", "## Coverage: PRD → blocks")
+# The one installed file that may name the key: the table that retires it.
+MAY_NAME_THE_KEY = {os.path.join("daw", "scripts", "daw_config.py")}
+
+
+def _installed_texts():
+    for top in INSTALLED:
+        for base, _, files in os.walk(os.path.join(ROOT, top)):
+            if "__pycache__" in base:
+                continue
+            for name in files:
+                path = os.path.join(base, name)
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        yield os.path.relpath(path, ROOT), fh.read()
+                except (UnicodeDecodeError, OSError):
+                    continue
+
+
+def test_c5_no_installed_file_offers_spec_format():
+    offending = [rel for rel, text in _installed_texts()
+                 if ("spec-format" in text or "spec format" in text.lower())
+                 and rel not in MAY_NAME_THE_KEY]
+    assert offending == [], "these installed files still offer spec-format: %s" % offending
+    for rel in ("README.md", os.path.join("docs", "INSTALL.md")):
+        text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        for choice in ("spec-format: daw", "spec-format: openspec", "# or openspec",
+                       "spec format the project uses"):
+            assert choice not in text, "%s still offers %r" % (rel, choice)
+
+
+def test_c5_the_prd_format_is_described_only_on_the_legacy_page():
+    found = [(rel, line) for rel, text in _installed_texts() for line in PRD_FORMAT
+             if line in text]
+    assert found == [], "the PRD format is still described in installed files: %s" % found
+    legacy = open(LEGACY, encoding="utf-8").read()
+    for line in PRD_FORMAT:
+        assert line in legacy, "docs/LEGACY-PRD.md does not carry %r" % line
+    assert "Retired in 0.58.0; valid only for a ticket whose state has no `what`" in legacy
+    others = [os.path.relpath(os.path.join(b, f), ROOT)
+              for b, _, fs in os.walk(os.path.join(ROOT, "docs")) for f in fs
+              if f.endswith(".md") and os.path.join(b, f) != LEGACY
+              and "# PRD {ticket}: [Title]" in open(os.path.join(b, f), encoding="utf-8").read()]
+    assert others == [], others
+
+
+def test_c5_the_skills_point_a_legacy_ticket_to_the_page():
+    for rel in ("skills/daw-create-prd/SKILL.md", "skills/daw-create-spec/SKILL.md",
+                "skills/daw-validate-prd/SKILL.md"):
+        assert "docs/LEGACY-PRD.md" in open(os.path.join(ROOT, rel), encoding="utf-8").read(), rel
+    assert "LEGACY-PRD.md" in open(os.path.join(ROOT, "docs", "INSTALL.md"), encoding="utf-8").read()
+
+
+def test_c5_the_spec_template_names_the_change_and_only_it():
+    skill = open(os.path.join(ROOT, "skills", "daw-create-spec", "SKILL.md"), encoding="utf-8").read()
+    assert "OpenSpec variant" not in skill and "— canonical\n\n```markdown\n# Spec" not in skill
+    assert skill.count("**OpenSpec change:** openspec/changes/") >= 2, \
+        "the spec template and its worked example do not both name the change"

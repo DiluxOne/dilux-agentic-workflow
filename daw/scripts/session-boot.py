@@ -476,13 +476,13 @@ def config_lines(repo, phase, declined):
             return []
     except daw_config.Invalid as why:
         return ["⚠️ DAW: .daw/config.yml is invalid (%s). It is not read as the default: "
-                "validating a spec refuses until it is fixed. Fix the file between tickets, "
-                "or run /daw-init again with --force." % why]
+                "what reads a setting from it refuses until it is fixed. Fix the file between "
+                "tickets, or run /daw-init again with --force." % why]
     if phase != "IDLE" or any(key == "init" for _, key, _ in declined):
         return []
-    return ["DAW: this project has no .daw/config.yml. Offer the user /daw-init, which asks "
-            "two questions and writes it (the spec format: daw or openspec). Skipping it "
-            "keeps today's flow. If they decline, add `<!-- daw:declined init daw-init -->` "
+    return ["DAW: this project has no .daw/config.yml. Offer the user /daw-init, which writes "
+            "it and lays out openspec/ where there is none; it asks nothing about a format. "
+            "Skipping it keeps today's flow. If they decline, add `<!-- daw:declined init daw-init -->` "
             "to AGENTS.md and this offer stays quiet."]
 
 

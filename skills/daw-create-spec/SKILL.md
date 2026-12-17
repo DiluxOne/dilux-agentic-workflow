@@ -1,24 +1,25 @@
 ---
 name: daw-create-spec
 description: >
-  Creates a new spec or fix-plan from an approved PRD or a fix diagnosis.
+  Creates a new spec or fix-plan from an approved OpenSpec change or a fix diagnosis.
   Trigger: /daw-create-spec, during DAW's PLAN phase.
 ---
 
 # Skill: /daw-create-spec
 
 ## Description
-Creates a new spec or fix-plan from an approved PRD or a fix diagnosis, or updates an existing one.
+Creates a new spec or fix-plan from an approved OpenSpec change or a fix diagnosis, or updates an
+existing one.
 
 ### What a spec is, and what it is not
 
-**A spec says how the thing in the PRD gets built, and everything in it traces back to something
-the PRD asked for.** Components, files, data structures, endpoints, the order of the work, split
-into blocks that can each be verified on their own. Where the PRD is technology-free on purpose,
+**A spec says how the thing in the change gets built, and everything in it traces back to something
+the change asked for.** Components, files, data structures, endpoints, the order of the work, split
+into blocks that can each be verified on their own. Where the change is technology-free on purpose,
 this is where the technology is chosen and the reasons are written down.
 
 **It does not introduce requirements.** If building the design reveals something the product has to
-do that the PRD never said — a rule, a limit, a behaviour — that is not a line to add here. It is a
+do that the change never said — a rule, a limit, a behaviour — that is not a line to add here. It is a
 corrective loop back to DEFINE, and the loop exists precisely so that requirements keep coming from
 one place. A requirement smuggled into a spec is a requirement no acceptance criterion covers, and
 VERIFY checks the criteria.
@@ -27,7 +28,8 @@ It is binding, unlike an ADR: what it says is what CODE implements, and the bloc
 what the implementation is judged against.
 
 ## Inputs
-- The PRD at `docs/daw/prd/prd-{ticket}.md` (for FEATURE, if `gates.define` is true)
+- The OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (for
+  FEATURE, once `gates.define` is true)
 - The ticket info in `.daw-state.json` (for FIX)
 - The `tier` from `.daw-state.json`
 - The project's architecture conventions (`AGENTS.md`)
@@ -35,36 +37,32 @@ what the implementation is judged against.
 ## Execution Protocol
 
 ### Creation mode — FEATURE (full spec)
-1. Read the complete PRD.
-2. Read the architecture conventions.
-3. Extract tasks by category: schema/model, business logic, endpoints/API, views/UI, testing,
-   scaffolding.
-4. Produce the document: header, summary, numbered blocks with atomic tasks, execution order, final
-   verification.
-5. Every block carries: files to create/modify, logic, required tests, completion criterion.
-
-### Creation mode — FEATURE under `spec-format: openspec`
-When `.daw/config.yml` says `spec-format: openspec`, use the **OpenSpec variant** below instead of
-the canonical template: the what is in the OpenSpec change, and the spec links it and writes only
-the how.
 1. Read the change DEFINE wrote and the `define` gate sealed:
    `openspec/changes/{ticket-lowercase}-{short-name}/proposal.md` and its
    `specs/{capability}/spec.md`. Its `### Requirement: FR-NN` / `NFR-NN` headings are the
    requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Do not edit it here:
-   a change to the what goes back to DEFINE. (A ticket that already had its PRD keeps it: cover that.)
-2. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`, naming that
+   a change to the what goes back to DEFINE.
+2. Read the architecture conventions.
+3. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`, naming that
    change, the ticket's, and no other (`F-SPEC-OS-01`).
-3. Write the blocks, their tests, the dependencies between them and the gates, exactly as the
-   canonical template asks — never a `### Requirement:`, a `#### Scenario:` or a line copied from
-   the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by its ID.
+4. Extract tasks by category: schema/model, business logic, endpoints/API, views/UI, testing,
+   scaffolding.
+5. Produce the document from the template below: header, summary, numbered blocks with atomic
+   tasks, execution order, final verification — never a `### Requirement:`, a `#### Scenario:` or a
+   line copied from the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by
+   its ID.
+6. Every block carries: files to create/modify, logic, required tests, completion criterion.
+
+A ticket whose `.daw-state.json` has no `what` was classified before 0.58.0 and keeps its PRD: its
+spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `docs/LEGACY-PRD.md`.
 
 ### Creation mode — FIX (lightweight fix-plan)
 1. Read the diagnosis of the problem.
 2. Identify the root cause and the affected files.
 3. Produce the document: problem, root cause, solution with steps, tests, regression risk.
 
-Under `spec-format: openspec` the fix-plan is the same: a FIX needs no OpenSpec change. If it names
-one (`**OpenSpec change:**`), `F-SPEC-OS-01/02` apply to it and its receipt seals that change.
+A FIX needs no OpenSpec change. If its fix-plan names one (`**OpenSpec change:**`),
+`F-SPEC-OS-01/02` apply to it and its receipt seals that change.
 
 The **Rollback plan** is mandatory for FIX (F-SPEC-15), and the fix-plan references the RCA that
 DEFINE produced (`docs/daw/specs/rca-{ticket}.md`) — the reference is a convention of the tier, not
@@ -73,7 +71,7 @@ reverting really is trivial, the section still has to exist and say so — QUICK
 changes too small to deserve one, and it has no PLAN phase at all.
 
 ### Update mode (existing spec)
-1. Read the existing spec and the PRD.
+1. Read the existing spec and the change it names.
 2. Identify already-completed tasks (`[x]`).
 3. Identify new requirements not yet covered.
 4. Append new blocks at the end with sequential numbering.
@@ -82,24 +80,29 @@ changes too small to deserve one, and it has no PLAN phase at all.
    round is applying an answer a human just gave, in which case that one resets to 0 and their
    answer is recorded in the spec.
 
-## Spec Template (FEATURE) — canonical
+## Spec Template (FEATURE)
+
+The what is the OpenSpec change DEFINE wrote and the `define` gate sealed; the spec names it in one
+line and writes only the how. (A ticket whose state has no `what` was classified before 0.58.0 and
+keeps its PRD: its spec takes the PRD variant in `docs/LEGACY-PRD.md`.)
 
 ```markdown
 # Spec {ticket}: [Title]
 
+**OpenSpec change:** openspec/changes/{ticket-lowercase}-[name]
+
 | Field | Value |
 |-------|-------|
 | Ticket | [ticket] |
-| PRD | docs/daw/prd/prd-{ticket}.md |
 | Tier | FEATURE |
 | Date | [timestamp] |
 | Spec loops | 0 |
 | Loops since last human decision | 0 |
 
 ## Summary
-[The technical approach in 3–5 lines: what gets built and how.]
+[How the change is built, in 3–5 lines. What it is lives in the change, not here.]
 
-## Coverage: PRD → blocks
+## Coverage: change → blocks
 | Requirement | Covered by |
 |---|---|
 | FR-01 | Block 1 |
@@ -181,10 +184,11 @@ load-bearing:
 ```markdown
 # Spec {ticket}: Alta pública de tickets
 
+**OpenSpec change:** openspec/changes/{ticket-lowercase}-alta-publica
+
 | Field | Value |
 |-------|-------|
 | Ticket | {ticket} |
-| PRD | docs/daw/prd/prd-{ticket}.md |
 | Tier | FEATURE |
 | Date | 2026-08-24 |
 | Spec loops | 0 |
@@ -194,7 +198,7 @@ load-bearing:
 Un endpoint público recibe el alta de un ticket, la valida y la persiste. Un solo bloque: el
 formulario y su ruta.
 
-## Coverage: PRD → blocks
+## Coverage: change → blocks
 | Requirement | Covered by |
 |---|---|
 | FR-01 | Block 1 |
@@ -270,38 +274,6 @@ Name every sad-path test with the failure word its error bullet uses — `faltan
 those words, and a test called `test_post_sin_email` names none of them. Block 3 above is not
 decoration: the block that reuses an earlier schema is where two different models failed
 F-SPEC-08 three times, and its Data model sentence is the accepted shape, verbatim.
-
-## Spec Template (FEATURE, OpenSpec variant)
-
-```markdown
-# Spec {ticket}: [Title]
-
-**OpenSpec change:** openspec/changes/[name]
-
-| Field | Value |
-|-------|-------|
-| Ticket | [ticket] |
-| PRD | docs/daw/prd/prd-{ticket}.md |
-| Tier | FEATURE |
-| Date | [timestamp] |
-| Spec loops | 0 |
-| Loops since last human decision | 0 |
-
-## Summary
-[How the change is built, in 3–5 lines. What it is lives in the change, not here.]
-
-## Coverage: PRD → blocks
-[As in the canonical template.]
-
-## Dependencies between blocks
-[As in the canonical template.]
-
-## Block 1 — [name]
-[As in the canonical template: Files, Logic, Error handling, Required tests, Completion criterion.]
-
-## Final verification
-[As in the canonical template.]
-```
 
 The receipt `daw-validate-spec` writes seals this spec and every file of the change it names:
 editing the change after approval drops the approval.
