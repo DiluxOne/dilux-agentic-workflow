@@ -241,7 +241,7 @@ def test_publish_se_niega_en_main_y_publica_en_rama(tmp_path):
     r, calls = _run(["publish", "--ticket", "T-1", "--root", str(ws)], tmp_path,
                     view_files=[])
     assert r.returncode == 0, r.stderr
-    heads = subprocess.run(["git", "-C", str(bare), "branch", "--list"],
+    heads = subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(bare), "branch", "--list"],
                            capture_output=True, text=True).stdout
     assert "feat/T-1-index" in heads, "publish never pushed the branch: " + heads
     assert any(c[:2] == ["pr", "create"] for c in calls), "no PR was asked of the forge"
@@ -281,7 +281,7 @@ if args[:2] == ["pr", "merge"]:''')
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "forge confirms" in r.stdout and "#77" in r.stdout, r.stdout
-    show = subprocess.run(["git", "-C", str(bare), "show",
+    show = subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(bare), "show",
                            "chore/T-1-row-child:docs/daw/prd/prd-T-1.md"],
                           capture_output=True, text=True).stdout
     assert "| done |" in show and "active" not in show, \

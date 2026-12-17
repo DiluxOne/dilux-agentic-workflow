@@ -1399,7 +1399,7 @@ def test_flow_current_con_remoto_ofrece_push_y_pushea(tmp_path):
     assert res.returncode == 0, res.stderr[-300:]
     local = subprocess.run(["git", "-C", str(r), "rev-parse", "HEAD"],
                            capture_output=True, text=True).stdout.strip()
-    remote = subprocess.run(["git", "-C", str(bare), "rev-parse", _rama(r)],
+    remote = subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(bare), "rev-parse", _rama(r)],
                             capture_output=True, text=True).stdout.strip()
     assert local and local == remote, \
         "it said it was pushing and the remote does not have the install commit"
