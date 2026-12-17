@@ -214,15 +214,35 @@ def merge(root, pr, slug=None):
 
 def _merged_child_pr(child_slug, ticket):
     """The forge's answer: a MERGED PR in the child whose branch names the
-    ticket. Returns its number, or None."""
-    code, out, _ = _run(["gh", "pr", "list", "--repo", child_slug, "--state", "merged",
-                         "--json", "number,headRefName", "--limit", "200"])
+    ticket. Returns `(number, error)`, three readings apart:
+    `(n, None)` merged, `(None, None)` the forge answered and none does,
+    `(None, "<why>")` the forge could not be asked. A failed question is
+    never the forge's "none merged" — that lie steers a person to abandon
+    finished work."""
+    code, out, err = _run(["gh", "pr", "list", "--repo", child_slug, "--state", "merged",
+                           "--json", "number,headRefName", "--limit", "200"])
     if code != 0:
-        return None
-    for row in json.loads(out or "[]"):
+        return None, ((err or out).strip() or "gh failed")[:200]
+    try:
+        rows = json.loads(out or "[]")
+    except ValueError:
+        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]
+    if not isinstance(rows, list):
+        return None, "gh answered JSON that is not a list: %r" % (out or "")[:120]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
         if _ticket_names_branch(ticket, row.get("headRefName")):
-            return row.get("number")
-    return None
+            return row.get("number"), None
+    return None, None
+
+
+def _unasked(child_slug, ticket, error):
+    """The refusal when the forge could not be asked: it names the error and
+    says to retry, and offers no way out (nothing was decided)."""
+    return ("the forge could not be asked whether a merged pull request in %s "
+            "names %s: %s. Nothing was decided; retry when `gh` answers."
+            % (child_slug, ticket, error))
 
 
 def update_row(root, ticket, row_repo, status):
@@ -265,7 +285,9 @@ def update_row(root, ticket, row_repo, status):
             except Exception:
                 pass
         child_slug = row_repo if "/" in row_repo else "%s/%s" % (owner, short)
-        pr = _merged_child_pr(child_slug, row_ticket)
+        pr, forge_err = _merged_child_pr(child_slug, row_ticket)
+        if forge_err:
+            return _fail(_unasked(child_slug, row_ticket, forge_err))
         if pr is None:
             return _fail("no MERGED pull request in %s names ticket %s — a row does "
                          "not say `done` on anyone's word. If the merge truly cannot "

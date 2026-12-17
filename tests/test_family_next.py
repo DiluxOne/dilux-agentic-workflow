@@ -111,3 +111,57 @@ def test_el_bloque_paralelo_existe_solo_con_dos_o_mas_listos():
     solo = fnx.ready(rs, {"pagos": 3, "catalogo": 9, "back": None})
     assert fnx.parallel_block(solo, "/tmp/sib", "T-1") is None, \
         "a single ready part produced a parallel offer"
+
+
+def _fake_gh(tmp_path, merged_body):
+    """A `gh` on PATH: the reachability probe answers `[]`; the question for
+    merged pull requests runs `merged_body` (a shell snippet)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text("#!/bin/sh\n"
+                  "case \"$*\" in\n"
+                  "  *--state\\ merged*) %s ;;\n"
+                  "  *) echo '[]' ;;\n"
+                  "esac\n" % merged_body)
+    gh.chmod(0o755)
+    return str(bindir)
+
+
+def _walk(monkeypatch, tmp_path, merged_body):
+    index = ("| Repo | Ticket | Scope | Depends on | Status |\n"
+             "|---|---|---|---|---|\n"
+             "| acme/pagos | T-1 | la parte pagos | none | active |\n")
+    monkeypatch.setattr(fnx, "_read_index",
+                        lambda root, ticket: ("acme/ws", index, None))
+    monkeypatch.setenv("PATH", _fake_gh(tmp_path, merged_body)
+                       + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setattr("sys.argv", ["family_next.py", "--ticket", "T-1",
+                                     "--root", str(tmp_path)])
+    return fnx.main()
+
+
+def test_una_pregunta_fallida_al_forge_no_es_sin_merge(monkeypatch, tmp_path, capsys):
+    # A child whose merged pull requests cannot be asked is not "sin merge":
+    # the walk refuses its verdict with exit 2 and the forge's own error.
+    code = _walk(monkeypatch, tmp_path,
+                 "echo 'HTTP 502: forge down' >&2; exit 1")
+    out, err = capsys.readouterr()
+    assert code == 2, (code, out, err)
+    assert "HTTP 502: forge down" in err, err
+    assert "sin merge" not in out and "SIGUIENTE" not in out, out
+
+
+def test_una_salida_que_no_es_json_tampoco_es_sin_merge(monkeypatch, tmp_path, capsys):
+    code = _walk(monkeypatch, tmp_path, "echo 'not json'")
+    out, err = capsys.readouterr()
+    assert code == 2, (code, out, err)
+    assert "not JSON" in err, err
+    assert "sin merge" not in out, out
+
+
+def test_una_lista_vacia_sigue_siendo_sin_merge(monkeypatch, tmp_path, capsys):
+    code = _walk(monkeypatch, tmp_path, "echo '[]'")
+    out, err = capsys.readouterr()
+    assert code == 0, (code, out, err)
+    assert "sin merge" in out and "SIGUIENTE" in out, out
