@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=699
+EXPECT_CHECKS=702
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=846
+EXPECT_MUTATIONS=897
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -5616,6 +5616,26 @@ for T in codex cursor gemini copilot; do
     esac
   done
 done
+
+# The config's levels (#98). An installed repository's reader still loads the
+# version 1 file every existing project has, and `daw config show` says which
+# level set each value. HOME is a folder of its own, so a real
+# ~/.daw/config.yml on the machine running this never takes part.
+CF="$WORK/config-levels"; CFH="$WORK/config-levels-home"; mkdir -p "$CF" "$CFH"
+git -C "$CF" init -q .
+bash "$SELF/install.sh" "$CF" --target claude >/dev/null 2>&1
+mkdir -p "$CF/.daw"; printf 'version: 1\nspec-format: openspec\n' > "$CF/.daw/config.yml"
+CFOUT="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw_config.py --repo . 2>&1 )"
+case "$CFOUT" in
+  *"spec-format: openspec"*) ok "an installed repo still reads its version 1 .daw/config.yml as it says" ;;
+  *) bad "an installed repo no longer reads a version 1 .daw/config.yml: $CFOUT" ;;
+esac
+CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>&1 )"
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d.get("spec-format") != {"value": "openspec", "level": "organization"})' "$CFJSON" 2>/dev/null; then
+  ok "daw config show --json, installed, prints each value with the level that set it"
+else
+  bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
+fi
 
 # ── What the repository shows the outside world ───────────────────────────────
 #
