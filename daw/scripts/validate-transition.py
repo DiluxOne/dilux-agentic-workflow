@@ -1061,6 +1061,10 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # path and the helper both pass a cap. The two newest rules read it so they
     # judge the edge being taken now, not the run already taken.
     _replaying = max_appended is None
+    # The ticket's type first: the checks after it (the config record names a
+    # file by it) would otherwise refuse a ticket that is not a string with a
+    # reason about their own job, not about what a ticket must be.
+    _check_ticket_shape(new_state)
     _check_config_record(old_state, new_state, appended, state_path, replaying=_replaying,
                          skip_edges=skip_edges)
     _check_free_is_the_users_word(old_state, new_state, appended, replaying=_replaying)
@@ -1069,7 +1073,6 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
-    _check_ticket_shape(new_state)
     # Also before the early return: an in-phase write is exactly how a gate is
     # claimed, so the phase it is claimed from has to be judged here or nowhere.
     _check_gate_owner(old_state, new_state, graph, appended)
