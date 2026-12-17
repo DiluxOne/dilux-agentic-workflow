@@ -81,7 +81,8 @@ class Block(Exception):
 
 
 def _idle_template():
-    return {"tier": None, "phase": IDLE, "autonomy": None, "gates": {}, "history": []}
+    return {"tier": None, "phase": IDLE, "autonomy": None, "gates": {}, "history": [],
+            "config": None}
 
 
 def _load_disk_state(path):
@@ -457,6 +458,12 @@ def _check_idle_invariant(new_state):
             "when a request is classified and it ends with the ticket — otherwise the next one "
             "inherits a decision to stop asking that nobody made for it."
         )
+    if new_state.get("config") is not None:
+        raise Block(
+            "at IDLE `config` must be null. It names the config a ticket recorded when it left "
+            "CLASSIFY, and it ends with the ticket — otherwise the next one runs under a config "
+            "it never recorded."
+        )
 
 
 # The six gates whose evidence is a receipt naming an artifact, and the artifact's
@@ -750,6 +757,120 @@ def _check_tier(old_state, new_state, appended):
     )
 
 
+def _config_module():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_config
+    return daw_config
+
+
+def _config_witness(root, name):
+    """The digest the journal's last line for `name` recorded; None when the
+    journal witnesses nothing at all (no journal, no run), "" when it has no
+    line for `name`."""
+    witnessed = _receipt_witnesses(root)
+    if witnessed is None:
+        return None
+    found = ""
+    for e in _journal_lines(os.path.join(root, ".daw-state.json")):
+        if isinstance(e, dict) and e.get("record") == "receipt" and e.get("name") == name:
+            found = str(e.get("digest") or "")
+    return found
+
+
+def _leaves_classify(entry):
+    """The edge out of CLASSIFY into a ticket's work: not back to IDLE, and
+    not into FREE, which carries no ticket and so no record."""
+    return (isinstance(entry, dict) and entry.get("from") == CLASSIFY
+            and entry.get("to") not in (IDLE, CLASSIFY, "FREE"))
+
+
+def config_record_missing(root, old_state, new_state):
+    """The edge out of CLASSIFY needs the config this ticket will use,
+    recorded (#100): the state's `config`, which `_check_config_record` then
+    verifies against `.daw-sessions/config-<ticket>.json`. An edge gate, asked
+    by the hook and the helper for the one fresh edge, beside the context
+    check: a repository with no family and no file records the defaults too,
+    so dropping either cannot skip it."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]):
+        return None
+    # A run with no ticket names no record, and earns no gate either
+    # (`_check_gates_have_a_ticket`), so there is nothing a config would decide.
+    if new_state.get("config") is not None or not new_state.get("ticket"):
+        return None
+    return ("leaving CLASSIFY needs the config this ticket will use, recorded: the state's "
+            "`config` is null. Take this edge with `transition.py`, which reads the "
+            "organization's config (the workspace's `.daw/config.yml` in a family, this "
+            "repository's otherwise) and records it in `.daw-sessions/config-<ticket>.json`.")
+
+
+def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
+                         skip_edges=0):
+    """The config a ticket left CLASSIFY with is recorded, and holds (#100).
+
+    The edge out of CLASSIFY (to anything but IDLE) carries `config:
+    {workspace_sha, digest}`, written by `transition.py` with the record
+    `.daw-sessions/config-<ticket>.json`, which the journal witnesses. After
+    that edge `config` cannot change, as with the tier, and every later edge
+    checks the record again: an edited one is refused as tampered. The hook
+    never reads the network; only the helper reads the workspace.
+    """
+    new_phase = new_state.get("phase", IDLE)
+    old_phase = old_state.get("phase", IDLE)
+    cfg, old_cfg = new_state.get("config"), old_state.get("config")
+    if new_phase == IDLE:
+        return                          # `_check_idle_invariant` wants it null there
+    if cfg is not None and not (isinstance(cfg, dict) and isinstance(cfg.get("digest"), str)
+                                and set(cfg) <= {"workspace_sha", "digest"}):
+        raise Block(f"`config` must be `{{workspace_sha, digest}}` or null, got {cfg!r}.")
+    # Post mode replays a whole run: it judges the edge that just landed, never
+    # the ones before it, which were judged when they landed.
+    fresh = appended[max(skip_edges, len(appended) - 1):] if replaying else appended
+    leaving = any(_leaves_classify(e) for e in fresh)
+    resuming = old_phase == IDLE
+    if not replaying and old_cfg is not None and old_phase not in (IDLE, CLASSIFY) \
+            and cfg != old_cfg:
+        raise Block(
+            "`config` changed after the ticket left CLASSIFY. It names the config this ticket "
+            "recorded then, and it holds for the whole ticket, as the tier does: a change in "
+            "the workspace reaches the next ticket. To take it, walk away from this one "
+            '(action "abandon: …") and classify again.'
+        )
+    if not replaying and old_cfg is None and cfg is not None \
+            and not (leaving or resuming or old_phase == CLASSIFY):
+        raise Block(
+            "`config` appeared mid-ticket. It is recorded by `transition.py` on the edge out "
+            "of CLASSIFY, and nowhere else."
+        )
+    if state_path is None or cfg is None or not (appended or cfg != old_cfg):
+        return                          # no repository to read a record from, or no record
+    root = os.path.dirname(os.path.abspath(state_path))
+    ticket = new_state.get("ticket")
+    dc = _config_module()
+    try:
+        dc.record_path(root, ticket)
+        name = dc.record_name(ticket)
+    except dc.Invalid as why:
+        raise Block("the recorded config cannot be named: %s" % why)
+    seen = _config_witness(root, name)
+    if seen is not None and seen != cfg["digest"]:
+        raise Block(
+            f"`.daw-sessions/{name}` is not the record `transition.py` wrote: the journal "
+            "witnesses " + ("no such record" if not seen else "a record with another digest")
+            + ". It is written when the ticket leaves CLASSIFY, never by hand; walk away "
+            'from this ticket (action "abandon: …") and classify it again.'
+        )
+    try:
+        dc.verify_record(root, ticket, cfg)
+    except dc.Invalid as why:
+        raise Block(
+            f"the recorded config is tampered: {why}. It is what this ticket's gates read, "
+            "so it is not edited after CLASSIFY; walk away from this ticket "
+            '(action "abandon: …") and classify it again.'
+        )
+
+
 def _check_ticket_continuity(old_state, new_state):
     """One run belongs to one ticket. Changing it mid-run is a new run.
 
@@ -935,6 +1056,8 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # path and the helper both pass a cap. The two newest rules read it so they
     # judge the edge being taken now, not the run already taken.
     _replaying = max_appended is None
+    _check_config_record(old_state, new_state, appended, state_path, replaying=_replaying,
+                         skip_edges=skip_edges)
     _check_free_is_the_users_word(old_state, new_state, appended, replaying=_replaying)
     _check_the_ticket_has_a_name(new_state, appended, replaying=_replaying)
     _check_autonomy(old_state, new_state, appended)
@@ -3052,6 +3175,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = family_split_pause_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = config_record_missing(root, old_state, new_state)
             if reason:
                 return reason
             _record_arrow(root)
