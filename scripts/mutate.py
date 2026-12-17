@@ -3940,9 +3940,9 @@ MUTATIONS = [
           "    needs: anchors")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # job and of no other. The slowest shard took 38.\n"
+          "    # shards meant 39 runs a shard, about 78 minutes; 28 bring it to 33.\n"
           "    timeout-minutes: 75",
-          "    # job and of no other. The slowest shard took 38.\n"
+          "    # shards meant 39 runs a shard, about 78 minutes; 28 bring it to 33.\n"
           "    timeout-minutes: 45")),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",
