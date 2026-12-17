@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.13.0
+version: 2.14.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -160,6 +160,29 @@ encapsulates the template, naming, file location, `PRD loops` handling and outpu
 The canonical template is defined by the `daw-create-prd` skill. **It is not duplicated here**, to
 avoid drift between sources. The file path is `docs/daw/prd/prd-{ticket}.md` (defined in
 `.daw/rules/branches.instructions.md`).
+
+### Under `spec-format: openspec`: the what is an OpenSpec change
+
+When `.daw/config.yml` says `spec-format: openspec`, a FEATURE's what is not a PRD but an OpenSpec
+change, `openspec/changes/{ticket-lowercase}-{short-name}/`: `proposal.md` (Why, Goals, What
+Changes, Out of Scope, Dependencies, Risks and Mitigations, Impact) and
+`specs/{capability}/spec.md`, where every FR and NFR is a `### Requirement:` and every AC a
+`#### Scenario:` under it. **No `tasks.md`**: the how is DAW's spec, written in PLAN.
+
+Everything above holds with the change in the PRD's place: the Socratic protocol, `daw-create-prd`
+as the only writer (its change templates), `daw-validate-prd` on the change's folder (the same rule
+IDs, mapped onto the change in `.daw/rules/validation-rules.instructions.md` §1), the report at
+`openspec/changes/{name}/proposal.validation.md`, Scope Control, and the user's approval. The receipt
+seals every file of the change: **an edit to any of them after the approval drops the `define`
+gate** until the change is validated and approved again. One folder per ticket: two folders that
+start with `{ticket-lowercase}-` are refused, never picked.
+
+Under `spec-format: daw`, or with no `.daw/config.yml`, DEFINE writes the PRD exactly as above. A
+ticket that already has its PRD keeps it, whatever the setting says now: the validator, the gate and
+PLAN go by what is on disk, never by the setting. Never write both for one ticket: the `define` gate
+holds the PRD when there is one, while PLAN and VERIFY read the change. FIX, QUICK-FIX, DISCOVERY and FREE, and
+the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
+`openspec archive` after the merge stays the user's step.
 
 ---
 

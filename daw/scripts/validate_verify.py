@@ -31,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
+import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 
 def _promised_tests(spec_text):
     """The test NAMES a spec promises — read only where it promises them.
@@ -239,17 +240,6 @@ def _repo_relative(path):
         return ab
 
 
-def _ids(text, prefix):
-    """IDs of the given prefix that OPEN a bullet — the same rule the PRD and
-    spec validators use, so all three count the same requirements."""
-    out = []
-    for ln in text.splitlines():
-        m = re.match(r"\s*[-*]\s+\**(" + prefix + r"-\d+)\**\s*[:.(]", ln)
-        if m and m.group(1) not in out:
-            out.append(m.group(1))
-    return out
-
-
 def _coverage(text):
     """The three numbers, however the report phrases them."""
     out = {}
@@ -338,15 +328,24 @@ def main():
                       % (flag, stem, want), file=sys.stderr)
                 sys.exit(3)
 
-    # F-VER-01: every AC of the PRD accounted for, and none reported failing.
-    prd_text = ""
-    if prd_path:
-        try:
-            prd_text = open(prd_path, encoding="utf-8").read()
-        except (OSError, UnicodeDecodeError):
-            prd_text = ""
-    acs = _ids(prd_text, "AC") if prd_text else []
-    if args.tier == "FIX" and not prd_path:
+    # F-VER-01: every AC of the ticket's what accounted for, and none reported
+    # failing — read through `daw_change.what_of`: the PRD when one is on disk
+    # (the define gate's rule, `define_change`), else the change DEFINE wrote. `--prd` still wins when given.
+    ticket = _ticket.group(1) if _ticket else None
+    change, what, source, what_error = None, None, None, None
+    try:
+        if ticket and not args.prd:
+            change = daw_change.define_change(daw_receipt.repo_root(args.report), ticket)
+        if change:
+            what, source = daw_change.what_of(daw_receipt.repo_root(args.report), ticket)
+        elif prd_path:
+            what, source = daw_change.what_of(daw_receipt.repo_root(args.report), ticket,
+                                              prd_path)
+    except daw_change.ChangeError as why:
+        what_error = str(why)
+    where = "the change" if change and not what_error else "the PRD"
+    acs = [i["id"] for i in what["AC"]] if what else []
+    if args.tier == "FIX" and not prd_path and not change and not what_error:
         # FIX's DEFINE writes an RCA, often no PRD, and the skill takes a PRD
         # only for FEATURE. With none passed and none found, the fix-plan IS
         # the contract, and F-VER-02/06 below hold the report to all of it. A
@@ -356,7 +355,9 @@ def main():
         # fix-plan is not spared its criteria.
         ok("F-VER-01", "tier FIX: no PRD for this ticket — the fix-plan's steps and tests "
                        "are the contract")
-    elif not prd_text:
+    elif what_error:
+        fail("F-VER-01", "AC coverage was NOT checked: " + what_error)
+    elif not what:
         fail("F-VER-01", "the PRD could not be read, so AC coverage was NOT checked. "
                          "Pass --prd <path> and run again")
     elif not acs:
@@ -367,9 +368,10 @@ def main():
         # this project refuses everywhere else. A PRD with no acceptance criteria
         # is not one this can check: either the wrong file was passed, or the PRD
         # has nothing to verify against yet.
-        fail("F-VER-01", "the PRD names no acceptance criteria (%s), so there was nothing to "
+        fail("F-VER-01", "%s names no acceptance criteria (%s), so there was nothing to "
                          "check the report against. Point --prd at this ticket's PRD, or write "
-                         "the criteria before verifying against them" % _repo_relative(prd_path))
+                         "the criteria before verifying against them"
+             % (where, source if change else _repo_relative(source)))
     else:
         unmentioned = [a for a in acs if not re.search(r"\b%s\b" % a, text)]
         if unmentioned:
@@ -381,7 +383,7 @@ def main():
             if failing:
                 fail("F-VER-01", f"AC reported as failing: {', '.join(sorted(set(failing)))}")
             else:
-                ok("F-VER-01", f"all {len(acs)} AC from the PRD carry a passing verdict")
+                ok("F-VER-01", f"all {len(acs)} AC from {where} carry a passing verdict")
 
     # F-VER-02 / F-VER-06: every block, and every test the spec promised.
     spec_text = ""

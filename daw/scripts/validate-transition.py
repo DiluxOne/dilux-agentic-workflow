@@ -20,11 +20,26 @@ import argparse
 import datetime
 import fnmatch
 import hashlib
+import importlib
 import json
 import os
 import re
 import subprocess
 import sys
+import importlib.util as _ilu
+
+# The one matcher of "does this branch name this ticket" (#95): both gates
+# below and the index's row update ask it, so no two of them can disagree.
+# Loaded once per process and registered, so every module that asks holds
+# the SAME function: one matcher, not two copies that happen to agree today.
+_branch = sys.modules.get("daw_branch")
+if _branch is None:
+    _bspec = _ilu.spec_from_file_location(
+        "daw_branch",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
+    _branch = _ilu.module_from_spec(_bspec)
+    _bspec.loader.exec_module(_branch)
+    sys.modules["daw_branch"] = _branch
 
 # Verbs that mean a tool is writing. Matched as substrings because every tool
 # spells it differently — `Write`, `write_file`, `create_file`, `apply_patch`,
@@ -1755,7 +1770,8 @@ def sealed_artifact_denied(target, root, state):
 #                never that the work it describes was done. DAW does not run your
 #                suite and does not scan your code.
 #   `commit`     asks git.
-#   `pr`         asks the forge, through `gh`.
+#   `pr`         asks the forge, through `forge.py`: `gh` on GitHub, `az` on
+#                Azure DevOps.
 #
 # That split is a decision rather than an unfinished job, and `docs/RATIONALE.md`
 # decision 16 has the table.
@@ -1862,7 +1878,7 @@ def _receipt_spent(root, gate, marker_name, ticket=None):
 
 
 def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact,
-                     sealer=None):
+                     sealer=None, path=None, sealed_note=None):
     """One gate, one artifact, one receipt naming that artifact's CURRENT bytes.
 
     Content-hashed on purpose. A receipt keyed on the filename would go on
@@ -1890,8 +1906,7 @@ def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact
     if not ticket:
         return None
     tried = ["docs/daw/%s/%s-%s.md" % (subdir, stem, ticket) for stem in stems]
-    path = None
-    for stem, rel in zip(stems, tried):
+    for stem, rel in zip(stems, tried if path is None else ()):
         cand = os.path.join(root, "docs", "daw", subdir, "%s-%s.md" % (stem, ticket))
         if os.path.isfile(cand):
             path = cand
@@ -1997,6 +2012,8 @@ def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact
     # it. One did, one did not, and the user read `DAW blocked this write: DAW:`.
     sealed_too = (" — or the OpenSpec change it names, which its receipt seals with it, "
                   "so the approval was dropped" if sealer is not None and "\0" in text else "")
+    if sealed_note:
+        sealed_too = sealed_note
     return ("the %s gate needs a validation receipt for %s and there is none for its "
             "current content. Run `python3 .daw/scripts/%s %s --tier <tier>` — a "
             "PASSED run writes the receipt. If the %s changed after validating%s, validate "
@@ -2019,8 +2036,70 @@ def _prd_receipt_missing(root, state):
     if (state.get("tier") or "") == "FIX":
         return _receipt_missing(root, state, "define", "prd", "specs", ("rca",),
                                 "validate_prd.py", "root cause analysis")
+    # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
+    # receipt seals every file of the change (`daw_receipt.change_sealed`, the
+    # one definition the validator hashes too), so an edit to any of them —
+    # the proposal or a capability's spec — drops the gate until the change is
+    # validated again. A PRD on disk wins, which is how it always was.
+    ticket = state.get("ticket")
+    if ticket and not any(os.path.isfile(os.path.join(root, "docs", "daw", "prd",
+                                                      "%s-%s.md" % (stem, ticket)))
+                          for stem in ("prd", "fix")):
+        found = _define_change(root, ticket)
+        if found is not None:
+            change, why = found
+            if why:
+                return ("the define gate cannot tell which OpenSpec change is ticket %s's: %s."
+                        % (ticket, why))
+            proposal = os.path.join(root, *change.split("/"), "proposal.md")
+
+            def _seal(_path, _text, _root, _change=change):
+                try:
+                    return _daw_module("daw_receipt").change_sealed(_root, _change), None
+                except ImportError:
+                    return _text, "daw_receipt.py, which seals the change, could not be loaded"
+                except ValueError as exc:   # SealError
+                    return _text, str(exc)
+
+            if not os.path.isfile(proposal):
+                return ("the define gate is being claimed for ticket %s and its OpenSpec change "
+                        "%s has no proposal.md. Write it as `daw-create-prd` says, then run "
+                        "`python3 .daw/scripts/validate_prd.py %s --tier <tier>`."
+                        % (ticket, change, change))
+            return _receipt_missing(
+                root, state, "define", "prd", "prd", ("prd",), "validate_prd.py",
+                "OpenSpec change", sealer=_seal, path=proposal,
+                sealed_note=" — any file of %s, which the receipt seals whole, so the approval "
+                            "was dropped" % change)
     return _receipt_missing(root, state, "define", "prd", "prd", ("prd", "fix"),
                             "validate_prd.py", "PRD")
+
+
+def _daw_module(name):
+    """A sibling module of this script (`daw_receipt`, `daw_change`)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    return importlib.import_module(name)
+
+
+def _define_change(root, ticket):
+    """`(change, why_not)` for the ticket's OpenSpec change, or None when it has
+    none. Two changes for one ticket come back with the reason, never a pick;
+    a module that cannot be loaded while a change folder exists fails closed."""
+    try:
+        daw_change = _daw_module("daw_change")
+    except ImportError:
+        base = os.path.join(root, "openspec", "changes")
+        prefix = ticket.lower() + "-"
+        if os.path.isdir(base) and any(n.startswith(prefix) for n in os.listdir(base)):
+            return "openspec/changes/%s*" % prefix, "daw_change.py could not be loaded"
+        return None
+    try:
+        change = daw_change.find_change(root, ticket)
+    except daw_change.ChangeError as why:
+        return "openspec/changes", str(why)
+    return (change, None) if change else None
 
 
 def _spec_receipt_missing(root, state):
@@ -2118,9 +2197,9 @@ def _pr_evidence_missing(root, state):
     Three states, distinguished rather than blurred:
 
     - **No remote, or a detached HEAD.** There is no pull request to have.
-    - **`gh` answers about this branch.** Open or merged is the claim; anything
-      else is not.
-    - **Anything else** — `gh` missing, unauthenticated, offline, rate-limited,
+    - **The forge answers about this branch** (`gh`, or `az` on Azure DevOps,
+      through `forge.py`). Open or merged is the claim; anything else is not.
+    - **Anything else** — the CLI missing, unauthenticated, offline, rate-limited,
       no default remote in a fork, authenticated to an account without access —
       is NOT a verdict, and this falls back to the model's record. A guard that
       says "the forge has none" because the network was down asserts a fact it
@@ -2151,31 +2230,20 @@ def _pr_evidence_missing(root, state):
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if not branch or branch == "HEAD":
         return None                                   # detached: not a branch that has a PR
-    # `gh pr list --head`, never `gh pr view <branch>`. `view` takes a number, a
-    # URL *or* a branch, so a branch named after a ticket number — `123`, which
-    # is how plenty of teams name them — resolved to whatever PR #123 happens to
-    # be, in any state, on any topic, and opened the gate.
-    try:
-        out = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "all",
-                              "--json", "number,state"],
-                             cwd=root, capture_output=True, text=True, timeout=15,
-                             stdin=subprocess.DEVNULL)
-    except Exception:
-        return None                                   # gh absent or unusable: not a verdict
-    if out.returncode != 0:
+    # The provider asks by head branch (`gh pr list --head`, never `gh pr view
+    # <branch>`, which resolved a branch named `123` to PR #123) and normalizes
+    # what it hears; what counts is decided here, for every forge alike.
+    prs = _forge_ask("pr_list_by_head", root, branch)
+    if prs is _NO_VERDICT:
         # An error is not an answer. Offline, rate-limited, unauthenticated, a
-        # fork with no default remote — every one of those used to be read as
-        # "the branch has no pull request", because the code tested the exit
-        # code instead of what it said.
-        return None
-    try:
-        prs = json.loads(out.stdout or "[]")
-    except ValueError:
+        # fork with no default remote, a CLI that is not installed — every one
+        # of those used to be read as "the branch has no pull request", because
+        # the code tested the exit code instead of what it said.
         return None
     # A pull request that was closed without merging is not a pull request that
     # was opened for this work in any sense the closeout means. `state` was
     # already being requested from the API and then thrown away.
-    live = [p for p in prs if str(p.get("state", "")).upper() in ("OPEN", "MERGED")]
+    live = [p for p in prs if p.get("state") in ("OPEN", "MERGED")]
     if live:
         # Earned: remember WHICH pull request, so every later re-check — the
         # closeout edge, a resume — asks the forge about this PR by number
@@ -2189,6 +2257,11 @@ def _pr_evidence_missing(root, state):
             except OSError:
                 pass                     # never fail a claim over bookkeeping
         return None
+    if any(p.get("state") is None for p in prs):
+        # A state the provider could not map (Azure's `completed` with a merge
+        # that did not succeed) is not closed: it is unknown, and unknown is
+        # no verdict, never "the forge has none".
+        return None
     closed = " (there is a CLOSED one, which is not the same thing)" if prs else ""
     return ("the pr gate says a pull request was opened for `%s`, and the forge has none%s. "
             "Open it, or close this ticket without claiming the gate — a PR that only exists "
@@ -2196,6 +2269,25 @@ def _pr_evidence_missing(root, state):
 
 
 _NO_VERDICT = object()
+
+
+def _forge_ask(question, root, *args):
+    """`forge.<question>(root, *args)`, with its NO_VERDICT read as ours.
+
+    `forge.py` picks the provider (`gh` or `az`) and normalizes the answer; a
+    forge that cannot be asked, or a module that cannot be loaded, is no
+    verdict, never "no pull request".
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import forge
+    except ImportError:
+        return _NO_VERDICT
+    try:
+        answer = getattr(forge, question)(root, *args)
+    except Exception:
+        return _NO_VERDICT
+    return _NO_VERDICT if answer is forge.NO_VERDICT else answer
 
 
 def _pr_receipt_path(root, ticket):
@@ -2206,7 +2298,7 @@ def _pr_receipt_path(root, ticket):
 
 def _pr_by_number_missing(root, ticket, rec):
     """The receipt's PR, asked about at the forge. Returns None (pass), a
-    refusal, or _NO_VERDICT when gh cannot answer — the same three states the
+    refusal, or _NO_VERDICT when the forge cannot answer — the same three states the
     branch-based check distinguishes, for the same reason.
 
     The forge stays the authority: the receipt only says WHERE to ask. A forged
@@ -2214,29 +2306,19 @@ def _pr_by_number_missing(root, ticket, rec):
     branch a PR was opened from names the ticket it was opened for, and that is
     the naming convention every branch in this method carries.
     """
-    try:
-        out = subprocess.run(["gh", "pr", "view", str(rec.get("number")),
-                              "--json", "state,headRefName"],
-                             cwd=root, capture_output=True, text=True, timeout=15,
-                             stdin=subprocess.DEVNULL)
-    except Exception:
+    pr = _forge_ask("pr_view", root, rec.get("number"))
+    if pr is _NO_VERDICT:
         return _NO_VERDICT
-    if out.returncode != 0:
-        return _NO_VERDICT
-    try:
-        pr = json.loads(out.stdout or "{}")
-    except ValueError:
-        return _NO_VERDICT
-    if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
-        return _NO_VERDICT               # not the shape `gh pr view` answers with
-    head = str(pr.get("headRefName") or "")
-    if ticket.lower() not in head.lower():
+    head = str(pr.get("head") or "")
+    if not _branch.ticket_names_branch(ticket, head):
         return ("the pr gate's receipt points at PR #%s, whose branch `%s` does not name "
                 "ticket %s. A receipt for another ticket's pull request is not evidence for "
                 "this one; open this ticket's PR and earn the gate against it."
                 % (rec.get("number"), head, ticket))
-    if str(pr.get("state", "")).upper() in ("OPEN", "MERGED"):
+    if pr.get("state") in ("OPEN", "MERGED"):
         return None
+    if pr.get("state") is None:
+        return _NO_VERDICT               # a state the provider could not map
     return ("the pr gate was earned against PR #%s and the forge now says it is %s. A closed, "
             "unmerged pull request is not the one this ticket shipped on; open it again or "
             "close the ticket without claiming the gate."
@@ -3481,11 +3563,38 @@ def _family_child_merged(root, repo_slug, ticket):
     opened for, so the child PR is the one whose head carries the child
     ticket's id. The forge stays the sole authority; nothing local can vouch
     for another repository.
+
+    The forge is asked only for MERGED pull requests, never for the
+    repository's last 100 of any state: a child merged before that window
+    closed must still count. It is asked first with `--search head:<ticket>`
+    to narrow the answer; GitHub's documentation does not promise that
+    `head:` matches a prefix of the branch (`feat/<ticket>-...`) rather than
+    the whole name, so when that search yields no PR the matcher accepts, the
+    gate asks once more with no search at all, over the last 1000 merged PRs.
+    A search that only narrows can then never refuse a genuine merge. The
+    matcher has the last word on both answers, so a search that returns too
+    much (T-11, `-row-`) cannot open the gate.
     """
+    if not ticket or "\x00" in ticket:
+        return False                     # no branch names a row with no ticket
+    searched = _family_merged_prs(root, repo_slug,
+                                  ["--search", "head:%s" % ticket, "--limit", "100"])
+    if searched is None:
+        return None
+    if _family_mine_merged(ticket, searched):
+        return True
+    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])
+    if listed is None:
+        return None
+    return _family_mine_merged(ticket, listed)
+
+
+def _family_merged_prs(root, repo_slug, narrowing):
+    """The repo's MERGED PRs as the forge lists them, or None for unknown."""
     try:
         out = subprocess.run(
-            ["gh", "pr", "list", "--repo", repo_slug, "--state", "all",
-             "--limit", "100", "--json", "headRefName,state,number"],
+            ["gh", "pr", "list", "--repo", repo_slug, "--state", "merged"]
+            + narrowing + ["--json", "headRefName,state,number"],
             cwd=root, capture_output=True, text=True, timeout=20,
             stdin=subprocess.DEVNULL)
     except Exception:
@@ -3498,11 +3607,14 @@ def _family_child_merged(root, repo_slug, ticket):
         return None
     if not isinstance(prs, list):
         return None
+    return prs
+
+
+def _family_mine_merged(ticket, prs):
+    """Does a MERGED PR in `prs` have a head branch that names `ticket`?"""
     mine = [p for p in prs if isinstance(p, dict)
-            and ticket.lower() in str(p.get("headRefName", "")).lower()]
-    if any(str(p.get("state", "")).upper() == "MERGED" for p in mine):
-        return True
-    return False
+            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]
+    return any(str(p.get("state", "")).upper() == "MERGED" for p in mine)
 
 
 def family_index_write_denied(target, root, tool_name, tool_input):

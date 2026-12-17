@@ -279,7 +279,25 @@ def sealed_text(spec_path, text, root=None):
     return text + "".join("%s\0%s\0" % (relp, body) for relp, body in change_files(root, change))
 
 
-def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None):
+def change_sealed(root, change):
+    """What the `define` receipt of a change hashes: every file of the change.
+
+    DEFINE writes the what of a FEATURE as an OpenSpec change, and approving it
+    approves every file in it, so every file is sealed — `relpath\\0content\\0`
+    each, in sorted order, through `change_files` (the same caps, the same
+    refusal of symlinks, the same fail-closed reading as `sealed_text`). Edit,
+    add or remove one and the digest moves.
+
+    The one exclusion is `*.validation.md`, the report `validate_prd.py` writes
+    beside the proposal. It is written AFTER the digest is taken, so sealing it
+    would make every passing run break its own receipt; it carries the report
+    and never feeds a verdict.
+    """
+    return "".join("%s\0%s\0" % (relp, body) for relp, body in change_files(root, change)
+                   if not relp.endswith(".validation.md"))
+
+
+def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
     """Write the receipt for `artifact_path` and record having written it.
 
     Returns the receipt's name, so the caller can print it.
@@ -302,7 +320,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None):
     receipt indistinguishable from one earned this morning. Recorded here, the
     gate can ask; unrecorded, there was nothing to ask.
     """
-    root = repo_root(artifact_path)
+    root = root or repo_root(artifact_path)
     name = "%s-validated-%s" % (prefix, digest_of(text))
     sess = os.path.join(root, SESSIONS)
     os.makedirs(sess, exist_ok=True)

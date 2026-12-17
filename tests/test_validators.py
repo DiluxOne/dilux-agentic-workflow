@@ -1399,7 +1399,7 @@ def test_flow_current_con_remoto_ofrece_push_y_pushea(tmp_path):
     assert res.returncode == 0, res.stderr[-300:]
     local = subprocess.run(["git", "-C", str(r), "rev-parse", "HEAD"],
                            capture_output=True, text=True).stdout.strip()
-    remote = subprocess.run(["git", "-C", str(bare), "rev-parse", _rama(r)],
+    remote = subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(bare), "rev-parse", _rama(r)],
                             capture_output=True, text=True).stdout.strip()
     assert local and local == remote, \
         "it said it was pushing and the remote does not have the install commit"
@@ -1756,3 +1756,103 @@ def test_a_passed_fix_still_owes_the_independent_review(tmp_path):
             name + " no longer says the review is owed on a FIX"
         assert "a PASSED receipt does not replace it" in flat, \
             name + " lets the receipt stand in for the independent review"
+
+
+# ── #99 C10: FIX, QUICK-FIX and a split index go through DEFINE as before ─────
+#
+# DEFINE writes a FEATURE's what as an OpenSpec change now. The three other
+# documents DEFINE writes are untouched: judged by the same rules, the receipt
+# named by the digest of their own text (no change sealed into it), the report
+# beside them — even when a change folder for the same ticket is on disk.
+
+def _suite_doc(marker, tag):
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    at = suite.index(marker)
+    return suite[suite.index("\n", at) + 1:suite.index("\n" + tag, at)]
+
+
+_FIX_BRIEF = """# Fix QF-1: the total rounds down
+
+- **Bug**: the invoice total drops the cents when the sum ends in .5
+- **Change**: app/invoices.py:41 — round half up instead of truncating
+- **Regression test**: test_total_rounds_half_up fails before and passes after
+- **Risk**: none
+"""
+
+
+def _define_doc(tmp_path, rel, text, tier, ticket):
+    repo = tmp_path / "proj"
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    # A change folder for the same ticket, which none of these may consult.
+    ch = repo / "openspec" / "changes" / ("%s-decoy" % ticket.lower())
+    (ch / "specs" / "x").mkdir(parents=True)
+    (ch / "proposal.md").write_text("## Why\nnothing here\n")
+    (ch / "specs" / "x" / "spec.md").write_text("## ADDED Requirements\n")
+    r = subprocess.run(["python3", os.path.join(ROOT, "daw/scripts/validate_prd.py"), str(path),
+                        "--tier", tier], capture_output=True, text=True, cwd=str(repo))
+    return repo, path, r
+
+
+def _receipt_of(repo, text):
+    sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+    import daw_receipt
+    return repo / ".daw-sessions" / ("prd-validated-" + daw_receipt.digest_of(text))
+
+
+_vt99 = _load("vt99", "daw/scripts/validate-transition.py")
+_tr99 = _load("tr99", "daw/scripts/transition.py")
+
+
+@pytest.mark.parametrize("rel,tier,ticket,text", [
+    ("docs/daw/prd/fix-QF-1.md", "QUICK-FIX", "QF-1", _FIX_BRIEF),
+    ("docs/daw/specs/rca-FIX-1.md", "FIX", "FIX-1",
+     _suite_doc('cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<\'PRDEOF\'', "PRDEOF")),
+])
+def test_c10_fix_and_quick_fix_are_validated_and_gated_as_before(tmp_path, rel, tier, ticket, text):
+    repo, path, r = _define_doc(tmp_path, rel, text, tier, ticket)
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr
+    assert "OpenSpec change" not in r.stdout and "Seals:" not in r.stdout, r.stdout[-800:]
+    receipt = _receipt_of(repo, text)
+    assert receipt.is_file(), os.listdir(repo / ".daw-sessions")
+    lines = receipt.read_text().splitlines()
+    assert lines[0] == path.name and "tier: %s" % tier in lines
+    assert not any(ln.startswith("openspec:") for ln in lines), lines
+    assert (path.parent / (path.stem + ".validation.md")).is_file()
+    assert _vt99._prd_receipt_missing(os.path.realpath(str(repo)),
+                                      {"ticket": ticket, "tier": tier}) is None
+    # …and the status box after a transition does not offer the decoy change
+    # as this ticket's what: an RCA or a fix-brief is not one.
+    assert hasattr(_tr99, "define_artifact"), "transition.py names no define artifact"
+    assert _tr99.define_artifact(os.path.realpath(str(repo)),
+                                 {"ticket": ticket, "tier": tier}) is None
+
+
+def test_c10_a_quick_fix_brief_left_as_the_template_still_fails_as_before(tmp_path):
+    _, _, r = _define_doc(tmp_path, "docs/daw/prd/fix-QF-1.md",
+                          _FIX_BRIEF.replace("app/invoices.py:41 — round half up instead of "
+                                             "truncating", "{file}:{line}"),
+                          "QUICK-FIX", "QF-1")
+    assert r.returncode == 2 and "❌ QUICK-FIX" in r.stdout, r.stdout[-800:]
+
+
+def test_c10_a_split_index_is_validated_as_before(tmp_path):
+    repo, path, r = _define_doc(tmp_path, "docs/daw/prd/prd-FEAT-001.md", INDICE, "FEATURE",
+                                "FEAT-001")
+    assert r.returncode == 0 and "(split index)" in r.stdout, r.stdout[-800:]
+    assert "✅ F-PRD-10" in r.stdout and "OpenSpec change" not in r.stdout
+    # The index on disk is the ticket's DEFINE document, never the decoy change.
+    assert hasattr(_tr99, "define_artifact"), "transition.py names no define artifact"
+    assert _tr99.define_artifact(os.path.realpath(str(repo)),
+                                 {"ticket": "FEAT-001", "tier": "FEATURE"}) \
+        == "docs/daw/prd/prd-FEAT-001.md"
+    # A split index writes no receipt, as before; the gate still asks for the
+    # index, never for the change folder beside it.
+    why = _vt99._prd_receipt_missing(os.path.realpath(str(repo)),
+                                     {"ticket": "FEAT-001", "tier": "FEATURE"})
+    assert why and "prd-FEAT-001.md" in why and "decoy" not in why, why
+    _, _, bad = _define_doc(tmp_path / "b", "docs/daw/prd/prd-FEAT-001.md",
+                            INDICE.replace("| AC-06 | depends on b", "|  | depends on b"),
+                            "FEATURE", "FEAT-001")
+    assert bad.returncode == 2 and "❌ F-PRD-10" in bad.stdout, bad.stdout[-800:]

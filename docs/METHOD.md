@@ -114,7 +114,7 @@ What each gate rests on is not uniform, and the difference is graded on purpose:
 |---|---|
 | `define`, `spec`, `threat`, `sast`, `tests`, `verify` | A **receipt** naming that document's current bytes, written only by a validation run with zero FAILs |
 | `commit` | **git**, asked directly — tracked changes still in the working tree contradict the claim |
-| `pr` | **the forge**, asked through `gh` — the branch has a pull request or it does not |
+| `pr` | **the forge**, asked through `gh` or `az` — the branch has a pull request or it does not |
 
 None of these can be produced by saying so, and the check runs in the hook, so writing the state by
 hand does not get around it. Edit the document after validating and its receipt stops matching: the

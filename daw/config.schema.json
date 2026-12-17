@@ -19,6 +19,12 @@
       "default": "daw",
       "x-daw-levels": ["organization"],
       "x-daw-merge": "fixed"
+    },
+    "forge": {
+      "description": "Where the project's pull requests live, when the origin remote does not say it. `github`: asked through `gh`. `azure`: Azure DevOps Services, asked through `az` with the `azure-devops` extension. Unset: the origin remote's host decides (github.com, dev.azure.com, ssh.dev.azure.com, *.visualstudio.com), and any other host is asked through `gh`. `azure` on another host (a mirror, a proxy) reads the organisation, project and repository from the remote's path, which must end in `<org>/<project>/_git/<repo>` or `v3/<org>/<project>/<repo>`; a path that does not is no verdict.",
+      "enum": ["github", "azure"],
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own"
     }
   }
 }

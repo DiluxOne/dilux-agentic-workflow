@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.14.0
+version: 1.15.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -243,14 +243,17 @@ completed blocks) and output format.
   and increments `Spec loops`.
 
 ### Under `spec-format: openspec`
-When the project's `.daw/config.yml` says `spec-format: openspec`, the what lives in one OpenSpec
-change, `openspec/changes/<name>` (its proposal, specs and tasks), and the spec writes
-only the how: the blocks, their tests, the order between them and the gates. The spec carries one
-line, `**OpenSpec change:** openspec/changes/<name>`, and never copies a requirement, a scenario or
-a line of the proposal (`F-SPEC-OS-01`, `F-SPEC-OS-02`). Write or update the change first (it is a
-document, writable in DEFINE and PLAN like `docs/`), then create the spec with `daw-create-spec`,
-which has the OpenSpec variant of the template. DEFINE and the PRD are unchanged: the spec still
-covers every FR and AC of the PRD.
+When the project's `.daw/config.yml` says `spec-format: openspec`, the what is the OpenSpec change
+DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (its `proposal.md` and
+`specs/{capability}/spec.md`, validated and sealed by the `define` gate), and the spec writes only
+the how: the blocks, their tests, the order between them and the gates. The spec carries one line,
+`**OpenSpec change:** openspec/changes/<name>`, naming that change and no other (`F-SPEC-OS-01`), and
+never copies a requirement, a scenario or a line of the proposal (`F-SPEC-OS-02`). Create the spec
+with `daw-create-spec`, which has the OpenSpec variant of the template. The spec covers every
+`FR-NN`, `NFR-NN` and `AC-NN` of the change, read from its `### Requirement:` and `#### Scenario:`
+headings (F-SPEC-01, 02, 03, 12, 13, and F-VER-01 in VERIFY). If PLAN shows the what is wrong, go
+back to DEFINE and change it there, through `daw-create-prd`. A ticket that already had its PRD
+before DEFINE wrote changes keeps it, and the spec covers the PRD.
 
 A FIX is not held to it: a fix-plan answers to its RCA and needs no OpenSpec change. If it names
 one anyway (`**OpenSpec change:**`), both rules apply to it and its receipt seals that change.
