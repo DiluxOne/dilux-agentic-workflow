@@ -177,19 +177,24 @@ def test_comments_and_quotes_are_read(repo):
 
 # ── The forge override (#84) ─────────────────────────────────────────────────
 
+def _forge(root):
+    """daw_config.forge, looked up so that its absence fails an assert."""
+    assert hasattr(daw_config, "forge"), "daw_config has no forge(): the `forge` key is not read"
+    return daw_config.forge(root)
+
 @pytest.mark.parametrize("value", ["github", "azure"])
 def test_the_forge_key_validates(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
-    assert daw_config.forge(str(repo)) == value
+    assert _forge(str(repo)) == value
     assert daw_config.spec_format(str(repo)) == "daw", "the forge key changed the spec format"
 
 
 def test_no_forge_key_lets_the_remote_decide(repo):
-    assert daw_config.forge(str(repo)) is None
+    assert _forge(str(repo)) is None
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\n")
-    assert daw_config.forge(str(repo)) is None
+    assert _forge(str(repo)) is None
 
 
 @pytest.mark.parametrize("value", ["gitlab", "GitHub", "1"])
@@ -197,7 +202,7 @@ def test_an_unknown_forge_is_refused(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
     with pytest.raises(daw_config.Invalid) as exc:
-        daw_config.forge(str(repo))
+        _forge(str(repo))
     assert "`forge` must be one of github, azure" in str(exc.value), str(exc.value)
 
 

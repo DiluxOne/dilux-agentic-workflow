@@ -31,7 +31,21 @@ sb = _load("sb_forge", "daw/scripts/session-boot.py")
 # The same module object the gate and the boot import, so a sentinel compared
 # here is the one they return.
 sys.path.insert(0, SCRIPTS)
-import forge  # noqa: E402
+
+
+class _NoForge:
+    """Stands for daw/scripts/forge.py where it does not exist (before #84):
+    every name looked up on it fails an assert, so each test that needs the
+    layer fails on an assertion of its absence, not on the import."""
+
+    def __getattr__(self, name):
+        raise AssertionError("daw/scripts/forge.py is missing: no forge.%s" % name)
+
+
+try:
+    import forge  # noqa: E402
+except ImportError:
+    forge = _NoForge()
 
 GITHUB = "https://github.com/example/example.git"
 AZURE = "https://dev.azure.com/acme/Shop/_git/checkout"
@@ -468,7 +482,9 @@ def test_c4_gh_timeouts_keep_their_own_sentence(fakes, monkeypatch):
 
 
 def test_c4_no_write_to_the_forge_and_no_policy_bypass():
-    src = open(os.path.join(SCRIPTS, "forge.py"), encoding="utf-8").read()
+    path = os.path.join(SCRIPTS, "forge.py")
+    assert os.path.isfile(path), "daw/scripts/forge.py is missing"
+    src = open(path, encoding="utf-8").read()
     assert "bypass" not in src, "forge.py names a policy bypass"
     for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
         assert verb not in src, f"forge.py builds a command that writes: {verb}"
