@@ -79,16 +79,27 @@ def find_change(root, ticket):
 
 def define_change(root, ticket):
     """The change that IS the ticket's what, or None: `find_change`, unless a
-    PRD (`docs/daw/prd/prd-<ticket>.md` or `fix-<ticket>.md`) is on disk.
+    PRD (`docs/daw/prd/prd-<ticket>.md` or `fix-<ticket>.md`) is on disk and
+    the ticket is a legacy one.
 
-    The define gate's own rule: a PRD on disk wins, and the gate then seals
-    the PRD, not the change. Every reader of the what (`what_of`, the spec's
-    and the verdict's coverage) decides through this, so a change dropped in
-    beside a sealed PRD cannot take over coverage with a document no gate
-    sealed.
+    The define gate's own rule. A ticket classified with `what: openspec`
+    (`daw_receipt.ticket_what`, the one reader) has the change as its only
+    what, and a PRD beside it is read by nothing. A ticket with no `what` was
+    classified before: there a PRD on disk wins, and the gate seals the PRD,
+    not the change. Every reader of the what (`what_of`, the spec's and the
+    verdict's coverage) decides through this, so a document no gate sealed
+    cannot take over coverage. A state nobody can read raises: unknown is
+    never the legacy path.
     """
     if not ticket:
         return None
+    import daw_receipt  # same directory; imported here so this module stays light
+    what = daw_receipt.ticket_what(root)
+    if what == daw_receipt.WHAT_UNKNOWN:
+        raise ChangeError(".daw-state.json cannot be read, so which method ticket %s was "
+                          "classified under is unknown; repair the state" % ticket)
+    if what == daw_receipt.WHAT_OPENSPEC:
+        return find_change(root, ticket)
     for stem in ("prd", "fix"):
         if os.path.isfile(os.path.join(root, "docs", "daw", "prd",
                                        "%s-%s.md" % (stem, ticket))):

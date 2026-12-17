@@ -30,7 +30,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import daw_config  # noqa: E402
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 
@@ -249,7 +248,7 @@ def _copied_lines(text, files):
 
 
 def _openspec_rules(text, repo, fail, ok, expected=None):
-    """F-SPEC-OS-01/02, run only under `spec-format: openspec`.
+    """F-SPEC-OS-01/02, run for a new FEATURE and for any spec naming a change.
 
     `expected` is the change DEFINE wrote for this ticket, when it wrote one:
     the spec has to name that one. A spec answering to another ticket's change
@@ -257,8 +256,9 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
     named = daw_receipt.openspec_named(text)
     change, files = None, []
     if not named:
-        fail("F-SPEC-OS-01", "the spec names no OpenSpec change. Under spec-format: openspec it "
-                             "carries one line, `**OpenSpec change:** openspec/changes/<name>`")
+        fail("F-SPEC-OS-01", "the spec names no OpenSpec change. A FEATURE classified with "
+                             "`what: openspec` carries one line, "
+                             "`**OpenSpec change:** openspec/changes/<name>`")
     else:
         try:
             change = daw_receipt.openspec_change(text)
@@ -304,15 +304,12 @@ def main():
         print(f"validate_spec: cannot read {args.spec}: {exc}", file=sys.stderr)
         sys.exit(3)
 
-    # The project's spec format, through the one reader. No `.daw/config.yml` is
-    # today's flow; an invalid one is not read as the default, it stops here.
+    # The method version of the ticket, through the one reader: `openspec` for a
+    # ticket classified since #101, None for one classified before (it keeps
+    # the PRD path), `unknown` for a state nobody can read, which is a FAIL
+    # below and never quietly the legacy path.
     repo = daw_receipt.repo_root(args.spec)
-    try:
-        spec_format = daw_config.spec_format(repo)
-    except daw_config.Invalid as why:
-        print(f"validate_spec: .daw/config.yml is invalid ({why}). It is not read as the "
-              "default: fix it, then validate again.", file=sys.stderr)
-        sys.exit(3)
+    what_version = daw_receipt.ticket_what(repo)
 
     rows, fails, warns = [], 0, 0
 
@@ -580,10 +577,16 @@ def main():
     if not is_fix and SCHEMA.search(text) and not ROLLBACK.search(text):
         warn("W-SPEC-03", "schema changes with no rollback or reverse-migration consideration")
 
-    # ── The OpenSpec bridge (F-SPEC-OS-01/02), only under spec-format: openspec ─
-    # A FEATURE spec owes a change. A FIX answers to an RCA, not to a change, so a
-    # fix-plan is held to the bridge only when it names one itself.
-    if spec_format == "openspec" and (not is_fix or daw_receipt.openspec_named(text)):
+    # ── The OpenSpec bridge (F-SPEC-OS-01/02) ──────────────────────────────────
+    # A new FEATURE's spec (`what: openspec`) owes a change. A FIX answers to an
+    # RCA, not to a change, and a legacy ticket (no `what`) to its PRD, so each
+    # is held to the bridge only when its spec names a change itself.
+    if what_version == daw_receipt.WHAT_UNKNOWN:
+        fail("F-SPEC-OS-01", "the ticket's method version cannot be read: .daw-state.json is "
+                             "unreadable or its `what` is not one the helper writes. It is not "
+                             "read as the legacy path: repair the state, then validate again")
+    elif ((what_version == daw_receipt.WHAT_OPENSPEC and not is_fix)
+          or daw_receipt.openspec_named(text)):
         _openspec_rules(text, repo, fail, ok, expected=expected)
 
     # What the receipt will hash: the spec and the change it names, whatever the

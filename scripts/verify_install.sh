@@ -657,22 +657,37 @@ WHERE = {"define": ("prd", "prd", "prd"), "spec": ("specs", "spec", "spec"),
          "threat": ("security", "threat", "threat"), "verify": ("reports", "verify", "verify"),
          "tests": ("reports", "tests", "tests"), "sast": ("security", "sast", "sast")}
 subdir, stem, receipt = WHERE[gate]
+sess = os.path.join(repo, ".daw-sessions")
+os.makedirs(sess, exist_ok=True)
+
+
+def earn(path, text):
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    name = "%s-validated-%s" % (receipt, digest)
+    open(os.path.join(sess, name), "w").write(os.path.basename(path))
+    # …and the journal line a real validator leaves, because the gate asks for
+    # both: a receipt nobody's validator is recorded as having written is forged.
+    with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "receipt", "name": name,
+                             "file": os.path.basename(path)}, sort_keys=True) + "\n")
+
+
+if gate == "define":
+    # A FEATURE classified since #101 (`what: openspec`) defines its what as an
+    # OpenSpec change, whose receipt seals every file of it; the PRD beside it
+    # is what a legacy ticket and a QUICK-FIX's define gate read.
+    rel = "openspec/changes/%s-fixture/proposal.md" % ticket.lower()
+    change = os.path.join(repo, *rel.split("/"))
+    os.makedirs(os.path.dirname(change), exist_ok=True)
+    if not os.path.exists(change):
+        open(change, "w", encoding="utf-8").write("# Change %s\n" % ticket)
+    earn(change, "%s\0%s\0" % (rel, open(change, encoding="utf-8").read()))
 d = os.path.join(repo, "docs", "daw", subdir)
 os.makedirs(d, exist_ok=True)
 path = os.path.join(d, "%s-%s.md" % (stem, ticket))
 if not os.path.exists(path):
     open(path, "w", encoding="utf-8").write("# %s for %s\n" % (stem, ticket))
-text = open(path, encoding="utf-8").read()
-sess = os.path.join(repo, ".daw-sessions")
-os.makedirs(sess, exist_ok=True)
-digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-name = "%s-validated-%s" % (receipt, digest)
-open(os.path.join(sess, name), "w").write(os.path.basename(path))
-# …and the journal line a real validator leaves, because the gate asks for both:
-# a receipt nobody's validator is recorded as having written is a forged one.
-with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
-    fh.write(json.dumps({"record": "receipt", "name": name,
-                         "file": os.path.basename(path)}, sort_keys=True) + "\n")
+earn(path, open(path, encoding="utf-8").read())
 DAWEARN
 }
 
@@ -6561,6 +6576,16 @@ for gate, (sub, stem, receipt) in WHERE.items():
     with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"record": "receipt", "name": nm,
                              "file": os.path.basename(p)}, sort_keys=True) + "\n")
+# A FEATURE classified since #101 (`what: openspec`) earns `define` with its
+# OpenSpec change, whose receipt seals every file of it.
+_rel = "openspec/changes/t-1-fixture/proposal.md"
+os.makedirs(os.path.join(repo, os.path.dirname(_rel)), exist_ok=True)
+open(os.path.join(repo, _rel), "w", encoding="utf-8").write("# Change T-1\n")
+dg = hashlib.sha256(("%s\0# Change T-1\n\0" % _rel).encode("utf-8")).hexdigest()[:12]
+open(os.path.join(sess, "prd-validated-%s" % dg), "w").write("proposal.md")
+with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"record": "receipt", "name": "prd-validated-%s" % dg,
+                         "file": "proposal.md"}, sort_keys=True) + "\n")
 
 
 def run(*args):
@@ -10530,29 +10555,30 @@ def step(*args):
 assert step("--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE",
             "--ticket", "T-1").returncode == 0
 assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket").returncode == 0
-# No PRD anywhere. This walked straight through before.
+# No change anywhere (a FEATURE classified since #101 defines one). This
+# walked straight through before.
 r = step("--to", "PLAN", "--action", "p", "--gate", "define")
-assert r.returncode != 0, "the define gate opened with no PRD on disk"
-assert "no PRD" in r.stderr and "prd-T-1.md" in r.stderr, \
+assert r.returncode != 0, "the define gate opened with no change on disk"
+assert "no OpenSpec change" in r.stderr and "openspec/changes/t-1-" in r.stderr, \
     "the refusal does not say what is missing or where it goes: " + r.stderr[:200]
 # A document nothing can decode is a document no receipt can name — same answer.
-prd = os.path.join(repo, "docs", "daw", "prd")
-os.makedirs(prd, exist_ok=True)
-open(os.path.join(prd, "prd-T-1.md"), "wb").write(b"# PRD\n\xff\xfe not utf-8\n")
+chg = os.path.join(repo, "openspec", "changes", "t-1-fixture")
+os.makedirs(chg, exist_ok=True)
+open(os.path.join(chg, "proposal.md"), "wb").write(b"# Change\n\xff\xfe not utf-8\n")
 r = step("--to", "PLAN", "--action", "p", "--gate", "define")
 assert r.returncode != 0, "one non-UTF-8 byte turned the refusal into a pass"
 # And the legitimate path still works, or this rule is just a wall.
-open(os.path.join(prd, "prd-T-1.md"), "w", encoding="utf-8").write("# PRD\n")
-digest = hashlib.sha256(open(os.path.join(prd, "prd-T-1.md"), encoding="utf-8").read()
+open(os.path.join(chg, "proposal.md"), "w", encoding="utf-8").write("# Change\n")
+digest = hashlib.sha256("openspec/changes/t-1-fixture/proposal.md\0# Change\n\0"
                         .encode("utf-8")).hexdigest()[:12]
 sess = os.path.join(repo, ".daw-sessions")
 os.makedirs(sess, exist_ok=True)
-open(os.path.join(sess, "prd-validated-%s" % digest), "w").write("prd-T-1.md")
+open(os.path.join(sess, "prd-validated-%s" % digest), "w").write("proposal.md")
 with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"record": "receipt", "name": "prd-validated-%s" % digest,
-                         "file": "prd-T-1.md"}, sort_keys=True) + "\n")
+                         "file": "proposal.md"}, sort_keys=True) + "\n")
 assert step("--to", "PLAN", "--action", "p", "--gate", "define").returncode == 0, \
-    "a PRD that exists and has its receipt is still refused"
+    "a change that exists and has its receipt is still refused"
 # A gate with two candidate names — `spec` also accepts `fix` — must not have its
 # search ended by something that is not a document. A DIRECTORY called
 # spec-T-1.md, next to a real validated fix-T-1.md, refused legitimate work when
@@ -10596,10 +10622,12 @@ tr = os.path.join(repo, ".daw", "scripts", "transition.py")
 vt = os.path.join(repo, ".daw", "scripts", "validate-transition.py")
 graph = os.path.join(repo, ".daw", "rules", "transition-graph.json")
 state = os.path.join(repo, ".daw-state.json")
-prd_dir = os.path.join(repo, "docs", "daw", "prd")
-os.makedirs(prd_dir)
-prd = os.path.join(prd_dir, "prd-T-1.md")
-open(prd, "w", encoding="utf-8").write("# PRD\n")
+# A FEATURE classified since #101 (`what: openspec`) defines an OpenSpec change.
+change = "openspec/changes/t-1-fixture"
+os.makedirs(os.path.join(repo, change))
+prd = os.path.join(repo, change, "proposal.md")
+open(prd, "w", encoding="utf-8").write("# Change\n")
+sealed = "%s/proposal.md\0# Change\n\0" % change
 # The classify edge's context check — not the witness rule under test.
 os.makedirs(os.path.join(repo, ".daw-work"), exist_ok=True)
 open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf-8").write(
@@ -10619,11 +10647,11 @@ subprocess.run([sys.executable, vt, "--mode", "post", "--state", state, "--graph
 journal = os.path.join(repo, ".daw-journal.jsonl")
 assert os.path.exists(journal), "no journal, so the witness rule has nothing to read"
 
-digest = hashlib.sha256(open(prd, encoding="utf-8").read().encode("utf-8")).hexdigest()[:12]
+digest = hashlib.sha256(sealed.encode("utf-8")).hexdigest()[:12]
 sess = os.path.join(repo, ".daw-sessions")
 os.makedirs(sess, exist_ok=True)
 forged = os.path.join(sess, "prd-validated-%s" % digest)
-open(forged, "w", encoding="utf-8").write("prd-T-1.md\n")
+open(forged, "w", encoding="utf-8").write("proposal.md\n")
 r = step("--to", "PLAN", "--action", "p", "--gate", "define")
 assert r.returncode == 2 and "no validator is recorded" in r.stderr, \
     "a hand-written receipt opened the define gate: %s" % (r.stderr[:220] or "(it was accepted)")
@@ -10634,7 +10662,7 @@ os.remove(forged)
 rspec = importlib.util.spec_from_file_location(
     "daw_receipt", os.path.join(repo, ".daw", "scripts", "daw_receipt.py"))
 rmod = importlib.util.module_from_spec(rspec); rspec.loader.exec_module(rmod)
-rmod.write(prd, "prd", open(prd, encoding="utf-8").read())
+rmod.write(prd, "prd", rmod.change_sealed(repo, change), root=repo)
 r = step("--to", "PLAN", "--action", "p", "--gate", "define")
 assert r.returncode == 0, "a receipt written by the validator's own writer was refused: %s" % r.stderr[:220]
 assert any(json.loads(l).get("record") == "receipt"
@@ -10994,9 +11022,11 @@ python3 - "$SELF" <<'PYTIERS' && ok "every tier can leave DEFINE with the docume
 import hashlib, importlib.util, json, os, subprocess, sys, tempfile
 src = sys.argv[1]
 
-WRITES = {"FEATURE": ("prd", "prd", "prd"),
-          "QUICK-FIX": ("prd", "fix", "prd"),
-          "FIX": ("specs", "rca", "prd")}
+# A FEATURE classified since #101 (`what: openspec`) writes an OpenSpec change,
+# and its receipt seals every file of the change.
+WRITES = {"FEATURE": ("openspec/changes/t-1-fixture", "proposal", "prd"),
+          "QUICK-FIX": ("docs/daw/prd", "fix", "prd"),
+          "FIX": ("docs/daw/specs", "rca", "prd")}
 for tier, (subdir, stem, receipt) in WRITES.items():
     repo = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "repo")
     os.makedirs(repo)
@@ -11006,14 +11036,15 @@ for tier, (subdir, stem, receipt) in WRITES.items():
     tr = os.path.join(repo, ".daw/scripts/transition.py")
     graph = os.path.join(repo, ".daw/rules/transition-graph.json")
     state = os.path.join(repo, ".daw-state.json")
-    d = os.path.join(repo, "docs", "daw", subdir)
+    d = os.path.join(repo, *subdir.split("/"))
     os.makedirs(d, exist_ok=True)
-    doc = os.path.join(d, "%s-T-1.md" % stem)
+    doc = os.path.join(d, "proposal.md" if stem == "proposal" else "%s-T-1.md" % stem)
     open(doc, "w", encoding="utf-8").write("# the document this tier's DEFINE writes\n")
     rspec = importlib.util.spec_from_file_location(
         "daw_receipt", os.path.join(repo, ".daw/scripts/daw_receipt.py"))
     rmod = importlib.util.module_from_spec(rspec); rspec.loader.exec_module(rmod)
-    rmod.write(doc, receipt, open(doc, encoding="utf-8").read())
+    rmod.write(doc, receipt, rmod.change_sealed(repo, subdir) if stem == "proposal"
+               else open(doc, encoding="utf-8").read(), root=repo)
     # The classify edge's context check — a different gate than the one under test.
     os.makedirs(os.path.join(repo, ".daw-work"), exist_ok=True)
     open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf-8").write(
@@ -11029,8 +11060,8 @@ for tier, (subdir, stem, receipt) in WRITES.items():
     nxt = "CODE" if tier == "QUICK-FIX" else "PLAN"
     r = step("--to", nxt, "--action", "next", "--gate", "define")
     assert r.returncode == 0, \
-        "%s cannot leave DEFINE with the document its own phase writes (docs/daw/%s/%s-T-1.md): %s" % (
-            tier, subdir, stem, r.stderr[:220])
+        "%s cannot leave DEFINE with the document its own phase writes (%s): %s" % (
+            tier, os.path.relpath(doc, repo), r.stderr[:220])
 
 # The QUICK-FIX sensitive-path guard, in the capitalisation half the ecosystems
 # use. The list calls itself deliberately wide and was case-sensitive, so it was
@@ -12358,8 +12389,12 @@ state = os.path.join(repo, ".daw-state.json")
 def receipt(prefix, rel):
     """What a PASSED validation leaves: the marker AND the journal line."""
     path = os.path.join(repo, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w", encoding="utf-8").write("# %s\n" % rel)
-    digest = hashlib.sha256(open(path, encoding="utf-8").read().encode("utf-8")).hexdigest()[:12]
+    text = open(path, encoding="utf-8").read()
+    if rel.startswith("openspec/changes/"):
+        text = "%s\0%s\0" % (rel, text)   # a change's receipt seals every file of it
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     name = "%s-validated-%s" % (prefix, digest)
     open(os.path.join(repo, ".daw-sessions", name), "w", encoding="utf-8").write(
         os.path.basename(path))
@@ -12377,7 +12412,7 @@ def step(*args):
     return r.returncode, (r.stderr or "").strip()
 
 
-receipt("prd", "docs/daw/prd/prd-T-9.md")
+receipt("prd", "openspec/changes/t-9-fixture/proposal.md")
 receipt("spec", "docs/daw/specs/spec-T-9.md")
 receipt("threat", "docs/daw/security/threat-T-9.md")
 # The classify edge's context check and CODE's decisions record — other gates
@@ -13804,8 +13839,12 @@ def receipt(prefix, rel):
     """What a PASSED validation leaves behind, written the way the validators
     write it — content-hashed, naming the file it was earned for."""
     path = os.path.join(repo, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w", encoding="utf-8").write("# %s\n" % rel)
-    digest = hashlib.sha256(open(path, encoding="utf-8").read().encode("utf-8")).hexdigest()[:12]
+    text = open(path, encoding="utf-8").read()
+    if rel.startswith("openspec/changes/"):
+        text = "%s\0%s\0" % (rel, text)   # a change's receipt seals every file of it
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     name = "%s-validated-%s" % (prefix, digest)
     open(os.path.join(repo, ".daw-sessions", name), "w").write(os.path.basename(path))
     # The journal line a real validator leaves. Without it this fixture is
@@ -13824,7 +13863,7 @@ def step(label, *args):
     assert p.returncode == 0, "%s refused by the post hook: %s" % (label, (p.stdout + p.stderr).strip()[:220])
 
 
-receipt("prd", "docs/daw/prd/prd-T-1.md")
+receipt("prd", "openspec/changes/t-1-fixture/proposal.md")
 receipt("spec", "docs/daw/specs/spec-T-1.md")
 receipt("threat", "docs/daw/security/threat-T-1.md")
 # What CLASSIFY and CODE leave behind on a real run — the context check and the
@@ -13837,7 +13876,7 @@ open(os.path.join(repo, "docs", "daw", "specs", "decisions-T-1.md"), "w", encodi
     "No decisions were approved outside the spec during this ticket.\n")
 step("classify", "--to", "CLASSIFY", "--action", "classify: a feature",
      "--tier", "FEATURE", "--ticket", "T-1", "--autonomy", "minimal")
-step("define", "--to", "DEFINE", "--action", "write the PRD", "--title", "the fixture ticket")
+step("define", "--to", "DEFINE", "--action", "write the change", "--title", "the fixture ticket")
 step("plan", "--to", "PLAN", "--action", "plan it", "--gate", "define")
 step("code", "--to", "CODE", "--action", "implement", "--gate", "spec", "--gate", "threat")
 # Set aside, run something else start to finish, come back.

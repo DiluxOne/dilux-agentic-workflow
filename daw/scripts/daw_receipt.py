@@ -125,17 +125,59 @@ def digest_of(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
+# ── The method version a ticket was classified under ─────────────────────────
+#
+# The what of a ticket used to be chosen by the project's config
+# (`spec-format`), which could change under a running ticket. It is the
+# ticket's now: `transition.py` writes `what: "openspec"` on the edge out of
+# CLASSIFY, and a state with no `what` is a ticket classified before that, which
+# keeps the PRD path until its CLOSEOUT. This is the one place a script reads it
+# from, so the validators and the gate cannot disagree about which path a ticket
+# is on.
+STATE = ".daw-state.json"
+WHAT_OPENSPEC = "openspec"
+WHAT_UNKNOWN = "unknown"
+
+
+def what_of_state(state):
+    """`openspec`, None (a legacy ticket: no `what`), or `unknown` for a state
+    that is not a mapping or a `what` that is not one the method writes."""
+    if not isinstance(state, dict):
+        return WHAT_UNKNOWN
+    what = state.get("what")
+    if what is None:
+        return None
+    return WHAT_OPENSPEC if what == WHAT_OPENSPEC else WHAT_UNKNOWN
+
+
+def ticket_what(repo):
+    """The method version of the ticket in `repo`'s `.daw-state.json`.
+
+    No state file is no ticket, which reads as None like a legacy ticket. A
+    state that cannot be read is `unknown`, never None: a reader that cannot
+    tell must not quietly pick the legacy path.
+    """
+    path = os.path.join(repo, STATE)
+    if not os.path.lexists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return what_of_state(json.load(fh))
+    except (OSError, ValueError):
+        return WHAT_UNKNOWN
+
+
 # ── The OpenSpec change a spec names, sealed with it ─────────────────────────
 #
-# Under `spec-format: openspec` the what lives in an OpenSpec change and the
-# spec writes only the how. Approving the spec approves both, so the receipt
+# For a ticket with `what: openspec` the what lives in an OpenSpec change and
+# the spec writes only the how. Approving the spec approves both, so the receipt
 # has to name both: hashing the spec alone let the change be rewritten after
 # the approval with every gate still green. `sealed_text` is the one place that
 # says what a spec's receipt covers, and the validator and the gate both call
 # it — two copies of "what is sealed" is how they come to disagree.
 #
-# It goes by what the SPEC names, never by the config: switching the project
-# back to `spec-format: daw` mid-ticket must not unseal a change already sealed.
+# It goes by what the SPEC names, never by the state or a config: a legacy
+# ticket whose spec named a change keeps that change sealed.
 OPENSPEC_LABEL = re.compile(r"^[ \t]*\*\*OpenSpec change:\*\*[ \t]*(.*?)[ \t]*$", re.M)
 CHANGE_PATH = re.compile(r"^openspec/changes/([a-z0-9][a-z0-9-]*)/?$")
 SEAL_MAX_FILES = 400
