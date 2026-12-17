@@ -469,6 +469,8 @@ def pr_view(root, number):
 
 _PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+# A GitHub owner or repository name: no `/`, no leading `-` or `.`, so no `..`.
+_GH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Far above any config file; a file past it is not one (`daw_config.MAX_BYTES`).
 MAX_FILE_BYTES = 64 * 1024
 
@@ -494,7 +496,7 @@ def _gh_api(argv, cwd):
 
 def _gh_file(slug, path, cwd):
     parts = slug.split("/")
-    if len(parts) != 2 or not _az_safe(*parts) or not all(_PATH.match(p) for p in parts):
+    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
         return NO_VERDICT
     raw, why = _gh_api(["repos/%s" % slug], cwd)
     try:

@@ -299,7 +299,7 @@ def config_for_edge(root, old_state, new_state):
     from_phase = old_state.get("phase", "IDLE")
     to_phase = new_state.get("phase", "IDLE")
     ticket = new_state.get("ticket") or old_state.get("ticket")
-    if to_phase == "IDLE" or not ticket:
+    if to_phase in ("IDLE", "FREE") or not ticket:
         return None
     daw_config, daw_workspace = _config_modules()
     if from_phase == "IDLE" and to_phase != "CLASSIFY":

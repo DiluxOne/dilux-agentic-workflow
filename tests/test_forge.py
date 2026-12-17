@@ -805,7 +805,7 @@ def test_az_tf401174_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
 @pytest.mark.parametrize("slug,path", [
     ("acme", ".daw/config.yml"), ("a/b/c/d", ".daw/config.yml"), ("-x/ws", ".daw/config.yml"),
     ("acme/ws", "../secret"), ("acme/ws", "/etc/passwd"), ("acme/ws", "a b"),
-    ("acme/-p/ws", ".daw/config.yml"),
+    ("acme/-p/ws", ".daw/config.yml"), ("../ws", ".daw/config.yml"), ("acme/..", ".daw/config.yml"),
 ])
 def test_a_slug_or_path_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, path):
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", _az_routes())
