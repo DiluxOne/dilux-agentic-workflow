@@ -20,8 +20,9 @@ wins.
 1. Read `.daw-state.json` from the repo. If it **does not exist**, ASSUME `phase: "IDLE"` — the
    state is materialized when the pipeline transitions to `CLASSIFY`, or when the PreToolUse hook
    creates it before the first write. If it **does exist**, extract `phase`, `tier`, `ticket`,
-   `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
-   `assisted`.**
+   `title`, `tracker`, `autonomy`, `block`, `discovery`, `config`. **`autonomy` absent or null
+   means `assisted`.** `config` names the config the ticket recorded when it left CLASSIFY: it is
+   the helper's, never yours to write.
    It was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `minimal` exists for are the long ones, and the long ones
@@ -428,6 +429,11 @@ refusing to ship.
 - **Status line:** `🔍 Classifying request...`
 - **Exit:** stack read + tier classified + ticket assigned + user confirms (not under `minimal` — see § Autonomy) + branch created → state
   set per tier. Details in `.daw/rules/classify.instructions.md`.
+- **Config:** the edge out of CLASSIFY, taken with `transition.py`, reads the organization's config
+  (the workspace's `.daw/config.yml` in a family) and records it in the state's `config`; the
+  ticket keeps that config to its end. When the workspace cannot be read, the edge is refused with
+  what to do (log in to the forge, fetch or clone the workspace next to the repository): do that,
+  never write `config` by hand.
 
 ---
 
