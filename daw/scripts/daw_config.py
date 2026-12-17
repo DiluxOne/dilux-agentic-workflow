@@ -552,8 +552,15 @@ def resolve(levels, schema=None):
         for dotted, value, rule in _leaves(data, schema):
             allowed = rule.get("x-daw-levels", [])
             if level not in allowed:
-                raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it"
-                              % (dotted, path, level, ", ".join(allowed) or "no level"))
+                above = ""
+                if dotted in setter:
+                    # A relaxation of what a higher level set: name both files
+                    # and both values, so the reader knows which one to change.
+                    above = (" (it is %s here, and %s (%s) set it to %s)"
+                             % (json.dumps(value), setter[dotted][1], setter[dotted][0],
+                                json.dumps(setter[dotted][2])))
+                raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it%s"
+                              % (dotted, path, level, ", ".join(allowed) or "no level", above))
             if isinstance(value, dict) and rule.get("x-daw-merge") != "fixed":
                 continue
             if dotted in setter:

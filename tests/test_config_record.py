@@ -130,3 +130,38 @@ def test_c2_the_recorded_config_holds_for_the_ticket_and_the_next_gets_the_new(
     assert daw_config.spec_format(str(alpha)) == "daw"
     # And T-1's record is still T-1's.
     assert recorded(alpha, "T-1")["workspace"]["sha"] == SHA
+
+
+def transition(root, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--state",
+                           str(root / ".daw-state.json"), "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(root))
+
+
+def classify(root, ticket="T-1"):
+    r = transition(root, "--to", "CLASSIFY", "--action", "classify: the request",
+                   "--ticket", ticket, "--write")
+    assert r.returncode == 0, r.stderr
+
+
+def leave_classify(root):
+    return transition(root, "--to", "DEFINE", "--tier", "FEATURE",
+                      "--action", "classified: a feature", "--write")
+
+
+# ── C3: a repository that relaxes the organization's rule is refused ─────────
+
+def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
+        tmp_path, home, fakes):
+    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
+    alpha = repo(tmp_path, own="version: 1\nspec-format: daw\n")
+    classify(alpha)
+    r = leave_classify(alpha)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "spec-format" in r.stderr
+    assert "acme/ws@%s:.daw/config.yml" % SHA in r.stderr
+    assert os.path.join(str(alpha), ".daw", "config.yml") in r.stderr
+    assert '"openspec"' in r.stderr and '"daw"' in r.stderr
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    with open(alpha / ".daw-state.json") as fh:
+        assert json.load(fh)["phase"] == "CLASSIFY"

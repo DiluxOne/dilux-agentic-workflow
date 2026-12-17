@@ -2325,6 +2325,17 @@ open(state, "w", encoding="utf-8").write(json.dumps({
                  "to": "CLASSIFY", "action": "c", "tier": "FEATURE",
                  "ticket": "T-1"}]}))
 START = open(state, encoding="utf-8").read()
+# Leaving CLASSIFY reads the workspace's config (#100): a fake `gh` answers
+# for acme/ws, whose default branch holds no `.daw/config.yml`, so no real
+# forge is asked and the impact gate is what this check measures.
+fake = os.path.join(repo, ".fakebin")
+os.makedirs(fake, exist_ok=True)
+open(os.path.join(fake, "gh"), "w").write(
+    "#!%s\nimport sys\na = sys.argv[1:]\n"
+    "if a == ['api', 'repos/acme/ws']: print('{\"default_branch\": \"main\"}')\n"
+    "elif a[:2] == ['api', 'repos/acme/ws/commits/main']: print('c' * 40)\n"
+    "else: sys.stderr.write('gh: Not Found (HTTP 404)\\n'); sys.exit(1)\n" % sys.executable)
+os.chmod(os.path.join(fake, "gh"), 0o755)
 def helper():
     return subprocess.run(
         [sys.executable, os.path.join(self_dir, "daw/scripts/transition.py"),
@@ -2332,7 +2343,8 @@ def helper():
          os.path.join(self_dir, "daw/rules/transition-graph.json"),
          "--to", "DEFINE", "--action", "definir", "--write"],
         capture_output=True, text=True, cwd=repo,
-        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo))
+        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo,
+                 PATH=fake + os.pathsep + os.environ.get("PATH", "")))
 r = helper()
 assert r.returncode == 2 and "family_impact.py" in r.stderr, \
     "no verdict on disk and the edge opened anyway: " + (r.stderr or r.stdout)[:200]
