@@ -692,3 +692,122 @@ def test_c1_an_empty_gh_answer_still_reads_as_it_did(fakes, monkeypatch):
     monkeypatch.setenv("GH_LIST_OUT", "")
     assert forge.pr_list_by_head(repo, "feat/T-1-x") == []
     assert gate(repo) and "the forge has none" in gate(repo)
+
+
+# ── file_at_default: a file of another repository (#100) ─────────────────────
+
+from fakecli import FakeCLI  # noqa: E402
+
+_SHA_A = "a" * 40
+_TEXT = "version: 1\nspec-format: openspec\n"
+
+
+def _gh_routes(content=None, file_out=None, file_err=None):
+    import base64
+    content = _TEXT if content is None else content
+    out = file_out if file_out is not None else json.dumps(
+        {"type": "file", "encoding": "base64",
+         "content": base64.b64encode(content.encode()).decode()})
+    route = {"out": out} if file_err is None else {"err": file_err, "rc": 1}
+    return {"api repos/acme/ws": {"out": json.dumps({"default_branch": "main"})},
+            "api repos/acme/ws/commits/main --jq .sha": {"out": _SHA_A + "\n"},
+            "api repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A: route}
+
+
+_AZ_INVOKE = ("devops invoke --area git --resource items --route-parameters project=Shop "
+              "repositoryId=ws --query-parameters path=/.daw/config.yml "
+              "versionDescriptor.version=main versionDescriptor.versionType=branch "
+              "includeContent=true --org https://dev.azure.com/acme --detect false -o json")
+_AZ_SHOW = ("repos show --repository ws --project Shop --org https://dev.azure.com/acme "
+            "--detect false -o json")
+
+
+def _az_routes(item=None):
+    item = item if item is not None else {"out": json.dumps(
+        {"content": _TEXT, "commitId": _SHA_A, "path": "/.daw/config.yml"})}
+    return {_AZ_SHOW: {"out": json.dumps({"defaultBranch": "refs/heads/main"})},
+            _AZ_INVOKE: item,
+            "repos ref list": {"out": json.dumps(
+                [{"name": "refs/heads/main", "objectId": _SHA_A}])}}
+
+
+def test_file_at_default_reads_github_through_gh(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", {})
+    got = forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [c[:2] for c in fakes.calls("gh")] == [
+        ["api", "repos/acme/ws"], ["api", "repos/acme/ws/commits/main"],
+        ["api", "repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A]]
+    assert fakes.calls("az") == []
+
+
+def test_file_at_default_reads_azure_through_az(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", _az_routes()).add("gh", {})
+    got = forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [" ".join(c) for c in fakes.calls("az")] == [_AZ_SHOW, _AZ_INVOKE]
+    assert fakes.calls("gh") == []
+
+
+@pytest.mark.parametrize("routes", [
+    {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}},
+    dict(_gh_routes(file_err="HTTP 500: boom\n")),
+    dict(_gh_routes(file_out="not json")),
+    dict(_gh_routes(file_out=json.dumps({"type": "dir"}))),
+    dict(_gh_routes(), **{"api repos/acme/ws/commits/main --jq .sha": {"out": "\n"}}),
+], ids=["auth", "server-error", "not-json", "not-a-file", "no-sha"])
+def test_a_failing_gh_is_no_verdict_never_an_empty_file(tmp_path, monkeypatch, routes):
+    FakeCLI(tmp_path, monkeypatch).add("gh", routes)
+    assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_a_slow_gh_is_no_verdict(tmp_path, monkeypatch):
+    FakeCLI(tmp_path, monkeypatch).add("gh", {"api": {"sleep": 3}})
+    monkeypatch.setattr(forge, "TIMEOUT", 1)
+    assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_gh_404_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
+    FakeCLI(tmp_path, monkeypatch).add(
+        "gh", _gh_routes(file_err="gh: Not Found (HTTP 404)\n"))
+    assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) == \
+        {"text": None, "sha": _SHA_A}
+
+
+@pytest.mark.parametrize("item", [
+    {"err": "ERROR: TF400813: not authorized\n", "rc": 1},
+    {"out": "not json"},
+    {"out": json.dumps({"content": _TEXT})},
+    {"out": json.dumps({"content": _TEXT, "commitId": "nope"})},
+], ids=["refused", "not-json", "no-commit", "bad-commit"])
+def test_a_failing_az_is_no_verdict_never_an_empty_file(tmp_path, monkeypatch, item):
+    FakeCLI(tmp_path, monkeypatch).add("az", _az_routes(item))
+    assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_a_slow_az_is_no_verdict(tmp_path, monkeypatch):
+    FakeCLI(tmp_path, monkeypatch).add("az", {"repos": {"sleep": 3}})
+    monkeypatch.setattr(forge, "TIMEOUT", 1)
+    assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_az_tf401174_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
+    FakeCLI(tmp_path, monkeypatch).add("az", _az_routes(
+        {"err": "ERROR: TF401174: The item '/.daw/config.yml' could not be found\n", "rc": 1}))
+    assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) == \
+        {"text": None, "sha": _SHA_A}
+
+
+@pytest.mark.parametrize("slug,path", [
+    ("acme", ".daw/config.yml"), ("a/b/c/d", ".daw/config.yml"), ("-x/ws", ".daw/config.yml"),
+    ("acme/ws", "../secret"), ("acme/ws", "/etc/passwd"), ("acme/ws", "a b"),
+    ("acme/-p/ws", ".daw/config.yml"),
+])
+def test_a_slug_or_path_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, path):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", _az_routes())
+    assert forge.file_at_default(slug, path, str(tmp_path)) is forge.NO_VERDICT
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
