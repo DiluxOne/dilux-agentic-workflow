@@ -140,7 +140,7 @@ def transition(root, *args):
 
 def classify(root, ticket="T-1"):
     r = transition(root, "--to", "CLASSIFY", "--action", "classify: the request",
-                   "--ticket", ticket, "--write")
+                   "--ticket", ticket, "--title", "the ticket", "--write")
     assert r.returncode == 0, r.stderr
 
 
@@ -218,3 +218,53 @@ def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
     assert rec["workspace"]["how"] == "clone at %s" % (tmp_path / "ws")
     assert rec["effective"]["spec-format"] == "openspec"
     assert any("fetch" in c for c in fakes.calls("git"))
+
+
+# ── C7: a standalone repository reads only its own file ──────────────────────
+
+def _leaves_quietly(tmp_path, root, fakes):
+    (root / ".daw-work").mkdir(exist_ok=True)
+    (root / ".daw-work" / "context-check-T-1.md").write_text("Nothing to report.\n")
+    classify(root)
+    r = leave_classify(root)
+    assert r.returncode == 0, r.stderr
+    with open(root / ".daw-state.json") as fh:
+        state = json.load(fh)
+    assert state["phase"] == "DEFINE"
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
+    assert not any("fetch" in c for c in fakes.calls("git"))
+    return state
+
+
+def test_c7_a_standalone_repository_is_its_own_organization_level(tmp_path, home, fakes):
+    fakes.add("gh", {}).add("az", {}).git()
+    alpha = repo(tmp_path, workspace=None, own="version: 1\nspec-format: openspec\n")
+    state = _leaves_quietly(tmp_path, alpha, fakes)
+    rec = recorded(alpha)
+    assert rec["workspace"] is None and rec["repository"] is None
+    assert rec["organization"]["label"] == os.path.join(str(alpha), ".daw", "config.yml")
+    assert rec["origin"]["spec-format"] == "organization"
+    assert state["config"] == {"workspace_sha": None, "digest": rec["digest"]}
+
+
+def test_c7_the_workspace_itself_reads_only_its_own_file(tmp_path, home, fakes):
+    fakes.add("gh", {}).add("az", {}).git()
+    ws = repo(tmp_path, name="ws", workspace="acme/ws",
+              own="version: 1\nspec-format: openspec\n")
+    # The impact gate holds a family repository at CLASSIFY; what is asked
+    # here is what the record reads, so it is asked of `record` itself.
+    assert daw_config.record(str(ws), "T-1")["workspace_sha"] is None
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
+    assert not any("fetch" in c for c in fakes.calls("git"))
+    rec = recorded(ws)
+    assert rec["workspace"] is None
+    assert rec["effective"]["spec-format"] == "openspec"
+
+
+def test_c7_no_family_and_no_file_still_records_the_defaults(tmp_path, home, fakes):
+    fakes.add("gh", {}).add("az", {}).git()
+    alpha = repo(tmp_path, workspace=None)
+    state = _leaves_quietly(tmp_path, alpha, fakes)
+    rec = recorded(alpha)
+    assert rec["effective"] is None and rec["organization"]["text"] is None
+    assert state["config"]["digest"] == daw_config.digest(None, None)
