@@ -76,7 +76,7 @@ def test_a_project_with_a_config_is_not_offered_init(repo):
 
 def test_an_invalid_config_is_reported_at_boot_with_its_reason(repo):
     (repo / ".daw").mkdir()
-    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: markdown\n")
+    (repo / ".daw" / "config.yml").write_text("version: 1\nforge: markdown\n")
     said = boot(repo)
     assert ".daw/config.yml is invalid" in said and "markdown" in said, said[:400]
 
@@ -142,37 +142,37 @@ def test_init_does_not_write_through_a_leftover_temp_symlink(repo, tmp_path):
 
 def test_no_config_is_todays_flow(repo):
     assert daw_config.load(str(repo)) is None
-    assert daw_config.spec_format(str(repo)) == "daw"
+    assert daw_config.forge(str(repo)) is None
 
 
 # ── C1: an invalid file is refused, never read as the default ─────────────────
 
 @pytest.mark.parametrize("text,why", [
-    ("spec-format: daw\n", "`version` is required"),
+    ("forge: github\n", "`version` is required"),
     ("version: 3\n", "`version` must be one of 1, 2"),
     ("version: '1'\n", "`version` must be one of 1, 2"),
-    ("version: 1\nspec-format: markdown\n", "must be one of"),
+    ("version: 1\nforge: markdown\n", "must be one of"),
     ("version: 1\nformat: daw\n", "is not a setting"),
     ("version: 1\nversion: 1\n", "written twice"),
-    ("version: 1\nspec-format:\n  kind: daw\n", "no value"),
-    ("version: 1\nspec-format: &a daw\n", "does not read"),
-    ("version: 1\nspec-format: [daw]\n", "does not read"),
-    ("version: 1\nspec-format: 'daw\n", "never closed"),
+    ("version: 1\nforge:\n  kind: github\n", "no value"),
+    ("version: 1\nforge: &a github\n", "does not read"),
+    ("version: 1\nforge: [github]\n", "does not read"),
+    ("version: 1\nforge: 'github\n", "never closed"),
     ("just words\n", "expected `key: value`"),
 ])
 def test_an_invalid_config_is_refused(repo, text, why):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text(text)
     with pytest.raises(daw_config.Invalid) as exc:
-        daw_config.spec_format(str(repo))
+        daw_config.load(str(repo))
     assert why in str(exc.value), str(exc.value)
 
 
 def test_comments_and_quotes_are_read(repo):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text(
-        "# settings\nversion: 1  # the format\nspec-format: \"openspec\"  # why\n")
-    assert daw_config.spec_format(str(repo)) == "openspec"
+        "# settings\nversion: 1  # the format\nforge: \"azure\"  # why\n")
+    assert daw_config.forge(str(repo)) == "azure"
 
 
 # ── The forge override (#84) ─────────────────────────────────────────────────
@@ -187,7 +187,7 @@ def test_the_forge_key_validates(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
     assert _forge(str(repo)) == value
-    assert daw_config.spec_format(str(repo)) == "daw", "the forge key changed the spec format"
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": value}
 
 
 def test_no_forge_key_lets_the_remote_decide(repo):

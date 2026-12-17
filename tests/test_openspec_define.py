@@ -492,8 +492,6 @@ def linked(spec, change=CHANGE):
 
 
 def validate_spec(repo, text, *extra):
-    (repo / ".daw").mkdir(exist_ok=True)
-    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
     path = repo / "docs" / "daw" / "specs" / ("spec-%s.md" % TICKET)
     path.write_text(text, encoding="utf-8")
     return subprocess.run([sys.executable, VALIDATE_SPEC, str(path), "--tier", "FEATURE"]

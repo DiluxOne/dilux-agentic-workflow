@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A project's DAW settings, `.daw/config.yml`, read in one place.
 
-The settings used to be loose lines in `AGENTS.md` (`Spec format: OpenSpec`),
-which nothing validated and every agent read its own way. They are data now:
+The settings used to be loose lines in `AGENTS.md`, which nothing validated
+and every agent read its own way. They are data now:
 one file, committed in the project, validated against `daw/config.schema.json`
 by this reader and by no other. A script that parses the file on its own is the
 second copy that drifts.
@@ -24,10 +24,15 @@ and `user` (`~/.daw/config.yml`). Every key of the schema says which levels may
 set it (`x-daw-levels`) and how a lower level may move what a higher one set
 (`x-daw-merge`); `resolve` refuses a move against it and never clamps one.
 
-A missing file is `None`, and every caller treats `None` exactly like
-`spec-format: daw`: that is what keeps today's flow for a project that set
-nothing. An invalid file is `Invalid`, never read as `daw` — a setting nobody
-can read is not a setting somebody chose.
+A missing file is `None`, and every caller reads `None` as "nothing set": the
+schema's defaults, and today's flow. An invalid file is `Invalid`, never read as
+the defaults — a setting nobody can read is not a setting somebody chose.
+
+A key the method retired (`RETIRED`) is the one exception to "unknown is
+invalid": a file that still has it loads, the key is dropped from that file's
+data before the schema sees it, and a warning naming the file and the key goes
+to stderr. Updating DAW must not stop a repository loading because of a
+setting that no longer does anything.
 
     daw_config.py --repo .
 """
@@ -53,6 +58,27 @@ MERGES = ("lower", "higher", "subset", "superset", "allowed-in", "stricter-enum"
 
 class Invalid(ValueError):
     """The file is there and is not settings this reader can vouch for."""
+
+
+# Keys a file may still carry from an earlier version, and why they do nothing
+# now. Each is dropped with a warning, at every level, before the schema is
+# checked; any other unknown key is still `Invalid`.
+RETIRED = {
+    "spec-format": "the method version is the ticket's now (`what` in .daw-state.json, "
+                   "written when it leaves CLASSIFY): a new ticket's what is an OpenSpec change",
+}
+
+
+def _drop_retired(data, path):
+    """`data` without the retired keys, each one warned about on stderr: the
+    file and the key, never the value."""
+    if not isinstance(data, dict):
+        return data
+    for key in sorted(set(data) & set(RETIRED)):
+        del data[key]
+        print("daw_config: %s sets `%s`, which no longer does anything and is ignored: %s. "
+              "Remove it from the file." % (path, key, RETIRED[key]), file=sys.stderr)
+    return data
 
 
 def _scalar(raw, lineno):
@@ -420,6 +446,7 @@ def read(path):
     except (OSError, UnicodeDecodeError) as exc:
         raise Invalid("cannot read it (%s)" % type(exc).__name__)
     data, lines = _parse(text)
+    _drop_retired(data, path)
     if _same(data.get("version"), 1):
         _flat(data, lines)
     schema = load_schema()
@@ -630,7 +657,7 @@ def show(repo, as_json=False, workspace=None, out=None):
     if as_json:
         out.write(json.dumps(view, indent=2, sort_keys=True) + "\n")
     elif not levels:
-        out.write("%s: none at any level — today's flow (spec-format: daw)\n" % CONFIG)
+        out.write("%s: none at any level — the schema's defaults\n" % CONFIG)
     else:
         for dotted, entry in view.items():
             value = entry["value"]
@@ -652,12 +679,6 @@ def load(repo):
     return effective
 
 
-def spec_format(repo):
-    """`daw` or `openspec`. No file reads as `daw`; an invalid one raises."""
-    data = load(repo)
-    return "daw" if data is None else data.get("spec-format", "daw")
-
-
 def forge(repo):
     """`github`, `azure`, or None when the file does not set one (the origin
     remote decides then). An invalid file raises."""
@@ -675,7 +696,7 @@ def main():
         print("%s is invalid: %s" % (CONFIG, why), file=sys.stderr)
         return 2
     if data is None:
-        print("%s: none — today's flow (spec-format: daw)" % CONFIG)
+        print("%s: none — the schema's defaults" % CONFIG)
         return 0
     for key in sorted(data):
         print("%s: %s" % (key, data[key]))

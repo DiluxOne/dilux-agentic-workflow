@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=723
+EXPECT_CHECKS=724
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -5623,7 +5623,7 @@ done
 # no boot context, no post-compaction reminder, on every session after init.
 for T in codex cursor gemini copilot; do
   PR="$WORK/plugin-config-$T"; mkdir -p "$PR/.daw"; git -C "$PR" init -q . >/dev/null 2>&1 || true
-  printf 'version: 1\nspec-format: daw\n' > "$PR/.daw/config.yml"
+  printf 'version: 1\n' > "$PR/.daw/config.yml"
   HD="$SELF/adapters/$T/hooks"; [ "$T" = copilot ] && HD="$SELF/adapters/$T/scripts"
   for H in session-start.sh pre-compact.sh; do
     HOUT="$( cd "$PR" && printf '{}' | DAW_PLUGIN_ROOT="$PLR" CURSOR_PLUGIN_ROOT="$PLR" \
@@ -5643,14 +5643,22 @@ done
 CF="$WORK/config-levels"; CFH="$WORK/config-levels-home"; mkdir -p "$CF" "$CFH"
 git -C "$CF" init -q .
 bash "$SELF/install.sh" "$CF" --target claude >/dev/null 2>&1
-mkdir -p "$CF/.daw"; printf 'version: 1\nspec-format: openspec\n' > "$CF/.daw/config.yml"
-CFOUT="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw_config.py --repo . 2>&1 )"
+# It still carries `spec-format`, which #101 retired: the file loads, the key is
+# dropped with a warning on stderr, and nothing reads it.
+mkdir -p "$CF/.daw"; printf 'version: 1\nspec-format: openspec\nforge: azure\n' > "$CF/.daw/config.yml"
+CFOUT="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw_config.py --repo . 2>/dev/null )"
+CFERR="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw_config.py --repo . 2>&1 >/dev/null )"
 case "$CFOUT" in
-  *"spec-format: openspec"*) ok "an installed repo still reads its version 1 .daw/config.yml as it says" ;;
+  *"spec-format"*) bad "an installed repo still reads the retired spec-format: $CFOUT" ;;
+  *"forge: azure"*) ok "an installed repo still reads its version 1 .daw/config.yml as it says" ;;
   *) bad "an installed repo no longer reads a version 1 .daw/config.yml: $CFOUT" ;;
 esac
-CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>&1 )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d.get("spec-format") != {"value": "openspec", "level": "organization"})' "$CFJSON" 2>/dev/null; then
+case "$CFERR" in
+  *"spec-format"*"no longer does anything"*) ok "a config that still sets spec-format loads with a warning that it does nothing" ;;
+  *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
+esac
+CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -8411,7 +8419,6 @@ def repo(proposal=PROPOSAL, spec_md=SPEC, extra=()):
         open(f, "w", encoding="utf-8").write(body)
     for d in ("docs/daw/prd", "docs/daw/specs", "docs/daw/reports", ".daw"):
         os.makedirs(os.path.join(r, d), exist_ok=True)
-    open(os.path.join(r, ".daw", "config.yml"), "w").write("version: 1\nspec-format: openspec\n")
     return r
 
 def run(script, r, target, *extra):

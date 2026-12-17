@@ -284,3 +284,85 @@ def test_c2_a_legacy_ticket_moves_through_the_hook_without_what():
     old = state("PLAN", history=hist)
     new = state("PLAN", history=hist, gates={"spec": True})
     assert "`what`" not in (refusal(old, new) or ""), refusal(old, new)
+
+
+# ── C3: a config with `spec-format` loads, warns, and drops the key ──────────
+
+DAW_CONFIG = os.path.join(SCRIPTS, "daw_config.py")
+
+
+def config_module():
+    return _load("config_retire", DAW_CONFIG)
+
+
+def show_config(repo, home):
+    env = dict(os.environ, HOME=str(home))
+    return subprocess.run([sys.executable, DAW_CONFIG, "--repo", str(repo)],
+                          capture_output=True, text=True, env=env)
+
+
+@pytest.mark.parametrize("value", ["daw", "openspec"])
+def test_c3_a_config_with_spec_format_loads_and_warns(tmp_path, value):
+    repo, home = tmp_path / "r", tmp_path / "home"
+    (repo / ".daw").mkdir(parents=True)
+    home.mkdir()
+    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: %s\n" % value)
+    out = show_config(repo, home)
+    assert out.returncode == 0, out.stderr
+    assert "spec-format" in out.stderr and "no longer does anything" in out.stderr, out.stderr
+    assert ".daw/config.yml" in out.stderr, "the warning does not name the file: " + out.stderr
+    other = tmp_path / "other"
+    (other / ".daw").mkdir(parents=True)
+    (other / ".daw" / "config.yml").write_text("version: 1\nspec-format: something-else\n")
+    assert show_config(other, home).stderr.replace(str(other), str(repo)) == out.stderr, \
+        "the warning prints the value, not only the file and the key: " + out.stderr
+    assert "spec-format" not in out.stdout, out.stdout
+    assert "version: 1" in out.stdout, out.stdout
+
+
+def test_c3_the_effective_config_has_no_spec_format(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    (repo / ".daw").mkdir(parents=True)
+    (repo / ".daw" / "config.yml").write_text("version: 2\nspec-format: daw\nforge: azure\n")
+    mod = config_module()
+    data = mod.load(str(repo))
+    assert data == {"version": 2, "forge": "azure"}, data
+    assert "spec-format" in capsys.readouterr().err
+    assert not hasattr(mod, "spec_format"), "daw_config.spec_format() is still there to read"
+
+
+def test_c3_a_user_level_spec_format_is_warned_about_not_refused(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    (home / ".daw").mkdir(parents=True)
+    (home / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
+    monkeypatch.setenv("HOME", str(home))
+    repo = tmp_path / "r"
+    (repo / ".daw").mkdir(parents=True)
+    (repo / ".daw" / "config.yml").write_text("version: 1\n")
+    data = config_module().load(str(repo))
+    assert "spec-format" not in data, data
+    err = capsys.readouterr().err
+    assert "spec-format" in err and "config.yml" in err, err
+
+
+def test_c3_the_schema_no_longer_has_the_key_and_other_unknown_keys_stay_invalid(tmp_path,
+                                                                               monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    schema = json.load(open(os.path.join(ROOT, "daw", "config.schema.json"), encoding="utf-8"))
+    assert "spec-format" not in schema["properties"]
+    assert "spec-format" not in schema["description"]
+    repo = tmp_path / "r"
+    (repo / ".daw").mkdir(parents=True)
+    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-formats: daw\n")
+    mod = config_module()
+    with pytest.raises(mod.Invalid):
+        mod.load(str(repo))
+
+
+def test_c3_with_no_config_nothing_promises_spec_format(tmp_path):
+    repo, home = tmp_path / "r", tmp_path / "home"
+    repo.mkdir()
+    home.mkdir()
+    out = show_config(repo, home)
+    assert out.returncode == 0 and "spec-format" not in out.stdout + out.stderr, out.stdout
