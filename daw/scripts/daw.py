@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The `daw` command: DAW's subcommands, one entry point.
+"""`daw`: one command, one subcommand per job.
 
+    python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
 
 `config show` prints the effective settings, one `key: value  (level)` line
@@ -8,20 +9,333 @@ each, where the level is `organization`, `repository`, `user` or `default` (the
 schema's). `--json` prints `{"key": {"value": …, "level": …}}`. `--workspace`
 names the workspace whose `.daw/config.yml` is the organization level; without
 it the repository's own file is. The reading is `daw_config`'s, the one reader.
-
 Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
+
+`report` is the first: where a ticket's time went, read from what the hooks
+recorded (docs/MEASURING.md). The later roadmap commands (`verify`, `list`,
+`run`, `worker`) are subparsers of this same entry point, on the shape
+`ticket_worktree.py` uses.
+
+**The report only reads.** It opens `.daw-state.json` and `.daw-journal.jsonl`,
+never writes either, and the ticket id is matched as a string against records,
+never used as a path.
+
+What it can say is what was recorded, and it says the difference:
+- a figure the tool's hooks cannot measure (its session record says so, or
+  there is no session record at all) is "not measured", never 0;
+- a record with no `at` (written before records carried one) is counted as
+  untimed and left out of every total, and the totals say how many.
 """
 import argparse
+import importlib.util
+import json
 import os
 import sys
+from collections import OrderedDict
+from datetime import datetime, timezone
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import daw_config  # noqa: E402 — same directory, resolved above
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_GRAPH = os.path.join(os.path.dirname(_HERE), "rules", "transition-graph.json")
+
+STATE = ".daw-state.json"
+JOURNAL = ".daw-journal.jsonl"
+NOT_MEASURED = "not measured"
+MEASURES = ("human_wait", "subagents", "model")
+WHY = {
+    "human_wait": "human wait: the tool's hooks expose no event at the end of the agent's "
+                  "turn or at the person's next prompt",
+    "subagents": "subagents: the tool's hooks do not see the subagent call",
+    "model": "model: the tool's hook input does not name the model",
+}
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+def _secs(stamp):
+    """Seconds since the epoch for an ISO-8601 UTC stamp, or None."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return int(datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+                   .replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        return None
+
+
+def _is_transition(rec):
+    return isinstance(rec, dict) and "from" in rec and "to" in rec
+
+
+def _read_journal(repo):
+    out = []
+    try:
+        with open(os.path.join(repo, JOURNAL), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return out
+    for line in raw.splitlines():
+        try:
+            rec = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def _read_history(repo):
+    try:
+        with open(os.path.join(repo, STATE), encoding="utf-8") as fh:
+            state = json.load(fh) or {}
+        hist = state.get("history") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [e for e in hist if isinstance(e, dict)]
+
+
+def _backward_edges(tier):
+    """The edges that carry `clears` for `tier`: the corrective loops."""
+    try:
+        with open(_GRAPH, encoding="utf-8") as fh:
+            graph = json.load(fh)
+        spec = importlib.util.spec_from_file_location(
+            "daw_vt_report", os.path.join(_HERE, "validate-transition.py"))
+        vt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vt)
+        edges = vt._effective_edges(graph, tier)
+    except Exception:                                         # noqa: BLE001
+        return set()
+    return {k for k, v in edges.items() if isinstance(v, dict) and v.get("clears")}
+
+
+# ── The model ────────────────────────────────────────────────────────────────
+
+class NoTicket(Exception):
+    pass
+
+
+def _overlap(a0, a1, b0, b1):
+    return max(0, min(a1, b1) - max(a0, b0))
+
+
+def build(repo, ticket):
+    """Everything the report says about `ticket`, as one dict (the --json form)."""
+    journal = _read_journal(repo)
+    seen, transitions = set(), []
+    for rec in _read_history(repo) + [r for r in journal if _is_transition(r)]:
+        if rec.get("ticket") != ticket or _secs(rec.get("timestamp")) is None:
+            continue
+        key = (rec.get("timestamp"), rec.get("from"), rec.get("to"), rec.get("action"))
+        if key in seen:
+            continue
+        seen.add(key)
+        transitions.append(rec)
+    if not transitions:
+        raise NoTicket(ticket)
+    transitions.sort(key=lambda r: _secs(r["timestamp"]))
+    tier = next((t.get("tier") for t in reversed(transitions) if t.get("tier")), None)
+    start = _secs(transitions[0]["timestamp"])
+    last = _secs(transitions[-1]["timestamp"])
+    closed = transitions[-1].get("to") == "IDLE"
+
+    # The records of this ticket: tagged with it, or untagged inside its window.
+    # Positions in the journal (append-only, so chronological) place the untimed
+    # ones; the moment places the timed ones.
+    pos = [i for i, r in enumerate(journal) if _is_transition(r) and r.get("ticket") == ticket]
+    first_pos, last_pos = (pos[0], pos[-1]) if pos else (None, None)
+    if pos and not closed:
+        last_pos = len(journal) - 1
+    end = last
+    if not closed:
+        later = [_secs(r.get("at")) for r in journal
+                 if not _is_transition(r) and _secs(r.get("at")) is not None
+                 and r.get("ticket", ticket) == ticket and r.get("record") != "session"]
+        end = max([last] + [s for s in later if s >= start])
+    timed, untimed = [], 0
+    for i, rec in enumerate(journal):
+        if _is_transition(rec) or rec.get("record") == "session":
+            continue
+        tagged = "ticket" in rec
+        if tagged and rec.get("ticket") != ticket:
+            continue
+        at = _secs(rec.get("at"))
+        if at is None:
+            inside = tagged or (first_pos is not None and first_pos <= i <= last_pos)
+            if inside:
+                untimed += 1
+            continue
+        if tagged or start <= at <= end or rec.get("record") == "turn":
+            timed.append(rec)
+
+    # What the tool could measure, from the session records in effect: the last
+    # one before the ticket started and every one inside it.
+    sessions = [r for r in journal if r.get("record") == "session" and _secs(r.get("at")) is not None]
+    before = [s for s in sessions if _secs(s["at"]) <= start]
+    in_effect = before[-1:] + [s for s in sessions if start < _secs(s["at"]) <= end]
+    not_measured = []
+    for m in MEASURES:
+        if not in_effect or any(not (s.get("measures") or {}).get(m) for s in in_effect):
+            not_measured.append(m)
+    models = sorted({str(s.get("model") or "unknown") for s in in_effect})
+
+    # Phases: each transition opens the phase it enters, until the next one.
+    spans = []
+    for i, t in enumerate(transitions):
+        phase = t.get("to")
+        t0 = _secs(t["timestamp"])
+        t1 = _secs(transitions[i + 1]["timestamp"]) if i + 1 < len(transitions) else end
+        if phase == "IDLE":
+            continue
+        spans.append((phase, t0, max(t0, t1)))
+    phases = OrderedDict()
+    for phase, _, _ in spans:
+        phases.setdefault(phase, {"phase": phase, "wall": 0, "human_wait": 0,
+                                  "subagents": OrderedDict(), "retries": 0})
+    for phase, t0, t1 in spans:
+        phases[phase]["wall"] += t1 - t0
+
+    for rec in timed:
+        if rec.get("record") != "turn":
+            continue
+        a0, a1 = _secs(rec.get("idle_since")), _secs(rec.get("at"))
+        if a0 is None or a1 is None or a1 < a0:
+            continue
+        for phase, t0, t1 in spans:
+            phases[phase]["human_wait"] += _overlap(a0, a1, t0, t1)
+
+    def phase_at(s):
+        for phase, t0, t1 in spans:
+            if t0 <= s < t1 or (t0 == t1 == s):
+                return phase
+        return spans[-1][0] if spans and s >= spans[-1][1] else None
+
+    open_runs = {}
+    runs = []
+    for rec in sorted((r for r in timed if r.get("record") == "subagent"),
+                      key=lambda r: _secs(r["at"])):
+        name = str(rec.get("name") or "unknown")
+        if rec.get("event") == "start":
+            open_runs.setdefault(name, []).append(_secs(rec["at"]))
+        elif rec.get("event") == "end" and open_runs.get(name):
+            s0 = open_runs[name].pop(0)
+            runs.append((name, s0, _secs(rec["at"]) - s0))
+    for name, starts in open_runs.items():
+        runs += [(name, s0, None) for s0 in starts]
+    for name, s0, dur in sorted(runs, key=lambda r: r[1]):
+        phase = phase_at(s0)
+        if phase is None:
+            continue
+        sub = phases[phase]["subagents"].setdefault(
+            name, {"runs": 0, "total": 0, "untimed_runs": 0})
+        sub["runs"] += 1
+        if dur is None:
+            sub["untimed_runs"] += 1
+        else:
+            sub["total"] += dur
+
+    back = _backward_edges(tier)
+    backward = 0
+    for t in transitions:
+        if t.get("from") != t.get("to") and "%s->%s" % (t.get("from"), t.get("to")) in back:
+            backward += 1
+            if t.get("from") in phases:
+                phases[t["from"]]["retries"] += 1
+    spent = 0
+    for rec in timed:
+        if rec.get("record") == "spent" and rec.get("ticket") == ticket:
+            spent += 1
+            if rec.get("phase") in phases:
+                phases[rec["phase"]]["retries"] += 1
+
+    out_phases = []
+    for p in phases.values():
+        row = {"phase": p["phase"], "wall": p["wall"], "retries": p["retries"]}
+        if "human_wait" in not_measured:
+            row["human_wait"] = NOT_MEASURED
+            row["agent"] = NOT_MEASURED
+        else:
+            row["human_wait"] = p["human_wait"]
+            row["agent"] = p["wall"] - p["human_wait"]
+        row["subagents"] = NOT_MEASURED if "subagents" in not_measured else dict(p["subagents"])
+        out_phases.append(row)
+
+    totals = {"wall": sum(p["wall"] for p in out_phases),
+              "retries": backward + spent, "untimed": untimed}
+    for k in ("human_wait", "agent"):
+        totals[k] = (NOT_MEASURED if "human_wait" in not_measured
+                     else sum(p[k] for p in out_phases))
+    return {"ticket": ticket, "tier": tier, "closed": closed, "phases": out_phases,
+            "totals": totals, "retries": {"backward_edges": backward, "spent": spent,
+                                          "total": backward + spent},
+            "models": NOT_MEASURED if "model" in not_measured else models,
+            "not_measured": not_measured, "untimed": untimed}
+
+
+# ── Printing ─────────────────────────────────────────────────────────────────
+
+def dur(v):
+    """7m30s, 1h02m03s, 0s — or the words, for a figure that has none."""
+    if not isinstance(v, int):
+        return str(v)
+    h, rest = divmod(max(0, v), 3600)
+    m, s = divmod(rest, 60)
+    if h:
+        return "%dh%02dm%02ds" % (h, m, s)
+    if m:
+        return "%dm%02ds" % (m, s)
+    return "%ds" % s
+
+
+def render(rep):
+    lines = ["daw report %s (%s%s)" % (rep["ticket"], rep["tier"] or "no tier",
+                                       "" if rep["closed"] else ", open"), ""]
+    row = "%-10s %-12s %-12s %-12s %s"
+    lines.append(row % ("phase", "wall", "agent", "human wait", "retries"))
+    for p in rep["phases"]:
+        lines.append(row % (p["phase"], dur(p["wall"]), dur(p["agent"]),
+                            dur(p["human_wait"]), p["retries"]))
+        if p["subagents"] == NOT_MEASURED:
+            lines.append("  subagents: " + NOT_MEASURED)
+        else:
+            for name, s in p["subagents"].items():
+                extra = (", %d untimed" % s["untimed_runs"]) if s["untimed_runs"] else ""
+                lines.append("  subagent %s: %d run%s, %s%s" % (
+                    name, s["runs"], "" if s["runs"] == 1 else "s", dur(s["total"]), extra))
+    t = rep["totals"]
+    lines.append(row % ("total", dur(t["wall"]), dur(t["agent"]), dur(t["human_wait"]),
+                        t["retries"]))
+    lines.append("")
+    r = rep["retries"]
+    lines.append("retries: %d (%d backward edge%s, %d spent)" % (
+        r["total"], r["backward_edges"], "" if r["backward_edges"] == 1 else "s", r["spent"]))
+    lines.append("%d records untimed, left out" % rep["untimed"])
+    models = rep["models"]
+    lines.append("model: " + (models if isinstance(models, str) else ", ".join(models)))
+    if rep["not_measured"]:
+        lines += ["", "Not measured on this tool"]
+        lines += ["  - " + WHY[m] for m in rep["not_measured"]]
+    return "\n".join(lines)
+
+
+def report(repo, ticket, as_json):
+    repo = os.path.abspath(repo)
+    try:
+        rep = build(repo, ticket)
+    except NoTicket:
+        print("daw report: no ticket %s in %s" % (ticket, os.path.join(repo, STATE)),
+              file=sys.stderr)
+        return 2
+    print(json.dumps(rep, indent=2) if as_json else render(rep))
+    return 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="daw", description=__doc__.split("\n\n")[0])
-    sub = ap.add_subparsers(dest="command", required=True)
+    ap = argparse.ArgumentParser(prog="daw")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p1 = sub.add_parser("report", help="where a ticket's time went")
+    p1.add_argument("ticket")
+    p1.add_argument("--json", action="store_true")
+    p1.add_argument("--repo", default=".")
     config = sub.add_parser("config", help="DAW's settings, .daw/config.yml at every level")
     what = config.add_subparsers(dest="action", required=True)
     show = what.add_parser("show", help="the effective settings and the level that set each")
@@ -30,6 +344,10 @@ def main(argv=None):
     show.add_argument("--workspace", default=None,
                       help="the workspace whose .daw/config.yml is the organization level")
     args = ap.parse_args(argv)
+    if args.cmd == "report":
+        return report(args.repo, args.ticket, args.json)
+    sys.path.insert(0, _HERE)
+    import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)
 
 

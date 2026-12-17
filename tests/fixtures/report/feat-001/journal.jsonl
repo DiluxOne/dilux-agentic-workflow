@@ -1,0 +1,31 @@
+{"at": "2026-03-02T08:59:00Z", "measures": {"human_wait": "stop", "model": true, "subagents": true}, "model": "claude-opus-5-5", "record": "session", "tool": "claude"}
+{"action": "start: add CSV export", "by": "Ada Lovelace <ada@example.org>", "from": "IDLE", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T09:00:00Z", "to": "CLASSIFY"}
+{"at": "2026-03-02T09:05:00Z", "idle_from": "stop", "idle_since": "2026-03-02T09:02:00Z", "record": "turn"}
+{"action": "classified FEATURE", "by": "Ada Lovelace <ada@example.org>", "from": "CLASSIFY", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T09:10:00Z", "to": "DEFINE"}
+{"at": "2026-03-02T09:30:00Z", "idle_from": "stop", "idle_since": "2026-03-02T09:20:00Z", "record": "turn"}
+{"at": "2026-03-02T09:31:00Z", "event": "start", "name": "daw-reviewer", "record": "subagent"}
+{"at": "2026-03-02T09:36:00Z", "event": "end", "name": "daw-reviewer", "record": "subagent"}
+{"at": "2026-03-02T09:38:00Z", "file": "prd-FEAT-001.md", "name": "prd-validated-0123456789ab", "record": "receipt", "tier": "FEATURE"}
+{"action": "prd approved", "by": "Ada Lovelace <ada@example.org>", "from": "DEFINE", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T09:40:00Z", "to": "PLAN"}
+{"at": "2026-03-02T09:40:00Z", "gates": {"define": true}, "phase": "PLAN", "record": "gates", "ticket": "FEAT-001"}
+{"at": "2026-03-02T10:05:00Z", "idle_from": "stop", "idle_since": "2026-03-02T09:55:00Z", "record": "turn"}
+{"action": "spec approved", "by": "Ada Lovelace <ada@example.org>", "from": "PLAN", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T10:00:00Z", "to": "CODE"}
+{"at": "2026-03-02T10:10:00Z", "event": "start", "name": "daw-implementer", "record": "subagent"}
+{"at": "2026-03-02T10:30:00Z", "event": "end", "name": "daw-implementer", "record": "subagent"}
+{"at": "2026-03-02T10:10:00Z", "block": "B1", "phase": "CODE", "record": "block", "ticket": "FEAT-001"}
+{"action": "block B1 done", "by": "Ada Lovelace <ada@example.org>", "from": "CODE", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T11:00:00Z", "to": "VERIFY"}
+{"at": "2026-03-02T11:02:00Z", "event": "start", "name": "daw-verifier", "record": "subagent"}
+{"at": "2026-03-02T11:12:00Z", "event": "end", "name": "daw-verifier", "record": "subagent"}
+{"action": "correction: export misses the header row", "by": "Ada Lovelace <ada@example.org>", "from": "VERIFY", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T11:20:00Z", "to": "CODE"}
+{"at": "2026-03-02T11:20:00Z", "gates": ["sast", "tests"], "phase": "CODE", "record": "spent", "ticket": "FEAT-001"}
+{"at": "2026-03-02T11:25:00Z", "event": "start", "name": "daw-implementer", "record": "subagent"}
+{"at": "2026-03-02T11:40:00Z", "event": "end", "name": "daw-implementer", "record": "subagent"}
+{"action": "header fixed", "by": "Ada Lovelace <ada@example.org>", "from": "CODE", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T11:50:00Z", "to": "VERIFY"}
+{"at": "2026-03-02T11:51:00Z", "event": "start", "name": "daw-verifier", "record": "subagent"}
+{"at": "2026-03-02T11:56:00Z", "event": "end", "name": "daw-verifier", "record": "subagent"}
+{"action": "verified", "by": "Ada Lovelace <ada@example.org>", "from": "VERIFY", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T12:00:00Z", "to": "CLOSEOUT"}
+{"at": "2026-03-02T12:10:00Z", "idle_from": "stop", "idle_since": "2026-03-02T12:05:00Z", "record": "turn"}
+{"action": "closed: PR merged", "by": "Ada Lovelace <ada@example.org>", "from": "CLOSEOUT", "ticket": "FEAT-001", "tier": "FEATURE", "timestamp": "2026-03-02T12:15:00Z", "to": "IDLE"}
+{"action": "start: next one", "by": "Ada Lovelace <ada@example.org>", "from": "IDLE", "ticket": "FIX-002", "tier": "FIX", "timestamp": "2026-03-02T13:00:00Z", "to": "CLASSIFY"}
+{"at": "2026-03-02T13:05:00Z", "event": "start", "name": "daw-implementer", "record": "subagent"}
+{"at": "2026-03-02T13:20:00Z", "event": "end", "name": "daw-implementer", "record": "subagent"}

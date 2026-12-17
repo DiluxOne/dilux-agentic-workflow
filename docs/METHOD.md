@@ -160,3 +160,12 @@ out of the loop.
 
 Every transition taken without a human carries `"autonomy": "minimal"` in its history entry. A record
 that reads the same for a run you watched and one that had nobody to watch it lies by omission.
+
+## Where the time went
+
+Every transition names its author and every journal record its moment, so
+`python3 .daw/scripts/daw.py report <TICKET>` can say, per phase, how long it
+took, how much of it was the agent working and how much waiting for a person,
+how each subagent ran, and how often the work went back. What a tool's hooks
+cannot see is reported as not measured, never as zero:
+[`docs/MEASURING.md`](MEASURING.md).
