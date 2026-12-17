@@ -1,0 +1,90 @@
+{
+  "title": "A test schema for the config levels: one key per merge direction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "enum": [1, 2],
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "own"
+    },
+    "spec-format": {
+      "enum": ["daw", "openspec"],
+      "default": "daw",
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "fixed"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "lower"
+    },
+    "floor": {
+      "type": "integer",
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "higher"
+    },
+    "tools": {
+      "type": "array",
+      "items": {"type": "string"},
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "subset"
+    },
+    "checks": {
+      "type": "array",
+      "items": {"type": "string"},
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "superset"
+    },
+    "sizes": {
+      "type": "array",
+      "items": {"type": "string"},
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "fixed"
+    },
+    "size": {
+      "type": "string",
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "allowed-in",
+      "x-daw-allowed-in": "sizes"
+    },
+    "review": {
+      "enum": ["loose", "normal", "strict"],
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "stricter-enum"
+    },
+    "editor": {
+      "type": "string",
+      "x-daw-levels": ["user"],
+      "x-daw-merge": "own"
+    },
+    "test-command": {
+      "type": "string",
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own"
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "own",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {"type": "string"},
+          "x-daw-levels": ["user"],
+          "x-daw-merge": "own"
+        },
+        "parallel": {
+          "type": "integer",
+          "default": 1,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        }
+      }
+    }
+  }
+}
