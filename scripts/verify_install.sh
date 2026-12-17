@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=704
+EXPECT_CHECKS=723
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=934
+EXPECT_MUTATIONS=956
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -2785,7 +2785,7 @@ ROW = r"^\|\s*Loops since (?:the )?last human decision\s*\|"
 # skill with two copies of its template (one in the protocol, one in the example)
 # had the row in one of them, and "it is in the file somewhere" is not what the
 # validator reads — it reads the header of the document that gets written.
-for skill, total in (("daw-create-prd", r"^\|\s*PRD loops\s*\|"),
+for skill, total in (("daw-create-prd", r"^\|\s*(?:PRD|Define) loops\s*\|"),
                      ("daw-create-spec", r"^\|\s*Spec loops\s*\|")):
     t = open(os.path.join(src, "skills", skill, "SKILL.md"), encoding="utf-8").read()
     totals = len(re.findall(total, t, re.M | re.I))
@@ -8303,6 +8303,273 @@ for top in ("daw", "skills", "agents", "adapters"):
 assert read and os.path.exists(os.path.join(root, "daw/rules/validation-rules.instructions.md")), "nothing was read"
 assert not hits, "Given/When/Then taught at: " + ", ".join(hits)
 PYGWT
+
+# ── DEFINE writes a FEATURE's what as an OpenSpec change (#99) ───────────────
+section "The what of a FEATURE, as an OpenSpec change"
+
+# The PRD's rules moved onto the change with their ids, so everything that
+# cites them keeps working; the receipt seals every file of the change; and the
+# spec's and VERIFY's coverage read the ids through one accessor. One run of
+# the real scripts over a temporary repository, then one line per rule, each
+# going red on its own fault in scripts/mutate.py.
+OSD_RES="$WORK/osd-results.txt"
+python3 - "$SELF" "$WORK" "$OSD_RES" <<'PYOSD' >/dev/null 2>&1 || true
+import importlib.util, json, os, shutil, subprocess, sys, tempfile
+self_, work, res = sys.argv[1:4]
+S = os.path.join(self_, "daw", "scripts")
+sys.path.insert(0, S)
+import daw_receipt, daw_change
+spec = importlib.util.spec_from_file_location("vt_osd", os.path.join(S, "validate-transition.py"))
+vt = importlib.util.module_from_spec(spec); spec.loader.exec_module(vt)
+CH = "openspec/changes/feat-001-invoice-export"
+PROPOSAL = """# Change FEAT-001: Invoice export
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Define loops | 0 |
+
+## Why
+Customers file their invoices with their accountant and copy them by hand.
+
+## Goals
+- An owner gets every invoice of a period in one file.
+
+## What Changes
+- The invoice list gains an export to CSV.
+
+## Out of Scope
+- Exporting to PDF.
+
+## Dependencies
+- The invoice list and its filters.
+
+## Risks and Mitigations
+- A large export could time out: it is capped and streamed.
+
+## Impact
+- Affected specs: invoices.
+"""
+SPEC = """## ADDED Requirements
+
+### Requirement: FR-01 Export the filtered list
+THE system SHALL export the filtered invoice list as a CSV file when the owner asks for it.
+
+#### Scenario: AC-01 Owner exports
+- **WHEN** the owner asks for an export
+- **THEN** THE system SHALL return a CSV with one row per invoice the filter shows
+
+#### Scenario: AC-02 Empty list
+- **IF** the filter shows no invoice
+- **THEN** THE system SHALL return a CSV holding only the header row
+
+### Requirement: FR-02 Keep the columns of the screen
+THE system SHALL write the columns in the order the screen shows them.
+
+#### Scenario: AC-03 Columns in screen order
+- **WHEN** the owner exports a list
+- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns
+
+### Requirement: NFR-01 Export time
+THE system SHALL return an export of 10000 invoices in under 5 seconds at p95.
+
+#### Scenario: AC-04 Large export
+- **WHEN** the owner exports 10000 invoices
+- **THEN** THE system SHALL return the file in under 5 seconds at p95
+"""
+out = {}
+
+def repo(proposal=PROPOSAL, spec_md=SPEC, extra=()):
+    r = tempfile.mkdtemp(dir=work)
+    for name, p, body in ((CH, "proposal.md", proposal), (CH, "specs/invoices/spec.md", spec_md)) + tuple(extra):
+        f = os.path.join(r, name, p); os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w", encoding="utf-8").write(body)
+    for d in ("docs/daw/prd", "docs/daw/specs", "docs/daw/reports", ".daw"):
+        os.makedirs(os.path.join(r, d), exist_ok=True)
+    open(os.path.join(r, ".daw", "config.yml"), "w").write("version: 1\nspec-format: openspec\n")
+    return r
+
+def run(script, r, target, *extra):
+    return subprocess.run([sys.executable, os.path.join(S, script), target, "--tier", "FEATURE"] + list(extra),
+                          capture_output=True, text=True, cwd=r)
+
+def prd(r, target=None):
+    return run("validate_prd.py", r, target or os.path.join(r, CH))
+
+def red(p, rule, *names):
+    rows = [ln for ln in p.stdout.splitlines() if "❌" in ln and rule in ln]
+    return bool(rows) and all(n in rows[0] for n in names)
+
+def gate(r):
+    return vt._prd_receipt_missing(os.path.realpath(r), {"ticket": "FEAT-001", "tier": "FEATURE"})
+
+def case(name, fn):
+    try:
+        out[name] = "ok" if fn() else "fail"
+    except Exception as exc:
+        out[name] = "fail:%s" % type(exc).__name__
+
+def c_pass():
+    r = repo(); p = prd(r)
+    sealed = daw_receipt.change_sealed(os.path.realpath(r), CH)
+    rec = os.path.join(r, ".daw-sessions", "prd-validated-" + daw_receipt.digest_of(sealed))
+    return (p.returncode == 0 and os.path.isfile(rec)
+            and "openspec: %s" % CH in open(rec).read().splitlines() and gate(r) is None
+            and "Show the user this table IN FULL" in p.stdout)
+case("pass", c_pass)
+case("f01", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "#### Scenario: AC-03 Columns in screen order\n- **WHEN** the owner exports a list\n"
+    "- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns\n", ""))),
+    "F-PRD-01", "FR-02"))
+case("f02", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "THE system SHALL return a CSV with one row per invoice the filter shows",
+    "THE system SHALL make sure the export works correctly"))), "F-PRD-02", "AC-01", "works correctly"))
+case("f03", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "an export of 10000 invoices in under 5 seconds at p95.", "a large export quickly."))), "F-PRD-03", "NFR-01"))
+case("f04", lambda: red(prd(repo(proposal=PROPOSAL.replace("- Exporting to PDF.\n", ""))), "F-PRD-04"))
+case("f05", lambda: red(prd(repo(extra=((CH, "specs/billing/spec.md",
+    "## ADDED Requirements\n\n### Requirement: FR-03 Bill\nTHE system SHALL bill.\n\n"
+    "#### Scenario: AC-04 Again\n- **WHEN** x\n- **THEN** THE system SHALL return a bill\n"),))),
+    "F-PRD-05", "AC-04"))
+case("f06", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "the order the screen shows them.", "the order the screen shows them and should keep their widths."))),
+    "F-PRD-06", "should keep their widths"))
+case("f06b", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "THE system SHALL write the columns in the order the screen shows them.",
+    "The columns follow the order the screen shows them."))), "F-PRD-06", "FR-02", "binding verb"))
+case("f09", lambda: red(prd(repo(spec_md=SPEC.replace(
+    "- **THEN** THE system SHALL write the CSV's columns in the order of the screen's columns",
+    "- **THEN** the CSV's columns follow the screen's"))), "F-PRD-09", "AC-03", "closest: event-driven"))
+case("loop", lambda: red(prd(repo(proposal=PROPOSAL.replace("| Define loops | 0 |", "| Define loops | 3 |"))),
+                         "F-PRD-LOOP"))
+case("w04", lambda: "⚠️ W-PRD-04" in prd(repo(spec_md=SPEC.replace(
+    "- **IF** the filter shows no invoice", "- **WHEN** the filter shows no invoice"))).stdout)
+
+def c_seal():
+    r = repo()
+    if prd(r).returncode != 0 or gate(r) is not None:
+        return False
+    open(os.path.join(r, CH, "proposal.validation.md"), "w").write("rewritten\n")
+    if gate(r) is not None:
+        return False
+    f = os.path.join(r, CH, "specs", "invoices", "spec.md")
+    open(f, "w").write(open(f).read().replace("10000", "20000"))
+    why = gate(r)
+    return bool(why) and CH in why
+case("seal", c_seal)
+
+def c_two():
+    r = repo(extra=(("openspec/changes/feat-001-other", "proposal.md", PROPOSAL),))
+    p = prd(r, os.path.join(r, "docs/daw/prd/prd-FEAT-001.md"))
+    return p.returncode == 3 and "exactly one" in (gate(r) or "")
+case("two", c_two)
+
+def c_prefix():
+    r = repo(extra=(("openspec/changes/feat-0011-other", "proposal.md", PROPOSAL),))
+    return daw_change.find_change(r, "FEAT-001") == CH
+case("prefix", c_prefix)
+
+SPECDOC = """# Spec FEAT-001: Export
+
+**OpenSpec change:** `%s`
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Tier | FEATURE |
+
+## Coverage
+| Requirement | Covered by |
+|---|---|
+| FR-01 | Block 1 |
+| NFR-01 | Strategy: stream rows as they are read, measured p95 under 5 s |
+
+## Block 1 — Export
+**Logic**
+Implements FR-01.
+
+**Required tests**
+- [ ] test_export — validates AC-01
+- [ ] test_empty — validates AC-02
+- [ ] test_large — validates AC-04
+"""
+
+def c_spec():
+    r = repo()
+    f = os.path.join(r, "docs/daw/specs/spec-FEAT-001.md"); open(f, "w").write(SPECDOC % CH)
+    p = run("validate_spec.py", r, f)
+    return red(p, "F-SPEC-01", "FR-02") and red(p, "F-SPEC-02", "AC-03")
+case("spec", c_spec)
+
+def c_os01():
+    r = repo(extra=(("openspec/changes/feat-002-other", "proposal.md", PROPOSAL),))
+    f = os.path.join(r, "docs/daw/specs/spec-FEAT-001.md")
+    open(f, "w").write(SPECDOC % "openspec/changes/feat-002-other")
+    return red(run("validate_spec.py", r, f), "F-SPEC-OS-01", CH)
+case("os01", c_os01)
+
+def c_ver():
+    r = repo()
+    f = os.path.join(r, "docs/daw/reports/verify-FEAT-001.md")
+    open(f, "w").write("# Verify\n\n| AC | Result |\n|---|---|\n| AC-01 | ✅ PASS |\n| AC-02 | ✅ PASS |\n"
+                       "| AC-04 | ✅ PASS |\n")
+    return red(run("validate_verify.py", r, f), "F-VER-01", "AC-03")
+case("ver", c_ver)
+
+def c_prdwins():
+    # A PRD on disk wins over a change, in the gate and in every reader of
+    # the what: a change beside a sealed PRD never takes over coverage.
+    r = repo()
+    open(os.path.join(r, "docs/daw/prd/prd-FEAT-001.md"), "w").write(
+        "- FR-01: x\n- FR-07: y\n- AC-01 (FR-01): WHEN x, THE system SHALL y.\n"
+        "- AC-07 (FR-07): WHEN z, THE system SHALL w.\n")
+    f = os.path.join(r, "docs/daw/specs/spec-FEAT-001.md"); open(f, "w").write(SPECDOC % CH)
+    v = os.path.join(r, "docs/daw/reports/verify-FEAT-001.md")
+    open(v, "w").write("# Verify\n\n| AC | Result |\n|---|---|\n| AC-01 | ✅ PASS |\n"
+                       "| AC-02 | ✅ PASS |\n| AC-03 | ✅ PASS |\n| AC-04 | ✅ PASS |\n")
+    return (red(run("validate_spec.py", r, f), "F-SPEC-01", "FR-07")
+            and red(run("validate_verify.py", r, v), "F-VER-01", "AC-07"))
+case("prdwins", c_prdwins)
+
+open(res, "w").write("".join("%s=%s\n" % kv for kv in sorted(out.items())))
+PYOSD
+osd() { grep -qx "$1=ok" "$OSD_RES" 2>/dev/null; }
+osd pass && ok "a change written as the template says passes validate_prd.py, its receipt seals the change, the define gate opens on it, and the table goes out with the demand to show it" \
+  || bad "the template's change does not pass, is not sealed whole, does not open the define gate, or its table goes out with nothing telling anyone to show it"
+osd f01 && ok "F-PRD-01 on a change: an FR requirement with no scenario fails, named" \
+  || bad "an FR requirement of the change with no AC scenario passes F-PRD-01"
+osd f02 && ok "F-PRD-02 on a change: a THEN that \"works correctly\" fails, quoted" \
+  || bad "a scenario whose THEN names no observable result passes F-PRD-02"
+osd f03 && ok "F-PRD-03 on a change: an NFR statement with no number fails" \
+  || bad "an NFR requirement of the change with no quantitative value passes F-PRD-03"
+osd f04 && ok "F-PRD-04 on a change: proposal.md with an empty Out of Scope fails" \
+  || bad "a proposal.md with an empty Out of Scope passes F-PRD-04"
+osd f05 && ok "F-PRD-05 on a change: an AC id used in two capabilities fails as duplicated" \
+  || bad "an AC id duplicated across the change's capabilities passes F-PRD-05"
+osd f06 && ok "F-PRD-06 on a change: a statement that says should fails, quoted" \
+  || bad "a requirement statement of the change that says should passes F-PRD-06"
+osd f06b && ok "and a statement with no SHALL or MUST fails it too" \
+  || bad "a requirement statement of the change with no binding verb passes F-PRD-06"
+osd f09 && ok "F-PRD-09 on a change: a scenario in no EARS shape fails, naming the closest pattern" \
+  || bad "a scenario in no EARS shape passes F-PRD-09, or fails without naming the closest pattern"
+osd loop && ok "F-PRD-LOOP on a change: the counter in proposal.md's header is held to the ceiling" \
+  || bad "a change whose proposal.md header is at the loop ceiling passes F-PRD-LOOP"
+osd w04 && ok "W-PRD-04 on a change: no IF…THEN scenario is reported" \
+  || bad "a change with no unwanted-behaviour scenario is not warned by W-PRD-04"
+osd seal && ok "an edit to the approved change's capability spec drops the define gate, and its own report does not" \
+  || bad "the define gate stays open over an edited change, or its own validation report breaks its seal"
+osd two && ok "two changes for one ticket are refused by the validator and the gate, never picked" \
+  || bad "a ticket with two OpenSpec changes gets one of them picked"
+osd prefix && ok "a change of another ticket sharing the digits is not this ticket's" \
+  || bad "openspec/changes/feat-0011-* is taken for FEAT-001's change"
+osd spec && ok "F-SPEC-01/02 read the change: the FR and the AC it holds and the spec misses are named" \
+  || bad "the spec's coverage does not read the change's FR and AC ids"
+osd os01 && ok "F-SPEC-OS-01: a spec naming another ticket's change fails, naming this ticket's" \
+  || bad "a spec naming another ticket's OpenSpec change passes F-SPEC-OS-01"
+osd ver && ok "F-VER-01 reads the change: an AC with no verdict in the report is named" \
+  || bad "VERIFY does not hold the report to the change's acceptance criteria"
+osd prdwins && ok "a PRD on disk wins over a change beside it in F-SPEC-01 and F-VER-01, as it does in the define gate" \
+  || bad "a change dropped in beside a sealed PRD takes over the spec's and the verdict's coverage"
 
 # ── Work that was defined and never run ───────────────────────────────────────
 section "A split PRD does not lose its unfinished sub-tickets"

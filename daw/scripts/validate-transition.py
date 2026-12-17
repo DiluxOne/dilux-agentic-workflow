@@ -20,6 +20,7 @@ import argparse
 import datetime
 import fnmatch
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -1872,7 +1873,7 @@ def _receipt_spent(root, gate, marker_name, ticket=None):
 
 
 def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact,
-                     sealer=None):
+                     sealer=None, path=None, sealed_note=None):
     """One gate, one artifact, one receipt naming that artifact's CURRENT bytes.
 
     Content-hashed on purpose. A receipt keyed on the filename would go on
@@ -1900,8 +1901,7 @@ def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact
     if not ticket:
         return None
     tried = ["docs/daw/%s/%s-%s.md" % (subdir, stem, ticket) for stem in stems]
-    path = None
-    for stem, rel in zip(stems, tried):
+    for stem, rel in zip(stems, tried if path is None else ()):
         cand = os.path.join(root, "docs", "daw", subdir, "%s-%s.md" % (stem, ticket))
         if os.path.isfile(cand):
             path = cand
@@ -2007,6 +2007,8 @@ def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact
     # it. One did, one did not, and the user read `DAW blocked this write: DAW:`.
     sealed_too = (" — or the OpenSpec change it names, which its receipt seals with it, "
                   "so the approval was dropped" if sealer is not None and "\0" in text else "")
+    if sealed_note:
+        sealed_too = sealed_note
     return ("the %s gate needs a validation receipt for %s and there is none for its "
             "current content. Run `python3 .daw/scripts/%s %s --tier <tier>` — a "
             "PASSED run writes the receipt. If the %s changed after validating%s, validate "
@@ -2029,8 +2031,70 @@ def _prd_receipt_missing(root, state):
     if (state.get("tier") or "") == "FIX":
         return _receipt_missing(root, state, "define", "prd", "specs", ("rca",),
                                 "validate_prd.py", "root cause analysis")
+    # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
+    # receipt seals every file of the change (`daw_receipt.change_sealed`, the
+    # one definition the validator hashes too), so an edit to any of them —
+    # the proposal or a capability's spec — drops the gate until the change is
+    # validated again. A PRD on disk wins, which is how it always was.
+    ticket = state.get("ticket")
+    if ticket and not any(os.path.isfile(os.path.join(root, "docs", "daw", "prd",
+                                                      "%s-%s.md" % (stem, ticket)))
+                          for stem in ("prd", "fix")):
+        found = _define_change(root, ticket)
+        if found is not None:
+            change, why = found
+            if why:
+                return ("the define gate cannot tell which OpenSpec change is ticket %s's: %s."
+                        % (ticket, why))
+            proposal = os.path.join(root, *change.split("/"), "proposal.md")
+
+            def _seal(_path, _text, _root, _change=change):
+                try:
+                    return _daw_module("daw_receipt").change_sealed(_root, _change), None
+                except ImportError:
+                    return _text, "daw_receipt.py, which seals the change, could not be loaded"
+                except ValueError as exc:   # SealError
+                    return _text, str(exc)
+
+            if not os.path.isfile(proposal):
+                return ("the define gate is being claimed for ticket %s and its OpenSpec change "
+                        "%s has no proposal.md. Write it as `daw-create-prd` says, then run "
+                        "`python3 .daw/scripts/validate_prd.py %s --tier <tier>`."
+                        % (ticket, change, change))
+            return _receipt_missing(
+                root, state, "define", "prd", "prd", ("prd",), "validate_prd.py",
+                "OpenSpec change", sealer=_seal, path=proposal,
+                sealed_note=" — any file of %s, which the receipt seals whole, so the approval "
+                            "was dropped" % change)
     return _receipt_missing(root, state, "define", "prd", "prd", ("prd", "fix"),
                             "validate_prd.py", "PRD")
+
+
+def _daw_module(name):
+    """A sibling module of this script (`daw_receipt`, `daw_change`)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    return importlib.import_module(name)
+
+
+def _define_change(root, ticket):
+    """`(change, why_not)` for the ticket's OpenSpec change, or None when it has
+    none. Two changes for one ticket come back with the reason, never a pick;
+    a module that cannot be loaded while a change folder exists fails closed."""
+    try:
+        daw_change = _daw_module("daw_change")
+    except ImportError:
+        base = os.path.join(root, "openspec", "changes")
+        prefix = ticket.lower() + "-"
+        if os.path.isdir(base) and any(n.startswith(prefix) for n in os.listdir(base)):
+            return "openspec/changes/%s*" % prefix, "daw_change.py could not be loaded"
+        return None
+    try:
+        change = daw_change.find_change(root, ticket)
+    except daw_change.ChangeError as why:
+        return "openspec/changes", str(why)
+    return (change, None) if change else None
 
 
 def _spec_receipt_missing(root, state):

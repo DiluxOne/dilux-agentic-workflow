@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.18.1
+version: 1.19.0
 ---
 
 # Validation Rules — Central Catalog
@@ -124,6 +124,32 @@ AC-04  IF the classifier is unavailable, THEN THE system SHALL queue the ticket 
 
 `SHALL` and not "should": F-PRD-06 already forbids the ambiguous verbs, and EARS uses the one it
 demands.
+
+### On an OpenSpec change (`spec-format: openspec`)
+
+Under `spec-format: openspec` a FEATURE's what is the OpenSpec change
+`openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`)
+instead of a PRD. The rules below move onto it **with their IDs**, so everything that cites them
+holds; each judges, in the change:
+
+| Rule | Judges, in the change |
+|---|---|
+| `F-PRD-01` | every `FR` requirement (`### Requirement: FR-NN <name>`) has at least one `AC` scenario (`#### Scenario: AC-NN <name>`) under it |
+| `F-PRD-02` | every scenario's THEN names an observable, measurable result |
+| `F-PRD-09` | every scenario, its bullets read as one sentence, matches one of the five EARS patterns; on a failure it names the closest pattern |
+| `F-PRD-03` | every `NFR` requirement's statement states a quantitative value |
+| `F-PRD-04` | `proposal.md` has a non-empty Out of Scope |
+| `F-PRD-05` | FR, NFR and AC identifiers are unique across the change |
+| `F-PRD-06` | requirement statements bind with SHALL, MUST, SHALL NOT or MUST NOT, never should, could or may |
+| `F-PRD-07` | what a requirement depends on is listed under the proposal's Dependencies |
+| `F-PRD-08` | the proposal's sections (Why, Goals, What Changes, Out of Scope, Dependencies, Impact) and at least one requirement exist |
+| F-PRD-LOOP | the validation-round counter, the same ceiling, read from `proposal.md`'s header (`Define loops`, `Loops since last human decision`) |
+| W-PRD-01 to 06 | the same warnings, on the same elements; W-PRD-04's unwanted-behaviour check runs on the scenarios, where the ACs are |
+
+F-PRD-10, 11 and 12 stay on DAW's split and multirepo index files, unchanged: each sub-ticket of a
+split, or of a family, gets its own change. The report is `proposal.validation.md` inside the change,
+and the `define` receipt seals every other file of the change, so an edit to any of them drops the
+gate. Under `spec-format: daw`, or with no config, the rules judge the PRD exactly as written above.
 
 ---
 
