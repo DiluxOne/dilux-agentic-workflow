@@ -1137,8 +1137,20 @@ def main():
               "naming a Workspace, so there is no family to catalog from here.",
               file=sys.stderr)
         sys.exit(2)
-    ws_slug = re.sub(r"\s*\(.*\)$", "", own["workspace"]).strip()
-    owner = args.owner or (ws_slug.split("/", 1)[0] if "/" in ws_slug else None)
+    # The one parser of the Workspace field (#100), never a regex of its own.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_workspace
+    try:
+        ws = daw_workspace.declared(own_agents)
+    except daw_workspace.Invalid as why:
+        print("family_catalog: %s." % why, file=sys.stderr)
+        sys.exit(2)
+    refused = daw_workspace.refuse_azure(ws, "family_catalog")
+    if refused:
+        print(refused, file=sys.stderr)
+        sys.exit(2)
+    ws_slug = ws["slug"]
+    owner = args.owner or ws_slug.split("/", 1)[0]
     if not owner and not args.repos and not args.local:
         print("family_catalog: cannot tell whose repos to enumerate — the Workspace "
               "field carries no owner/ slug. Pass --owner, --repos or --local.",
