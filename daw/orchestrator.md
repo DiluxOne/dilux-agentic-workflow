@@ -20,8 +20,9 @@ wins.
 1. Read `.daw-state.json` from the repo. If it **does not exist**, ASSUME `phase: "IDLE"` — the
    state is materialized when the pipeline transitions to `CLASSIFY`, or when the PreToolUse hook
    creates it before the first write. If it **does exist**, extract `phase`, `tier`, `ticket`,
-   `title`, `tracker`, `autonomy`, `block`, `discovery`, `config`. **`autonomy` absent or null
-   means `assisted`.** `config` names the config the ticket recorded when it left CLASSIFY: it is
+   `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
+   `assisted`.**
+   Extract `config` too: it names the config the ticket recorded when it left CLASSIFY, and it is
    the helper's, never yours to write.
    It was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
