@@ -212,10 +212,10 @@ def test_c1_an_azure_repo_never_asks_gh(fakes, monkeypatch):
 # ── C2: an active or completed Azure DevOps PR passes the gate ────────────────
 
 def az_pr(number=7, status="active", merge=None, branch="feat/T-1-x", repo="checkout",
-          **extra):
+          project="Shop", **extra):
     pr = {"pullRequestId": number, "status": status,
           "sourceRefName": "refs/heads/" + branch,
-          "repository": {"name": repo, "project": {"name": "Shop"}}}
+          "repository": {"name": repo, "project": {"name": project}}}
     if merge:
         pr["mergeStatus"] = merge
     pr.update(extra)
@@ -502,6 +502,11 @@ def test_c4_no_write_to_the_forge_and_no_policy_bypass():
     ("ssh://git@ssh.dev.azure.com/v3/o/p/r", "o", "p", "r"),
     ("https://dev.azure.com/o/p/_git/web.app", "o", "p", "web.app"),
     ("https://dev.azure.com/o/p/_git/r/", "o", "p", "r"),
+    # A repository named like its project: Azure DevOps leaves the project out.
+    ("https://dev.azure.com/o/_git/r", "o", "r", "r"),
+    ("https://o@dev.azure.com/o/_git/r.git", "o", "r", "r"),
+    ("https://o.visualstudio.com/_git/r", "o", "r", "r"),
+    ("https://o.visualstudio.com/DefaultCollection/_git/r", "o", "r", "r"),
 ])
 def test_c5_azure_remotes_name_org_project_and_repo(url, org, project, repo):
     got = forge.parse_remote(url)
@@ -511,7 +516,6 @@ def test_c5_azure_remotes_name_org_project_and_repo(url, org, project, repo):
 
 @pytest.mark.parametrize("url", [
     "https://dev.azure.com/o/p/r",                    # no _git
-    "https://dev.azure.com/o/_git/r",                 # no project
     "git@ssh.dev.azure.com:v2/o/p/r",                 # not v3
     "git@ssh.dev.azure.com:v3/o/p",                   # two parts
     "https://dev.azure.com/o/p/_git/r/extra",
@@ -552,6 +556,60 @@ def test_c4_a_pr_of_another_repository_is_no_verdict(fakes, monkeypatch):
     repo = make_repo(fakes, AZURE, branch="main")
     monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, repo="payments")))
     assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+
+
+def test_c4_a_pr_of_a_same_named_repository_in_another_project_is_no_verdict(
+        fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, project="Payments")))
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41)))
+    assert forge.pr_view(repo, 41)["number"] == 41
+
+
+def test_c4_the_boot_does_not_drop_a_pr_of_the_wrong_shape(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(1, branch="feat/a", title="a"),
+                                                  {"pullRequestId": "2"}]))
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "shape" in said[0], \
+        f"a malformed PR was dropped and the count printed anyway: {said}"
+
+
+@pytest.mark.parametrize("number", ["feat/T-1-x", "-R", "https://github.com/a/b/pull/1"])
+def test_c4_gh_pr_view_takes_only_a_number(fakes, monkeypatch, number):
+    repo = make_repo(fakes, GITHUB, branch="main")
+    monkeypatch.setenv("GH_VIEW_OUT", json.dumps({"state": "OPEN", "headRefName": "feat/T-1-x"}))
+    assert forge.pr_view(repo, number) is forge.NO_VERDICT
+    assert calls(fakes, "gh") == []
+    assert forge.pr_view(repo, 41)["state"] == "OPEN"
+
+
+# ── `forge: azure` on a remote whose host is not Azure's ─────────────────────
+
+@pytest.mark.parametrize("url", [
+    "https://git.corp.example/mirror/acme/Shop/_git/checkout",
+    "git@proxy.corp.example:v3/acme/Shop/checkout",
+])
+def test_forge_azure_on_a_mirror_reads_the_coordinates_in_its_path(fakes, monkeypatch, url):
+    repo = make_repo(fakes, url)
+    write_config(repo, "version: 1\nforge: azure\n")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    argv = calls(fakes, "az")[0]
+    assert argv[:9] == ["repos", "pr", "list", "--org", "https://dev.azure.com/acme",
+                        "--project", "Shop", "--repository", "checkout"], argv
+    assert calls(fakes, "gh") == []
+
+
+def test_forge_azure_on_a_mirror_without_the_coordinates_says_why(fakes, monkeypatch):
+    repo = make_repo(fakes, "https://git.corp.example/checkout.git")
+    write_config(repo, "version: 1\nforge: azure\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "Azure DevOps" in said[0], said
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
 
 
 # ── C6: every Azure path has a mutation the suite is measured against ────────

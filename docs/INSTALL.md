@@ -275,35 +275,6 @@ setting written as a line in `AGENTS.md` (`Spec format: OpenSpec`) was never rea
 it here with `/daw-init`. The file is written at IDLE only — the settings decide which rules a ticket
 is held to, so they do not change under one that is running.
 
-## Pull requests on Azure DevOps
-
-The `pr` gate and the open-PR line at session start ask the forge. On GitHub that is `gh`; on
-**Azure DevOps Services** (`dev.azure.com`) it is the Azure CLI, `az`, with its `azure-devops`
-extension. DAW reads which forge from the `origin` remote: `github.com` is GitHub, and
-`dev.azure.com`, `ssh.dev.azure.com` and `*.visualstudio.com` are Azure DevOps. What it needs there:
-
-```bash
-az extension add --name azure-devops   # the `az repos` commands
-az login                               # or: export AZURE_DEVOPS_EXT_PAT=<a personal access token>
-```
-
-DAW never reads, prints or passes the token; `az` reads it from the environment. It only reads from
-the forge (`az repos pr list`, `az repos pr show`, `az account show`), and never asks `az` to bypass
-a branch policy. Listing *your* open pull requests needs the signed-in account `az account show`
-names: with a PAT alone, the session start says it could not check, instead of saying you have none.
-When `az` is missing, signed out or failing, the gate gets no verdict and falls back to the model's
-record, as it does when `gh` cannot answer — never "there is no pull request".
-
-When the remote does not say which forge it is (a mirror, a proxy), set it in `.daw/config.yml`:
-
-```yaml
-version: 1
-forge: azure   # or github
-```
-
-Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
-only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
-
 ### Version 2: nested settings
 
 `version: 1` stays flat `key: value` lines and means what it always meant. `version: 2` also reads
@@ -350,6 +321,41 @@ python3 .daw/scripts/daw.py config show --json   # {"key": {"value": …, "level
 
 A value that comes from the schema's default shows the level `default`. Under a plugin install, run
 `daw.py` from the plugin's `daw/scripts/`.
+
+## Pull requests on Azure DevOps
+
+The `pr` gate and the open-PR line at session start ask the forge. On GitHub that is `gh`; on
+**Azure DevOps Services** (`dev.azure.com`) it is the Azure CLI, `az`, with its `azure-devops`
+extension. DAW reads which forge from the `origin` remote: `github.com` is GitHub, and
+`dev.azure.com`, `ssh.dev.azure.com` and `*.visualstudio.com` are Azure DevOps. What it needs there:
+
+```bash
+az extension add --name azure-devops   # the `az repos` commands
+az login                               # or: export AZURE_DEVOPS_EXT_PAT=<a personal access token>
+```
+
+DAW never reads, prints or passes the token; `az` reads it from the environment. It only reads from
+the forge (`az repos pr list`, `az repos pr show`, `az account show`), and never asks `az` to bypass
+a branch policy. Listing *your* open pull requests needs the signed-in account `az account show`
+names: with a PAT alone, the session start says it could not check, instead of saying you have none.
+When `az` is missing, signed out or failing, the gate gets no verdict and falls back to the model's
+record, as it does when `gh` cannot answer — never "there is no pull request".
+
+A remote whose host is not Azure DevOps' own (a mirror, a proxy) is asked through `gh`, unless
+`.daw/config.yml` says otherwise:
+
+```yaml
+version: 1
+forge: azure   # or github
+```
+
+`az` still needs the organisation, project and repository, and DAW reads them from the remote's path:
+its last parts must be `<org>/<project>/_git/<repo>` (`https://git.example/mirror/acme/Shop/_git/checkout`)
+or `v3/<org>/<project>/<repo>`, as on Azure DevOps itself. A remote whose path does not carry them
+gets no verdict, and the session start says why: there is nothing to hand to `az`.
+
+Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
+only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
 
 ## The file you have to write
 

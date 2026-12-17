@@ -4115,8 +4115,30 @@ MUTATIONS = [
      edit("daw/scripts/forge.py", '    if host.endswith(".visualstudio.com"):',
           '    if host.endswith(".visualstudio.com.invalid"):')),
     ("Azure DevOps: the three-part slug takes the org for the project",
-     edit("daw/scripts/forge.py", "            return _azure(parts[0], parts[1], parts[3])",
-          "            return _azure(parts[0], parts[0], parts[3])")),
+     edit("daw/scripts/forge.py", "        return _azure(org, parts[0], parts[2])",
+          "        return _azure(org, org, parts[2])")),
+    ("Azure DevOps: a `_git/<repo>` remote, its project named like the repository, is no "
+     "longer read",
+     edit("daw/scripts/forge.py", '    if len(parts) == 2 and parts[0] == "_git":',
+          '    if False:')),
+    ("Azure DevOps: `forge: azure` on a mirror no longer reads the coordinates in its path, "
+     "so the gate never gets a verdict",
+     edit("daw/scripts/forge.py", "        remote = _azure_path(url)", "        remote = None")),
+    ("Azure DevOps: a PR id from another project of the organisation, its repository named "
+     "the same, is taken as this one's",
+     edit("daw/scripts/forge.py",
+          '    if project is not None and str(project).lower() != remote["project"].lower():',
+          "    if False:")),
+    ("Azure DevOps: boot: a pull request of the wrong shape is dropped and the count printed "
+     "is not the count of open PRs",
+     edit("daw/scripts/forge.py",
+          '            return None, "az returned a pull request of a shape it should not."',
+          "            continue")),
+    ("the receipt's PR number reaches `gh pr view` unchecked, where a branch or a flag is "
+     "read too",
+     edit("daw/scripts/forge.py",
+          "    if not str(number).isdigit():\n        return NO_VERDICT\n    pr = _json(",
+          "    pr = _json(")),
     ("Azure DevOps: a percent-encoded project name reaches az still encoded",
      edit("daw/scripts/forge.py",
           "    org, project, repo = unquote(org), unquote(project), _strip_git(unquote(repo))",

@@ -455,11 +455,11 @@ command, counts that add up, every failure named, three coverage numbers against
 the project rather than chosen by the report, every skip explained. The numbers stay the model's
 account of a run it did. What they can no longer be is absent.
 
-`pr` went the other way and is now the strongest of the eight: it asks the forge through `gh`, and
-that is evidence the model cannot produce by writing a file. Three states, distinguished rather than
-blurred — no remote means no pull request is owed; a remote with `gh` answering is a verdict; a
-remote with `gh` missing is not verifiable here and falls back to the record, which the skill says
-out loud. **The cycle is complete; the evidence is not uniform, and the table above is where you
+`pr` went the other way and is now the strongest of the eight: it asks the forge (`gh`, or `az` on
+Azure DevOps), and that is evidence the model cannot produce by writing a file. Three states,
+distinguished rather than blurred — no remote means no pull request is owed; a remote with the
+forge's CLI answering is a verdict; a remote with that CLI missing is not verifiable here and falls
+back to the record, which the skill says out loud. **The cycle is complete; the evidence is not uniform, and the table above is where you
 find out which is which.**
 
 The forge is asked through a provider, `daw/scripts/forge.py`: `gh` on GitHub, `az` on Azure DevOps,

@@ -163,7 +163,7 @@ it lives in `GATE_EVIDENCE` next to `decide_pre`/`decide_post`.
 
 All eight have an entry. Six want a receipt naming their artifact's current bytes — `define`,
 `spec`, `threat`, `sast`, `tests`, `verify` — `commit` asks git whether tracked changes are still in
-the working tree, and `pr` asks the forge through `gh`. Each runs on the write that makes the claim —
+the working tree, and `pr` asks the forge through `daw/scripts/forge.py` (`gh` or `az`). Each runs on the write that makes the claim —
 not on every later write, or editing a PRD two phases on would brick the session — and on both
 paths: pre-write for the write tools, and in post mode for the edge the journal has not recorded
 yet, which is how a `jq`/`sed` write is caught.

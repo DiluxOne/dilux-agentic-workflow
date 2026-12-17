@@ -16,7 +16,8 @@ Providers:
 The provider is `forge:` in `.daw/config.yml` when it is set, else the origin
 remote's host. A host this does not recognise keeps today's path, `gh`, which is
 what asked every forge before this module existed (GitHub Enterprise hosts
-included). An invalid config is no provider: nothing is asked, and no verdict.
+included); with `forge: azure`, such a host (a mirror, a proxy) is read for the
+Azure DevOps coordinates in its path. An invalid config is no provider: nothing is asked, and no verdict.
 
 Every question has three answers, never two: the PRs, or `NO_VERDICT` when the
 CLI is missing, unauthenticated, slow, failing or answers a shape it should not.
@@ -65,24 +66,41 @@ def _azure(org, project, repo):
             "slug": "%s/%s/%s" % (org, project, repo)}
 
 
+def _split(url):
+    """(host, path parts) of a remote URL, or None."""
+    url = (url or "").strip()
+    m = _HTTPS.match(url) or _SCP.match(url)
+    if not m:
+        return None
+    return m.group(1).lower(), [p for p in m.group(2).strip("/").split("/") if p]
+
+
+def _azure_git(org, parts):
+    """`<project>/_git/<repo>`, or `_git/<repo>` for a repository named like its
+    project (Azure DevOps leaves the project out of that URL)."""
+    if len(parts) == 3 and parts[1] == "_git":
+        return _azure(org, parts[0], parts[2])
+    if len(parts) == 2 and parts[0] == "_git":
+        return _azure(org, _strip_git(parts[1]), parts[1])
+    return None
+
+
 def parse_remote(url):
     """The forge a remote URL names, with its slug, or None.
 
     `{"provider": "github", "owner", "repo", "slug": "owner/repo"}` or
     `{"provider": "azure", "org", "project", "repo", "slug": "org/project/repo"}`.
     """
-    url = (url or "").strip()
-    m = _HTTPS.match(url) or _SCP.match(url)
-    if not m:
+    split = _split(url)
+    if not split:
         return None
-    host, path = m.group(1).lower(), m.group(2).strip("/")
-    parts = [p for p in path.split("/") if p]
+    host, parts = split
     if host == "github.com":
-        return _github(path)
+        return _github("/".join(parts))
     if host == "dev.azure.com":
-        # https://[<user>@]dev.azure.com/<org>/<project>/_git/<repo>
-        if len(parts) == 4 and parts[2] == "_git":
-            return _azure(parts[0], parts[1], parts[3])
+        # https://[<user>@]dev.azure.com/<org>/[<project>/]_git/<repo>
+        if len(parts) in (3, 4):
+            return _azure_git(parts[0], parts[1:])
         return None
     if host in ("ssh.dev.azure.com", "vs-ssh.visualstudio.com"):
         # git@ssh.dev.azure.com:v3/<org>/<project>/<repo>
@@ -94,11 +112,25 @@ def parse_remote(url):
         org = host[:-len(".visualstudio.com")]
         if not org or "." in org:
             return None
-        if len(parts) == 4 and parts[0].lower() == "defaultcollection":
+        if len(parts) in (3, 4) and parts[0].lower() == "defaultcollection":
             parts = parts[1:]           # the collection the old URLs still carry
-        if len(parts) == 3 and parts[1] == "_git":
-            return _azure(org, parts[0], parts[2])
+        return _azure_git(org, parts)
+    return None
+
+
+def _azure_path(url):
+    """The Azure DevOps coordinates in the PATH of a remote whose host is not
+    Azure's (a mirror, a proxy), for `forge: azure`: the path's last parts read
+    `<org>/<project>/_git/<repo>` or `v3/<org>/<project>/<repo>`. None when
+    they do not: then there is nothing to hand to `az`."""
+    split = _split(url)
+    if not split:
         return None
+    parts = split[1]
+    if len(parts) >= 4 and parts[-2] == "_git":
+        return _azure(parts[-4], parts[-3], parts[-1])
+    if len(parts) >= 4 and parts[-4] == "v3":
+        return _azure(parts[-3], parts[-2], parts[-1])
     return None
 
 
@@ -147,9 +179,13 @@ def _target(root):
     chosen = _configured(root)
     if chosen is NO_VERDICT:
         return None
-    remote = parse_remote(_git(root, "remote", "get-url", "origin"))
+    url = _git(root, "remote", "get-url", "origin")
+    remote = parse_remote(url)
     if not chosen:
         chosen = remote["provider"] if remote else "github"
+    elif chosen == "azure" and remote is None:
+        # A host that is not Azure's: its path may still carry the coordinates.
+        remote = _azure_path(url)
     return chosen, remote
 
 
@@ -158,6 +194,8 @@ def _target(root):
 def _run(argv, root, timeout):
     """The finished process, or None when it could not run or finish."""
     try:
+        # An argv list, never a shell; every value is checked before it gets here.
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         return subprocess.run(argv, cwd=root, capture_output=True, text=True,
                               timeout=timeout, stdin=subprocess.DEVNULL)
     except Exception:
@@ -193,6 +231,10 @@ def _gh_list(root, branch):
 
 
 def _gh_view(root, number):
+    # The receipt's number, checked as az's is: `gh pr view` also takes a URL
+    # or a branch, and a value starting with `-` would read as a flag.
+    if not str(number).isdigit():
+        return NO_VERDICT
     pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
                     root, TIMEOUT), "{}")
     if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
@@ -303,9 +345,14 @@ def _az_view(root, remote, number):
         return NO_VERDICT
     # An id is unique across the organisation, not the repository: a PR of
     # another repository is not this one's, as `gh pr view` would not find it.
-    name = ((pr.get("repository") or {}).get("name") if isinstance(pr.get("repository"), dict)
-            else None)
+    # Two projects of one organisation may each hold a repository of the same
+    # name, so the project is compared too.
+    repo = pr.get("repository") if isinstance(pr.get("repository"), dict) else {}
+    name = repo.get("name")
     if name is not None and str(name).lower() != remote["repo"].lower():
+        return NO_VERDICT
+    project = repo.get("project").get("name") if isinstance(repo.get("project"), dict) else None
+    if project is not None and str(project).lower() != remote["project"].lower():
         return NO_VERDICT
     return out
 
@@ -314,6 +361,8 @@ def _az_call(argv, root, timeout):
     """`(stdout, None)`, or `(None, why)` naming `az` and the way it failed:
     a missing CLI, a timeout and a refusal are different sentences."""
     try:
+        # An argv list, never a shell; every value is checked before it gets here.
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
                              timeout=timeout, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
@@ -346,8 +395,9 @@ def _az_review(reviewers):
 
 def _az_mine(root, remote, limit, timeout):
     if not remote or remote.get("provider") != "azure":
-        return None, ("`forge: azure` is set in .daw/config.yml and the origin remote is not "
-                      "an Azure DevOps repository.")
+        return None, ("`forge: azure` is set in .daw/config.yml and the origin remote names no "
+                      "Azure DevOps repository (its path ends in neither "
+                      "`<org>/<project>/_git/<repo>` nor `v3/<org>/<project>/<repo>`).")
     if not _az_safe(remote["org"], remote["project"], remote["repo"]):
         return None, "the origin remote names an Azure DevOps repository az is not given."
     # "Me" for az is the signed-in account. A PAT-only setup has none, and that
@@ -375,7 +425,8 @@ def _az_mine(root, remote, limit, timeout):
     for pr in prs:
         norm = _az_pr(pr)
         if norm is None:
-            continue
+            # Dropping it would print a count that is not the count of open PRs.
+            return None, "az returned a pull request of a shape it should not."
         mine.append({"number": norm["number"], "title": pr.get("title"),
                      "headRefName": norm["head"],
                      "reviewDecision": _az_review(pr.get("reviewers"))})
