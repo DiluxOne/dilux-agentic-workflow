@@ -23,6 +23,7 @@ the scars of having the same rule written twice.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1825,3 +1826,230 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
         fh.write("\n")
     why = vt._spec_receipt_missing(real, st)
     assert why and "OpenSpec" not in why, why
+
+
+# ── Two gates, one matcher: a branch names a ticket, never contains it (#95) ──
+#
+# Both gates used to ask "does the branch CONTAIN the ticket", so T-1 closed
+# on T-11's merge and on the index's own `chore/T-1-row-*` branch. The gh here
+# is a PATH stub that logs every argument it was called with: no network, no
+# model, and the log is what shows which question the forge was asked.
+
+FAM_T1 = FAM_INDEX.replace("| acme/tienda-back | CHK-1 | api de pagos | none | active |",
+                           "| acme/tienda-back | T-1 | api de pagos | none | done |")
+
+
+def _gh_logging_stub(tmp_path):
+    b = tmp_path / "logbin"
+    b.mkdir(exist_ok=True)
+    gh = b / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'for a in "$@"; do printf "%s\\n" "$a" >> "$GH_ARGS_LOG"; done\n'
+        'echo "--" >> "$GH_ARGS_LOG"\n'
+        'case "$*" in\n'
+        '  *view*) echo "${GH_VIEW_OUT:-{\\}}"; exit "${GH_VIEW_RC:-0}";;\n'
+        '  *--search*) echo "${GH_SEARCH_OUT:-${GH_LIST_OUT:-[]}}"; exit "${GH_LIST_RC:-0}";;\n'
+        '  *)      echo "${GH_LIST_OUT:-[]}"; exit "${GH_LIST_RC:-0}";;\n'
+        "esac\n", encoding="utf-8")
+    gh.chmod(0o755)
+    return str(b), str(tmp_path / "gh-args.log")
+
+
+def _with_gh(binpath, log, fn, **stub_env):
+    old = os.environ.copy()
+    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
+    os.environ["GH_ARGS_LOG"] = log
+    os.environ.update(stub_env)
+    try:
+        return fn()
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
+def _gh_calls(log):
+    try:
+        text = open(log, encoding="utf-8").read()
+    except OSError:
+        return []
+    return [c.strip("\n").split("\n") for c in text.split("--\n") if c.strip()]
+
+
+def _merged_only(head):
+    return json.dumps([{"headRefName": head, "state": "MERGED", "number": 11}])
+
+
+def test_c1_t11_merge_does_not_close_t1(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    out = _merged_only("feat/T-11-other-work")
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=out)
+    assert merged is False, "T-11's merge answered for T-1: %r" % merged
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   GH_LIST_OUT=out)
+    assert why and "tienda-back" in why and "T-1" in why, \
+        "the index said T-1 done on T-11's merge: %r" % why
+
+
+def test_c2_the_index_row_branch_is_not_the_work(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=_merged_only("chore/T-1-row-abc"))
+    assert merged is False, "the index's own row update answered for T-1: %r" % merged
+
+
+def test_c3_the_ticket_own_merge_closes_it_and_the_forge_is_asked_about_it(tmp_path):
+    binpath, log = _gh_logging_stub(tmp_path)
+    out = _merged_only("feat/T-1-the-work")
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_LIST_OUT=out)
+    assert merged is True, "the ticket's own merged PR was not read as merged: %r" % merged
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   GH_LIST_OUT=out)
+    assert why is None, "a forge-confirmed done was refused: %r" % why
+    calls = _gh_calls(log)
+    assert calls, "the gate never asked the forge"
+    for args in calls:
+        assert "--state" in args and args[args.index("--state") + 1] == "merged", args
+        assert "--search" in args and "T-1" in args[args.index("--search") + 1], args
+        assert "all" not in args, "the gate still lists PRs of any state: %r" % args
+
+
+def test_c3_a_merge_the_head_search_misses_is_found_by_the_plain_listing(tmp_path):
+    # GitHub may read `head:T-1` as the WHOLE branch name, and then the search
+    # returns nothing for `feat/T-1-the-work`. The stub answers the search with
+    # nothing and the plain listing with the merge: the gate must still see it.
+    binpath, log = _gh_logging_stub(tmp_path)
+    env = {"GH_SEARCH_OUT": "[]", "GH_LIST_OUT": _merged_only("feat/T-1-the-work")}
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      **env)
+    assert merged is True, "a merge the head: search missed was refused: %r" % merged
+    calls = _gh_calls(log)
+    assert len(calls) == 2, calls
+    assert "--search" in calls[0], calls
+    plain = calls[1]
+    assert "--search" not in plain, plain
+    assert plain[plain.index("--state") + 1] == "merged", plain
+    assert int(plain[plain.index("--limit") + 1]) >= 1000, plain
+    repo, idx = _fam_repo(tmp_path)
+    why = _with_gh(binpath, log,
+                   lambda: vt.family_index_write_denied(
+                       idx, repo, "Write",
+                       {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": FAM_T1}),
+                   **env)
+    assert why is None, "a forge-confirmed done was refused: %r" % why
+
+
+def test_c3_the_plain_listing_still_answers_through_the_matcher(tmp_path):
+    # The fallback is no back door: T-11's merge in the plain listing is not
+    # T-1's, and a listing the forge failed to give is unknown, not "no".
+    binpath, log = _gh_logging_stub(tmp_path)
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_SEARCH_OUT="[]", GH_LIST_OUT=_merged_only("feat/T-11-other-work"))
+    assert merged is False, merged
+    merged = _with_gh(binpath, log,
+                      lambda: vt._family_child_merged(str(tmp_path), "acme/tienda-back", "T-1"),
+                      GH_SEARCH_OUT="[]", GH_LIST_OUT="not json")
+    assert merged is None, merged
+
+
+def test_c4_a_receipt_for_t11s_pr_does_not_close_t1(tmp_path):
+    repo = _pr_repo(tmp_path)
+    binpath, log = _gh_logging_stub(tmp_path)
+    os.makedirs(os.path.join(repo, ".daw-sessions"), exist_ok=True)
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json"), "w") as fh:
+        json.dump({"number": 11, "head": "feat/T-11-x"}, fh)
+    why = _with_gh(binpath, log,
+                   lambda: vt._pr_evidence_missing(repo, {"ticket": "T-1"}),
+                   GH_VIEW_OUT='{"state":"MERGED","headRefName":"feat/T-11-x"}')
+    assert why and "feat/T-11-x" in why and "T-1" in why, \
+        "T-11's pull request passed as T-1's evidence: %r" % why
+
+
+# The substring test must not come back quietly at either gate: mutate.py
+# carries a fault that puts it back at each call site, and the scenarios above
+# (C1, C2, C4) are what goes red when it does. Asked here on a copy, on the
+# PATH-stubbed gh, so the claim "a mutation restoring it is caught" is a test.
+_FAMILY_SITE = '_branch.ticket_names_branch(ticket, p.get("headRefName"))'
+_FAMILY_SUBSTR = 'ticket.lower() in str(p.get("headRefName", "")).lower()'
+_PR_SITE = "    if not _branch.ticket_names_branch(ticket, head):"
+_PR_SUBSTR = "    if ticket.lower() not in head.lower():"
+
+
+def _substring_mutations():
+    mut = _load("mut_c6", "scripts/mutate.py")
+    found = {}
+    for label, apply in mut.MUTATIONS:
+        probe = getattr(apply, "probe", None)
+        if not probe or probe[0] != "text" or probe[1] != "daw/scripts/validate-transition.py":
+            continue
+        old, new = probe[2], probe[3]
+        if _FAMILY_SITE in old and _FAMILY_SUBSTR in new:
+            found["family"] = (label, apply)
+        if old == _PR_SITE and new == _PR_SUBSTR:
+            found["pr"] = (label, apply)
+    return found
+
+
+def _mutated_vt(tmp_path, apply, tag):
+    copy = tmp_path / tag
+    (copy / "daw" / "scripts").mkdir(parents=True)
+    for f in ("validate-transition.py", "daw_branch.py"):
+        shutil.copy(os.path.join(ROOT, "daw", "scripts", f), str(copy / "daw" / "scripts" / f))
+    assert apply(str(copy)) is None, "the mutation's anchor is gone"
+    spec = importlib.util.spec_from_file_location(
+        "vt_" + tag, str(copy / "daw" / "scripts" / "validate-transition.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_c6_a_mutation_restoring_the_substring_test_is_caught_at_both_gates(tmp_path):
+    found = _substring_mutations()
+    assert set(found) == {"family", "pr"}, \
+        "scripts/mutate.py lacks a mutation restoring the substring test at: %s" % (
+            sorted({"family", "pr"} - set(found)))
+    binpath, log = _gh_logging_stub(tmp_path)
+
+    fam = _mutated_vt(tmp_path, found["family"][1], "fam")
+    for head in ("feat/T-11-other-work", "chore/T-1-row-abc"):
+        assert _with_gh(binpath, log,
+                        lambda: fam._family_child_merged(str(tmp_path), "acme/x", "T-1"),
+                        GH_LIST_OUT=_merged_only(head)) is True, \
+            "the family mutation went unnoticed on %s" % head
+        assert _with_gh(binpath, log,
+                        lambda: vt._family_child_merged(str(tmp_path), "acme/x", "T-1"),
+                        GH_LIST_OUT=_merged_only(head)) is False
+
+    pr = _mutated_vt(tmp_path, found["pr"][1], "pr")
+    repo = _pr_repo(tmp_path)
+    os.makedirs(os.path.join(repo, ".daw-sessions"), exist_ok=True)
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json"), "w") as fh:
+        json.dump({"number": 11, "head": "feat/T-11-x"}, fh)
+    view = '{"state":"MERGED","headRefName":"feat/T-11-x"}'
+    assert _with_gh(binpath, log, lambda: pr._pr_evidence_missing(repo, {"ticket": "T-1"}),
+                    GH_VIEW_OUT=view) is None, "the pr gate mutation went unnoticed"
+    assert _with_gh(binpath, log, lambda: vt._pr_evidence_missing(repo, {"ticket": "T-1"}),
+                    GH_VIEW_OUT=view)
+
+    # Every answer above came from the stub: the log holds each call, so no
+    # real forge and no model was asked.
+    calls = _gh_calls(log)
+    # The mutant opens on the search (2 calls); the real gate refuses it and
+    # then asks the plain listing too, which refuses again (2 heads x 2).
+    assert sum(1 for c in calls if c[:2] == ["pr", "list"]) == 6, calls
+    assert sum(1 for c in calls if c[:2] == ["pr", "view"]) == 2, calls

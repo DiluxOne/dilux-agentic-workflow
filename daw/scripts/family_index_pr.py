@@ -49,6 +49,17 @@ _spec = _ilu.spec_from_file_location(
 _catalog = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(_catalog)
 
+# Loaded once per process and registered, so every module that asks holds
+# the SAME function: one matcher, not two copies that happen to agree today.
+_branch = sys.modules.get("daw_branch")
+if _branch is None:
+    _bspec = _ilu.spec_from_file_location(
+        "daw_branch",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "daw_branch.py"))
+    _branch = _ilu.module_from_spec(_bspec)
+    _bspec.loader.exec_module(_branch)
+    sys.modules["daw_branch"] = _branch
+
 ALLOWED = re.compile(r"^(docs/daw/.*|\.gitignore|daw-family\.md)$")
 
 _MAP_NAMES = ("daw-family.md", "familia.md")
@@ -63,17 +74,9 @@ def _slug_from_url(url):
     return m.group(1) if m else None
 
 
-def _ticket_names_branch(ticket, head):
-    """Does this branch NAME the ticket, as the branch convention writes it
-    (`<prefix>/<TICKET>-short-name`)? Never a substring — T-1 must not close
-    on T-11's merge — and never the index machinery's own
-    `chore/<TICKET>-row-*` branches: a row update PR is not anyone's child
-    work, and it must not satisfy the done-law for the workspace's row."""
-    seg = (head or "").split("/", 1)[-1].lower()
-    t = (ticket or "").lower()
-    if not t or seg.startswith(t + "-row-"):
-        return False
-    return seg == t or seg.startswith(t + "-")
+# The matcher lives in daw_branch.py, the one place every gate asks it (#95):
+# the alias keeps this module's callers and tests as they were.
+_ticket_names_branch = _branch.ticket_names_branch
 
 
 def _row_pattern(short):
