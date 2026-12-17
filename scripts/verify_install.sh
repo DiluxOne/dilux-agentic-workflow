@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=699
+EXPECT_CHECKS=703
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=864
+EXPECT_MUTATIONS=920
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -1584,7 +1584,16 @@ esac
 # attests is the REPORT — categories judged, findings located, the verdict
 # consistent with the severities, suppressions documented and in date — never
 # the code, which DAW does not read.
-cat > "$VTM/sast-FEAT-001.md" <<'SASTEOF'
+# The report's dates follow the clock. They were written as 2026-08-02 and
+# 2026-12-01, and the checks below that age the suppressions against today
+# (the receipt's `asof`, the gates that re-validate without `--today`) went red
+# for every pull request the day the calendar passed the review date: F-SAST-19
+# allows a review date between today and six months out, so no fixed pair can
+# stay inside it. Written yesterday, due in ninety days, overdue thirty days ago.
+SAST_D=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=1))')
+SAST_RB=$(python3 -c 'import datetime as d; print(d.date.today() + d.timedelta(days=90))')
+SAST_PAST=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=30))')
+cat > "$VTM/sast-FEAT-001.md" <<SASTEOF
 # SAST FEAT-001
 
 | Rule | Verdict | Notes |
@@ -1618,12 +1627,12 @@ Result: PASSED
 | Category | incomplete input validation |
 | Disposition | ACCEPTED_RISK |
 | Reviewer | Pablo Di Loreto |
-| Date | 2026-08-02 |
+| Date | $SAST_D |
 | Justification | El validador de email ya lo acota a 254 caracteres. |
 | Compensating control | Rate limit por IP en el endpoint público. |
-| Review by | 2026-12-01 |
+| Review by | $SAST_RB |
 SASTEOF
-python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-FEAT-001.md" --tier FEATURE --today 2026-08-02 >/dev/null 2>&1 \
+python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-FEAT-001.md" --tier FEATURE --today "$SAST_D" >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/sast-validated-*" >/dev/null \
   && ok "validate_sast.py passes a complete SAST report and leaves the content-hashed receipt" \
   || bad "the SAST validator rejects a complete report or writes no receipt"
@@ -1644,9 +1653,9 @@ open(os.path.join(sys.argv[1], "sast-three-low.md"), "w", encoding="utf-8").writ
               "Total: 16 clean, 1 vulnerability (0 critical, 0 high, 3 low)\nLow: 3 sin registrar"))
 PYWSAST
 WSAZ="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-zero-low.md" --tier FEATURE \
-       --today 2026-08-02 2>/dev/null || true)"
+       --today "$SAST_D" 2>/dev/null || true)"
 WSAT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-three-low.md" --tier FEATURE \
-       --today 2026-08-02 2>/dev/null || true)"
+       --today "$SAST_D" 2>/dev/null || true)"
 case "$WSAZ$WSAT" in
   *"W-SAST-01"*) case "$WSAZ" in
                    *"W-SAST-01"*) bad "a report that says it found zero Low findings is warned about its Low findings" ;;
@@ -1666,7 +1675,7 @@ s = open(p, encoding="utf-8").read().replace(
 open(os.path.join(sys.argv[1], "sast-critical.md"), "w", encoding="utf-8").write(s)
 PYSAST
 VSAOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-critical.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSAOUT" in
   *"❌ F-SAST-VERDICT"*) ok "and a Critical finding above a PASSED verdict is refused, by the rule that fixes severities" ;;
   *) bad "a report listing a hardcoded secret and declaring PASSED earned a receipt" ;;
@@ -1685,7 +1694,7 @@ s = open(p, encoding="utf-8").read().replace(
 open(os.path.join(sys.argv[1], "sast-warned.md"), "w", encoding="utf-8").write(s)
 PYSEV
 VSWOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-warned.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSWOUT" in
   *"❌ F-SAST-SEVERITY"*) ok "and a Critical filed under a warning marker is refused — a marker does not change a severity" ;;
   *) bad "a hardcoded secret marked ⚠️ skipped location, verdict and suppression at once" ;;
@@ -1693,7 +1702,7 @@ esac
 
 # §4.1: Critical and High are not suppressible. The seven fields were being
 # validated for a finding the catalog says has to be fixed.
-python3 - "$VTM" <<'PYSUPC'
+SAST_D="$SAST_D" SAST_RB="$SAST_RB" python3 - "$VTM" <<'PYSUPC'
 import sys, os
 p = os.path.join(sys.argv[1], "sast-FEAT-001.md")
 s = open(p, encoding="utf-8").read() + """
@@ -1706,14 +1715,14 @@ s = open(p, encoding="utf-8").read() + """
 | Category | hardcoded secrets |
 | Disposition | FALSE_POSITIVE |
 | Reviewer | Pablo Di Loreto |
-| Date | 2026-08-02 |
+| Date | %s |
 | Justification | es un fixture de test |
-| Review by | 2026-12-01 |
-"""
+| Review by | %s |
+""" % (os.environ["SAST_D"], os.environ["SAST_RB"])
 open(os.path.join(sys.argv[1], "sast-supcrit.md"), "w", encoding="utf-8").write(s)
 PYSUPC
 VSCOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-supcrit.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSCOUT" in
   *"❌ F-SAST-SUPPRESS"*) ok "and a Critical filed as suppressed is refused — those get fixed, not documented" ;;
   *) bad "a hardcoded secret was suppressed with seven tidy fields and earned the gate" ;;
@@ -1723,7 +1732,7 @@ esac
 # unrun check takes. This is the rule the other nineteen were waiting for.
 grep -v 'F-SAST-07' "$VTM/sast-FEAT-001.md" > "$VTM/sast-gap.md"
 VSGOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-gap.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSGOUT" in
   *"❌ F-SAST-COVERAGE"*F-SAST-07*) ok "and a category left with no verdict is named, not averaged away" ;;
   *) bad "a report that never judged SSRF passed as complete" ;;
@@ -1731,17 +1740,17 @@ esac
 
 # F-SAST-19 reads the clock from the document. A suppression whose review date
 # has passed is an unreviewed finding wearing a review.
-python3 - "$VTM" <<'PYSUP'
+SAST_RB="$SAST_RB" SAST_PAST="$SAST_PAST" python3 - "$VTM" <<'PYSUP'
 import sys, os
 p = os.path.join(sys.argv[1], "sast-FEAT-001.md")
-s = open(p, encoding="utf-8").read().replace("2026-12-01", "2026-01-01")
+s = open(p, encoding="utf-8").read().replace(os.environ["SAST_RB"], os.environ["SAST_PAST"])
 open(os.path.join(sys.argv[1], "sast-expired.md"), "w", encoding="utf-8").write(s)
 PYSUP
 VSEOUT="$(python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-expired.md" --tier FEATURE \
-         --today 2026-08-02 2>/dev/null || true)"
+         --today "$SAST_D" 2>/dev/null || true)"
 case "$VSEOUT" in
   *"❌ F-SAST-19"*) ok "and a suppression past its review date is refused — six months is the catalog's number" ;;
-  *) bad "a suppression that expired seven months ago still opened the gate" ;;
+  *) bad "a suppression thirty days past its review date still opened the gate" ;;
 esac
 
 # …and the day that rule is measured against is the CALLER'S to choose. `--today`
@@ -5608,6 +5617,26 @@ for T in codex cursor gemini copilot; do
   done
 done
 
+# The config's levels (#98). An installed repository's reader still loads the
+# version 1 file every existing project has, and `daw config show` says which
+# level set each value. HOME is a folder of its own, so a real
+# ~/.daw/config.yml on the machine running this never takes part.
+CF="$WORK/config-levels"; CFH="$WORK/config-levels-home"; mkdir -p "$CF" "$CFH"
+git -C "$CF" init -q .
+bash "$SELF/install.sh" "$CF" --target claude >/dev/null 2>&1
+mkdir -p "$CF/.daw"; printf 'version: 1\nspec-format: openspec\n' > "$CF/.daw/config.yml"
+CFOUT="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw_config.py --repo . 2>&1 )"
+case "$CFOUT" in
+  *"spec-format: openspec"*) ok "an installed repo still reads its version 1 .daw/config.yml as it says" ;;
+  *) bad "an installed repo no longer reads a version 1 .daw/config.yml: $CFOUT" ;;
+esac
+CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>&1 )"
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d.get("spec-format") != {"value": "openspec", "level": "organization"})' "$CFJSON" 2>/dev/null; then
+  ok "daw config show --json, installed, prints each value with the level that set it"
+else
+  bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
+fi
+
 # ── What the repository shows the outside world ───────────────────────────────
 #
 # A malformed issue form is not an error on GitHub: the form simply does not
@@ -8245,6 +8274,31 @@ grep -q 'SHALL' "$SELF/skills/daw-create-prd/SKILL.md" \
 grep -q 'F-PRD-09\|F-PRD-01 to F-PRD-09' "$SELF/skills/daw-validate-prd/SKILL.md" \
   && ok "and daw-validate-prd applies it" \
   || bad "F-PRD-09 is catalogued but the PRD validator never evaluates it"
+
+# One shape, said once. F-PRD-02 kept "Given [context], when [action], then
+# [measurable result]" beside F-PRD-09's EARS, and a user asked which of the two
+# was right (#85): a model that follows the first writes criteria the second
+# refuses. Read over everything DAW installs, so a template, a skill or an agent
+# that teaches Gherkin for an AC is caught wherever it lands.
+python3 - "$SELF" <<'PYGWT' && ok "and nothing DAW installs prescribes Given/When/Then for an AC — EARS is the only shape taught" || bad "a rule, skill or agent still teaches Given/When/Then for an AC, beside F-PRD-09's EARS"
+import os, re, sys
+root = sys.argv[1]
+GWT = re.compile(r"\bgiven\b[^\n]{0,120}?\bwhen\b[^\n]{0,120}?\bthen\b", re.I)
+hits, read = [], 0
+for top in ("daw", "skills", "agents", "adapters"):
+    for d, _, files in os.walk(os.path.join(root, top)):
+        for f in files:
+            if not f.endswith((".md", ".json", ".yml", ".yaml", ".toml")):
+                continue
+            path = os.path.join(d, f)
+            read += 1
+            for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+                if GWT.search(line):
+                    hits.append("%s:%d" % (os.path.relpath(path, root), n))
+# The catalog itself has to be among what was read, or the walk proved nothing.
+assert read and os.path.exists(os.path.join(root, "daw/rules/validation-rules.instructions.md")), "nothing was read"
+assert not hits, "Given/When/Then taught at: " + ", ".join(hits)
+PYGWT
 
 # ── Work that was defined and never run ───────────────────────────────────────
 section "A split PRD does not lose its unfinished sub-tickets"

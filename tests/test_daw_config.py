@@ -149,8 +149,8 @@ def test_no_config_is_todays_flow(repo):
 
 @pytest.mark.parametrize("text,why", [
     ("spec-format: daw\n", "`version` is required"),
-    ("version: 2\n", "`version` must be 1"),
-    ("version: '1'\n", "`version` must be 1"),
+    ("version: 3\n", "`version` must be one of 1, 2"),
+    ("version: '1'\n", "`version` must be one of 1, 2"),
     ("version: 1\nspec-format: markdown\n", "must be one of"),
     ("version: 1\nformat: daw\n", "is not a setting"),
     ("version: 1\nversion: 1\n", "written twice"),
