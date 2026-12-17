@@ -202,3 +202,60 @@ def test_open_no_pisa_un_directorio_ajeno_que_ya_existe(tmp_path):
     r = _run(["open", "--ticket", "T-30"], repo)
     assert r.returncode == 2, "open adopted or clobbered a foreign directory"
     assert (foreign / "importante.txt").read_text() == "mio\n"
+
+
+# --- #96: a forge that cannot be asked is not a forge that said "no" -------
+
+FORGE_ERR = "HTTP 502: the forge is down (fake)"
+
+
+def _gh_says(tmp_path, mode):
+    """`fail` exits 1 with FORGE_ERR on stderr, `empty` answers `[]`,
+    `notjson` prints `not json`."""
+    bin_dir = tmp_path / ("bin-" + mode)
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(f"""#!/usr/bin/env python3
+import sys
+mode = {mode!r}
+if mode == "fail":
+    sys.stderr.write({FORGE_ERR!r} + "\\n"); sys.exit(1)
+print("[]" if mode == "empty" else "not json"); sys.exit(0)
+""", encoding="utf-8")
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    return str(bin_dir)
+
+
+def _close_with(tmp_path, mode, ticket):
+    repo = _repo_with_origin(tmp_path)
+    _run(["open", "--ticket", ticket], repo)
+    _git(repo, "remote", "set-url", "origin", "https://github.com/acme/child.git")
+    wt = tmp_path / ("repo--wt-" + ticket.lower())
+    assert wt.is_dir()
+    return _run(["close", "--ticket", ticket], repo, _gh_says(tmp_path, mode)), wt
+
+
+def test_close_con_el_forge_caido_dice_que_no_se_pudo_preguntar(tmp_path):
+    # C3: a failed question refuses, names the error, says to retry, and
+    # never offers `--drop` — the work may well be merged.
+    r, wt = _close_with(tmp_path, "fail", "T-6")
+    assert r.returncode == 2, "closed with the forge unreachable: " + r.stdout
+    assert wt.is_dir(), "the worktree went on a failed question"
+    assert FORGE_ERR in r.stderr, "the refusal hides the forge's error: " + r.stderr[:300]
+    assert "could not be asked" in r.stderr and "retry" in r.stderr, r.stderr[:300]
+    assert "--drop" not in r.stderr, \
+        "a failed question steers the person to abandon finished work: " + r.stderr[:300]
+    assert "no MERGED" not in r.stderr, r.stderr[:300]
+
+
+def test_close_sin_merge_sigue_ofreciendo_el_drop(tmp_path):
+    r, wt = _close_with(tmp_path, "empty", "T-7")
+    assert r.returncode == 2 and "no MERGED" in r.stderr and "--drop" in r.stderr, r.stderr[:300]
+    assert "could not be asked" not in r.stderr, r.stderr[:300]
+
+
+def test_close_con_una_respuesta_que_no_es_json_no_estalla(tmp_path):
+    r, wt = _close_with(tmp_path, "notjson", "T-8")
+    assert "Traceback" not in r.stderr, "non-JSON output raised: " + r.stderr[-300:]
+    assert r.returncode == 2 and wt.is_dir(), r.stdout + r.stderr[-300:]
+    assert "could not be asked" in r.stderr and "--drop" not in r.stderr, r.stderr[:300]

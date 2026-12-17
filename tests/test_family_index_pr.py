@@ -286,3 +286,97 @@ if args[:2] == ["pr", "merge"]:''')
                           capture_output=True, text=True).stdout
     assert "| done |" in show and "active" not in show, \
         "the row edit never landed on the update branch: " + show
+
+
+# --- #96: a forge that cannot be asked is not a forge that said "no" -------
+
+FORGE_ERR = "HTTP 502: the forge is down (fake)"
+
+
+def _gh_says(tmp_path, mode):
+    """A `gh` for the merged-PR question alone: `fail` exits 1 with
+    FORGE_ERR on stderr, `empty` answers `[]`, `notjson` prints `not json`.
+    Every other call (the index read at the forge) fails, so the row keeps
+    the initiative's ticket."""
+    bin_dir = tmp_path / ("bin-" + mode)
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(f"""#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args[:2] == ["pr", "list"]:
+    mode = {mode!r}
+    if mode == "fail":
+        sys.stderr.write({FORGE_ERR!r} + "\\n"); sys.exit(1)
+    print("[]" if mode == "empty" else "not json"); sys.exit(0)
+sys.exit(1)
+""", encoding="utf-8")
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    return str(bin_dir)
+
+
+def _done_with(tmp_path, mode):
+    ws = _ws_repo(tmp_path)
+    bin_dir = _gh_says(tmp_path, mode)
+    return subprocess.run([sys.executable, SCRIPT, "update-row", "--ticket", "T-1",
+                           "--repo-row", "acme/child", "--status", "done", "--root", ws],
+                          capture_output=True, text=True,
+                          env=dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"]))
+
+
+def test_done_con_el_forge_caido_dice_que_no_se_pudo_preguntar(tmp_path):
+    # C1: a failed question is not the forge's "none merged".
+    r = _done_with(tmp_path, "fail")
+    assert r.returncode == 2, "`done` passed with the forge unreachable: " + r.stdout
+    assert FORGE_ERR in r.stderr, "the refusal hides the forge's error: " + r.stderr[:300]
+    assert "could not be asked" in r.stderr and "retry" in r.stderr, r.stderr[:300]
+    assert "no MERGED" not in r.stderr, \
+        "a failed question reads as the forge's 'no merged PR': " + r.stderr[:300]
+    assert "unverified" not in r.stderr, \
+        "a failed question steers the person to abandon finished work: " + r.stderr[:300]
+
+
+def test_done_sin_merge_sigue_diciendo_que_ninguno_nombra_el_ticket(tmp_path):
+    # C2: the forge answered `[]` — today's refusal, with its declared out —
+    # and it is a different sentence from the failed question's.
+    (tmp_path / "a").mkdir()
+    r = _done_with(tmp_path / "a", "empty")
+    assert r.returncode == 2, "`done` landed with no merged PR: " + r.stdout
+    assert "no MERGED pull request in acme/child names ticket T-1" in r.stderr, r.stderr[:300]
+    assert "unverified" in r.stderr, "the declared out vanished: " + r.stderr[:300]
+    assert "could not be asked" not in r.stderr, r.stderr[:300]
+    (tmp_path / "b").mkdir()
+    failed = _done_with(tmp_path / "b", "fail")
+    assert failed.stderr != r.stderr, \
+        "a failed question and an empty answer read the same: " + failed.stderr[:300]
+
+
+def test_done_con_una_respuesta_que_no_es_json_no_estalla(tmp_path):
+    # C4: output that is not JSON is a question that could not be asked —
+    # a refusal, never a traceback.
+    r = _done_with(tmp_path, "notjson")
+    assert "Traceback" not in r.stderr, "non-JSON output raised: " + r.stderr[-300:]
+    assert r.returncode == 2, r.stdout + r.stderr[-300:]
+    assert "could not be asked" in r.stderr and "retry" in r.stderr, r.stderr[:300]
+    assert "unverified" not in r.stderr, r.stderr[:300]
+
+
+def _ask(fip):
+    try:
+        return fip._merged_child_pr("acme/child", "T-1")
+    except Exception as e:  # the failure under test, reported as one
+        raise AssertionError("the forge's answer raised: %r" % e)
+
+
+def test_una_respuesta_que_no_es_lista_tampoco_es_un_no():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fip96", SCRIPT)
+    fip = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fip)
+    for out in ('{"number": 1}', "not json", "null"):
+        fip._run = lambda *a, _o=out, **k: (0, _o, "")
+        pr, err = _ask(fip)
+        assert pr is None and err, "%r read as an answer: %r" % (out, (pr, err))
+    # Rows that are not objects are skipped, and an object row still counts.
+    fip._run = lambda *a, **k: (0, '[1, "x", {"number": 3, "headRefName": "feat/T-1-a"}]', "")
+    assert _ask(fip) == (3, None)
