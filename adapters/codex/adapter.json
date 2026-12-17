@@ -38,5 +38,11 @@
   "choice_prompt": {
     "tool": "ask_user_question",
     "note": "the ask_user_question tool (tabbed questionnaire)"
-  }
+  },
+  "measures": {
+    "human_wait": false,
+    "subagents": false,
+    "model": false
+  },
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero."
 }

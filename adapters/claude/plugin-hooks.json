@@ -38,6 +38,15 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/confirm-commit.sh\""
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/subagent.sh\" start"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -50,6 +59,16 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/stop.sh\""
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash|Edit|Write|NotebookEdit",
@@ -57,6 +76,15 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/validate-state-postwrite.sh\""
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/subagent.sh\" end"
           }
         ]
       }

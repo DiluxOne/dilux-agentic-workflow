@@ -31,12 +31,14 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))   # <repo>/.daw/scripts
 _DAW  = os.path.dirname(_HERE)                       # <repo>/.daw   (the method)
 _REPO = os.path.dirname(_DAW)                        # <repo>        (the root)
 _VALIDATOR = os.path.join(_HERE, "validate-transition.py")
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import daw_receipt  # noqa: E402  (the one clock, and the author)
 _DEFAULT_GRAPH = os.path.join(_DAW, "rules", "transition-graph.json")
 
 def _tiers(graph=None):
@@ -107,8 +109,14 @@ def _load_validator():
 
 
 def _now_iso():
-    # Explicit Z suffix: datetime.isoformat() would give +00:00.
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The clock lives in daw_receipt, where the journal's writers read it too,
+    # so a transition and a journal record are two readings of ONE clock.
+    return daw_receipt.now_iso()
+
+
+def _author():
+    """Who took the step, as the session's git identity says: recorded, not trusted."""
+    return daw_receipt.author()
 
 
 def _resumed_from(old_state, field):
@@ -229,7 +237,8 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
                   if isinstance(e, dict) and isinstance(e.get("timestamp"), str)), None)
     if _last and _stamp < _last:
         _stamp = _last
-    entry = {"timestamp": _stamp, "from": from_phase, "to": to_phase, "action": action}
+    entry = {"timestamp": _stamp, "from": from_phase, "to": to_phase, "action": action,
+             "by": _author()}
     # The tier the edge was taken under, stamped on the edge itself.
     #
     # Reaching IDLE wipes `tier` — that is what closing a ticket means. But the
@@ -597,7 +606,8 @@ def main():
         if last_ts and stamp < last_ts:
             stamp = last_ts
         event = {"timestamp": stamp, "from": phase, "to": phase,
-                 "action": "claim: " + ", ".join(sorted(set(args.claim)))}
+                 "action": "claim: " + ", ".join(sorted(set(args.claim))),
+                 "by": _author()}
         if old_state.get("tier"):
             event["tier"] = old_state["tier"]
         if old_state.get("ticket"):

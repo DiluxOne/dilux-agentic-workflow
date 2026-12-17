@@ -564,6 +564,40 @@ def compaction_nudge(orchestrator):
     )
 
 
+def _model_from(event):
+    """The model the tool's own hook input names, or `unknown`.
+
+    Read from the hook's stdin and nowhere else: never the tool's credentials,
+    settings or private files. Self-reported by the tool, recorded as such.
+    """
+    model = event.get("model") if isinstance(event, dict) else None
+    if isinstance(model, dict):
+        model = model.get("id") or model.get("display_name")
+    return model if isinstance(model, str) and model.strip() else "unknown"
+
+
+def record_session(repo, tool, measures, event):
+    """`{"record": "session", ...}` in the journal: which tool this session ran
+    on, which model it said it was, and what its hooks can measure — so `daw
+    report` says "not measured" from what was recorded, never from a guess.
+    Best effort: a session boot never fails over bookkeeping."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import daw_receipt
+        try:
+            measures = json.loads(measures) if measures else {}
+        except ValueError:
+            measures = {}
+        if not isinstance(measures, dict):
+            measures = {}
+        record = {"record": "session", "at": daw_receipt.now_iso(), "tool": tool,
+                  "model": _model_from(event), "measures": measures}
+        with open(os.path.join(repo, daw_receipt.JOURNAL), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -585,7 +619,20 @@ def main():
                     help="Emit the post-compaction reminder instead of the boot "
                          "message. Every tool compacts, so the wording is the "
                          "method's and the event name is the adapter's.")
+    ap.add_argument("--tool", default=None,
+                    help="the adapter's id; with it, a `session` record is journaled")
+    ap.add_argument("--measures", default=None,
+                    help="what this tool's hooks measure, as its adapter.json declares (JSON)")
+    ap.add_argument("--hook-input", action="store_true",
+                    help="read the tool's hook event from stdin, for the model it names")
     args = ap.parse_args()
+
+    event = {}
+    if args.hook_input:
+        try:
+            event = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            event = {}
 
     repo = args.repo
     # First, before anything reads a runtime file by its name.
@@ -629,6 +676,8 @@ def main():
         ensure_gitignore(repo)
     else:
         phase = "IDLE"
+    if started and args.tool and not args.quiet:
+        record_session(repo, args.tool, args.measures, event)
 
     # No id, no marker. A pid is not a session: the pre-write hook runs on EVERY
     # edit, and each run had a pid of its own, so a repo with one person working

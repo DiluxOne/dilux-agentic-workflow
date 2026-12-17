@@ -37,4 +37,8 @@ except Exception: print('')" 2>/dev/null || true)"
 # `.daw/` inside the repo and the nudge can say so; installed as a plugin the
 # method is somewhere under the plugin root, and a nudge pointing at a relative
 # `.daw/orchestrator.md` names a file that is not there.
-exec python3 "$BOOT" --repo "$CLAUDE_PROJECT_DIR" --session-id "$SID" --method "$DAW"
+# --tool/--measures: the session record `daw report` reads (docs/MEASURING.md),
+# kept equal to adapters/claude/adapter.json's `measures` by the suite. The
+# hook's own input goes on stdin for the model it names, and nothing else is read.
+exec python3 "$BOOT" --repo "$CLAUDE_PROJECT_DIR" --session-id "$SID" --method "$DAW" \
+  --tool claude --measures '{"human_wait": "stop", "subagents": true, "model": true}' --hook-input <<<"${STDIN_JSON:-}"

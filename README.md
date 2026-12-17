@@ -212,6 +212,7 @@ python3 scripts/mutate.py         # breaks DAW on purpose and checks the suite n
 | [`docs/AGENTS-MD.md`](docs/AGENTS-MD.md) | The one file you write — and why a missing heading fails quietly |
 | [`docs/RATIONALE.md`](docs/RATIONALE.md) | Every decision that could have gone the other way, and its cost |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Internals: the orchestrator, the state machine, the hooks |
+| [`docs/MEASURING.md`](docs/MEASURING.md) | What is timed, on which tool, and how to read `daw report` |
 | [`docs/AI-POLICY.md`](docs/AI-POLICY.md) | How AI-generated work is handled here, and who is accountable |
 | [`daw/rules/README.md`](daw/rules/README.md) | The method itself, phase by phase |
 | [`adapters/adapter.schema.md`](adapters/adapter.schema.md) | How to add a seventh tool |
