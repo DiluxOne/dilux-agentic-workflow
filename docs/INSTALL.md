@@ -275,6 +275,53 @@ setting written as a line in `AGENTS.md` (`Spec format: OpenSpec`) was never rea
 it here with `/daw-init`. The file is written at IDLE only — the settings decide which rules a ticket
 is held to, so they do not change under one that is running.
 
+### Version 2: nested settings
+
+`version: 1` stays flat `key: value` lines and means what it always meant. `version: 2` also reads
+mappings nested up to four levels deep and lists of scalars, written `- item` under their key or
+`[a, b]` on one line. It is still a subset of YAML, read without PyYAML: anchors, aliases, tags,
+block scalars, flow mappings, a second document, a key written twice at any depth and a tab in the
+indentation are refused, each naming its line. A version 1 file that nests or holds a list is
+refused with "version 1 is flat; write `version: 2`". Never put a credential in the file: it is
+committed, and DAW prints its values.
+
+### Three levels
+
+The same file can be written at three levels, and where it is decides its level, never what it says:
+
+| Level | The file | Who writes it |
+|---|---|---|
+| `organization` | the workspace's `.daw/config.yml`; until DAW finds the workspace, the repository's own file, which is also the rule for a repository with no family | whoever sets the policy |
+| `repository` | the repository's `.daw/config.yml`, when it is not the workspace | the repository |
+| `user` | `~/.daw/config.yml` (`HOME` decides where) | you, for every repository you open |
+
+Every key of the schema says which levels may set it (`x-daw-levels`); a file that sets a key its
+level may not, such as a user file setting `spec-format`, is refused naming the key and the file.
+And every key says how a lower level may move what a higher one set (`x-daw-merge`):
+
+| Direction | What a lower level may do | For example |
+|---|---|---|
+| `lower` | only lower a number | the organization allows 4 parallel tickets; a repository may set 2, not 6 |
+| `higher` | only raise a number | a coverage floor of 80 may become 90, never 70 |
+| `subset` | only drop items from a list | of the tools `[a, b, c]` a person may keep `[a, c]`, not add `d` |
+| `superset` | only add items to a list | the checks that must pass, `[lint]`, may become `[lint, test]` but never lose `lint` |
+| `allowed-in` | pick one of a list the organization declares beside it | a role's model size must be one of the organization's `[small, medium]` |
+| `stricter-enum` | move an ordered value only towards its strict end | a review level `normal` may become `strict`, not `loose` |
+| `fixed` | nothing: only the organization sets it | `spec-format` |
+| `own` | set its own value, which wins | a repository's test command, a person's model names |
+
+A move against its direction is refused, naming the key, the file that tried, the file that set it
+and both values. Nothing is silently clamped: fix one of the two files. To see what is in force and
+which level set each value:
+
+```bash
+python3 .daw/scripts/daw.py config show          # key: value  (level)
+python3 .daw/scripts/daw.py config show --json   # {"key": {"value": …, "level": …}}
+```
+
+A value that comes from the schema's default shows the level `default`. Under a plugin install, run
+`daw.py` from the plugin's `daw/scripts/`.
+
 ## The file you have to write
 
 `AGENTS.md` is the one part of the install you own — your stack, your architecture conventions, your

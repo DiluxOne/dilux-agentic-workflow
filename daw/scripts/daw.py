@@ -2,6 +2,14 @@
 """`daw`: one command, one subcommand per job.
 
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
+    python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
+
+`config show` prints the effective settings, one `key: value  (level)` line
+each, where the level is `organization`, `repository`, `user` or `default` (the
+schema's). `--json` prints `{"key": {"value": …, "level": …}}`. `--workspace`
+names the workspace whose `.daw/config.yml` is the organization level; without
+it the repository's own file is. The reading is `daw_config`'s, the one reader.
+Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
 `report` is the first: where a ticket's time went, read from what the hooks
 recorded (docs/MEASURING.md). The later roadmap commands (`verify`, `list`,
@@ -321,17 +329,27 @@ def report(repo, ticket, as_json):
     return 0
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(prog="daw")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p1 = sub.add_parser("report", help="where a ticket's time went")
     p1.add_argument("ticket")
     p1.add_argument("--json", action="store_true")
     p1.add_argument("--repo", default=".")
-    args = ap.parse_args()
+    config = sub.add_parser("config", help="DAW's settings, .daw/config.yml at every level")
+    what = config.add_subparsers(dest="action", required=True)
+    show = what.add_parser("show", help="the effective settings and the level that set each")
+    show.add_argument("--json", action="store_true", help="print them as JSON")
+    show.add_argument("--repo", default=".", help="the repository (default: .)")
+    show.add_argument("--workspace", default=None,
+                      help="the workspace whose .daw/config.yml is the organization level")
+    args = ap.parse_args(argv)
     if args.cmd == "report":
-        sys.exit(report(args.repo, args.ticket, args.json))
+        return report(args.repo, args.ticket, args.json)
+    sys.path.insert(0, _HERE)
+    import daw_config  # same directory
+    return daw_config.show(args.repo, args.json, args.workspace)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
