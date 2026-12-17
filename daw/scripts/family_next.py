@@ -210,7 +210,14 @@ def main():
     for r in rows:
         short = r["repo"].rsplit("/", 1)[-1]
         child = r["repo"] if "/" in r["repo"] else "%s/%s" % (owner, short)
-        merged[short] = _fip._merged_child_pr(child, r["ticket"] or args.ticket)
+        pr, forge_err = _fip._merged_child_pr(child, r["ticket"] or args.ticket)
+        if forge_err:
+            # A failed question is not "sin merge": that false answer would
+            # steer the walk off finished work. No word, no verdict.
+            print("family_next: " + _fip._unasked(child, r["ticket"] or args.ticket,
+                                                  forge_err), file=sys.stderr)
+            return 2
+        merged[short] = pr
 
     print("Iniciativa %s — %d parte(s), según el forge:" % (args.ticket, len(rows)))
     for r in rows:
