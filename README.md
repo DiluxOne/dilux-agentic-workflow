@@ -190,6 +190,11 @@ that ran at three in the morning is a record that lies by omission.
   event format, by the test suite: it must refuse an illegal transition and let a legal one through.
   What has not been done for these three is a full session against the live tool, so treat their
   status as *verified at the boundary, unverified in the wild*. Reports welcome.
+- **Azure DevOps Repos** — the `pr` gate and the open-PR line ask `az` (with the `azure-devops`
+  extension) when the origin remote is on Azure DevOps. Every Azure path is tested against a fake
+  `az`, each with a mutation the suite catches; no run against a real Azure DevOps organisation has
+  been made yet, so it is *verified at the boundary, unverified in the wild*. The repo-family flow
+  is still GitHub-only (#90). Setup: [`docs/INSTALL.md`](docs/INSTALL.md#pull-requests-on-azure-devops).
 
 ```bash
 bash scripts/verify_install.sh    # the full suite: install, FSM, and every adapter's enforcement

@@ -333,39 +333,24 @@ def awaiting_review(repo, timeout=5):
         return []
     if not remote.stdout.strip():
         return []                      # no remote: no pull requests to have, and no noise
+    # `forge.py` picks the forge (`gh` on GitHub, `az` on Azure DevOps) and says
+    # why it could not look, naming the CLI that failed. Every failure of the
+    # CLI arrives as its own sentence: a missing CLI is not a timeout, and a
+    # timeout is not "you have no pull requests".
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        out = subprocess.run(["gh", "pr", "list", "--author", "@me", "--state", "open",
-                              # Explicit, because gh's default page size is its
-                              # business and not ours. The count below is what
-                              # the user acts on, so it has to be a count of the
-                              # same thing every time.
-                              "--limit", "30",
-                              "--json", "number,title,headRefName,reviewDecision,updatedAt"],
-                             cwd=repo, capture_output=True, text=True, timeout=timeout,
-                             stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
-        return [CANNOT + "`gh` is not installed."]
-    except subprocess.TimeoutExpired:
-        return [CANNOT + f"the forge did not answer in {timeout}s."]
+        import forge
+    except ImportError:
+        return [CANNOT + "forge.py, which asks the forge, could not be loaded."]
+    try:
+        prs, why = forge.open_prs_by_me(repo, limit=30, timeout=timeout)
     except Exception as exc:
-        # Anything else — a locale that cannot decode gh's output, a permission
-        # error on the executable — used to be reported as a timeout, which is a
-        # statement about the network that nobody established.
-        return [CANNOT + f"{type(exc).__name__} while running gh."]
-    if out.returncode != 0:
-        why = (out.stderr or "").strip().splitlines()
-        detail = why[0][:120] if why else f"gh exited {out.returncode}"
-        return [CANNOT + detail]
-    try:
-        prs = json.loads(out.stdout or "[]")
-    except ValueError:
-        return [CANNOT + "gh returned something unparseable."]
-    # Shape-checked, not trusted. `gh` returning an object, or a list of strings,
-    # crashed the boot on `pr.get` — and a session boot that raises takes the
-    # phase announcement down with it, which is the one line that must survive.
-    if not isinstance(prs, list):
-        return [CANNOT + "gh returned something that is not a list of pull requests."]
-    prs = [p for p in prs if isinstance(p, dict)]
+        return [CANNOT + f"{type(exc).__name__} while asking the forge."]
+    if why:
+        return [CANNOT + why]
+    # Shape-checked in `forge.py`, the one place that reads the CLI's answer:
+    # what arrives here is a list of dicts. A second check here would hide a
+    # broken one there, and the tests could no longer tell.
     if not prs:
         return []
     lines = [f"🔎 DAW: {len(prs)} open pull request(s) of yours in this repo:"]

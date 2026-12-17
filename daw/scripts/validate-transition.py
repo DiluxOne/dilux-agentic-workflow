@@ -1765,7 +1765,8 @@ def sealed_artifact_denied(target, root, state):
 #                never that the work it describes was done. DAW does not run your
 #                suite and does not scan your code.
 #   `commit`     asks git.
-#   `pr`         asks the forge, through `gh`.
+#   `pr`         asks the forge, through `forge.py`: `gh` on GitHub, `az` on
+#                Azure DevOps.
 #
 # That split is a decision rather than an unfinished job, and `docs/RATIONALE.md`
 # decision 16 has the table.
@@ -2191,9 +2192,9 @@ def _pr_evidence_missing(root, state):
     Three states, distinguished rather than blurred:
 
     - **No remote, or a detached HEAD.** There is no pull request to have.
-    - **`gh` answers about this branch.** Open or merged is the claim; anything
-      else is not.
-    - **Anything else** — `gh` missing, unauthenticated, offline, rate-limited,
+    - **The forge answers about this branch** (`gh`, or `az` on Azure DevOps,
+      through `forge.py`). Open or merged is the claim; anything else is not.
+    - **Anything else** — the CLI missing, unauthenticated, offline, rate-limited,
       no default remote in a fork, authenticated to an account without access —
       is NOT a verdict, and this falls back to the model's record. A guard that
       says "the forge has none" because the network was down asserts a fact it
@@ -2224,31 +2225,20 @@ def _pr_evidence_missing(root, state):
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if not branch or branch == "HEAD":
         return None                                   # detached: not a branch that has a PR
-    # `gh pr list --head`, never `gh pr view <branch>`. `view` takes a number, a
-    # URL *or* a branch, so a branch named after a ticket number — `123`, which
-    # is how plenty of teams name them — resolved to whatever PR #123 happens to
-    # be, in any state, on any topic, and opened the gate.
-    try:
-        out = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "all",
-                              "--json", "number,state"],
-                             cwd=root, capture_output=True, text=True, timeout=15,
-                             stdin=subprocess.DEVNULL)
-    except Exception:
-        return None                                   # gh absent or unusable: not a verdict
-    if out.returncode != 0:
+    # The provider asks by head branch (`gh pr list --head`, never `gh pr view
+    # <branch>`, which resolved a branch named `123` to PR #123) and normalizes
+    # what it hears; what counts is decided here, for every forge alike.
+    prs = _forge_ask("pr_list_by_head", root, branch)
+    if prs is _NO_VERDICT:
         # An error is not an answer. Offline, rate-limited, unauthenticated, a
-        # fork with no default remote — every one of those used to be read as
-        # "the branch has no pull request", because the code tested the exit
-        # code instead of what it said.
-        return None
-    try:
-        prs = json.loads(out.stdout or "[]")
-    except ValueError:
+        # fork with no default remote, a CLI that is not installed — every one
+        # of those used to be read as "the branch has no pull request", because
+        # the code tested the exit code instead of what it said.
         return None
     # A pull request that was closed without merging is not a pull request that
     # was opened for this work in any sense the closeout means. `state` was
     # already being requested from the API and then thrown away.
-    live = [p for p in prs if str(p.get("state", "")).upper() in ("OPEN", "MERGED")]
+    live = [p for p in prs if p.get("state") in ("OPEN", "MERGED")]
     if live:
         # Earned: remember WHICH pull request, so every later re-check — the
         # closeout edge, a resume — asks the forge about this PR by number
@@ -2262,6 +2252,11 @@ def _pr_evidence_missing(root, state):
             except OSError:
                 pass                     # never fail a claim over bookkeeping
         return None
+    if any(p.get("state") is None for p in prs):
+        # A state the provider could not map (Azure's `completed` with a merge
+        # that did not succeed) is not closed: it is unknown, and unknown is
+        # no verdict, never "the forge has none".
+        return None
     closed = " (there is a CLOSED one, which is not the same thing)" if prs else ""
     return ("the pr gate says a pull request was opened for `%s`, and the forge has none%s. "
             "Open it, or close this ticket without claiming the gate — a PR that only exists "
@@ -2269,6 +2264,25 @@ def _pr_evidence_missing(root, state):
 
 
 _NO_VERDICT = object()
+
+
+def _forge_ask(question, root, *args):
+    """`forge.<question>(root, *args)`, with its NO_VERDICT read as ours.
+
+    `forge.py` picks the provider (`gh` or `az`) and normalizes the answer; a
+    forge that cannot be asked, or a module that cannot be loaded, is no
+    verdict, never "no pull request".
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import forge
+    except ImportError:
+        return _NO_VERDICT
+    try:
+        answer = getattr(forge, question)(root, *args)
+    except Exception:
+        return _NO_VERDICT
+    return _NO_VERDICT if answer is forge.NO_VERDICT else answer
 
 
 def _pr_receipt_path(root, ticket):
@@ -2279,7 +2293,7 @@ def _pr_receipt_path(root, ticket):
 
 def _pr_by_number_missing(root, ticket, rec):
     """The receipt's PR, asked about at the forge. Returns None (pass), a
-    refusal, or _NO_VERDICT when gh cannot answer — the same three states the
+    refusal, or _NO_VERDICT when the forge cannot answer — the same three states the
     branch-based check distinguishes, for the same reason.
 
     The forge stays the authority: the receipt only says WHERE to ask. A forged
@@ -2287,29 +2301,19 @@ def _pr_by_number_missing(root, ticket, rec):
     branch a PR was opened from names the ticket it was opened for, and that is
     the naming convention every branch in this method carries.
     """
-    try:
-        out = subprocess.run(["gh", "pr", "view", str(rec.get("number")),
-                              "--json", "state,headRefName"],
-                             cwd=root, capture_output=True, text=True, timeout=15,
-                             stdin=subprocess.DEVNULL)
-    except Exception:
+    pr = _forge_ask("pr_view", root, rec.get("number"))
+    if pr is _NO_VERDICT:
         return _NO_VERDICT
-    if out.returncode != 0:
-        return _NO_VERDICT
-    try:
-        pr = json.loads(out.stdout or "{}")
-    except ValueError:
-        return _NO_VERDICT
-    if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
-        return _NO_VERDICT               # not the shape `gh pr view` answers with
-    head = str(pr.get("headRefName") or "")
+    head = str(pr.get("head") or "")
     if not _branch.ticket_names_branch(ticket, head):
         return ("the pr gate's receipt points at PR #%s, whose branch `%s` does not name "
                 "ticket %s. A receipt for another ticket's pull request is not evidence for "
                 "this one; open this ticket's PR and earn the gate against it."
                 % (rec.get("number"), head, ticket))
-    if str(pr.get("state", "")).upper() in ("OPEN", "MERGED"):
+    if pr.get("state") in ("OPEN", "MERGED"):
         return None
+    if pr.get("state") is None:
+        return _NO_VERDICT               # a state the provider could not map
     return ("the pr gate was earned against PR #%s and the forge now says it is %s. A closed, "
             "unmerged pull request is not the one this ticket shipped on; open it again or "
             "close the ticket without claiming the gate."

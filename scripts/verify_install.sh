@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=722
+EXPECT_CHECKS=723
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=926
+EXPECT_MUTATIONS=956
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -2663,6 +2663,10 @@ for weird in ('{"not": "a list"}', '["just a string"]', 'null'):
     said = ask(weird)
     assert isinstance(said, list), f"gh returning {weird} crashed the notice"
     assert not any("#None" in l for l in said), f"gh returning {weird} was rendered as a PR"
+# An object is not "you have no pull requests": it says it could not check.
+said = ask('{"not": "a list"}')
+assert said and CANNOT in said[0] and "not a list" in said[0], \
+    f"gh returning an object was reported as {said!r}"
 # And it never truncates in silence: the ones it drops are the oldest, which are
 # the forgotten reviews this notice exists to surface.
 many = "[" + ",".join('{"number":%d,"headRefName":"b%d"}' % (i, i) for i in range(1, 13)) + "]"
@@ -6685,7 +6689,7 @@ PYRESUME
 # Four rules the mutation run found uncovered: a tool nobody mapped, the pr
 # gate's `list` vs `view`, the tier chain's direction, and a skill named in the
 # prose that does not exist.
-python3 - "$SELF" <<'PYFOUR' && ok "an unmapped tool cannot write the state, the pr gate asks by branch, a child tier overrides its parent, and a dangling skill reference is caught" || bad "one of the four: an unknown tool writes the state unexamined, `gh pr view` takes any PR, the tier chain is inverted, or the linter stopped reading the prose"
+python3 - "$SELF" <<'PYFOUR' && ok "an unmapped tool cannot write the state, the pr gate asks by branch, a child tier overrides its parent, and a dangling skill reference is caught" || bad "one of the four: an unknown tool writes the state unexamined, gh pr view takes any PR, the tier chain is inverted, or the linter stopped reading the prose"
 import importlib.util, json, os, subprocess, sys, tempfile
 src = sys.argv[1]
 spec = importlib.util.spec_from_file_location("vt", os.path.join(src, "daw/scripts/validate-transition.py"))
@@ -6700,8 +6704,9 @@ except m.Block:
 
 # 2. The pr gate asks `gh pr list --head <branch>`, never `gh pr view <branch>`:
 #    `view` takes a number OR a branch, so a branch named `123` resolved to PR
-#    #123 — any state, any topic — and opened the gate.
-source = open(os.path.join(src, "daw/scripts/validate-transition.py"), encoding="utf-8").read()
+#    #123 — any state, any topic — and opened the gate. The argv lives in the
+#    forge layer, which asks `gh` for the gate.
+source = open(os.path.join(src, "daw/scripts/forge.py"), encoding="utf-8").read()
 assert '"gh", "pr", "list", "--head"' in source, \
     "the pr gate no longer asks by branch; `gh pr view <branch>` opens on someone else's PR"
 

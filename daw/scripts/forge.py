@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Which forge a repository lives on, and what it says about pull requests.
+
+The `pr` gate and the boot's open-PR line are the two places DAW asks the forge
+rather than the disk. They used to call `gh` directly, so a repository hosted in
+Azure DevOps Repos got no verdict on every ticket. This module sits between them
+and the CLIs: it picks the provider and NORMALIZES what it answers. It decides
+nothing — the live states, the ticket-names-the-branch check and the receipt
+stay in `validate-transition.py`, so both providers share one verdict path.
+
+Providers:
+
+- `github`: `gh`, with today's argv byte for byte.
+- `azure`: `az` with the `azure-devops` extension, Azure DevOps Services only.
+
+The provider is `forge:` in `.daw/config.yml` when it is set, else the origin
+remote's host. A host this does not recognise keeps today's path, `gh`, which is
+what asked every forge before this module existed (GitHub Enterprise hosts
+included); with `forge: azure`, such a host (a mirror, a proxy) is read for the
+Azure DevOps coordinates in its path. An invalid config is no provider: nothing is asked, and no verdict.
+
+Every question has three answers, never two: the PRs, or `NO_VERDICT` when the
+CLI is missing, unauthenticated, slow, failing or answers a shape it should not.
+An error is never read as "no pull request". Read-only commands only; nothing
+here writes to a forge.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from urllib.parse import unquote
+
+NO_VERDICT = object()
+TIMEOUT = 15
+STATES = ("OPEN", "MERGED", "CLOSED")
+
+# Hosts are matched whole, at the authority position of the URL, never as a
+# substring: `evil.example/dev.azure.com/...` is not Azure DevOps.
+_HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", re.I)
+_SCP = re.compile(r"^(?:[^@/]+@)?([^/:]+):(?!//)(.*)$")
+
+
+def _strip_git(name):
+    return name[:-4] if name.lower().endswith(".git") else name
+
+
+def _github(path):
+    parts = [p for p in path.split("/") if p]
+    if len(parts) != 2:
+        return None
+    owner, repo = parts[0], _strip_git(parts[1])
+    if not owner or not repo:
+        return None
+    return {"provider": "github", "owner": owner, "repo": repo, "slug": "%s/%s" % (owner, repo)}
+
+
+def _azure(org, project, repo):
+    # Azure DevOps percent-encodes names in its URLs (`My%20Project`), and az
+    # wants them as written. `.git` is stripped by name, never by forbidding
+    # dots: `web.app` is a legal repository name.
+    org, project, repo = unquote(org), unquote(project), _strip_git(unquote(repo))
+    if not (org and project and repo):
+        return None
+    return {"provider": "azure", "org": org, "project": project, "repo": repo,
+            "slug": "%s/%s/%s" % (org, project, repo)}
+
+
+def _split(url):
+    """(host, path parts) of a remote URL, or None."""
+    url = (url or "").strip()
+    m = _HTTPS.match(url) or _SCP.match(url)
+    if not m:
+        return None
+    return m.group(1).lower(), [p for p in m.group(2).strip("/").split("/") if p]
+
+
+def _azure_git(org, parts):
+    """`<project>/_git/<repo>`, or `_git/<repo>` for a repository named like its
+    project (Azure DevOps leaves the project out of that URL)."""
+    if len(parts) == 3 and parts[1] == "_git":
+        return _azure(org, parts[0], parts[2])
+    if len(parts) == 2 and parts[0] == "_git":
+        return _azure(org, _strip_git(parts[1]), parts[1])
+    return None
+
+
+def parse_remote(url):
+    """The forge a remote URL names, with its slug, or None.
+
+    `{"provider": "github", "owner", "repo", "slug": "owner/repo"}` or
+    `{"provider": "azure", "org", "project", "repo", "slug": "org/project/repo"}`.
+    """
+    split = _split(url)
+    if not split:
+        return None
+    host, parts = split
+    if host == "github.com":
+        return _github("/".join(parts))
+    if host == "dev.azure.com":
+        # https://[<user>@]dev.azure.com/<org>/[<project>/]_git/<repo>
+        if len(parts) in (3, 4):
+            return _azure_git(parts[0], parts[1:])
+        return None
+    if host in ("ssh.dev.azure.com", "vs-ssh.visualstudio.com"):
+        # git@ssh.dev.azure.com:v3/<org>/<project>/<repo>
+        if len(parts) == 4 and parts[0] == "v3":
+            return _azure(parts[1], parts[2], parts[3])
+        return None
+    if host.endswith(".visualstudio.com"):
+        # https://<org>.visualstudio.com/[DefaultCollection/]<project>/_git/<repo>
+        org = host[:-len(".visualstudio.com")]
+        if not org or "." in org:
+            return None
+        if len(parts) in (3, 4) and parts[0].lower() == "defaultcollection":
+            parts = parts[1:]           # the collection the old URLs still carry
+        return _azure_git(org, parts)
+    return None
+
+
+def _azure_path(url):
+    """The Azure DevOps coordinates in the PATH of a remote whose host is not
+    Azure's (a mirror, a proxy), for `forge: azure`: the path's last parts read
+    `<org>/<project>/_git/<repo>` or `v3/<org>/<project>/<repo>`. None when
+    they do not: then there is nothing to hand to `az`."""
+    split = _split(url)
+    if not split:
+        return None
+    parts = split[1]
+    if len(parts) >= 4 and parts[-2] == "_git":
+        return _azure(parts[-4], parts[-3], parts[-1])
+    if len(parts) >= 4 and parts[-4] == "v3":
+        return _azure(parts[-3], parts[-2], parts[-1])
+    return None
+
+
+def _git(root, *args):
+    try:
+        out = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
+                             timeout=10, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def _configured(root):
+    """`forge:` from `.daw/config.yml`: a name, None when unset, or NO_VERDICT
+    when the file is invalid or its reader cannot be loaded."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_config
+    except ImportError:
+        return NO_VERDICT
+    try:
+        return daw_config.forge(root)
+    except daw_config.Invalid:
+        return NO_VERDICT
+
+
+def resolve(root):
+    """`github`, `azure`, or None: the configured forge first, then the origin
+    remote's host. None (no remote, an unknown host, an invalid config) is no
+    provider, which is not a verdict."""
+    chosen = _configured(root)
+    if chosen is NO_VERDICT:
+        return None
+    if chosen:
+        return chosen
+    remote = parse_remote(_git(root, "remote", "get-url", "origin"))
+    return remote["provider"] if remote else None
+
+
+def _target(root):
+    """(provider, remote) the questions go to, or None when nothing may be asked.
+
+    Unlike `resolve`, an unknown host goes to `gh`: that is the path every
+    remote took before this module, and GitHub Enterprise hosts live there.
+    """
+    chosen = _configured(root)
+    if chosen is NO_VERDICT:
+        return None
+    url = _git(root, "remote", "get-url", "origin")
+    remote = parse_remote(url)
+    if not chosen:
+        chosen = remote["provider"] if remote else "github"
+    elif chosen == "azure" and remote is None:
+        # A host that is not Azure's: its path may still carry the coordinates.
+        remote = _azure_path(url)
+    return chosen, remote
+
+
+# ── github ───────────────────────────────────────────────────────────────────
+
+def _run(argv, root, timeout):
+    """The finished process, or None when it could not run or finish."""
+    try:
+        # An argv list, never a shell; every value is checked before it gets here.
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+
+
+def _json(out, empty="null"):
+    """The parsed stdout, or NO_VERDICT. `empty` is what an empty stdout reads
+    as: gh's callers always read it as `[]` / `{}`, and keep doing so."""
+    if out is None or out.returncode != 0:
+        return NO_VERDICT
+    try:
+        return json.loads(out.stdout or empty)
+    except ValueError:
+        return NO_VERDICT
+
+
+def _gh_state(raw):
+    state = str(raw or "").upper()
+    return state if state in STATES else None
+
+
+def _gh_list(root, branch):
+    # `gh pr list --head`, never `gh pr view <branch>`: `view` takes a number, a
+    # URL or a branch, so a branch named `123` resolved to PR #123, whatever it was.
+    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",
+                      "--json", "number,state"], root, TIMEOUT), "[]")
+    if prs is NO_VERDICT or not isinstance(prs, list) or \
+            not all(isinstance(p, dict) for p in prs):
+        return NO_VERDICT
+    return [{"number": p.get("number"), "state": _gh_state(p.get("state")), "head": branch}
+            for p in prs]
+
+
+def _gh_view(root, number):
+    # The receipt's number, checked as az's is: `gh pr view` also takes a URL
+    # or a branch, and a value starting with `-` would read as a flag. ASCII
+    # only: `isdigit()` alone says yes to `²` or an Arabic-Indic digit.
+    if not (str(number).isascii() and str(number).isdigit()):
+        return NO_VERDICT
+    pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
+                    root, TIMEOUT), "{}")
+    if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
+        return NO_VERDICT               # not the shape `gh pr view` answers with
+    return {"number": number, "state": _gh_state(pr.get("state")),
+            "head": str(pr.get("headRefName"))}
+
+
+def _gh_mine(root, limit, timeout):
+    try:
+        out = subprocess.run(["gh", "pr", "list", "--author", "@me", "--state", "open",
+                              # Explicit, because gh's default page size is its
+                              # business and not ours. The count the boot prints is
+                              # what the user acts on, so it has to be a count of
+                              # the same thing every time.
+                              "--limit", str(limit),
+                              "--json", "number,title,headRefName,reviewDecision,updatedAt"],
+                             cwd=root, capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return None, "`gh` is not installed."
+    except subprocess.TimeoutExpired:
+        return None, f"the forge did not answer in {timeout}s."
+    except Exception as exc:
+        # A locale that cannot decode the output, a permission error on the
+        # executable: not a timeout, which is a statement about the network.
+        return None, f"{type(exc).__name__} while running gh."
+    if out.returncode != 0:
+        why = (out.stderr or "").strip().splitlines()
+        return None, why[0][:120] if why else f"gh exited {out.returncode}"
+    try:
+        prs = json.loads(out.stdout or "[]")
+    except ValueError:
+        return None, "gh returned something unparseable."
+    if not isinstance(prs, list):
+        return None, "gh returned something that is not a list of pull requests."
+    return [p for p in prs if isinstance(p, dict)], None
+
+
+# ── azure ────────────────────────────────────────────────────────────────────
+
+def _az_org(remote):
+    return "https://dev.azure.com/%s" % remote["org"]
+
+
+def _az_safe(*values):
+    """Every value reaches `az` as its own argv element, never through a shell;
+    one that starts with `-` would still be read as a flag, so it is refused."""
+    return all(isinstance(v, str) and v and not v.startswith("-") for v in values)
+
+
+def _az_head(ref):
+    ref = str(ref or "")
+    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+
+
+def _az_state(pr):
+    """`active` → OPEN; `completed` with a merge that succeeded → MERGED;
+    `abandoned` → CLOSED. Any other combination is unknown (None), which the
+    gate reads as no verdict, never as closed."""
+    status = str(pr.get("status") or "").lower()
+    if status == "active":
+        return "OPEN"
+    if status == "abandoned":
+        return "CLOSED"
+    if status == "completed" and str(pr.get("mergeStatus") or "").lower() == "succeeded":
+        return "MERGED"
+    return None
+
+
+def _az_pr(pr):
+    """A normalized PR, or None when `pr` is not the shape `az` answers with."""
+    if not isinstance(pr, dict) or not isinstance(pr.get("pullRequestId"), int) \
+            or not pr.get("status") or not pr.get("sourceRefName"):
+        return None
+    return {"number": pr["pullRequestId"], "state": _az_state(pr),
+            "head": _az_head(pr.get("sourceRefName"))}
+
+
+def _az_list(root, remote, branch):
+    if not remote or remote.get("provider") != "azure":
+        return NO_VERDICT                # `forge: azure` on a remote that is not Azure's
+    if not _az_safe(remote["org"], remote["project"], remote["repo"], branch):
+        return NO_VERDICT
+    # `--detect false`: az never infers an organisation from the cwd's config.
+    prs = _json(_run(["az", "repos", "pr", "list", "--org", _az_org(remote),
+                      "--project", remote["project"], "--repository", remote["repo"],
+                      "--source-branch", "refs/heads/" + branch, "--status", "all",
+                      "--top", "100", "--detect", "false", "-o", "json"], root, TIMEOUT))
+    if not isinstance(prs, list):
+        return NO_VERDICT
+    out = [_az_pr(p) for p in prs]
+    if any(p is None for p in out):
+        return NO_VERDICT
+    return out
+
+
+def _az_view(root, remote, number):
+    if not remote or remote.get("provider") != "azure":
+        return NO_VERDICT
+    number = str(number)
+    if not (number.isascii() and number.isdigit()) or not _az_safe(remote["org"]):
+        return NO_VERDICT
+    pr = _json(_run(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
+                     "--detect", "false", "-o", "json"], root, TIMEOUT))
+    out = _az_pr(pr)
+    if out is None:
+        return NO_VERDICT
+    # An id is unique across the organisation, not the repository: a PR of
+    # another repository is not this one's, as `gh pr view` would not find it.
+    # Two projects of one organisation may each hold a repository of the same
+    # name, so the project is compared too.
+    repo = pr.get("repository") if isinstance(pr.get("repository"), dict) else {}
+    name = repo.get("name")
+    if name is not None and str(name).lower() != remote["repo"].lower():
+        return NO_VERDICT
+    project = repo.get("project").get("name") if isinstance(repo.get("project"), dict) else None
+    if project is not None and str(project).lower() != remote["project"].lower():
+        return NO_VERDICT
+    return out
+
+
+def _az_call(argv, root, timeout):
+    """`(stdout, None)`, or `(None, why)` naming `az` and the way it failed:
+    a missing CLI, a timeout and a refusal are different sentences."""
+    try:
+        # An argv list, never a shell; every value is checked before it gets here.
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+        out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return None, "`az` is not installed."
+    except subprocess.TimeoutExpired:
+        return None, f"the forge did not answer in {timeout}s."
+    except Exception as exc:
+        return None, f"{type(exc).__name__} while running az."
+    if out.returncode != 0:
+        # The first line, cut short, as for gh. A PAT lives in the environment
+        # `az` reads, never in anything DAW passes, prints or logs.
+        why = (out.stderr or "").strip().splitlines()
+        return None, "az: " + (why[0][:120] if why else f"exited {out.returncode}")
+    return out.stdout, None
+
+
+def _az_review(reviewers):
+    """gh's `reviewDecision`, from the votes: a rejection or a wait (≤ −5) asks
+    for changes; every required reviewer approving (≥ 5), with at least one
+    approval, is approved; anything else has no decision yet."""
+    votes = [r for r in reviewers if isinstance(r, dict) and isinstance(r.get("vote"), int)] \
+        if isinstance(reviewers, list) else []
+    if any(r["vote"] <= -5 for r in votes):
+        return "CHANGES_REQUESTED"
+    if any(r["vote"] >= 5 for r in votes) and \
+            all(r["vote"] >= 5 for r in votes if r.get("isRequired")):
+        return "APPROVED"
+    return None
+
+
+def _az_mine(root, remote, limit, timeout):
+    if not remote or remote.get("provider") != "azure":
+        return None, ("`forge: azure` is set in .daw/config.yml and the origin remote names no "
+                      "Azure DevOps repository (its path ends in neither "
+                      "`<org>/<project>/_git/<repo>` nor `v3/<org>/<project>/<repo>`).")
+    if not _az_safe(remote["org"], remote["project"], remote["repo"]):
+        return None, "the origin remote names an Azure DevOps repository az is not given."
+    # "Me" for az is the signed-in account. A PAT-only setup has none, and that
+    # is a reason to say so, not an empty list.
+    me, why = _az_call(["az", "account", "show", "--query", "user.name", "-o", "tsv"],
+                       root, timeout)
+    if why:
+        return None, "az could not say who you are (`az account show`): " + why
+    me = (me or "").strip()
+    if not _az_safe(me):
+        return None, "az could not say who you are (`az account show` named no user)."
+    out, why = _az_call(["az", "repos", "pr", "list", "--org", _az_org(remote),
+                         "--project", remote["project"], "--repository", remote["repo"],
+                         "--creator", me, "--status", "active", "--top", str(limit),
+                         "--detect", "false", "-o", "json"], root, timeout)
+    if why:
+        return None, why
+    try:
+        prs = json.loads(out or "[]")
+    except ValueError:
+        return None, "az returned something unparseable."
+    if not isinstance(prs, list):
+        return None, "az returned something that is not a list of pull requests."
+    mine = []
+    for pr in prs:
+        norm = _az_pr(pr)
+        if norm is None:
+            # Dropping it would print a count that is not the count of open PRs.
+            return None, "az returned a pull request of a shape it should not."
+        mine.append({"number": norm["number"], "title": pr.get("title"),
+                     "headRefName": norm["head"],
+                     "reviewDecision": _az_review(pr.get("reviewers"))})
+    return mine, None
+
+
+# ── the questions ────────────────────────────────────────────────────────────
+
+def pr_list_by_head(root, branch):
+    """The PRs whose source branch is `branch`, any state, as
+    `[{"number", "state": OPEN|MERGED|CLOSED|None, "head"}]`, or NO_VERDICT."""
+    target = _target(root)
+    if target is None:
+        return NO_VERDICT
+    provider, remote = target
+    if provider == "azure":
+        return _az_list(root, remote, branch)
+    return _gh_list(root, branch)
+
+
+def pr_view(root, number):
+    """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT."""
+    target = _target(root)
+    if target is None:
+        return NO_VERDICT
+    provider, remote = target
+    if provider == "azure":
+        return _az_view(root, remote, number)
+    return _gh_view(root, number)
+
+
+def open_prs_by_me(root, limit=30, timeout=5):
+    """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
+    `reviewDecision`, or `(None, why)` when the forge could not be asked."""
+    target = _target(root)
+    if target is None:
+        return None, ".daw/config.yml is invalid, so the forge it names is unknown."
+    provider, remote = target
+    if provider == "azure":
+        return _az_mine(root, remote, limit, timeout)
+    return _gh_mine(root, limit, timeout)

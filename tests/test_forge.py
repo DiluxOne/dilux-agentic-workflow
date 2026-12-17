@@ -1,0 +1,694 @@
+"""The forge layer: which forge a repository lives on, and what it says.
+
+The `pr` gate and the boot's open-PR line ask the forge through
+`daw/scripts/forge.py`. On GitHub that is `gh`, with today's argv byte for byte;
+on Azure DevOps it is `az` with the `azure-devops` extension. No Azure DevOps
+organisation is reachable from here: every Azure path runs against a fake `az`
+on PATH, which records its argv and answers from the environment, as `_gh_stub`
+does for `gh` in `test_validate_transition.py`.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+vt = _load("vt_forge", "daw/scripts/validate-transition.py")
+sb = _load("sb_forge", "daw/scripts/session-boot.py")
+# The same module object the gate and the boot import, so a sentinel compared
+# here is the one they return.
+sys.path.insert(0, SCRIPTS)
+
+
+class _NoForge:
+    """Stands for daw/scripts/forge.py where it does not exist (before #84):
+    every name looked up on it fails an assert, so each test that needs the
+    layer fails on an assertion of its absence, not on the import."""
+
+    def __getattr__(self, name):
+        raise AssertionError("daw/scripts/forge.py is missing: no forge.%s" % name)
+
+
+try:
+    import forge  # noqa: E402
+except ImportError:
+    forge = _NoForge()
+
+GITHUB = "https://github.com/example/example.git"
+AZURE = "https://dev.azure.com/acme/Shop/_git/checkout"
+
+# A fake CLI: it appends its argv (as JSON) to $<NAME>_CALLS, then answers with
+# the env vars of the first matching route: <NAME>_<ROUTE>_OUT / _RC / _ERR /
+# _SLEEP. Python, so the argv it records is exactly the one it was given.
+_STUB = r'''#!{py}
+import json, os, sys, time
+name = {name!r}
+args = sys.argv[1:]
+calls = os.environ.get(name + "_CALLS")
+if calls:
+    with open(calls, "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+routes = {routes!r}
+route = "OTHER"
+for key, words in routes:
+    if args[:len(words)] == words:
+        route = key
+        break
+env = lambda k, d="": os.environ.get("%s_%s_%s" % (name, route, k), d)
+if env("SLEEP"):
+    time.sleep(float(env("SLEEP")))
+sys.stdout.write(env("OUT"))
+sys.stderr.write(env("ERR"))
+sys.exit(int(env("RC", "0")))
+'''
+
+_ROUTES = {
+    "GH": [("LIST", ["pr", "list"]), ("VIEW", ["pr", "view"])],
+    "AZ": [("LIST", ["repos", "pr", "list"]), ("SHOW", ["repos", "pr", "show"]),
+           ("ME", ["account", "show"])],
+}
+
+
+@pytest.fixture()
+def fakes(tmp_path, monkeypatch):
+    """A bin dir holding a fake `gh` and a fake `az`, first on PATH."""
+    b = tmp_path / "bin"
+    b.mkdir()
+    for cli, name in (("gh", "GH"), ("az", "AZ")):
+        p = b / cli
+        p.write_text(_STUB.format(py=sys.executable, name=name, routes=_ROUTES[name]))
+        p.chmod(0o755)
+        monkeypatch.setenv(name + "_CALLS", str(tmp_path / (cli + "-calls")))
+    monkeypatch.setenv("PATH", str(b) + os.pathsep + os.environ["PATH"])
+    return tmp_path
+
+
+def calls(tmp_path, cli):
+    p = tmp_path / (cli + "-calls")
+    if not p.exists():
+        return []
+    return [json.loads(line) for line in p.read_text().splitlines()]
+
+
+def make_repo(tmp_path, url, branch="feat/T-1-x"):
+    r = str(tmp_path / "repo")
+    os.makedirs(r)
+    subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+    subprocess.run(["git", "-C", r, "-c", "user.email=t@t", "-c", "user.name=t",
+                    "-c", "commit.gpgsign=false", "commit", "-q",
+                    "--allow-empty", "-m", "base"], check=True)
+    if url:
+        subprocess.run(["git", "-C", r, "remote", "add", "origin", url], check=True)
+    subprocess.run(["git", "-C", r, "checkout", "-q", "-b", branch], check=True)
+    return r
+
+
+def write_config(repo, text):
+    os.makedirs(os.path.join(repo, ".daw"), exist_ok=True)
+    with open(os.path.join(repo, ".daw", "config.yml"), "w") as fh:
+        fh.write(text)
+
+
+def write_receipt(repo, number, head="feat/T-1-x"):
+    os.makedirs(os.path.join(repo, ".daw-sessions"), exist_ok=True)
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json"), "w") as fh:
+        json.dump({"number": number, "head": head}, fh)
+
+
+def gate(repo):
+    return vt._pr_evidence_missing(repo, {"ticket": "T-1"})
+
+
+# ── C1: the provider follows the origin remote ───────────────────────────────
+
+@pytest.mark.parametrize("url", [
+    "https://dev.azure.com/acme/Shop/_git/checkout",
+    "git@ssh.dev.azure.com:v3/acme/Shop/checkout",
+    "https://acme.visualstudio.com/Shop/_git/checkout",
+    "acme@vs-ssh.visualstudio.com:v3/acme/Shop/checkout",
+])
+def test_c1_azure_hosts_resolve_to_azure(tmp_path, url):
+    assert forge.parse_remote(url)["provider"] == "azure"
+    assert forge.resolve(make_repo(tmp_path, url)) == "azure"
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/example/example.git",
+    "git@github.com:example/example.git",
+    "ssh://git@github.com/example/example.git",
+])
+def test_c1_github_hosts_resolve_to_github(tmp_path, url):
+    assert forge.parse_remote(url)["provider"] == "github"
+    assert forge.resolve(make_repo(tmp_path, url)) == "github"
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example/dev.azure.com/acme/Shop/_git/checkout",
+    "https://dev.azure.com.evil.example/acme/Shop/_git/checkout",
+    "https://evilvisualstudio.com/Shop/_git/checkout",
+    "https://gitlab.com/acme/shop.git",
+    "/srv/git/shop.git",
+])
+def test_c1_a_host_is_matched_at_the_authority_never_as_a_substring(url):
+    p = forge.parse_remote(url)
+    assert p is None or p["provider"] != "azure", f"{url} was read as Azure DevOps: {p}"
+
+
+def test_c1_the_config_override_wins_over_the_url(tmp_path):
+    repo = make_repo(tmp_path, GITHUB)
+    write_config(repo, "version: 1\nforge: azure\n")
+    assert forge.resolve(repo) == "azure"
+    repo2 = make_repo(tmp_path / "b", AZURE)
+    write_config(repo2, "version: 1\nforge: github\n")
+    assert forge.resolve(repo2) == "github"
+
+
+def test_c1_an_invalid_config_is_no_provider(tmp_path):
+    repo = make_repo(tmp_path, AZURE)
+    write_config(repo, "version: 1\nforge: gitlab\n")
+    assert forge.resolve(repo) is None
+
+
+def test_c1_github_keeps_todays_argv_and_never_asks_az(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_OUT", '[{"number":7,"state":"OPEN"}]')
+    assert gate(repo) is None
+    monkeypatch.setenv("GH_LIST_OUT", "[]")
+    monkeypatch.setenv("GH_VIEW_OUT", '{"state":"MERGED","headRefName":"feat/T-1-x"}')
+    assert gate(repo) is None
+    monkeypatch.setenv("GH_LIST_OUT", '[{"number":4,"headRefName":"feat/x"}]')
+    said = sb.awaiting_review(repo, timeout=5)
+    assert any("#4" in line for line in said), said
+    assert calls(fakes, "gh") == [
+        ["pr", "list", "--head", "feat/T-1-x", "--state", "all", "--json", "number,state"],
+        ["pr", "view", "7", "--json", "state,headRefName"],
+        ["pr", "list", "--author", "@me", "--state", "open", "--limit", "30",
+         "--json", "number,title,headRefName,reviewDecision,updatedAt"],
+    ]
+    assert calls(fakes, "az") == [], "a GitHub repository asked az"
+
+
+def test_c1_an_azure_repo_never_asks_gh(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    gate(repo)
+    sb.awaiting_review(repo, timeout=5)
+    assert calls(fakes, "gh") == [], "an Azure DevOps repository asked gh"
+
+
+# ── C2: an active or completed Azure DevOps PR passes the gate ────────────────
+
+def az_pr(number=7, status="active", merge=None, branch="feat/T-1-x", repo="checkout",
+          project="Shop", **extra):
+    pr = {"pullRequestId": number, "status": status,
+          "sourceRefName": "refs/heads/" + branch,
+          "repository": {"name": repo, "project": {"name": project}}}
+    if merge:
+        pr["mergeStatus"] = merge
+    pr.update(extra)
+    return pr
+
+
+@pytest.mark.parametrize("status,merge", [("active", None), ("completed", "succeeded")])
+def test_c2_a_live_azure_pr_passes_on_the_branch_and_writes_the_receipt(
+        fakes, monkeypatch, status, merge):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, status, merge)]))
+    assert gate(repo) is None
+    with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json")) as fh:
+        assert json.load(fh) == {"number": 41, "head": "feat/T-1-x"}
+    argv = calls(fakes, "az")[0]
+    assert argv == ["repos", "pr", "list", "--org", "https://dev.azure.com/acme",
+                    "--project", "Shop", "--repository", "checkout",
+                    "--source-branch", "refs/heads/feat/T-1-x", "--status", "all",
+                    "--top", "100", "--detect", "false", "-o", "json"], argv
+
+
+@pytest.mark.parametrize("status,merge", [("active", None), ("completed", "succeeded")])
+def test_c2_the_receipt_path_asks_az_pr_show_and_passes(fakes, monkeypatch, status, merge):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, status, merge)))
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    assert gate(repo) is None
+    assert calls(fakes, "az")[0] == ["repos", "pr", "show", "--id", "41",
+                                     "--org", "https://dev.azure.com/acme",
+                                     "--detect", "false", "-o", "json"]
+
+
+def test_c2_refs_heads_is_stripped_before_the_ticket_check(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, branch="feat/T-1-x")))
+    assert forge.pr_view(repo, 41) == {"number": 41, "state": "OPEN", "head": "feat/T-1-x"}
+    # A branch `refs/heads/T-1` would name the ticket even unstripped; this one
+    # only matches once the prefix is gone and the head is compared whole.
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, branch="feat/T-1-x")]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == [
+        {"number": 41, "state": "OPEN", "head": "feat/T-1-x"}]
+
+
+def test_c2_the_mapping_of_every_state(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    cases = [(az_pr(1, "active"), "OPEN"),
+             (az_pr(2, "completed", "succeeded"), "MERGED"),
+             (az_pr(4, "completed", "conflicts"), None),
+             (az_pr(5, "completed"), None),
+             (az_pr(6, "notSet"), None)]
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([pr for pr, _ in cases]))
+    got = forge.pr_list_by_head(repo, "feat/T-1-x")
+    assert [p["state"] for p in got] == [want for _, want in cases]
+
+
+def test_c2_an_azure_repo_asks_az_and_never_gh(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    assert calls(fakes, "gh") == []
+    assert calls(fakes, "az"), "an Azure DevOps repository never asked az"
+
+
+def test_c2_a_visualstudio_remote_asks_its_org(fakes, monkeypatch):
+    repo = make_repo(fakes, "https://acme.visualstudio.com/Shop/_git/checkout")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    argv = calls(fakes, "az")[0]
+    assert argv[argv.index("--org") + 1] == "https://dev.azure.com/acme", argv
+
+
+# ── C3: an abandoned Azure DevOps PR refuses, as a closed GitHub one does ─────
+
+def test_c3_abandoned_maps_to_closed(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned")]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == [
+        {"number": 41, "state": "CLOSED", "head": "feat/T-1-x"}]
+
+
+def test_c3_an_abandoned_pr_refuses_on_the_branch(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned")]))
+    why = gate(repo)
+    assert why and "the forge has none" in why and "CLOSED one" in why, why
+    assert not os.path.exists(os.path.join(repo, ".daw-sessions", "pr-T-1.json"))
+
+
+def test_c3_an_abandoned_pr_refuses_on_the_receipt(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, "abandoned")))
+    why = gate(repo)
+    assert why and "PR #41" in why and "CLOSED" in why, why
+
+
+def test_c3_the_wording_is_the_github_one(fakes, monkeypatch):
+    gh_repo = make_repo(fakes / "gh", GITHUB, branch="main")
+    write_receipt(gh_repo, 41)
+    monkeypatch.setenv("GH_VIEW_OUT", '{"state":"CLOSED","headRefName":"feat/T-1-x"}')
+    az_repo = make_repo(fakes / "az", AZURE, branch="main")
+    write_receipt(az_repo, 41)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, "abandoned")))
+    assert gate(az_repo) == gate(gh_repo)
+
+
+# ── C4: a failing az is no verdict, never "no PR" or "not merged" ─────────────
+
+CANNOT = "could not check your open pull requests"
+PAT = "pat-that-must-never-be-printed"
+
+# Each way az can fail, as the env of the fake: (name, env for the route).
+FAILURES = [
+    ("unauthenticated", {"RC": "1", "ERR": "ERROR: Before you can run Azure DevOps commands, "
+                                           "you need to run the login command (az login)\n"}),
+    ("extension missing", {"RC": "2", "ERR": "az: 'repos' is misspelled or not recognized\n"}),
+    ("failed with output", {"RC": "1", "OUT": "[]", "ERR": "ERROR: TF400813: not authorized\n"}),
+    ("unparseable", {"OUT": "<html>proxy says no</html>"}),
+    ("wrong shape", {"OUT": '{"value": "not a list"}'}),
+    ("timeout", {"SLEEP": "3", "OUT": "[]"}),
+]
+
+
+def _fail(monkeypatch, route, env):
+    for k, v in env.items():
+        monkeypatch.setenv("AZ_%s_%s" % (route, k), v)
+    if "SLEEP" in env:
+        monkeypatch.setattr(forge, "TIMEOUT", 1)
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_a_failing_list_is_no_verdict(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE)
+    _fail(monkeypatch, "LIST", env)
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None, f"az {name} was read as a verdict"
+    assert not os.path.exists(os.path.join(repo, ".daw-sessions", "pr-T-1.json"))
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_a_failing_show_is_no_verdict(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE, branch="main")
+    _fail(monkeypatch, "SHOW", env)
+    assert vt._pr_by_number_missing(repo, "T-1", {"number": 41}) is vt._NO_VERDICT, \
+        f"az {name} on the receipt's PR was read as a verdict"
+
+
+@pytest.mark.parametrize("item", [{"status": "active"},
+                                  {"pullRequestId": "41", "status": "active",
+                                   "sourceRefName": "refs/heads/feat/T-1-x"},
+                                  "41"])
+def test_c4_a_list_with_an_item_of_the_wrong_shape_is_no_verdict(fakes, monkeypatch, item):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([item]))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None, "a PR az described in a shape it never uses was read as none"
+
+
+def test_c4_az_not_installed_is_no_verdict(fakes, monkeypatch, tmp_path):
+    repo = make_repo(fakes, AZURE)
+    only_git = tmp_path / "only-git"
+    only_git.mkdir()
+    import shutil
+    os.symlink(shutil.which("git"), str(only_git / "git"))
+    monkeypatch.setenv("PATH", str(only_git))
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    assert gate(repo) is None
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "`az` is not installed" in said[0], said
+
+
+def test_c4_an_unknown_state_is_no_verdict_never_closed(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41, "abandoned"),
+                                                  az_pr(42, "completed", "conflicts")]))
+    assert gate(repo) is None, "a merge that did not succeed was read as 'the forge has none'"
+    write_receipt(repo, 42)
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(42, "completed", "rejectedByPolicy")))
+    assert vt._pr_by_number_missing(repo, "T-1", {"number": 42}) is vt._NO_VERDICT
+
+
+def test_c4_forge_azure_on_a_github_remote_is_no_verdict(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    write_config(repo, "version: 1\nforge: azure\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
+
+
+def test_c4_an_invalid_config_asks_nothing(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    write_config(repo, "version: 1\nforge: gitlab\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    assert gate(repo) is None
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0], said
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
+
+
+@pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
+def test_c4_the_boot_says_it_could_not_look(fakes, monkeypatch, name, env):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", PAT)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    if "SLEEP" in env:
+        monkeypatch.setenv("AZ_LIST_SLEEP", env["SLEEP"])
+        said = sb.awaiting_review(repo, timeout=1)
+        assert said and "did not answer in 1s" in said[0], said
+        return
+    _fail(monkeypatch, "LIST", env)
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0], f"az {name} at boot read as no pull requests: {said}"
+    assert "az" in said[0], f"the line does not name the CLI that failed: {said}"
+    assert not any(PAT in line for line in said)
+
+
+def test_c4_the_boot_cannot_say_who_you_are(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", PAT)
+    monkeypatch.setenv("AZ_ME_RC", "1")
+    monkeypatch.setenv("AZ_ME_ERR", "ERROR: Please run 'az login' to setup account.\n")
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "az account show" in said[0], said
+    assert not any(PAT in line for line in said)
+    assert [c[:3] for c in calls(fakes, "az")] == [["account", "show", "--query"]], \
+        "the list ran without knowing whose pull requests to ask for"
+
+
+def test_c4_the_boot_lists_and_reads_the_votes(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    prs = [az_pr(1, branch="feat/a", title="a",
+                 reviewers=[{"vote": 10, "isRequired": True}, {"vote": -10}]),
+           az_pr(2, branch="feat/b", title="b",
+                 reviewers=[{"vote": 10, "isRequired": True}, {"vote": 0}]),
+           az_pr(3, branch="feat/c", title="c",
+                 reviewers=[{"vote": 5, "isRequired": True}, {"vote": 0, "isRequired": True}]),
+           az_pr(4, branch="feat/d", title="d", reviewers=[]),
+           az_pr(5, branch="feat/e", title="e", reviewers=[{"vote": 0}])]
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps(prs))
+    said = sb.awaiting_review(repo, timeout=5)
+    text = "\n".join(said)
+    assert "5 open pull request(s)" in text, said
+    line = {n: next(l for l in said if "#%d " % n in l) for n in range(1, 6)}
+    assert "changes requested" in line[1]
+    assert "approved" in line[2]
+    assert "approved" not in line[3] and "changes" not in line[3]
+    assert "approved" not in line[4] and "approved" not in line[5]
+    assert calls(fakes, "az")[1] == [
+        "repos", "pr", "list", "--org", "https://dev.azure.com/acme", "--project", "Shop",
+        "--repository", "checkout", "--creator", "dev@acme.example", "--status", "active",
+        "--top", "30", "--detect", "false", "-o", "json"]
+
+
+# The shape of what `gh` returns is checked once, in `forge.py` (the one place
+# that reads the CLI's answer); the boot trusts what the forge hands it. These
+# reach that check through a fake `gh`, end to end, so the line the boot prints
+# is the one a forge.py that stopped checking would break.
+
+def test_c4_the_boot_refuses_an_answer_that_is_not_a_list(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_OUT", '{"number": 4, "headRefName": "feat/x"}')
+    prs, why = forge.open_prs_by_me(repo, timeout=5)
+    assert prs is None and why and "not a list" in why, (prs, why)
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "not a list" in said[0], \
+        f"an object from gh was read as pull requests: {said}"
+
+
+def test_c4_the_boot_skips_entries_that_are_not_pull_requests(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_OUT", '["feat/x", 3, {"number": 4, "headRefName": "feat/y"}]')
+    prs, why = forge.open_prs_by_me(repo, timeout=5)
+    assert why is None and prs == [{"number": 4, "headRefName": "feat/y"}], (prs, why)
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and "1 open pull request(s)" in said[0], said
+    assert any("#4 feat/y" in line for line in said), said
+
+
+def test_c4_gh_timeouts_keep_their_own_sentence(fakes, monkeypatch):
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_SLEEP", "3")
+    said = sb.awaiting_review(repo, timeout=1)
+    assert said and "did not answer in 1s" in said[0], said
+
+
+def test_c4_no_write_to_the_forge_and_no_policy_bypass():
+    path = os.path.join(SCRIPTS, "forge.py")
+    assert os.path.isfile(path), "daw/scripts/forge.py is missing"
+    src = open(path, encoding="utf-8").read()
+    assert "bypass" not in src, "forge.py names a policy bypass"
+    for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
+        assert verb not in src, f"forge.py builds a command that writes: {verb}"
+
+
+# ── C5: the slug is org/project/repo on Azure DevOps, owner/repo on GitHub ───
+
+@pytest.mark.parametrize("url,org,project,repo", [
+    ("git@ssh.dev.azure.com:v3/o/p/r", "o", "p", "r"),
+    ("https://dev.azure.com/o/p/_git/r", "o", "p", "r"),
+    ("https://o@dev.azure.com/o/My%20Proj/_git/r.git", "o", "My Proj", "r"),
+    ("https://o.visualstudio.com/DefaultCollection/p/_git/r", "o", "p", "r"),
+    ("https://o.visualstudio.com/p/_git/r", "o", "p", "r"),
+    ("o@vs-ssh.visualstudio.com:v3/o/p/r", "o", "p", "r"),
+    ("ssh://git@ssh.dev.azure.com/v3/o/p/r", "o", "p", "r"),
+    ("https://dev.azure.com/o/p/_git/web.app", "o", "p", "web.app"),
+    ("https://dev.azure.com/o/p/_git/r/", "o", "p", "r"),
+    # A repository named like its project: Azure DevOps leaves the project out.
+    ("https://dev.azure.com/o/_git/r", "o", "r", "r"),
+    ("https://o@dev.azure.com/o/_git/r.git", "o", "r", "r"),
+    ("https://o.visualstudio.com/_git/r", "o", "r", "r"),
+    ("https://o.visualstudio.com/DefaultCollection/_git/r", "o", "r", "r"),
+])
+def test_c5_azure_remotes_name_org_project_and_repo(url, org, project, repo):
+    got = forge.parse_remote(url)
+    assert got == {"provider": "azure", "org": org, "project": project, "repo": repo,
+                   "slug": "%s/%s/%s" % (org, project, repo)}, got
+
+
+@pytest.mark.parametrize("url", [
+    "https://dev.azure.com/o/p/r",                    # no _git
+    "git@ssh.dev.azure.com:v2/o/p/r",                 # not v3
+    "git@ssh.dev.azure.com:v3/o/p",                   # two parts
+    "https://dev.azure.com/o/p/_git/r/extra",
+])
+def test_c5_a_malformed_azure_remote_is_no_slug(url):
+    assert forge.parse_remote(url) is None, url
+
+
+@pytest.mark.parametrize("url,slug", [
+    ("https://github.com/a/next.js.git", "a/next.js"),
+    ("https://github.com/a/next.js", "a/next.js"),
+    ("git@github.com:acme/ws.git", "acme/ws"),
+    ("ssh://git@github.com/acme/ws.git", "acme/ws"),
+    ("https://github.com/acme/ws/", "acme/ws"),
+])
+def test_c5_a_github_slug_keeps_its_two_parts(url, slug):
+    got = forge.parse_remote(url)
+    assert got == {"provider": "github", "owner": slug.split("/")[0],
+                   "repo": slug.split("/")[1], "slug": slug}, got
+    fip = _load("fip_forge", "daw/scripts/family_index_pr.py")
+    assert fip._slug_from_url(url) == slug, "family_index_pr's GitHub slug moved"
+
+
+def test_c5_the_family_slug_stays_github_only_until_stage_2():
+    fip = _load("fip_forge2", "daw/scripts/family_index_pr.py")
+    assert fip._slug_from_url("https://dev.azure.com/o/p/_git/r") is None
+
+
+def test_c4_a_value_that_reads_as_a_flag_never_reaches_az(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    assert forge.pr_list_by_head(repo, "--help") is forge.NO_VERDICT
+    assert forge.pr_view(repo, "-1") is forge.NO_VERDICT
+    assert calls(fakes, "az") == []
+
+
+@pytest.mark.parametrize("number", ["\u00b2", "\u0664\u0661"])
+def test_c4_az_pr_show_takes_only_an_ascii_number(fakes, monkeypatch, number):
+    # `str.isdigit()` says yes to a superscript or an Arabic-Indic digit too.
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41)))
+    assert forge.pr_view(repo, number) is forge.NO_VERDICT
+    assert calls(fakes, "az") == []
+    assert forge.pr_view(repo, 41)["number"] == 41
+
+
+def test_c4_a_pr_of_another_repository_is_no_verdict(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, repo="payments")))
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+
+
+def test_c4_a_pr_of_a_same_named_repository_in_another_project_is_no_verdict(
+        fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE, branch="main")
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41, project="Payments")))
+    assert forge.pr_view(repo, 41) is forge.NO_VERDICT
+    monkeypatch.setenv("AZ_SHOW_OUT", json.dumps(az_pr(41)))
+    assert forge.pr_view(repo, 41)["number"] == 41
+
+
+def test_c4_the_boot_does_not_drop_a_pr_of_the_wrong_shape(fakes, monkeypatch):
+    repo = make_repo(fakes, AZURE)
+    monkeypatch.setenv("AZ_ME_OUT", "dev@acme.example\n")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(1, branch="feat/a", title="a"),
+                                                  {"pullRequestId": "2"}]))
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "shape" in said[0], \
+        f"a malformed PR was dropped and the count printed anyway: {said}"
+
+
+@pytest.mark.parametrize("number", ["feat/T-1-x", "-R", "https://github.com/a/b/pull/1",
+                                    "\u00b2", "\u0664\u0661"])
+def test_c4_gh_pr_view_takes_only_a_number(fakes, monkeypatch, number):
+    repo = make_repo(fakes, GITHUB, branch="main")
+    monkeypatch.setenv("GH_VIEW_OUT", json.dumps({"state": "OPEN", "headRefName": "feat/T-1-x"}))
+    assert forge.pr_view(repo, number) is forge.NO_VERDICT
+    assert calls(fakes, "gh") == []
+    assert forge.pr_view(repo, 41)["state"] == "OPEN"
+
+
+# ── `forge: azure` on a remote whose host is not Azure's ─────────────────────
+
+@pytest.mark.parametrize("url", [
+    "https://git.corp.example/mirror/acme/Shop/_git/checkout",
+    "git@proxy.corp.example:v3/acme/Shop/checkout",
+])
+def test_forge_azure_on_a_mirror_reads_the_coordinates_in_its_path(fakes, monkeypatch, url):
+    repo = make_repo(fakes, url)
+    write_config(repo, "version: 1\nforge: azure\n")
+    monkeypatch.setenv("AZ_LIST_OUT", json.dumps([az_pr(41)]))
+    assert gate(repo) is None
+    argv = calls(fakes, "az")[0]
+    assert argv[:9] == ["repos", "pr", "list", "--org", "https://dev.azure.com/acme",
+                        "--project", "Shop", "--repository", "checkout"], argv
+    assert calls(fakes, "gh") == []
+
+
+def test_forge_azure_on_a_mirror_without_the_coordinates_says_why(fakes, monkeypatch):
+    repo = make_repo(fakes, "https://git.corp.example/checkout.git")
+    write_config(repo, "version: 1\nforge: azure\n")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
+    said = sb.awaiting_review(repo, timeout=5)
+    assert said and CANNOT in said[0] and "Azure DevOps" in said[0], said
+    assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
+
+
+# ── C6: every Azure path has a mutation the suite is measured against ────────
+
+# One mutation of `forge.py` for each Azure path: host detection (one per host
+# form), each state mapping, the `refs/heads/` strip, failure → no verdict, the
+# three-part slug and the config override. Each must name its path in its label.
+AZURE_PATHS = [
+    "dev.azure.com https remote", "ssh.dev.azure.com remote", "vs-ssh.visualstudio.com remote",
+    "*.visualstudio.com remote", "host matched as a substring",
+    "`active`", "`completed`", "`abandoned`", "unknown state",
+    "`refs/heads/`", "gate: az exits non-zero", "az cannot run", "az answers the wrong shape",
+    "three-part slug", "percent-encoded", "DefaultCollection",
+    "`forge:` override", "invalid .daw/config.yml",
+    "a GitHub remote", "a value starting with `-`", "another repository",
+    "boot: az exits non-zero", "boot: votes",
+]
+
+
+def test_c6_the_azure_tests_run_with_no_azure_devops_reachable(fakes):
+    # The fake az is the only az on PATH: nothing above reached a network.
+    import shutil
+    assert shutil.which("az") == str(fakes / "bin" / "az")
+
+
+def test_c6_mutate_names_one_mutation_per_azure_path():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    mut = _load("mutate_forge", "scripts/mutate.py")
+    on_forge = [label for label, apply in mut.MUTATIONS
+                if getattr(apply, "probe", (None, None))[1] == "daw/scripts/forge.py"
+                and label.startswith("Azure DevOps")]
+    for path in AZURE_PATHS:
+        hits = [label for label in on_forge if path in label]
+        assert len(hits) == 1, f"the Azure path {path!r} has {len(hits)} mutations: {hits}"
+        assert hits[0] in out.stdout, f"--list does not name {hits[0]!r}"
+
+
+def test_c1_an_empty_gh_answer_still_reads_as_it_did(fakes, monkeypatch):
+    # Before the forge layer, `gh pr list` printing nothing read as `[]`: the
+    # branch has no pull request, and the gate refused. GitHub keeps that.
+    repo = make_repo(fakes, GITHUB)
+    monkeypatch.setenv("GH_LIST_OUT", "")
+    assert forge.pr_list_by_head(repo, "feat/T-1-x") == []
+    assert gate(repo) and "the forge has none" in gate(repo)
