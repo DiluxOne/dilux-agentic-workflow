@@ -2028,8 +2028,14 @@ MUTATIONS = [
      # to the same string and prints the same line, so nothing could kill it and
      # the run reported it surviving for two releases. An equivalent mutant is a
      # line in a list.
+     #
+     # The anchor carries the comment above the PRD's print: #99 put a second
+     # copy of the line in the change's branch, earlier in the file, and a bare
+     # anchor moved this fault onto that copy, which no PRD check runs.
      edit("daw/scripts/validate_prd.py",
+          '    # output it governs, in the same context window, every single run.\n'
           '    print("Show the user this table IN FULL',
+          '    # output it governs, in the same context window, every single run.\n'
           '    _ = ("Show the user this table IN FULL')),
 
     ("the protocol stops saying a re-validation prints the table",
@@ -3576,6 +3582,10 @@ MUTATIONS = [
      edit("daw/scripts/validate_verify.py",
           "            change = daw_change.find_change(daw_receipt.repo_root(args.report), ticket)",
           "            change = None")),
+    ("the change's validation stops telling the model to show the table it just printed (#99)",
+     edit("daw/scripts/validate_prd.py",
+          '        print("Seals: " + change)\n    print("Show the user this table IN FULL',
+          '        print("Seals: " + change)\n    _ = ("Show the user this table IN FULL')),
     ("a phase cites a validation rule the catalog does not define",
      edit("daw/rules/define.instructions.md", "(F-PRD-02, F-PRD-07)", "(F-PRD-02, F-PRD-77)")),
     ("a tier stops being documented in the schema of the file it is written into",

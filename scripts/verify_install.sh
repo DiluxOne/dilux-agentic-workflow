@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=917
+EXPECT_MUTATIONS=918
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -8409,7 +8409,8 @@ def c_pass():
     sealed = daw_receipt.change_sealed(os.path.realpath(r), CH)
     rec = os.path.join(r, ".daw-sessions", "prd-validated-" + daw_receipt.digest_of(sealed))
     return (p.returncode == 0 and os.path.isfile(rec)
-            and "openspec: %s" % CH in open(rec).read().splitlines() and gate(r) is None)
+            and "openspec: %s" % CH in open(rec).read().splitlines() and gate(r) is None
+            and "Show the user this table IN FULL" in p.stdout)
 case("pass", c_pass)
 case("f01", lambda: red(prd(repo(spec_md=SPEC.replace(
     "#### Scenario: AC-03 Columns in screen order\n- **WHEN** the owner exports a list\n"
@@ -8513,8 +8514,8 @@ case("ver", c_ver)
 open(res, "w").write("".join("%s=%s\n" % kv for kv in sorted(out.items())))
 PYOSD
 osd() { grep -qx "$1=ok" "$OSD_RES" 2>/dev/null; }
-osd pass && ok "a change written as the template says passes validate_prd.py, its receipt seals the change, and the define gate opens on it" \
-  || bad "the template's change does not pass, is not sealed whole, or does not open the define gate"
+osd pass && ok "a change written as the template says passes validate_prd.py, its receipt seals the change, the define gate opens on it, and the table goes out with the demand to show it" \
+  || bad "the template's change does not pass, is not sealed whole, does not open the define gate, or its table goes out with nothing telling anyone to show it"
 osd f01 && ok "F-PRD-01 on a change: an FR requirement with no scenario fails, named" \
   || bad "an FR requirement of the change with no AC scenario passes F-PRD-01"
 osd f02 && ok "F-PRD-02 on a change: a THEN that \"works correctly\" fails, quoted" \

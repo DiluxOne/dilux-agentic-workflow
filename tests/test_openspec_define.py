@@ -164,6 +164,12 @@ def test_c1_the_template_change_passes_and_its_receipt_seals_every_file(repo):
     assert define_gate(repo) is None, "the define gate does not open on the change's receipt"
 
 
+def test_c1_the_change_s_table_goes_out_with_the_demand_to_show_it(repo):
+    out = validate(repo)
+    assert out.returncode == 0, out.stdout[-2500:] + out.stderr
+    assert "Show the user this table IN FULL" in out.stdout, out.stdout[-1500:]
+
+
 def test_c1_the_validator_finds_the_change_from_the_prd_path_it_was_given(repo):
     out = validate(repo, target=repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET))
     assert out.returncode == 0, out.stdout[-1500:] + out.stderr
