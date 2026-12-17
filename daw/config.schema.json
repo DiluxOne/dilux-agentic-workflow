@@ -2,19 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/config.schema.json",
   "title": "DAW's settings for one project: .daw/config.yml",
-  "description": "Committed in the project and read by daw/scripts/daw_config.py, the one reader. A project without the file keeps today's flow, exactly as if it said `spec-format: daw`. Written by /daw-init (daw/scripts/daw_init.py).",
+  "description": "Committed in the project and read by daw/scripts/daw_config.py, the one reader. A project without the file keeps today's flow, exactly as if it said `spec-format: daw`. Written by /daw-init (daw/scripts/daw_init.py). Every key says who may change it, and the reader refuses a schema key that does not: `x-daw-levels` lists the levels whose file may set it (`organization`, the workspace's `.daw/config.yml`, which is the repository's own file until a workspace is found; `repository`, the repository's file when it is not the workspace; `user`, `~/.daw/config.yml`), and `x-daw-merge` says how a lower level may move what a higher one set: `lower` (a number only goes down), `higher` (only up), `subset` (a list only loses items), `superset` (a list only gains items), `allowed-in` (one of the list the organization sets in the sibling key that `x-daw-allowed-in` names), `stricter-enum` (an enum written loosest first only moves towards its strict end), `fixed` (only the organization sets it) or `own` (the lowest level that sets it wins). A move against its direction is refused, never clamped. docs/INSTALL.md explains the levels.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
   "properties": {
     "version": {
-      "description": "The format of this file. Only 1 exists.",
-      "const": 1
+      "description": "The format of this file. 1 is flat `key: value` lines; 2 also reads nested mappings and lists. Each file has its own: it is never merged.",
+      "enum": [1, 2],
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "own"
     },
     "spec-format": {
       "description": "How a ticket's spec is written. `daw`: the spec carries the what and the how, as it always has. `openspec`: the spec names one `openspec/changes/<name>`, writes only the how (blocks, tests, order, gates), and its receipt seals that change too.",
       "enum": ["daw", "openspec"],
-      "default": "daw"
+      "default": "daw",
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "fixed"
     }
   }
 }
