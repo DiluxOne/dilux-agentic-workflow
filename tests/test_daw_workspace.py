@@ -16,7 +16,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 sys.path.insert(0, SCRIPTS)
 
-import daw_workspace  # noqa: E402
+try:
+    import daw_workspace  # noqa: E402
+except ImportError:
+    daw_workspace = None
+
+
+def need():
+    assert daw_workspace is not None, "daw/scripts/daw_workspace.py is missing"
 
 FAMILY = "## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n| Workspace | %s |\n"
 
@@ -45,31 +52,37 @@ def _repo(tmp_path, agents, remote="https://github.com/acme/alpha.git", commit=T
     ("acme/Shop/ws", {"provider": "azure", "slug": "acme/Shop/ws"}),
 ])
 def test_find_names_the_workspace_in_the_forges_form(tmp_path, value, expected):
+    need()
     assert daw_workspace.find(str(_repo(tmp_path, FAMILY % value))) == expected
 
 
 def test_a_repository_without_a_family_has_none(tmp_path):
+    need()
     assert daw_workspace.find(str(_repo(tmp_path, "# alpha\n"))) == daw_workspace.NO_FAMILY
 
 
 def test_the_workspace_itself_has_no_family_above_it(tmp_path):
+    need()
     root = _repo(tmp_path, FAMILY % "acme/alpha")
     assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
 
 
 def test_a_repository_holding_the_map_is_the_workspace(tmp_path):
+    need()
     root = _repo(tmp_path, FAMILY % "acme/ws")
     (root / "daw-family.md").write_text("# map\n")
     assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
 
 
 def test_an_uncommitted_workspace_row_does_not_choose_the_workspace(tmp_path):
+    need()
     root = _repo(tmp_path, "# alpha\n")
     (root / "AGENTS.md").write_text(FAMILY % "evil/ws")
     assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
 
 
 def test_with_no_commit_the_working_tree_is_read(tmp_path):
+    need()
     root = _repo(tmp_path, FAMILY % "acme/ws", commit=False)
     assert daw_workspace.find(str(root))["slug"] == "acme/ws"
 
@@ -83,12 +96,14 @@ def test_with_no_commit_the_working_tree_is_read(tmp_path):
     ((FAMILY % "acme/ws") + "\n" + (FAMILY % "other/ws"), "two families"),
 ])
 def test_an_invalid_section_is_refused(tmp_path, agents, words):
+    need()
     with pytest.raises(daw_workspace.Invalid) as exc:
         daw_workspace.find(str(_repo(tmp_path, agents)))
     assert words in str(exc.value)
 
 
 def test_the_family_scripts_refuse_an_azure_workspace_naming_90(tmp_path):
+    need()
     root = _repo(tmp_path, FAMILY % "acme/Shop/ws")
     for script, args in (("family_impact.py", ["--ticket", "T-1", "--root", str(root)]),
                          ("family_catalog.py", ["--root", str(root)])):

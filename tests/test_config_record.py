@@ -17,7 +17,10 @@ import sys
 
 import pytest
 
-from fakecli import FakeCLI
+try:
+    from fakecli import FakeCLI
+except ImportError:            # before #100: no fakes, and each test says so
+    FakeCLI = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
@@ -50,7 +53,14 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def fakes(tmp_path, monkeypatch):
-    return FakeCLI(tmp_path, monkeypatch)
+    return FakeCLI(tmp_path, monkeypatch) if FakeCLI else None
+
+
+def need():
+    """What #100 adds, asked as an assertion: before it, every test here fails
+    on this line, not on an import or a missing attribute."""
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert hasattr(daw_config, "record"), "daw_config.record is missing"
 
 
 def repo(tmp_path, name="alpha", workspace="acme/ws", own=None,
@@ -89,6 +99,7 @@ def recorded(root, ticket="T-1"):
 # ── C1: a member repository reads its workspace's rule ───────────────────────
 
 def test_c1_member_gets_the_workspace_rule_at_organization_level(tmp_path, home, fakes):
+    need()
     fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
     alpha = repo(tmp_path)
     config = daw_config.record(str(alpha), "T-1")
@@ -112,6 +123,7 @@ def write_state(root, phase, ticket, config):
 
 def test_c2_the_recorded_config_holds_for_the_ticket_and_the_next_gets_the_new(
         tmp_path, home, fakes):
+    need()
     fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
     alpha = repo(tmp_path)
     config = daw_config.record(str(alpha), "T-1")
@@ -153,6 +165,7 @@ def leave_classify(root):
 
 def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
         tmp_path, home, fakes):
+    need()
     fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
     alpha = repo(tmp_path, own="version: 1\nspec-format: daw\n")
     classify(alpha)
@@ -170,6 +183,7 @@ def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
 # ── C4: an unreachable workspace refuses, with the remedies ──────────────────
 
 def test_c4_an_unreachable_workspace_refuses_and_records_nothing(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {"api": {"err": "gh: could not resolve host api.github.com\n", "rc": 1}})
     alpha = repo(tmp_path)
     classify(alpha)
@@ -187,6 +201,7 @@ def test_c4_an_unreachable_workspace_refuses_and_records_nothing(tmp_path, home,
 
 
 def test_c4_a_sibling_clone_that_cannot_be_fetched_refuses_too(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
     alpha = repo(tmp_path)
     ws = repo(tmp_path, name="ws", workspace=None, own="version: 1\nspec-format: openspec\n")
@@ -204,6 +219,7 @@ def test_c4_a_sibling_clone_that_cannot_be_fetched_refuses_too(tmp_path, home, f
 
 
 def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
     alpha = repo(tmp_path)
     upstream = repo(tmp_path, name="upstream", workspace=None,
@@ -237,6 +253,7 @@ def _leaves_quietly(tmp_path, root, fakes):
 
 
 def test_c7_a_standalone_repository_is_its_own_organization_level(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {}).add("az", {}).git()
     alpha = repo(tmp_path, workspace=None, own="version: 1\nspec-format: openspec\n")
     state = _leaves_quietly(tmp_path, alpha, fakes)
@@ -248,6 +265,7 @@ def test_c7_a_standalone_repository_is_its_own_organization_level(tmp_path, home
 
 
 def test_c7_the_workspace_itself_reads_only_its_own_file(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {}).add("az", {}).git()
     ws = repo(tmp_path, name="ws", workspace="acme/ws",
               own="version: 1\nspec-format: openspec\n")
@@ -262,6 +280,7 @@ def test_c7_the_workspace_itself_reads_only_its_own_file(tmp_path, home, fakes):
 
 
 def test_c7_no_family_and_no_file_still_records_the_defaults(tmp_path, home, fakes):
+    need()
     fakes.add("gh", {}).add("az", {}).git()
     alpha = repo(tmp_path, workspace=None)
     state = _leaves_quietly(tmp_path, alpha, fakes)
@@ -272,6 +291,7 @@ def test_c7_no_family_and_no_file_still_records_the_defaults(tmp_path, home, fak
 
 @pytest.mark.parametrize("ticket", ["../x", "a/b", "", ".hidden", None])
 def test_a_ticket_that_cannot_name_a_file_records_nothing(tmp_path, home, ticket):
+    need()
     alpha = repo(tmp_path, workspace=None)
     with pytest.raises(daw_config.Invalid):
         daw_config.record(str(alpha), ticket)

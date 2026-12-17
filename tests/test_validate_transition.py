@@ -2060,6 +2060,7 @@ def test_c6_a_mutation_restoring_the_substring_test_is_caught_at_both_gates(tmp_
 def _recorded_repo(tmp_path, monkeypatch):
     """A standalone repository whose ticket T-1 left CLASSIFY through the
     helper, so its config is recorded and witnessed: (repo, state)."""
+    assert hasattr(vt, "config_record_missing"), "the gate of #100 is missing"
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     repo = tmp_path / "r"
     (repo / ".daw").mkdir(parents=True)

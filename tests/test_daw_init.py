@@ -12,19 +12,30 @@ import sys
 
 import pytest
 
-from fakecli import FakeCLI
+try:
+    from fakecli import FakeCLI
+except ImportError:            # before #100: no fakes, and each test says so
+    FakeCLI = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 INIT = os.path.join(SCRIPTS, "daw_init.py")
 sys.path.insert(0, SCRIPTS)
 
-import daw_workspace  # noqa: E402
+try:
+    import daw_workspace  # noqa: E402
+except ImportError:
+    daw_workspace = None
+
+
+def need():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert daw_workspace is not None, "daw/scripts/daw_workspace.py is missing"
 
 
 @pytest.fixture()
 def fakes(tmp_path, monkeypatch):
-    return FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    return FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {}) if FakeCLI else None
 
 
 def init(repo, *args):
@@ -40,6 +51,7 @@ def member(tmp_path):
 
 
 def test_c8_a_github_workspace_gets_the_codeowners_line(tmp_path, fakes):
+    need()
     alpha = member(tmp_path)
     r = init(alpha, "--family", "family", "--workspace", "acme/ws", "--owners", "@acme/leads")
     assert r.returncode == 0, r.stderr
@@ -53,6 +65,7 @@ def test_c8_a_github_workspace_gets_the_codeowners_line(tmp_path, fakes):
 
 
 def test_c8_an_azure_workspace_gets_the_branch_policy_steps(tmp_path, fakes):
+    need()
     alpha = member(tmp_path)
     r = init(alpha, "--family", "family", "--workspace", "acme/Shop/ws")
     assert r.returncode == 0, r.stderr
@@ -67,12 +80,14 @@ def test_c8_an_azure_workspace_gets_the_branch_policy_steps(tmp_path, fakes):
 
 
 def test_c8_the_owners_are_a_placeholder_when_not_given(tmp_path, fakes):
+    need()
     r = init(member(tmp_path), "--family", "family", "--workspace", "acme/ws")
     assert r.returncode == 0, r.stderr
     assert "/.daw/config.yml <owners>" in r.stdout
 
 
 def test_c8_an_existing_family_section_is_kept_unless_forced(tmp_path, fakes):
+    need()
     alpha = member(tmp_path)
     assert init(alpha, "--family", "family", "--workspace", "acme/ws").returncode == 0
     r = init(alpha, "--family", "family", "--workspace", "other/ws")
@@ -91,6 +106,7 @@ def test_c8_an_existing_family_section_is_kept_unless_forced(tmp_path, fakes):
     ["--family", "family", "--workspace", "acme/ws", "--owners", "a;rm"],
 ])
 def test_c8_a_family_without_a_valid_workspace_is_refused(tmp_path, fakes, args):
+    need()
     alpha = member(tmp_path)
     r = init(alpha, *args)
     assert r.returncode == 1, r.stdout
@@ -98,6 +114,7 @@ def test_c8_a_family_without_a_valid_workspace_is_refused(tmp_path, fakes, args)
 
 
 def test_c8_alone_records_nothing_and_proposes_nothing(tmp_path, fakes):
+    need()
     alpha = member(tmp_path)
     r = init(alpha, "--family", "alone")
     assert r.returncode == 0, r.stderr

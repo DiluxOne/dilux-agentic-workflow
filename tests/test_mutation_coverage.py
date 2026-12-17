@@ -64,6 +64,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
 
 
 def _source(name):
+    path = os.path.join(ROOT, "tests", name)
+    assert os.path.isfile(path), "tests/%s is missing" % name
     with open(os.path.join(ROOT, "tests", name), encoding="utf-8") as fh:
         return fh.read()
 
@@ -80,8 +82,7 @@ def test_the_tests_that_reach_a_forge_put_the_fakes_first_on_path():
         src = _source(name)
         assert "from fakecli import FakeCLI" in src, name
         assert "FakeCLI(tmp_path, monkeypatch)" in src, name
-    with open(os.path.join(ROOT, "tests", "fakecli.py"), encoding="utf-8") as fh:
-        fake = fh.read()
+    fake = _source("fakecli.py")
     # The fake answers only the routes a test gave it; anything else fails.
     assert 'sys.stderr.write("no route for: %s\\n" % line)' in fake
     assert "if \"fetch\" in args:" in fake, "the fake git lets a fetch reach the network"

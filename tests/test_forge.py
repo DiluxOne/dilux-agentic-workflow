@@ -696,7 +696,15 @@ def test_c1_an_empty_gh_answer_still_reads_as_it_did(fakes, monkeypatch):
 
 # ── file_at_default: a file of another repository (#100) ─────────────────────
 
-from fakecli import FakeCLI  # noqa: E402
+try:
+    from fakecli import FakeCLI  # noqa: E402
+except ImportError:
+    FakeCLI = None
+
+
+def need():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert hasattr(forge, "file_at_default"), "forge.file_at_default is missing"
 
 _SHA_A = "a" * 40
 _TEXT = "version: 1\nspec-format: openspec\n"
@@ -732,6 +740,7 @@ def _az_routes(item=None):
 
 
 def test_file_at_default_reads_github_through_gh(tmp_path, monkeypatch):
+    need()
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", {})
     got = forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path))
     assert got == {"text": _TEXT, "sha": _SHA_A}
@@ -742,6 +751,7 @@ def test_file_at_default_reads_github_through_gh(tmp_path, monkeypatch):
 
 
 def test_file_at_default_reads_azure_through_az(tmp_path, monkeypatch):
+    need()
     fakes = FakeCLI(tmp_path, monkeypatch).add("az", _az_routes()).add("gh", {})
     got = forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path))
     assert got == {"text": _TEXT, "sha": _SHA_A}
@@ -757,12 +767,14 @@ def test_file_at_default_reads_azure_through_az(tmp_path, monkeypatch):
     dict(_gh_routes(), **{"api repos/acme/ws/commits/main --jq .sha": {"out": "\n"}}),
 ], ids=["auth", "server-error", "not-json", "not-a-file", "no-sha"])
 def test_a_failing_gh_is_no_verdict_never_an_empty_file(tmp_path, monkeypatch, routes):
+    need()
     FakeCLI(tmp_path, monkeypatch).add("gh", routes)
     assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) \
         is forge.NO_VERDICT
 
 
 def test_a_slow_gh_is_no_verdict(tmp_path, monkeypatch):
+    need()
     FakeCLI(tmp_path, monkeypatch).add("gh", {"api": {"sleep": 3}})
     monkeypatch.setattr(forge, "TIMEOUT", 1)
     assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) \
@@ -770,6 +782,7 @@ def test_a_slow_gh_is_no_verdict(tmp_path, monkeypatch):
 
 
 def test_gh_404_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
+    need()
     FakeCLI(tmp_path, monkeypatch).add(
         "gh", _gh_routes(file_err="gh: Not Found (HTTP 404)\n"))
     assert forge.file_at_default("acme/ws", ".daw/config.yml", str(tmp_path)) == \
@@ -783,12 +796,14 @@ def test_gh_404_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
     {"out": json.dumps({"content": _TEXT, "commitId": "nope"})},
 ], ids=["refused", "not-json", "no-commit", "bad-commit"])
 def test_a_failing_az_is_no_verdict_never_an_empty_file(tmp_path, monkeypatch, item):
+    need()
     FakeCLI(tmp_path, monkeypatch).add("az", _az_routes(item))
     assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) \
         is forge.NO_VERDICT
 
 
 def test_a_slow_az_is_no_verdict(tmp_path, monkeypatch):
+    need()
     FakeCLI(tmp_path, monkeypatch).add("az", {"repos": {"sleep": 3}})
     monkeypatch.setattr(forge, "TIMEOUT", 1)
     assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) \
@@ -796,6 +811,7 @@ def test_a_slow_az_is_no_verdict(tmp_path, monkeypatch):
 
 
 def test_az_tf401174_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
+    need()
     FakeCLI(tmp_path, monkeypatch).add("az", _az_routes(
         {"err": "ERROR: TF401174: The item '/.daw/config.yml' could not be found\n", "rc": 1}))
     assert forge.file_at_default("acme/Shop/ws", ".daw/config.yml", str(tmp_path)) == \
@@ -808,6 +824,7 @@ def test_az_tf401174_is_an_absent_file_at_that_commit(tmp_path, monkeypatch):
     ("acme/-p/ws", ".daw/config.yml"), ("../ws", ".daw/config.yml"), ("acme/..", ".daw/config.yml"),
 ])
 def test_a_slug_or_path_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, path):
+    need()
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", _az_routes())
     assert forge.file_at_default(slug, path, str(tmp_path)) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
