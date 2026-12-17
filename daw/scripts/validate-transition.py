@@ -2210,8 +2210,8 @@ def _spec_sealed(path, text, root):
     """The spec's text and the OpenSpec change it names, as `(text, why_not)`.
 
     `daw_receipt.sealed_text`, the one definition the validator also hashes. It
-    goes by what the SPEC names, never by `.daw/config.yml`: switching the config
-    back to `daw` must not reopen a gate over a change edited after approval.
+    goes by what the SPEC names, never by the ticket's `what` or a setting: a
+    legacy ticket whose spec named a change keeps that change sealed.
     Fails closed when the module cannot be loaded and the spec names a change.
     """
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

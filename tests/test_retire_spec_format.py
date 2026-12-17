@@ -491,3 +491,59 @@ def test_c5_the_spec_template_names_the_change_and_only_it():
     assert "OpenSpec variant" not in skill and "— canonical\n\n```markdown\n# Spec" not in skill
     assert skill.count("**OpenSpec change:** openspec/changes/") >= 2, \
         "the spec template and its worked example do not both name the change"
+
+
+# ── C6: every criterion has its fixtures, and every removed branch a fault ───
+
+REMOVED_BRANCHES = {
+    "#101: a PRD on disk wins at the define gate again for a ticket with what: openspec":
+        "daw/scripts/validate-transition.py",
+    "#101: the OpenSpec bridge is skipped again for a FEATURE with what: openspec":
+        "daw/scripts/validate_spec.py",
+    "#101: transition.py stops recording what: openspec on the edge out of CLASSIFY":
+        "daw/scripts/transition.py",
+    "#101: the hook lets `what` be removed or changed mid-ticket":
+        "daw/scripts/validate-transition.py",
+    "#101: a config that still sets spec-format is refused instead of warned about":
+        "daw/scripts/daw_config.py",
+    "/daw-init writes the retired spec-format into .daw/config.yml again":
+        "daw/scripts/daw_init.py",
+    "#101: the PRD template is back in an installed skill":
+        "skills/daw-create-prd/SKILL.md",
+}
+
+
+def _mutations():
+    return _load("mutate_retire", os.path.join(ROOT, "scripts", "mutate.py")).MUTATIONS
+
+
+def test_c6_every_removed_branch_has_a_fault_in_mutate():
+    declared = {label: getattr(fault, "probe", (None, None))[1] for label, fault in _mutations()}
+    for label, rel in REMOVED_BRANCHES.items():
+        assert label in declared, "scripts/mutate.py has no fault for: %s" % label
+        assert declared[label] == rel, (label, declared[label])
+    assert not [label for label in declared if "spec_format" in label or "spec-format: openspec"
+                in label], "a mutation still targets the retired spec-format branch"
+
+
+def test_c6_every_fault_still_applies_to_the_tree(tmp_path):
+    faults = {label: fault for label, fault in _mutations() if label in REMOVED_BRANCHES}
+    for label, fault in faults.items():
+        _, rel, old, _new, _last, _parse = fault.probe
+        text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        assert old in text, "the fault %r no longer finds what it breaks in %s" % (label, rel)
+
+
+def test_c6_every_criterion_is_covered_here_without_a_model():
+    source = open(os.path.abspath(__file__), encoding="utf-8").read()
+    for c in ("c1", "c2", "c3", "c4", "c5", "c6"):
+        assert ("def test_%s_" % c) in source, "no test for %s" % c.upper()
+    for word in ("anthropic", "opencode run", "claude -p", "--model"):
+        assert word not in source.replace('"%s"' % word, ""), word
+
+
+def test_c6_the_suite_pins_the_new_mutation_total():
+    suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
+    import re
+    pinned = int(re.search(r"^EXPECT_MUTATIONS=(\d+)$", suite, re.M).group(1))
+    assert pinned == len(_mutations())
