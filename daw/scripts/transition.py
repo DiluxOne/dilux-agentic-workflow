@@ -149,8 +149,10 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # `autonomy` resets with the ticket, for the reason tier and gates do:
         # otherwise the next request inherits a decision to stop asking that
         # nobody made for it. The hook refuses an IDLE state that keeps it.
-        for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy", "config"):
+        for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy"):
             new_state[key] = None
+        # The recorded config ends with the ticket too (#100).
+        new_state["config"] = None
         new_state["gates"] = {}
     else:
         if tier is not None:
@@ -768,8 +770,8 @@ def main():
         _reason = (vt.context_check_missing(_root, old_state, new_state)
                    or vt.impact_receipt_missing(_root, old_state, new_state)
                    or vt.decisions_record_missing(_root, old_state, new_state)
-                   or vt.family_split_pause_missing(_root, old_state, new_state)
-                   or vt.config_record_missing(_root, old_state, new_state))
+                   or vt.family_split_pause_missing(_root, old_state, new_state))
+        _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)
             sys.exit(2)

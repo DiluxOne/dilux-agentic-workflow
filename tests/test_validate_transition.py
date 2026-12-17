@@ -2183,3 +2183,10 @@ def test_the_config_cannot_appear_mid_ticket(tmp_path, monkeypatch):
 def test_at_idle_the_config_is_null():
     why = refusal(state(), dict(state(), config={"workspace_sha": None, "digest": "x"}))
     assert why and "at IDLE `config` must be null" in why
+
+
+@pytest.mark.parametrize("bad", ["x", {"digest": 5}, {"digest": "d", "extra": 1}, []])
+def test_config_has_one_shape(bad):
+    old = state("DEFINE", "FEATURE", "T-1", history=[entry("IDLE", "CLASSIFY")])
+    why = refusal(old, dict(old, config=bad))
+    assert why and "`config` must be `{workspace_sha, digest}` or null" in why

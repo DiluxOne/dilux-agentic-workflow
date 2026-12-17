@@ -268,3 +268,11 @@ def test_c7_no_family_and_no_file_still_records_the_defaults(tmp_path, home, fak
     rec = recorded(alpha)
     assert rec["effective"] is None and rec["organization"]["text"] is None
     assert state["config"]["digest"] == daw_config.digest(None, None)
+
+
+@pytest.mark.parametrize("ticket", ["../x", "a/b", "", ".hidden", None])
+def test_a_ticket_that_cannot_name_a_file_records_nothing(tmp_path, home, ticket):
+    alpha = repo(tmp_path, workspace=None)
+    with pytest.raises(daw_config.Invalid):
+        daw_config.record(str(alpha), ticket)
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions"))
