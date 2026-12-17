@@ -459,6 +459,158 @@ def pr_view(root, number):
     return _gh_view(root, number)
 
 
+# ── a file of another repository (#100) ──────────────────────────────────────
+#
+# The workspace's `.daw/config.yml` is read from the forge, at the commit the
+# default branch points at. Three answers again: `{"text", "sha"}`, with
+# `text: None` only when the forge says the file is not there (gh's `HTTP 404`,
+# az's `TF401174`), or NO_VERDICT for anything else. A failure is never read as
+# an empty file: an empty organization level would drop every rule it sets.
+
+_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+# Far above any config file; a file past it is not one (`daw_config.MAX_BYTES`).
+MAX_FILE_BYTES = 64 * 1024
+
+
+def _safe_path(path):
+    return (isinstance(path, str) and bool(_PATH.match(path)) and not path.startswith(("-", "/"))
+            and ".." not in path.split("/"))
+
+
+def _gh_api(argv, cwd):
+    """`(stdout, None)`, `(None, "absent")` on gh's HTTP 404, or `(None, why)`."""
+    out = _run(["gh", "api", *argv], cwd, TIMEOUT)
+    if out is None:
+        return None, "gh could not run or did not answer in %ss" % TIMEOUT
+    if out.returncode != 0:
+        err = out.stderr or ""
+        if "HTTP 404" in err:
+            return None, "absent"
+        why = err.strip().splitlines()
+        return None, "gh: " + (why[0][:120] if why else "exited %d" % out.returncode)
+    return out.stdout, None
+
+
+def _gh_file(slug, path, cwd):
+    parts = slug.split("/")
+    if len(parts) != 2 or not _az_safe(*parts) or not all(_PATH.match(p) for p in parts):
+        return NO_VERDICT
+    raw, why = _gh_api(["repos/%s" % slug], cwd)
+    try:
+        branch = json.loads(raw).get("default_branch") if raw is not None else None
+    except (ValueError, AttributeError):
+        branch = None
+    if not (isinstance(branch, str) and branch and _az_safe(branch)
+            and re.match(r"^[A-Za-z0-9._/-]+$", branch)):
+        return NO_VERDICT
+    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, branch), "--jq", ".sha"], cwd)
+    sha = (raw or "").strip()
+    if not _SHA.match(sha):
+        return NO_VERDICT
+    raw, why = _gh_api(["repos/%s/contents/%s?ref=%s" % (slug, path, sha)], cwd)
+    if why == "absent":
+        return {"text": None, "sha": sha}
+    if raw is None:
+        return NO_VERDICT
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return NO_VERDICT
+    if not isinstance(data, dict) or data.get("type") != "file" \
+            or data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+        return NO_VERDICT
+    return _decoded(data["content"], sha)
+
+
+def _decoded(content, sha):
+    import base64
+    import binascii
+    try:
+        blob = base64.b64decode(content.encode("ascii"), validate=False)
+        if len(blob) > MAX_FILE_BYTES:
+            return NO_VERDICT
+        return {"text": blob.decode("utf-8"), "sha": sha}
+    except (ValueError, binascii.Error, UnicodeError):
+        return NO_VERDICT
+
+
+def _az_file(slug, path, cwd):
+    parts = slug.split("/")
+    if len(parts) != 3 or not _az_safe(*parts):
+        return NO_VERDICT
+    org, project, repo = parts
+    remote = {"org": org}
+    common = ["--org", _az_org(remote), "--detect", "false", "-o", "json"]
+    out, why = _az_call(["az", "repos", "show", "--repository", repo, "--project", project,
+                         *common], cwd, TIMEOUT)
+    try:
+        branch = _az_head(json.loads(out).get("defaultBranch")) if why is None else None
+    except (ValueError, AttributeError):
+        branch = None
+    if not (branch and _az_safe(branch)):
+        return NO_VERDICT
+    out, why = _az_call(["az", "devops", "invoke", "--area", "git", "--resource", "items",
+                         "--route-parameters", "project=%s" % project, "repositoryId=%s" % repo,
+                         "--query-parameters", "path=/%s" % path,
+                         "versionDescriptor.version=%s" % branch,
+                         "versionDescriptor.versionType=branch", "includeContent=true",
+                         *common], cwd, TIMEOUT)
+    if why is not None:
+        if "TF401174" in why:
+            # The item is not there; the commit it is absent at is the branch's.
+            return _az_absent(project, repo, branch, common, cwd)
+        return NO_VERDICT
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return NO_VERDICT
+    if not isinstance(data, dict) or not isinstance(data.get("content"), str) \
+            or not _SHA.match(str(data.get("commitId") or "")):
+        return NO_VERDICT
+    if len(data["content"].encode("utf-8")) > MAX_FILE_BYTES:
+        return NO_VERDICT
+    return {"text": data["content"], "sha": data["commitId"]}
+
+
+def _az_absent(project, repo, branch, common, cwd):
+    """`text: None` at the branch's commit, or NO_VERDICT when it cannot be named."""
+    out, why = _az_call(["az", "repos", "ref", "list", "--repository", repo,
+                         "--project", project, "--filter", "heads/%s" % branch, *common],
+                        cwd, TIMEOUT)
+    try:
+        refs = json.loads(out) if why is None else None
+    except ValueError:
+        refs = None
+    if not isinstance(refs, list):
+        return NO_VERDICT
+    for ref in refs:
+        if isinstance(ref, dict) and ref.get("name") == "refs/heads/%s" % branch \
+                and _SHA.match(str(ref.get("objectId") or "")):
+            return {"text": None, "sha": ref["objectId"]}
+    return NO_VERDICT
+
+
+def file_at_default(slug, path, cwd=None):
+    """The text of `path` in repository `slug` at its default branch, and the
+    commit it was read at: `{"text": str|None, "sha"}`, or NO_VERDICT.
+
+    `slug` is the forge's own form: `owner/repo` is GitHub (`gh api`),
+    `org/project/repo` is Azure DevOps (`az`). `text` is None only when the
+    forge says the file is absent at that commit; a missing or failing CLI, a
+    timeout, a malformed answer or a slug of another shape is NO_VERDICT.
+    """
+    if not isinstance(slug, str) or not _safe_path(path):
+        return NO_VERDICT
+    cwd = cwd or os.getcwd()
+    n = len(slug.split("/"))
+    if n == 2:
+        return _gh_file(slug, path, cwd)
+    if n == 3:
+        return _az_file(slug, path, cwd)
+    return NO_VERDICT
+
+
 def open_prs_by_me(root, limit=30, timeout=5):
     """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
     `reviewDecision`, or `(None, why)` when the forge could not be asked."""

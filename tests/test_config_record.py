@@ -1,0 +1,102 @@
+"""The organization's config comes from the workspace, recorded at CLASSIFY (#100).
+
+A member repository's organization level is its workspace's `.daw/config.yml`,
+read at the workspace's default branch through the forge (a fake `gh` here) or
+a sibling clone. When a ticket leaves CLASSIFY, the effective config is
+written to `.daw-sessions/config-<ticket>.json` with the workspace commit SHA
+and a digest that goes into the state; every reader of the config, for the
+rest of that ticket, reads that record. No real forge is asked: `gh`, `az` and
+`git fetch` are fakes on PATH (`tests/fakecli.py`).
+"""
+import base64
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from fakecli import FakeCLI
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+sys.path.insert(0, SCRIPTS)
+
+import daw_config  # noqa: E402
+
+SHA = "a" * 40
+SHA2 = "b" * 40
+FAMILY = ("## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n"
+          "| Workspace | %s |\n| Provides | api |\n| Consumed by | none |\n"
+          "| Consumes | none |\n")
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), "-c", "user.email=t@t", "-c", "user.name=t",
+                    "-c", "commit.gpgsign=false", *args],
+                   check=True, capture_output=True, text=True)
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    h.mkdir()
+    monkeypatch.setenv("HOME", str(h))
+    return h
+
+
+@pytest.fixture()
+def fakes(tmp_path, monkeypatch):
+    return FakeCLI(tmp_path, monkeypatch)
+
+
+def repo(tmp_path, name="alpha", workspace="acme/ws", own=None,
+         remote="https://github.com/acme/%s.git"):
+    """A committed repository; `workspace` None makes it standalone."""
+    d = tmp_path / name
+    d.mkdir()
+    agents = "# %s\n\n" % name + (FAMILY % workspace if workspace else "")
+    (d / "AGENTS.md").write_text(agents, encoding="utf-8")
+    if own is not None:
+        (d / ".daw").mkdir()
+        (d / ".daw" / "config.yml").write_text(own, encoding="utf-8")
+    _git(d, "init", "-q", "-b", "main", ".")
+    _git(d, "remote", "add", "origin", remote % name if "%s" in remote else remote)
+    _git(d, "add", "-A")
+    _git(d, "commit", "-q", "-m", "init")
+    return d
+
+
+def gh_workspace(text, sha=SHA, slug="acme/ws"):
+    """The routes of a fake `gh` that serves `text` as the workspace's file."""
+    content = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    return {
+        "api repos/%s" % slug: {"out": json.dumps({"default_branch": "main"})},
+        "api repos/%s/commits/main --jq .sha" % slug: {"out": sha + "\n"},
+        "api repos/%s/contents/.daw/config.yml?ref=%s" % (slug, sha): {
+            "out": json.dumps({"type": "file", "encoding": "base64", "content": content})},
+    }
+
+
+def recorded(root, ticket="T-1"):
+    with open(os.path.join(str(root), ".daw-sessions", "config-%s.json" % ticket)) as fh:
+        return json.load(fh)
+
+
+# ── C1: a member repository reads its workspace's rule ───────────────────────
+
+def test_c1_member_gets_the_workspace_rule_at_organization_level(tmp_path, home, fakes):
+    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
+    alpha = repo(tmp_path)
+    config = daw_config.record(str(alpha), "T-1")
+    rec = recorded(alpha)
+    assert rec["effective"]["spec-format"] == "openspec"
+    assert rec["origin"]["spec-format"] == "organization"
+    assert rec["workspace"]["slug"] == "acme/ws"
+    assert rec["workspace"]["sha"] == SHA
+    assert rec["workspace"]["how"] == "forge"
+    assert rec["organization"]["label"] == "acme/ws@%s:.daw/config.yml" % SHA
+    assert config == {"workspace_sha": SHA, "digest": rec["digest"]}
