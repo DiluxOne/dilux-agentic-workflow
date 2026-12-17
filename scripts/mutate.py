@@ -4457,6 +4457,11 @@ MUTATIONS = [
           '    """The repository is the workspace: its origin is the slug, or it holds the map."""\n',
           '    """The repository is the workspace: its origin is the slug, or it holds the map."""\n'
           "    return False\n")),
+    ("an untracked family map makes a member read as the workspace, dropping its rules",
+     edit("daw/scripts/daw_workspace.py",
+          '        listed = _git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS)\n'
+          '        return bool((listed or "").strip())\n',
+          "        return any(os.path.isfile(os.path.join(root, name)) for name in FAMILY_MAPS)\n")),
     ("an unreachable workspace reads as one with no config",
      edit("daw/scripts/daw_workspace.py",
           "    raise Unreachable(reason, _remedies(ws, sibling))\n",

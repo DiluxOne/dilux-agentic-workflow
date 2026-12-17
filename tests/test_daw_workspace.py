@@ -67,10 +67,28 @@ def test_the_workspace_itself_has_no_family_above_it(tmp_path):
     assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
 
 
-def test_a_repository_holding_the_map_is_the_workspace(tmp_path):
+@pytest.mark.parametrize("name", ["daw-family.md", "familia.md"])
+def test_a_repository_holding_the_map_is_the_workspace(tmp_path, name):
     need()
     root = _repo(tmp_path, FAMILY % "acme/ws")
-    (root / "daw-family.md").write_text("# map\n")
+    (root / name).write_text("# map\n")
+    _git(root, "add", name)
+    _git(root, "commit", "-q", "-m", "map")
+    assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
+
+
+@pytest.mark.parametrize("name", ["daw-family.md", "familia.md"])
+def test_an_untracked_map_does_not_make_a_member_the_workspace(tmp_path, name):
+    need()
+    root = _repo(tmp_path, FAMILY % "acme/ws")
+    (root / name).write_text("# planted\n")
+    assert daw_workspace.find(str(root)) == {"provider": "github", "slug": "acme/ws"}
+
+
+def test_with_no_commit_a_map_in_the_working_tree_makes_the_workspace(tmp_path):
+    need()
+    root = _repo(tmp_path, FAMILY % "acme/ws", commit=False)
+    (root / "familia.md").write_text("# map\n")
     assert daw_workspace.find(str(root)) == daw_workspace.NO_FAMILY
 
 

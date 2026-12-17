@@ -120,12 +120,26 @@ def _own_slug(root):
     return remote["slug"] if remote else None
 
 
+def holds_map(root):
+    """The COMMITTED tree holds the family map; the working tree only when there
+    is no commit. An untracked `familia.md` must not turn a member into the
+    workspace, which would drop the workspace's rules (#100)."""
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is not None:
+        listed = _git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS)
+        return bool((listed or "").strip())
+    return any(os.path.isfile(os.path.join(root, name)) for name in FAMILY_MAPS)
+
+
 def is_workspace(root, ws):
-    """The repository is the workspace: its origin is the slug, or it holds the map."""
+    """The repository is the workspace: its origin is the slug, or it holds the map.
+
+    The `origin` remote is the clone's own git config, trusted as the rest of
+    the local git setup is (DAW reads its forge from it too); the map is read
+    from the committed tree only."""
     own = _own_slug(root)
     if own and own.lower() == ws["slug"].lower():
         return True
-    return any(os.path.isfile(os.path.join(root, name)) for name in FAMILY_MAPS)
+    return holds_map(root)
 
 
 def find(root):

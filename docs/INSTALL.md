@@ -295,6 +295,11 @@ The same file can be written at three levels, and where it is decides its level,
 | `repository` | a member's own `.daw/config.yml` (there is none in the workspace or a repository with no family) | the repository |
 | `user` | `~/.daw/config.yml` (`HOME` decides where) | you, for every repository you open |
 
+A repository is the workspace itself when its `origin` remote is the Workspace slug, or when its
+committed tree holds the family map (`daw-family.md` or `familia.md`). A map that is only in the
+working tree, untracked, does not count; the `origin` remote is the clone's own git config, trusted
+like the rest of it.
+
 Every key of the schema says which levels may set it (`x-daw-levels`); a file that sets a key its
 level may not, such as a user file setting `spec-format`, is refused naming the key and the file.
 And every key says how a lower level may move what a higher one set (`x-daw-merge`):
