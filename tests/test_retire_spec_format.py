@@ -220,3 +220,67 @@ def test_c1_an_unreadable_state_is_never_read_as_the_legacy_path(repo):
     assert out.returncode != 0
     rows = failed(out, "F-SPEC-OS")
     assert rows and ".daw-state.json" in rows[0], out.stdout[-2000:] + out.stderr
+
+
+# ── C2: a ticket with no `what` keeps the PRD path and the same receipts ─────
+
+SEAL = _load("seal_retire", os.path.join(ROOT, "tests", "test_openspec_seal.py"))
+receipt_mod = _load("receipt_retire", os.path.join(SCRIPTS, "daw_receipt.py"))
+
+
+@pytest.fixture()
+def legacy(tmp_path):
+    """A ticket classified before #101, in PLAN: no `what`, its PRD validated."""
+    r = tmp_path / "legacy"
+    for sub in ("prd", "specs", "reports"):
+        (r / "docs" / "daw" / sub).mkdir(parents=True)
+    prd = r / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)
+    prd.write_text(SEAL.PRD, encoding="utf-8")
+    (r / ".daw-state.json").write_text(json.dumps(state("PLAN", gates={"define": True})))
+    out = subprocess.run([sys.executable, VALIDATE_PRD, str(prd), "--tier", "FEATURE"],
+                         capture_output=True, text=True, cwd=str(r))
+    assert out.returncode == 0, out.stdout[-1500:] + out.stderr
+    return r
+
+
+def test_c2_a_state_with_no_what_reads_as_a_legacy_ticket(legacy):
+    assert receipt_mod.ticket_what(str(legacy)) is None
+    assert receipt_mod.what_of_state(state("PLAN")) is None
+    assert receipt_mod.what_of_state(state("PLAN", what="openspec")) == "openspec"
+    assert receipt_mod.what_of_state(state("PLAN", what="daw")) == "unknown"
+
+
+def test_c2_the_legacy_spec_is_validated_against_its_prd_as_before(legacy):
+    out = validate_spec(legacy, SEAL.SPEC)
+    assert out.returncode == 0, out.stdout[-2500:] + out.stderr
+    assert "F-SPEC-OS" not in out.stdout, "a legacy ticket was held to the OpenSpec bridge"
+    assert "✅ F-SPEC-01: all" in out.stdout and "from the PRD" in out.stdout, out.stdout[-2000:]
+    spec = legacy / "docs" / "daw" / "specs" / ("spec-%s.md" % TICKET)
+    name = "spec-validated-" + receipt_mod.digest_of(spec.read_text(encoding="utf-8"))
+    assert (legacy / ".daw-sessions" / name).is_file(), \
+        "the legacy spec's receipt is not the digest of its own bytes, as it always was"
+
+
+def test_c2_its_gates_open_on_the_same_receipts(legacy):
+    assert validate_spec(legacy, SEAL.SPEC).returncode == 0
+    root = os.path.realpath(str(legacy))
+    s = json.load(open(os.path.join(root, ".daw-state.json")))
+    assert vt._prd_receipt_missing(root, s) is None, "the legacy PRD's receipt no longer opens define"
+    assert vt._spec_receipt_missing(root, s) is None, "the legacy spec's receipt no longer opens spec"
+
+
+def test_c2_a_prd_on_disk_still_wins_over_a_change_for_a_legacy_ticket(legacy):
+    OSD.write_change(legacy)
+    daw_change = _load("change_retire", os.path.join(SCRIPTS, "daw_change.py"))
+    assert daw_change.define_change(str(legacy), TICKET) is None
+    root = os.path.realpath(str(legacy))
+    assert vt._prd_receipt_missing(root, json.load(open(os.path.join(root, ".daw-state.json")))) \
+        is None, "a change beside a legacy ticket's sealed PRD took over the define gate"
+
+
+def test_c2_a_legacy_ticket_moves_through_the_hook_without_what():
+    hist = [entry("IDLE", "CLASSIFY", ticket=TICKET), entry("CLASSIFY", "DEFINE", ticket=TICKET),
+            entry("DEFINE", "PLAN", ticket=TICKET)]
+    old = state("PLAN", history=hist)
+    new = state("PLAN", history=hist, gates={"spec": True})
+    assert "`what`" not in (refusal(old, new) or ""), refusal(old, new)
