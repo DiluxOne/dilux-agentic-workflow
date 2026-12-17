@@ -477,6 +477,32 @@ def test_a_wait_is_counted_once_two_prompts_with_nothing_between(tmp_path, monke
     assert len(turns) == 1, "the same idle stretch was counted again: %r" % turns
 
 
+def test_the_timing_hooks_write_nothing_in_a_repo_with_no_pipeline(tmp_path, monkeypatch):
+    """A plugin's hooks load in every repository; DAW stays read-only in one
+    with no state file and no drop-in install, so no turn, stop, post or
+    subagent call leaves a journal or a last-activity file there."""
+    repo = tmp_path / "unrelated"
+    repo.mkdir()
+    ev = _subagent_event(subagent_type="daw-implementer")
+    assert _gate(monkeypatch, "2026-01-01T10:00:00Z",
+                 *_args(repo, "subagent", "--event", "start"), stdin=ev) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:00:01Z", *_args(repo, "stop")) == 0
+    assert _gate(monkeypatch, "2026-01-01T10:07:30Z", *_args(repo, "turn")) == 0
+    _gate(monkeypatch, "2026-01-01T10:08:00Z", *_args(repo, "post"))
+    assert not (repo / ".daw-journal.jsonl").exists()
+    assert not (repo / ".daw-sessions" / "last-activity").exists()
+
+
+def test_a_drop_in_install_with_no_state_yet_is_timed(tmp_path, monkeypatch):
+    """A drop-in install (`.daw/orchestrator.md`) is a pipeline before its
+    first ticket, as session-boot counts it: its turns are measured."""
+    repo = tmp_path / "dropped"
+    (repo / ".daw").mkdir(parents=True)
+    (repo / ".daw" / "orchestrator.md").write_text("# orchestrator\n")
+    assert _gate(monkeypatch, "2026-01-01T10:00:00Z", *_args(repo, "stop")) == 0
+    assert (repo / ".daw-sessions" / "last-activity").exists()
+
+
 # ── C9: every change to a hook or a record has a fault the suite catches ─────
 
 def _mutations():
@@ -502,6 +528,7 @@ GUARDED = [
     ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "last-tool")'),
     ("daw/scripts/hook-gate.py", "os.unlink(_last_activity_path(repo))"),
     ("daw/scripts/hook-gate.py", '"idle_since": since, "idle_from": source}'),
+    ("daw/scripts/hook-gate.py", "return os.path.exists(state) or os.path.isfile("),
     ("daw/scripts/session-boot.py", "record_session(repo, args.tool, args.measures, event)"),
     ("daw/scripts/daw.py", 'row["human_wait"] = NOT_MEASURED'),
     ("daw/scripts/daw.py", "untimed += 1"),

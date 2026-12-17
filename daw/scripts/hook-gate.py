@@ -685,7 +685,20 @@ def _last_activity_path(repo):
     return os.path.join(repo or ".", ".daw-sessions", "last-activity")
 
 
+def _pipeline_started(repo, state=None):
+    """Whether this project has a DAW pipeline: a state file, or a drop-in
+    install. The same test as `started` in session-boot.py. A plugin's hooks
+    load in every repository the person opens, and DAW stays read-only in one
+    with no pipeline, so the timing bookkeeping writes nothing there."""
+    root = repo or (os.path.dirname(os.path.abspath(state)) if state else ".")
+    if not state:
+        state = os.path.join(root, ".daw-state.json")
+    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))
+
+
 def mark_activity(repo, idle_from):
+    if not _pipeline_started(repo):
+        return
     try:
         path = _last_activity_path(repo)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -707,6 +720,8 @@ def _journal_record(state, record):
 
 def record_turn(repo, state):
     """The person spoke: how long had the agent been idle, and since what."""
+    if not _pipeline_started(repo, state):
+        return
     try:
         with open(_last_activity_path(repo), encoding="utf-8") as fh:
             last = json.load(fh)
@@ -733,6 +748,8 @@ def record_subagent(state, dialect, event_name, raw):
     call's description, else `unknown`. This never decides anything and has no
     refusal path: whatever goes wrong, the call goes ahead untimed.
     """
+    if not _pipeline_started(None, state):
+        return
     try:
         try:
             event = json.loads(raw) if raw.strip() else {}

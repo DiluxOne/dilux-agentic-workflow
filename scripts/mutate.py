@@ -3607,7 +3607,7 @@ MUTATIONS = [
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
     # The kill map's timeout, the last 75 in the file: at 96 shards a mutations
     # shard runs about ten faults, which 30 minutes holds, so lowering ITS
-    # timeout is no longer a fault (#78); the kill map's 24 shards still need 75.
+    # timeout is no longer a fault (#78); the kill map's 25 shards still need 75.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -3751,9 +3751,9 @@ MUTATIONS = [
           '  echo "  DAW: $TARGET"')),
     ("the kill map goes back to running only when somebody asks for it",
      edit(".github/workflows/mutations.yml",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/24)\n"
+          "    name: which checks can never fail? (shard ${{ matrix.shard }}/25)\n"
           "    needs: anchors",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/24)\n"
+          "    name: which checks can never fail? (shard ${{ matrix.shard }}/25)\n"
           "    if: github.event_name == 'workflow_dispatch'\n"
           "    needs: anchors")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
@@ -3962,6 +3962,10 @@ MUTATIONS = [
      edit("daw/scripts/hook-gate.py",
           '        mark_activity(args.repo, "last-tool")',
           "        pass")),
+    ("the timing hooks write the journal and last-activity in a repo with no pipeline",
+     edit("daw/scripts/hook-gate.py",
+          '    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))',
+          "    return True")),
     ("a turn stops consuming the activity it measured, so one wait is counted twice",
      edit("daw/scripts/hook-gate.py",
           "        os.unlink(_last_activity_path(repo))",
