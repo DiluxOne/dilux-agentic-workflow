@@ -348,13 +348,9 @@ def awaiting_review(repo, timeout=5):
         return [CANNOT + f"{type(exc).__name__} while asking the forge."]
     if why:
         return [CANNOT + why]
-    # Shape-checked, not trusted. A CLI returning an object, or a list of
-    # strings, crashed the boot on `pr.get` — and a session boot that raises
-    # takes the phase announcement down with it, which is the one line that
-    # must survive.
-    if not isinstance(prs, list):
-        return [CANNOT + "the forge returned something that is not a list of pull requests."]
-    prs = [p for p in prs if isinstance(p, dict)]
+    # Shape-checked in `forge.py`, the one place that reads the CLI's answer:
+    # what arrives here is a list of dicts. A second check here would hide a
+    # broken one there, and the tests could no longer tell.
     if not prs:
         return []
     lines = [f"🔎 DAW: {len(prs)} open pull request(s) of yours in this repo:"]

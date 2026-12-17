@@ -2663,6 +2663,10 @@ for weird in ('{"not": "a list"}', '["just a string"]', 'null'):
     said = ask(weird)
     assert isinstance(said, list), f"gh returning {weird} crashed the notice"
     assert not any("#None" in l for l in said), f"gh returning {weird} was rendered as a PR"
+# An object is not "you have no pull requests": it says it could not check.
+said = ask('{"not": "a list"}')
+assert said and CANNOT in said[0] and "not a list" in said[0], \
+    f"gh returning an object was reported as {said!r}"
 # And it never truncates in silence: the ones it drops are the oldest, which are
 # the forgotten reviews this notice exists to surface.
 many = "[" + ",".join('{"number":%d,"headRefName":"b%d"}' % (i, i) for i in range(1, 13)) + "]"

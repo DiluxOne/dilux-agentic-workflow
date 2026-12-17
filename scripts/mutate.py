@@ -2380,11 +2380,13 @@ MUTATIONS = [
 
     # ── The notice about pull requests waiting on a reviewer ─────────────────
     ("the pending-PR notice goes back to crashing on a shape it did not expect",
-     edit("daw/scripts/session-boot.py",
-          "    prs = [p for p in prs if isinstance(p, dict)]\n", "")),
+     edit("daw/scripts/forge.py",
+          "    return [p for p in prs if isinstance(p, dict)], None",
+          "    return prs, None")),
     ("a list gh did not return is rendered as pull requests anyway",
-     edit("daw/scripts/session-boot.py",
-          "    if not isinstance(prs, list):", "    if False:")),
+     edit("daw/scripts/forge.py",
+          '    if not isinstance(prs, list):\n        return None, "gh returned something that is not a list',
+          '    if False:\n        return None, "gh returned something that is not a list')),
     ("pull requests are dropped without a word again",
      edit("daw/scripts/session-boot.py", "    if len(prs) > SHOWN:", "    if False:")),
     ("every way gh can fail is reported as a timeout again",
