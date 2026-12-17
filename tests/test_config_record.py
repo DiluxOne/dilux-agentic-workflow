@@ -100,3 +100,33 @@ def test_c1_member_gets_the_workspace_rule_at_organization_level(tmp_path, home,
     assert rec["workspace"]["how"] == "forge"
     assert rec["organization"]["label"] == "acme/ws@%s:.daw/config.yml" % SHA
     assert config == {"workspace_sha": SHA, "digest": rec["digest"]}
+
+
+def write_state(root, phase, ticket, config):
+    state = {"tier": "FEATURE" if phase != "CLASSIFY" else None, "phase": phase,
+             "ticket": ticket, "gates": {}, "history": [], "config": config}
+    (root / ".daw-state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+# ── C2: the ticket keeps the config it left CLASSIFY with ────────────────────
+
+def test_c2_the_recorded_config_holds_for_the_ticket_and_the_next_gets_the_new(
+        tmp_path, home, fakes):
+    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
+    alpha = repo(tmp_path)
+    config = daw_config.record(str(alpha), "T-1")
+    # The workspace changes after T-1 left CLASSIFY.
+    fakes.add("gh", gh_workspace("version: 1\nspec-format: daw\n", sha=SHA2))
+    for phase in ("DEFINE", "PLAN", "CODE"):
+        write_state(alpha, phase, "T-1", config)
+        assert daw_config.load(str(alpha))["spec-format"] == "openspec", phase
+        assert daw_config.spec_format(str(alpha)) == "openspec", phase
+    # A new ticket, classified after the change, gets the new one.
+    write_state(alpha, "CLASSIFY", "T-2", None)
+    second = daw_config.record(str(alpha), "T-2")
+    assert second["workspace_sha"] == SHA2
+    assert recorded(alpha, "T-2")["effective"]["spec-format"] == "daw"
+    write_state(alpha, "DEFINE", "T-2", second)
+    assert daw_config.spec_format(str(alpha)) == "daw"
+    # And T-1's record is still T-1's.
+    assert recorded(alpha, "T-1")["workspace"]["sha"] == SHA
