@@ -356,27 +356,42 @@ CI runs both on pull requests, which is where the range exists.
 full run of the suite per injected fault. In one process that does not finish
 inside any timeout worth setting, and a job killed at its timeout reports
 *cancelled*, which is not an answer to the question it was asked. So it runs in
-ninety-six slices, `mutate.py --shard I/96`, one job each (#78: at twenty-four, a change to the
-validators made the slowest take 70 minutes). They start within seconds of each other, so a pull
-request waits for one shard and not for ninety-six. `make pre-pr` does not run this slice: it is
-CI's, required before a merge. (A job that has not finished reports as *pending* whether it is running or
-waiting for a runner — the two are indistinguishable in the checks list, and the only way to tell
-them apart is to compare each job's `startedAt` against the run's creation.)
+as many slices as `mutate.py --plan-shards` computes, `mutate.py --shard I/N`, one job each (#78:
+at twenty-four, a change to the validators made the slowest take 70 minutes). They start within
+seconds of each other, so a pull request waits for one shard and not for all of them. `make pre-pr`
+does not run this slice: it is CI's, required before a merge. (A job that has not finished reports
+as *pending* whether it is running or waiting for a runner — the two are indistinguishable in the
+checks list, and the only way to tell them apart is to compare each job's `startedAt` against the
+run's creation.)
 
-**The slice count lives in three places and only two of them are checked.** The
-matrix and the `--shard I/N` argument are tied together by `mutate.py --cover`,
-and `verify_install.sh` does the arithmetic that keeps a slice under the job's
-timeout — a faults-per-shard figure that grew past the ceiling once, killing
-three runs at exactly 45:00 while every check on the branch stayed green. The
-third place is `main`'s branch protection, which lists the required checks BY
-NAME: rename the shards and the required contexts never appear again, so the
-pull request is blocked forever with everything passing. Nothing in this
-repository can read that list — it is GitHub's, not the tree's. **Re-sharding is
-two commits and one API call**, and the call is the one nobody remembers:
+**The slice count is computed, not written** (#130). It used to live in three places — the
+matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
+under the job's timeout — and every pull request that added enough faults had to edit the
+workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (about two minutes a suite run,
+one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over
+the whole list. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+(`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
+output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
+`/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
+no re-sharding any more: add faults, and the count follows. A plan past GitHub's 256-job matrix is
+refused with the reason; raise the target time or split the job.
+
+**Branch protection requires two names that never change.** It lists the required checks BY
+NAME, and nothing in this repository can read that list — it is GitHub's, not the tree's. A shard
+is named without its count (`can the suite fail? (shard 17)`), so its name would appear and
+disappear as the count moves; the required checks are instead the two gates that read every shard:
+`did every fault get injected?` (`coverage`) and `does the ledger still describe the suite?`
+(`kill-map-ledger`). Both run with `if: always()` and go red unless every job they need succeeded,
+because a required check that was skipped reads as passed. Until the required contexts are
+updated, branch protection still lists the old per-shard names, which no run reports any more, so
+the pull request that introduces this and the merge queue stay blocked. A maintainer updates them
+once, with the call that sets them (what it already required, without a single per-shard name,
+and with both gates):
 
 ```bash
 gh api -X PATCH repos/<owner>/<repo>/branches/main/protection/required_status_checks \
-  --input contexts.json   # the four suites, every shard by its new name, and both coverage jobs
+  --input contexts.json   # the four suites and both gates; no shard by name
 ```
 
 Splitting a measurement is how a measurement goes quietly missing: drop a matrix

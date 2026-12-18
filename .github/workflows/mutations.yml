@@ -55,8 +55,39 @@ jobs:
       # measure anything.
       - run: python3 scripts/mutate.py --check-anchors
 
+  # How many shards the list needs, asked of the list. The count used to be
+  # written here, in the matrix, the job's name and `--shard I/N`, and every
+  # pull request that added enough faults had to edit this file — the one file
+  # the autopilot cannot push — and two of them at once conflicted with main
+  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: about
+  # two minutes a suite run, a baseline per shard, a target time per shard for
+  # each job), always over the whole list, so a pull request's shards are
+  # main's. Nothing here comes from the event: the values are integers printed
+  # from the checked-out list.
+  plan:
+    name: how many shards does the list need?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mutations-shards: ${{ steps.plan.outputs.mutations-shards }}
+      mutations-count: ${{ steps.plan.outputs.mutations-count }}
+      kill-map-shards: ${{ steps.plan.outputs.kill-map-shards }}
+      kill-map-count: ${{ steps.plan.outputs.kill-map-count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - id: plan
+        run: |
+          python3 scripts/mutate.py --plan-shards | tee -a "$GITHUB_OUTPUT"
+
   mutations:
-    name: can the suite fail? (${{ matrix.shard }}/96)
+    # No count in the name: the count is computed, and branch protection lists
+    # checks by name, so a name that moved with it would stall every pull
+    # request that re-sharded. The required check is `coverage`, below.
+    name: can the suite fail? (shard ${{ matrix.shard }})
+    needs: plan
     runs-on: ubuntu-latest
     # One fault is one full run of the suite, so the slice count is not a
     # preference — it is what keeps a shard under the ceiling. Ten slices did,
@@ -69,17 +100,14 @@ jobs:
     # pull request waited, and one shard lost by the runner restarted the
     # hour (#78). Ninety-six slices bring it to about twenty minutes; the
     # organisation has the runners, and `make pre-pr` leaves this slice to
-    # them. Whoever adds faults: divide, do not delete.
+    # them. Whoever adds faults: divide, do not delete — and the division is
+    # now `plan`'s: it grows the shard count with the list, to about
+    # twenty-four minutes a shard.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-                17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-                33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-                49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
-                65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
-                81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96]
+        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -117,13 +145,13 @@ jobs:
       # base: the same narrowed set, not the coverage run.
       - run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/96 --changed "origin/${{ github.base_ref }}"
+            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/${{ github.base_ref }}"
           elif [ "${{ github.event_name }}" = "merge_group" ]; then
             base="${QUEUE_BASE#refs/heads/}"
             git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/96 --changed "origin/$base"
+            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/$base"
           else
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/96
+            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}
           fi
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
@@ -154,19 +182,19 @@ jobs:
   # The cost, stated and not discovered: the pull request gate goes from about
   # twenty minutes to about forty-seven. Measured on 20-Aug-2026, not estimated.
   kill-map:
-    name: which checks can never fail? (shard ${{ matrix.shard }}/28)
-    needs: anchors
+    name: which checks can never fail? (shard ${{ matrix.shard }})
+    needs: [anchors, plan]
     runs-on: ubuntu-latest
-    # 75, same as the mutations job and by the same arithmetic: twenty-eight
-    # runs per shard at two minutes is fifty-six. It sat at 45 and nobody did
-    # the arithmetic, because the suite asked the question of the mutations
-    # job and of no other. The slowest shard took 38. At 893 faults, 24
-    # shards meant 39 runs a shard, about 78 minutes; 28 bring it to 33.
+    # 75, same as the mutations job and by the same arithmetic. It sat at 45
+    # and nobody did the arithmetic, because the suite asked the question of
+    # the mutations job and of no other. The slowest shard took 38. At 893
+    # faults, 24 shards meant 39 runs a shard, about 78 minutes; `plan` now
+    # sizes a shard at about 66, thirty-two faults and a baseline.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]
+        shard: ${{ fromJSON(needs.plan.outputs.kill-map-shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,7 +215,7 @@ jobs:
           # The suite checks for this, and it told me so here.
           npm install -g @anthropic-ai/claude-code
       - run: |
-          python3 scripts/mutate.py --shard ${{ matrix.shard }}/28 --no-fast \
+          python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.kill-map-count }} --no-fast \
                   --kill-map "kill-map-${{ matrix.shard }}.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -198,9 +226,20 @@ jobs:
   kill-map-ledger:
     name: does the ledger still describe the suite?
     needs: kill-map
+    # Always, and red unless every kill-map shard passed. This is the check
+    # branch protection requires for the kill map, because the shards' names
+    # follow a computed count (#130); without `always()` a failed shard makes
+    # this job SKIPPED, and a required check that was skipped reads as passed.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: every kill-map shard passed
+        run: |
+          echo "kill-map: $KILL_MAP"
+          test "$KILL_MAP" = success
+        env:
+          KILL_MAP: ${{ needs.kill-map.result }}
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -226,10 +265,25 @@ jobs:
 
   coverage:
     name: did every fault get injected?
-    needs: [mutations, anchors]
+    needs: [plan, mutations, anchors]
+    # The required check for the whole mutation run. The shards' names follow a
+    # computed count, and branch protection lists checks by name, so protection
+    # requires this one name instead (#130). Always, and red unless every job it
+    # needs passed: without `always()` a failed shard, or a plan that never
+    # produced a matrix, makes this job SKIPPED, and a required check that was
+    # skipped reads as passed.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: the plan, the anchors and every shard passed
+        run: |
+          echo "plan: $PLAN, anchors: $ANCHORS, mutations: $MUTATIONS"
+          test "$PLAN" = success && test "$ANCHORS" = success && test "$MUTATIONS" = success
+        env:
+          PLAN: ${{ needs.plan.result }}
+          ANCHORS: ${{ needs.anchors.result }}
+          MUTATIONS: ${{ needs.mutations.result }}
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -238,5 +292,9 @@ jobs:
       # Ten green jobs are ten green jobs, not a covered list. Drop a matrix
       # entry and every job still passes while the faults in that slice are
       # never injected — the same failure the pinned check count in
-      # `verify_install.sh` exists to catch, one layer up.
-      - run: python3 scripts/mutate.py --cover .github/workflows/mutations.yml
+      # `verify_install.sh` exists to catch, one layer up. Given the list the
+      # plan actually handed the matrix, so a plan one shard short of its count
+      # fails here, on the real run, and not only in the file.
+      - run: python3 scripts/mutate.py --cover .github/workflows/mutations.yml --shards "$PLANNED"
+        env:
+          PLANNED: ${{ needs.plan.outputs.mutations-shards }}
