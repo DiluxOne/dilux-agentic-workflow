@@ -315,3 +315,51 @@ def test_c4_an_unreachable_forge_allocates_nothing(tmp_path, env, monkeypatch, p
     assert ("error connecting" in r.stderr) if provider == "gh" else ("az:" in r.stderr)
     assert records(origin) == []
     assert "FEAT-" not in r.stdout
+
+
+# ── C5: an issue opened whose record could not be pushed is named, and reused ─
+
+def test_c5_five_rejections_name_the_issue_and_issue_n_reuses_it(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    issue = "https://github.com/o/project/issues/123"
+    fake.add("gh", {"issue create": {"out": issue + "\n"},
+                    "issue view 123": {"out": json.dumps({"number": 123, "url": issue})}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    # Another writer holds the registry, and moves its tip under each push.
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", "--orphan", "daw/tickets")
+    git(other, "rm", "-rq", "--cached", ".")
+    git(other, "commit", "-q", "--allow-empty", "-m", "registry")
+    git(other, "push", "-q", "origin", "daw/tickets")
+    count = race_hook(repo, "git -C %s commit -q --allow-empty -m moved && "
+                            "git -C %s push -q origin daw/tickets" % (other, other), times=5)
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert count.read_text().strip() == "5"                 # five attempts, then it stops
+    assert "#123" in r.stderr and issue in r.stderr
+    assert "--issue 123" in r.stderr
+    assert records(origin) == []
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-123"
+    assert records(origin) == ["daw/tickets/FEAT-123.md"]
+    assert "- Issue: %s" % issue in record_text(origin, "FEAT-123").splitlines()
+    verbs = [c[:2] for c in fake.calls("gh")]
+    assert verbs == [["issue", "create"], ["issue", "view"]]   # no second issue opened
+
+    # The same issue twice is one record: the second is refused.
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    assert r.returncode == 2 and "already has a record" in r.stderr
+
+
+def test_c5_issue_takes_digits_only(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    for bad in ("-1", "12a", "0", "１２"):
+        r = daw_new(repo, "--tier", "FIX", "--title", "x", "--issue", bad)
+        assert r.returncode == 2, bad
+    assert fake.calls("gh") == []
