@@ -90,3 +90,169 @@ def test_the_plan_prints_what_the_workflow_reads():
     n = int(lines["suite-count"])
     assert n >= 2, "the suite still fits one shard: %s" % out.stdout
     assert lines["suite-shards"] == "[%s]" % ",".join(str(i) for i in range(1, n + 1))
+
+
+# ── C2: every check runs exactly once per system ────────────────────────────
+
+def load_shards():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import suite_shards
+    finally:
+        sys.path.pop(0)
+    return suite_shards
+
+
+def test_every_unit_is_in_exactly_one_shard_of_every_plan():
+    ss = load_shards()
+    table = ss.units()
+    ids = [u for u, _ in table]
+    for n in range(1, ss.MAX_SHARDS + 1):
+        shards = ss.assign(table, n)
+        assert len(shards) == n
+        flat = [u for s in shards for u in s]
+        assert sorted(flat) == sorted(ids), "a plan of %d shards drops or repeats a unit" % n
+
+
+def test_the_pins_add_up_to_the_pinned_total():
+    ss = load_shards()
+    text = open(SUITE, encoding="utf-8").read()
+    total = int(re.search(r"^EXPECT_CHECKS=(\d+)$", text, re.M).group(1))
+    assert sum(p for _, p in ss.units()) == total, "the UNITS pins do not add up to EXPECT_CHECKS"
+
+
+def write_reports(tmp_path, n, drop=None, dup=None, off=None):
+    ss = load_shards()
+    table = ss.units()
+    pins = dict(table)
+    paths = []
+    for i, units in enumerate(ss.assign(table, n), 1):
+        ran = list(units)
+        if drop in ran:
+            ran.remove(drop)
+        if dup and i == 1 and dup not in ran:
+            ran.append(dup)
+        p = tmp_path / ("r%d.txt" % i)
+        p.write_text("shard: %d/%d\nunits ran: %s\n" % (i, n, " ".join(
+            "%s=%d" % (u, pins[u] + (1 if u == off else 0)) for u in ran)))
+        paths.append(str(p))
+    return paths
+
+
+def test_cover_passes_on_the_full_set_of_reports(tmp_path):
+    ss = load_shards()
+    n = ss.plan(ss.units())
+    out = suite_shards("--cover", *write_reports(tmp_path, n))
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_cover_fails_when_a_shards_report_is_left_out(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    n = ss.plan(table)
+    reports = write_reports(tmp_path, n)
+    out = suite_shards("--cover", *reports[1:])
+    assert out.returncode != 0
+    for unit in ss.assign(table, n)[0]:
+        assert "unit %s ran in no shard" % unit in out.stdout, out.stdout
+
+
+def test_cover_fails_when_a_unit_runs_twice(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    n = ss.plan(table)
+    twice = ss.assign(table, n)[1][0]
+    out = suite_shards("--cover", *write_reports(tmp_path, n, dup=twice))
+    assert out.returncode != 0
+    assert "unit %s ran twice" % twice in out.stdout, out.stdout
+
+
+def test_cover_fails_when_a_units_count_differs_from_its_pin(tmp_path):
+    ss = load_shards()
+    n = ss.plan(ss.units())
+    out = suite_shards("--cover", *write_reports(tmp_path, n, off="fsm"))
+    assert out.returncode != 0
+    assert "unit fsm ran" in out.stdout and "pinned to" in out.stdout, out.stdout
+
+
+def test_cover_fails_when_a_shard_ran_other_than_its_slice(tmp_path):
+    ss = load_shards()
+    n = ss.plan(ss.units())
+    reports = write_reports(tmp_path, n)
+    first, second = (open(p).read() for p in reports[:2])
+    open(reports[0], "w").write(first.replace("shard: 1/", "shard: 2/"))
+    open(reports[1], "w").write(second.replace("shard: 2/", "shard: 1/"))
+    out = suite_shards("--cover", *reports)
+    assert out.returncode != 0
+    assert "and the plan assigns it" in out.stdout, out.stdout
+
+
+# A small suite over the suite's own machinery: the lines between its
+# `units: begin` and `units: end` markers, and three units of fake checks.
+FIXTURE_UNITS = [("alpha", 2), ("beta", 3), ("gamma", 1)]
+
+
+def fixture_suite(tmp_path, pins=None, ran=None):
+    text = open(SUITE, encoding="utf-8").read()
+    machinery = text[text.index("# ── units: begin ──"):text.index("# ── units: end ──")]
+    pins = pins or dict(FIXTURE_UNITS)
+    ran = ran or dict(FIXTURE_UNITS)
+    body = ["#!/usr/bin/env bash", "set -uo pipefail",
+            "EXPECT_CHECKS=%d" % sum(dict(FIXTURE_UNITS).values()),
+            "UNITS='"] + ["%s:%d" % (u, pins[u]) for u, _ in FIXTURE_UNITS] + ["'",
+            "SUITE_SHARDS=%r" % SHARDS,
+            "FAILS=0; CHECKS=0",
+            'ok()  { CHECKS=$((CHECKS+1)); echo "ok $1"; }',
+            'bad() { CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); echo "bad $1"; }',
+            machinery]
+    for k, (u, _) in enumerate(FIXTURE_UNITS):
+        body.append(("" if k == 0 else "fi\n") + "if unit %s; then" % u)
+        body += ['ok "%s-%d"' % (u, j) for j in range(ran[u])]
+    body += ["fi", "settle_units", "exit $(( FAILS > 0 ))", ""]
+    path = tmp_path / "suite.sh"
+    path.write_text("\n".join(body))
+    return path
+
+
+def run_fixture(path, *argv):
+    return subprocess.run(["bash", str(path), *argv], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_a_shard_runs_exactly_its_slice(tmp_path, n):
+    ss = load_shards()
+    suite = fixture_suite(tmp_path)
+    slices = ss.assign(FIXTURE_UNITS, n)
+    reports = []
+    for i in range(1, n + 1):
+        report = tmp_path / ("r%d.txt" % i)
+        out = run_fixture(suite, "--shard", "%d/%d" % (i, n), "--report", str(report))
+        assert out.returncode == 0, out.stdout + out.stderr
+        ran = re.findall(r"^ok (\w+)-\d+$", out.stdout, re.M)
+        assert list(dict.fromkeys(ran)) == slices[i - 1], (i, n, out.stdout)
+        reports.append(str(report))
+    out = suite_shards("--suite", str(suite), "--cover", *reports)
+    assert out.returncode == 0, out.stdout
+
+
+def test_with_no_flag_every_unit_runs_in_order(tmp_path):
+    out = run_fixture(fixture_suite(tmp_path))
+    assert out.returncode == 0, out.stdout + out.stderr
+    ran = re.findall(r"^ok (\w+)-\d+$", out.stdout, re.M)
+    assert list(dict.fromkeys(ran)) == [u for u, _ in FIXTURE_UNITS]
+
+
+def test_a_unit_that_runs_other_than_its_pin_fails_its_shard(tmp_path):
+    suite = fixture_suite(tmp_path, ran={"alpha": 2, "beta": 2, "gamma": 1})
+    for argv in ((), ("--shard", "1/1")):
+        out = run_fixture(suite, *argv)
+        assert out.returncode != 0, out.stdout
+        assert "bad unit beta ran 2 checks and is pinned to 3" in out.stdout, out.stdout
+
+
+def test_a_table_that_does_not_add_up_does_not_start(tmp_path):
+    suite = fixture_suite(tmp_path, pins={"alpha": 2, "beta": 2, "gamma": 1})
+    out = run_fixture(suite)
+    assert out.returncode == 2, out.stdout + out.stderr
+    assert "add up to 5 and EXPECT_CHECKS is 6" in out.stderr
+    assert "ok alpha-0" not in out.stdout

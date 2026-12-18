@@ -87,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1041
+EXPECT_MUTATIONS=1047
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -232,7 +232,7 @@ settle_units() {
     got=""
     for r in $RAN; do [ "${r%%=*}" = "$u" ] && got="${r#*=}"; done
     if [ -z "$got" ]; then
-      bad "unit $u never ran — it is owed by this run and nothing reached it"
+      bad "a unit this run owes never ran: $u — nothing reached its boundary"
     elif [ "$got" != "$want" ]; then
       bad "unit $u ran $got checks and is pinned to $want — pin it in UNITS, or find what it skipped"
     fi

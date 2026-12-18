@@ -19,6 +19,12 @@ in [LINT-CHECKS-THAT-CANNOT-FAIL.md](LINT-CHECKS-THAT-CANNOT-FAIL.md).
 <!-- 719 fault(s) across 24 shard(s) -->
 - [ ] `$TOOL is missing — the checks that need it would skip, and a skip reads as a pass`
       **Environment.** It only fails when the tool is missing from the machine, and no mutation of the tree can provoke that. Its value lives in CI, which installs the tool on purpose — and there a skip is counted apart and never adds to a green.
+- [ ] `$TOOL is missing — this shard's checks would skip, and a skip reads as a pass`
+      **Environment.** The same preflight, asked again by a shard that does not run the preflight unit (#137): it only fails when the tool is missing from the machine, and the kill map runs the suite whole, where the preflight unit asks it instead.
+- [ ] `python < 3.11 or pyyaml is missing — this shard's checks would skip in silence`
+      **Environment.** It depends on the interpreter and its packages, which no mutation changes, and it is asked only by a shard that does not run the preflight unit; the kill map runs the suite whole.
+- [ ] `the preflight's tool list was not found, so this shard asserts no tool`
+      **Shard guard.** Asked only by a shard that does not run the preflight unit, and the kill map runs the suite whole. A fault that rewrites the preflight's loop is caught there first, by the check that reads the same line to know which tools CI must install.
 - [ ] `node is missing — ${f#$SELF/} was NOT parsed; that is a gap, not a pass`
       **Environment.** It only fails when the tool is missing from the machine, and no mutation of the tree can provoke that. Its value lives in CI, which installs the tool on purpose — and there a skip is counted apart and never adds to a green.
 - [ ] `python < 3.11 — the Codex TOML checks would skip in silence`

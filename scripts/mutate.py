@@ -2586,6 +2586,26 @@ MUTATIONS = [
      edit(".github/workflows/verify.yml",
           "bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }}",
           "bash scripts/verify_install.sh")),
+    # The units' account (#137). Each shard runs a slice of the suite's units,
+    # and every check has to run in exactly one of them: a unit out of the
+    # table, a pin that moved, a unit nothing reaches, a report the cover reads
+    # past, a shard that does not settle what it ran.
+    ("a unit drops out of the suite's table, and its checks out of every shard",
+     edit_re("scripts/verify_install.sh", r"^whole-ticket:\d+\n", "",
+             "the whole-ticket unit's pin in UNITS")),
+    ("two units' pins trade places, and the total still adds up",
+     edit_re("scripts/verify_install.sh", r"^writes-only:(\d+)\npost-write:(\d+)$",
+             r"writes-only:\2\npost-write:\1", "the writes-only and post-write pins in UNITS")),
+    ("a unit is pinned that no boundary in the suite ever reaches",
+     edit_re("scripts/verify_install.sh", r"^ran-in-full:(\d+)$", r"ghost:0\nran-in-full:\1",
+             "the ran-in-full unit's pin in UNITS")),
+    ("a shard stops settling its units against their pins",
+     edit("scripts/verify_install.sh",
+          '    elif [ "$got" != "$want" ]; then', '    elif false; then')),
+    ("the suite's cover reads past a unit that ran in two shards",
+     edit("scripts/suite_shards.py", "            if uid in seen:\n", "            if False:\n")),
+    ("the suite's cover reads past a unit that ran in no shard",
+     edit("scripts/suite_shards.py", "        if uid not in seen:\n", "        if False:\n")),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
           '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
