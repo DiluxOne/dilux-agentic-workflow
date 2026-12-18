@@ -95,6 +95,7 @@ def test_the_plan_prints_what_the_workflow_reads():
 # ── C2: every check runs exactly once per system ────────────────────────────
 
 def load_shards():
+    assert os.path.isfile(SHARDS), "scripts/suite_shards.py, which holds the split, does not exist"
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     try:
         import suite_shards
@@ -194,6 +195,8 @@ FIXTURE_UNITS = [("alpha", 2), ("beta", 3), ("gamma", 1)]
 
 def fixture_suite(tmp_path, pins=None, ran=None):
     text = open(SUITE, encoding="utf-8").read()
+    for marker in ("# ── units: begin ──", "# ── units: end ──"):
+        assert marker in text, "the suite has no unit machinery between its markers (%s)" % marker
     machinery = text[text.index("# ── units: begin ──"):text.index("# ── units: end ──")]
     pins = pins or dict(FIXTURE_UNITS)
     ran = ran or dict(FIXTURE_UNITS)
