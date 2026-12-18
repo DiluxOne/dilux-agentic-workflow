@@ -199,3 +199,22 @@ def test_c2_a_fresh_clone_opens_the_spec_gate_on_the_committed_receipt(tmp_path,
     # The same receipt and the same journal the first machine wrote.
     assert receipt_names(other) == receipt_names(repo)
     assert journal(other) == journal(repo)
+
+
+# ── C3: an artifact edited after its receipt is refused in the clone ─────────
+
+def test_c3_the_spec_edited_after_its_receipt_is_refused_in_the_clone(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+    other = clone(repo, tmp_path)
+    assert spec_gate(other).returncode == 0
+
+    with open(other / SPEC, "a", encoding="utf-8") as fh:
+        fh.write("\nOne more sentence nobody validated.\n")
+    r = spec_gate(other)
+    assert r.returncode == 2, r.stderr
+    assert "no validation receipt" in r.stderr or "there is none for its current content" in r.stderr, \
+        r.stderr
+    # The receipt is still there: it names the bytes that were validated.
+    assert any(n.startswith("spec-validated-") for n in receipt_names(other))
