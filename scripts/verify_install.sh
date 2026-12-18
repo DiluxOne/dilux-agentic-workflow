@@ -30,7 +30,54 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=734
+EXPECT_CHECKS=735
+
+# The suite in units, each with the checks it owes. A unit is a `section` of
+# this file (two or three, where they share a fixture that is built while it is
+# checked), and `--shard I/N` runs the units `scripts/suite_shards.py` assigns
+# to slice I. The pins add up to EXPECT_CHECKS, or the run refuses to start: a
+# check added is pinned in its unit AND in the total, on purpose, twice.
+UNITS='
+preflight:7
+inventory:5
+source-integrity:72
+install:78
+fsm:29
+identical:28
+gate:170
+writes-only:2
+post-write:5
+copilot-user-hooks:14
+plugin-or-repo:5
+manifests:19
+front-door:3
+versions:3
+attribution:15
+claims:1
+shell-writes:8
+uninstall:49
+stale-base:10
+upgrade:21
+own-tooling:5
+error-paths:10
+openspec:18
+split-prd:5
+installer-own:4
+session-bookkeeping:3
+tier-idle:1
+recipes:1
+compaction:4
+entry-point:5
+corrupt-state:17
+unexecuted-hooks:12
+refusal-words:9
+quick-fix:6
+blocked-phase:38
+missed-faults:12
+legal-run:33
+whole-ticket:6
+ran-in-full:2
+'
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1070
+EXPECT_MUTATIONS=1082
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -102,8 +149,535 @@ print(h.hexdigest())
 PYEOF
 }
 
+# ── Units, shards and the fixtures they share ─────────────────────────────────
+# The suite outgrew one runner (#137): on macOS it took 13–14 of a 15-minute
+# limit, and a pull request that broke nothing was cancelled at 15. It runs in
+# units now, and CI runs a shard of them per job, as many shards as
+# `scripts/suite_shards.py --plan` asks of the pins above. With no flag every
+# unit runs, in order, as it always did: `make pre-pr`, `mutate.py` and the kill
+# map ask the whole suite.
+#
+#   bash scripts/verify_install.sh --shard I/N [--report FILE]
+#
+# A unit that used state an earlier one built gets it from a `need_*` fixture,
+# built once per run on first use, because in a shard the earlier unit may not
+# run at all. A unit that reached for something no fixture builds fails in the
+# shard that runs it alone, which is what the per-shard account below is for.
+SUITE_SHARDS="$SELF/scripts/suite_shards.py"
+# ── units: begin ──
+SHARD=""
+REPORT=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --shard|--report)
+      [ "$#" -ge 2 ] || { printf 'verify_install.sh: %s needs a value\n' "$1" >&2; exit 2; }
+      if [ "$1" = --shard ]; then SHARD="$2"; else REPORT="$2"; fi
+      shift 2 ;;
+    *) printf 'verify_install.sh: unknown argument %s (expected --shard I/N, --report FILE)\n' "$1" >&2
+       exit 2 ;;
+  esac
+done
+UNIT_IDS=""
+_owed=0
+for _u in $UNITS; do
+  case " $UNIT_IDS " in *" ${_u%%:*} "*)
+    printf 'verify_install.sh: unit %s is pinned twice in UNITS\n' "${_u%%:*}" >&2; exit 2 ;;
+  esac
+  UNIT_IDS="$UNIT_IDS ${_u%%:*}"
+  _owed=$((_owed + ${_u#*:}))
+done
+# Not a check: a table that does not add up is a suite that cannot say what it
+# owes, and it does not start. An unpinned total (0) is left to the check that
+# settles the account at the end, which names it as what it is.
+if [ "$EXPECT_CHECKS" -gt 0 ] && [ "$_owed" -ne "$EXPECT_CHECKS" ]; then
+  printf 'verify_install.sh: the UNITS pins add up to %d and EXPECT_CHECKS is %d — pin the check in its unit and in the total\n' \
+    "$_owed" "$EXPECT_CHECKS" >&2
+  exit 2
+fi
+pin_of() { local u; for u in $UNITS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}"; return 0; }; done; return 1; }
+if [ -n "$SHARD" ]; then
+  RUN_UNITS="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --slice "$SHARD")" \
+    || { printf 'verify_install.sh: no slice for --shard %s\n' "$SHARD" >&2; exit 2; }
+else
+  RUN_UNITS="$UNIT_IDS"
+fi
+OWED=0
+for _u in $RUN_UNITS; do
+  _p="$(pin_of "$_u")" || { printf 'verify_install.sh: unit %s is not in UNITS\n' "$_u" >&2; exit 2; }
+  OWED=$((OWED + _p))
+done
+CUR_UNIT=""
+CUR_START=0
+RAN=""
+# `if unit <id>; then … fi` around every unit: true when this run owes it.
+unit() {
+  unit_close
+  pin_of "$1" >/dev/null || { printf 'verify_install.sh: unit %s has no pin in UNITS\n' "$1" >&2; exit 2; }
+  case " $RUN_UNITS " in
+    *" $1 "*) CUR_UNIT="$1"; CUR_START=$CHECKS; return 0 ;;
+  esac
+  return 1
+}
+unit_close() {
+  [ -n "$CUR_UNIT" ] && RAN="$RAN $CUR_UNIT=$((CHECKS - CUR_START))"
+  CUR_UNIT=""
+}
+# Every unit this run owes ran, with the checks it is pinned to; a shard's total
+# is the sum of its units' pins. Only a shortfall prints, as a failure: the
+# passing count stays the suite's own.
+settle_units() {
+  local u got want r
+  unit_close
+  for u in $RUN_UNITS; do
+    want="$(pin_of "$u")"
+    got=""
+    for r in $RAN; do [ "${r%%=*}" = "$u" ] && got="${r#*=}"; done
+    if [ -z "$got" ]; then
+      bad "a unit this run owes never ran: $u — nothing reached its boundary"
+    elif [ "$got" != "$want" ]; then
+      bad "unit $u ran $got checks and is pinned to $want — pin it in UNITS, or find what it skipped"
+    fi
+  done
+  if [ -n "$SHARD" ]; then
+    printf '\nshard %s ran%s\n' "$SHARD" "$RAN"
+  fi
+  if [ -n "$REPORT" ]; then
+    printf 'shard: %s\nunits ran:%s\n' "${SHARD:-whole}" "$RAN" > "$REPORT"
+  fi
+}
+# ── units: end ──
+
+# A shard that does not own the preflight still needs what it asserts: a missing
+# tool turns checks into skips, and some into silent passes. Asked here, and
+# counted only when it fails. The list is the preflight's own loop, read from
+# this file, so the two cannot drift apart.
+PREFLIGHT_TOOLS="$(sed -n 's/^for TOOL in \(.*\); do$/\1/p' "${BASH_SOURCE[0]}" | head -1)"
+case " $RUN_UNITS " in
+  *" preflight "*) ;;
+  *) [ -n "$PREFLIGHT_TOOLS" ] || bad "the preflight's tool list was not found, so this shard asserts no tool"
+     for TOOL in $PREFLIGHT_TOOLS; do
+       command -v "$TOOL" >/dev/null 2>&1 || bad "$TOOL is missing — this shard's checks would skip, and a skip reads as a pass"
+     done
+     python3 -c "import tomllib, yaml" 2>/dev/null \
+       || bad "python < 3.11 or pyyaml is missing — this shard's checks would skip in silence" ;;
+esac
+
+
+# ── Helpers every unit may call ───────────────────────────────────────────────
+
+# $1 is a glob pattern, deliberately unquoted at expansion time.
+n() { local c=0 x; for x in $1; do [ -e "$x" ] && c=$((c+1)); done; echo "$c"; }
+
+# A validated phase artifact, the way a PASSED validation leaves it: the document
+# on disk, and the content-hashed receipt in .daw-sessions/ naming it. Six of the
+# eight gates read exactly this pair, and a gate claimed with neither is refused —
+# so a fixture that claims one has to have earned it, or it is refused for the
+# wrong reason and whatever it was testing goes untested.
+#
+#   daw_earn <repo> <gate> <ticket>
+daw_earn() {
+  python3 - "$1" "$2" "$3" <<'DAWEARN'
+import hashlib, json, os, sys
+repo, gate, ticket = sys.argv[1:4]
+WHERE = {"define": ("prd", "prd", "prd"), "spec": ("specs", "spec", "spec"),
+         "threat": ("security", "threat", "threat"), "verify": ("reports", "verify", "verify"),
+         "tests": ("reports", "tests", "tests"), "sast": ("security", "sast", "sast")}
+subdir, stem, receipt = WHERE[gate]
+sess = os.path.join(repo, ".daw-sessions")
+os.makedirs(sess, exist_ok=True)
+
+
+def earn(path, text):
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    name = "%s-validated-%s" % (receipt, digest)
+    open(os.path.join(sess, name), "w").write(os.path.basename(path))
+    # …and the journal line a real validator leaves, because the gate asks for
+    # both: a receipt nobody's validator is recorded as having written is forged.
+    with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "receipt", "name": name,
+                             "file": os.path.basename(path)}, sort_keys=True) + "\n")
+
+
+if gate == "define":
+    # A FEATURE classified since #101 (`what: openspec`) defines its what as an
+    # OpenSpec change, whose receipt seals every file of it; the PRD beside it
+    # is what a legacy ticket and a QUICK-FIX's define gate read.
+    rel = "openspec/changes/%s-fixture/proposal.md" % ticket.lower()
+    change = os.path.join(repo, *rel.split("/"))
+    os.makedirs(os.path.dirname(change), exist_ok=True)
+    if not os.path.exists(change):
+        open(change, "w", encoding="utf-8").write("# Change %s\n" % ticket)
+    earn(change, "%s\0%s\0" % (rel, open(change, encoding="utf-8").read()))
+d = os.path.join(repo, "docs", "daw", subdir)
+os.makedirs(d, exist_ok=True)
+path = os.path.join(d, "%s-%s.md" % (stem, ticket))
+if not os.path.exists(path):
+    open(path, "w", encoding="utf-8").write("# %s for %s\n" % (stem, ticket))
+earn(path, open(path, encoding="utf-8").read())
+DAWEARN
+}
+
+# Written to a file rather than piped: the gate can reach its verdict before
+# draining stdin, and under `pipefail` the writer's EPIPE would be misread as
+# the hook itself having failed.
+EVENT="$WORK/event.json"
+daw_event() {   # $1 = envelope style, $2 = the state JSON being written
+  python3 - "$1" "$ALL/.daw-state.json" "$2" > "$EVENT" <<'PY'
+import json, sys
+style, path, content = sys.argv[1], sys.argv[2], sys.argv[3]
+if style == "camel":
+    print(json.dumps({"toolName": "write", "toolArgs": {"path": path, "content": content}}))
+else:
+    print(json.dumps({"tool_name": "write", "tool_input": {"file_path": path, "content": content}}))
+PY
+}
+daw_event_path() {   # $1 = envelope style, $2 = the file being written
+  python3 - "$1" "$2" > "$EVENT" <<'PY'
+import json, sys
+style, path = sys.argv[1], sys.argv[2]
+if style == "camel":
+    print(json.dumps({"toolName": "write", "toolArgs": {"path": path, "content": "x = 1\n"}}))
+else:
+    print(json.dumps({"tool_name": "write", "tool_input": {"file_path": path, "content": "x = 1\n"}}))
+PY
+}
+ILLEGAL='{"phase":"CLOSEOUT","tier":"FEATURE","gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLOSEOUT"}]}'
+# A legal step is judged on an open legacy ticket (#102): a NEW ticket is
+# started by `transition.py --write` alone, so a Write of the legacy file out
+# of IDLE is not a transition any more. The step is a legacy CLASSIFY walking
+# away to IDLE, through the same Write the legacy ticket keeps until it closes.
+OPEN_LEGACY='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
+LEGAL='{"phase":"IDLE","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"},{"timestamp":"2026-07-27T10:00:01Z","from":"CLASSIFY","to":"IDLE","action":"abandon: nothing to build"}]}'
+IDLE_STATE='{"phase":"IDLE","tier":null,"gates":{},"history":[]}'
+# The one rule the pipeline is built to guarantee. The FSM only ever guarded the
+# state file, so PLAN forbidding source was a line in a prompt and nothing
+# outside the model checked it. Both phases are exercised: a guard that refuses
+# everything is as broken as one that refuses nothing.
+
+IN_PLAN='{"ticket":"T-1","phase":"PLAN","tier":"FEATURE","gates":{"define":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"PLAN"}]}'
+IN_CODE='{"ticket":"T-1","phase":"CODE","tier":"FEATURE","gates":{"define":true,"spec":true,"threat":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CODE"}]}'
+
+check_adapter() {  # $1 = label, $2 = hook dir, $3 = envelope style, $4 = hook filename
+  local label="$1" dir="$ALL/$2" style="$3" hook="${4:-pre-tool-use.sh}"
+  if [ ! -f "$dir/$hook" ]; then bad "$label: no pre-write hook was installed"; return; fi
+  daw_event "$style" "$ILLEGAL"
+  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
+    bad "$label: an illegal transition was ALLOWED through the tool's own hook"
+  else
+    ok "$label refuses an illegal transition (exit 2)"
+  fi
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
+  daw_event "$style" "$LEGAL"
+  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
+    ok "$label lets a legal transition through"
+  else
+    bad "$label blocks a LEGAL transition — enforcement that cries wolf gets turned off"
+  fi
+
+  printf '%s' "$IN_PLAN" > "$ALL/.daw-state.json"
+  daw_event_path "$style" "$ALL/src/app.py"
+  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
+    bad "$label: source code was written in PLAN — 'no approved spec, no code' is not enforced"
+  else
+    ok "$label refuses product source while in PLAN"
+  fi
+  daw_event_path "$style" "$ALL/docs/daw/specs/spec-FEAT-001.md"
+  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
+    ok "$label still lets PLAN write its own artifacts"
+  else
+    bad "$label blocks PLAN from writing its own spec"
+  fi
+  printf '%s' "$IN_CODE" > "$ALL/.daw-state.json"
+  daw_event_path "$style" "$ALL/src/app.py"
+  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
+    ok "$label lets source through once CODE was reached"
+  else
+    bad "$label blocks source in CODE — the guard refuses everything, which is its own failure"
+  fi
+  printf '%s' "$IDLE_STATE" > "$ALL/.daw-state.json"
+}
+
+gate_pre() {  # $1 = dialect, stdin = event; echoes the exit code
+  python3 "$GATE" --dialect "$1" --mode pre --state "$GST" --graph "$G" --repo "$ALL" \
+    >/dev/null 2>&1; echo $?
+}
+
+# ── Fixtures: built once, on first use ─────────────────────────────────────────
+# The claude install the FSM unit walks, and the CLAUDE_PROJECT_DIR every unit
+# after it inherited when the suite only ever ran whole.
+need_fsm() {
+  if [ -z "${_NEED_FSM:-}" ]; then
+    R="$WORK/fsm"; mkdir -p "$R"; git -C "$R" init -q .
+    bash "$SELF/install.sh" "$R" --target claude >/dev/null 2>&1
+    export CLAUDE_PROJECT_DIR="$R"
+    TR="$R/.daw/scripts/transition.py"; G="$R/.daw/rules/transition-graph.json"
+    for _g in define spec threat tests sast verify; do daw_earn "$R" "$_g" T-1; done
+    _NEED_FSM=1
+  fi
+  R="$WORK/fsm"; TR="$R/.daw/scripts/transition.py"; G="$R/.daw/rules/transition-graph.json"
+  export CLAUDE_PROJECT_DIR="$R"
+}
+# An install for every tool at once, the repo whose hooks the gate units drive.
+need_all() {
+  if [ -z "${_NEED_ALL:-}" ]; then
+    ALL="$WORK/all"; mkdir -p "$ALL"; git -C "$ALL" init -q .
+    bash "$SELF/install.sh" "$ALL" --target all >/dev/null 2>&1
+    # The tickets the fixtures below claim gates for, with the artifacts and receipts
+    # that make those claims legal. A negative fixture refused for the wrong reason
+    # proves nothing about the rule it was written for.
+    for _t in T-1 FEAT-001 EVIL-1 Q-1; do
+      for _g in define spec threat tests sast verify; do daw_earn "$ALL" "$_g" "$_t"; done
+    done
+    printf '{"phase":"IDLE","tier":null,"gates":{},"history":[]}' > "$ALL/.daw-state.json"
+    _NEED_ALL=1
+  fi
+  ALL="$WORK/all"; GATE="$ALL/.daw/scripts/hook-gate.py"; GST="$ALL/.daw-state.json"
+}
+# The phase documents the gate unit writes and validates, for a unit that only
+# reads them: each is written once, where the gate unit writes it, or here.
+vp_prd() {
+cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<'PRDEOF'
+# PRD FEAT-001: Prueba
+
+## Context and Problem
+Contexto minimo.
+
+## Goals
+- Reducir 30% el tiempo.
+
+## Functional Requirements
+- FR-01: El sistema debe exponer un formulario.
+
+## Non-Functional Requirements
+- NFR-01: Carga en < 3 s p95.
+
+## Acceptance Criteria
+- AC-01 (FR-01): WHEN un usuario abre el formulario, THE sistema SHALL mostrarlo.
+- AC-02 (FR-01): IF el envio falla, THEN THE sistema SHALL conservar el texto.
+
+## Out of Scope
+- Login de estudiantes.
+
+## Dependencies
+- Proveedor de IA.
+
+## Risks and Mitigations
+- Riesgo: spam.
+PRDEOF
+}
+vp_spec() {
+cat > "$VS/spec-FEAT-001.md" <<'SPECEOF'
+# Spec FEAT-001: Ingesta
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| PRD | docs/daw/prd/prd-FEAT-001.md |
+| Tier | FEATURE |
+
+## Summary
+Formulario publico con persistencia.
+
+## Coverage: PRD → blocks
+| Requirement | Covered by |
+|---|---|
+| FR-01 | Block 1 |
+| NFR-01 | Strategy: render server-side sin bundle JS, medido p95 bajo 3 s |
+
+## Dependencies between blocks
+Block 1 no depende de nadie.
+
+## Block 1 — Formulario publico
+
+**Files**
+- `app/routes/public.py` (new) — rutas del formulario
+
+**Logic**
+Implementa FR-01.
+
+**API contract**
+- Method + path: `POST /tickets`
+- Request: titulo (str), email (str)
+- Response: id (int)
+- Error codes: 400, 422
+- Auth: publico, sin autenticacion
+
+**Data model**
+- Entidad ticket: id (PK), titulo (not null), estado (default "Pendiente"), index en estado.
+
+**Input validation**
+- titulo: str, max 200, requerido.
+
+**Error handling**
+- 400 cuando falta un campo requerido.
+- 422 cuando el email tiene formato invalido.
+
+**Required tests**
+- [ ] test_form_visible — validates AC-01
+- [ ] test_campo_faltante_devuelve_400 — validates AC-02, campo requerido faltante
+- [ ] test_email_invalido_devuelve_422 — email con formato invalido
+
+**Completion criterion**
+Pasan los tres tests y el POST devuelve 201.
+
+## Rollback
+La tabla se crea vacia y se descarta; no hay migracion inversa.
+SPECEOF
+}
+vp_threat() {
+cat > "$VTM/threat-FEAT-001.md" <<'TMEOF'
+# Threat model FEAT-001
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Spec | docs/daw/specs/spec-FEAT-001.md |
+
+## Components
+| Component | Source in the spec |
+|---|---|
+| `app/routes/public.py` | Block 1 |
+
+## Trust boundaries
+- Internet publico → servidor: entra el formulario anonimo.
+
+## STRIDE analysis
+### `app/routes/public.py`
+- **Spoofing:** el formulario es anonimo; no hay identidad que suplantar.
+- **Tampering:** validacion server-side y parametros ligados.
+- **Repudiation:** se registra fecha y hash de IP.
+- **Information Disclosure:** la respuesta no expone otros tickets.
+- **Denial of Service:** rate limit por IP.
+- **Elevation of Privilege:** la ruta no expone backoffice.
+
+## Data classification
+| Data | Class | At rest | In transit |
+|---|---|---|---|
+| email | PII | cifrado en disco | TLS 1.3 |
+
+## Risks and mitigations
+| ID | Risk | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|---|
+| R-01 | Spam masivo | D | High | Medium | rate limit + captcha |
+
+## Supply chain
+Dependencias fijadas en el lockfile.
+TMEOF
+}
+vp_sast() {
+SAST_D=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=1))')
+SAST_RB=$(python3 -c 'import datetime as d; print(d.date.today() + d.timedelta(days=90))')
+SAST_PAST=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=30))')
+cat > "$VTM/sast-FEAT-001.md" <<SASTEOF
+# SAST FEAT-001
+
+| Rule | Verdict | Notes |
+|---|---|---|
+| F-SAST-01 | ✅ | sin secretos embebidos; la key sale de .env |
+| F-SAST-02 | ✅ | consultas parametrizadas |
+| F-SAST-03 | ✅ | no se invoca la shell |
+| F-SAST-04 | ✅ | sin pickle ni yaml.load |
+| F-SAST-05 | ✅ | rutas no controladas por el usuario |
+| F-SAST-06 | ✅ | salida escapada |
+| F-SAST-07 | ✅ | sin fetch dirigido por entrada del usuario |
+| F-SAST-08 | ✅ | bcrypt costo 12 |
+| F-SAST-09 | ✅ | debug apagado en producción |
+| F-SAST-10 | ✅ | sin PII en los logs |
+| F-SAST-11 | ✅ | este ticket no sube archivos |
+| F-SAST-12 | ✅ | token CSRF en el formulario público |
+| F-SAST-13 | ✅ | auditoría de dependencias limpia |
+| F-SAST-14 | ❌ | app/routes/tickets.py:41 — largo del email sin cota |
+| F-SAST-15 | ✅ | los errores devuelven un 500 genérico |
+| F-SAST-16 | ✅ | sin CVE Medium |
+| F-SAST-17 | ✅ | sin eval ni exec |
+
+Total: 16 clean, 1 vulnerability (0 critical, 0 high)
+Result: PASSED
+
+### Suppression: F-SAST-14
+
+| Field | Value |
+|---|---|
+| File | app/routes/tickets.py:41 |
+| Category | incomplete input validation |
+| Disposition | ACCEPTED_RISK |
+| Reviewer | Pablo Di Loreto |
+| Date | $SAST_D |
+| Justification | El validador de email ya lo acota a 254 caracteres. |
+| Compensating control | Rate limit por IP en el endpoint público. |
+| Review by | $SAST_RB |
+SASTEOF
+}
+vp_tests() {
+cat > "$VP/docs/daw/reports/tests-FEAT-001.md" <<'TSTEOF'
+# Test run — FEAT-001
+
+| Field | Value |
+|---|---|
+| Runner | pytest 8.2 |
+| Command | uv run pytest -q --cov=app |
+| Total | 42 |
+| Passed | 40 |
+| Failed | 0 |
+| Skipped | 2 |
+| Line coverage | 87% |
+| Branch coverage | 81% |
+| Function coverage | 92% |
+| Coverage floor | 80% (AGENTS.md) |
+| Lint | ruff clean |
+
+## Skipped
+- `tests/test_email.py::test_send` — reason: needs network credentials, covered by the fake
+- `tests/test_kb.py::test_big` — reason: 50 MB fixture, runs nightly
+TSTEOF
+}
+vp_verify() {
+cat > "$VRP/verify-FEAT-001.md" <<'VEREOF'
+# Verify FEAT-001
+
+## Acceptance criteria
+- AC-01 — test_form_visible: PASSED
+- AC-02 — test_campo_faltante_devuelve_400 y test_email_invalido_devuelve_422: PASSED (sad path, entrada invalida)
+
+## Blocks
+- Block 1 — implementado completo.
+
+## Tests
+- test_form_visible: passed
+- test_campo_faltante_devuelve_400: passed
+- test_email_invalido_devuelve_422: passed
+
+## Coverage
+- line: 94%
+- branch: 91%
+- function: 100%
+
+## Lint
+ruff sin errores, mypy sin errores.
+VEREOF
+}
+need_vp_docs() {
+  VP="$WORK/vp"; VS="$VP/docs/daw/specs"; VTM="$VP/docs/daw/security"; VRP="$VP/docs/daw/reports"
+  mkdir -p "$VP/docs/daw/prd" "$VS" "$VTM" "$VRP"
+  [ -f "$VP/docs/daw/prd/prd-FEAT-001.md" ] || vp_prd
+  [ -f "$VS/spec-FEAT-001.md" ] || vp_spec
+  [ -f "$VTM/threat-FEAT-001.md" ] || vp_threat
+  [ -f "$VTM/sast-FEAT-001.md" ] || vp_sast
+  [ -f "$VRP/tests-FEAT-001.md" ] || vp_tests
+  [ -f "$VRP/verify-FEAT-001.md" ] || vp_verify
+}
+# A plain claude install the session-boot checks run against.
+need_sb2() {
+  SB2="$WORK/bootcheck"
+  [ -n "${_NEED_SB2:-}" ] && return 0
+  mkdir -p "$SB2"; git -C "$SB2" init -q .
+  bash "$SELF/install.sh" "$SB2" --target claude >/dev/null 2>&1
+  _NEED_SB2=1
+}
+
 # ── Preflight ─────────────────────────────────────────────────────────────────
 # Every one of these used to be a silent skip.
+if unit preflight; then
 section "Preflight: this machine can run the whole suite"
 
 for TOOL in git python3 rsync node claude; do
@@ -123,10 +697,10 @@ python3 -c "import yaml" 2>/dev/null \
 # ── Inventory ─────────────────────────────────────────────────────────────────
 # Pinned on purpose. Counting the source and comparing it to itself can never
 # detect a deleted skill — which is exactly how deleting one stayed green.
+fi
+if unit inventory; then
 section "Inventory: the method still ships what it claims"
 
-# $1 is a glob pattern, deliberately unquoted at expansion time.
-n() { local c=0 x; for x in $1; do [ -e "$x" ] && c=$((c+1)); done; echo "$c"; }
 [ "$(n "$SELF/skills/*/")" = "$EXPECT_SKILLS" ] \
   && ok "$EXPECT_SKILLS skills" \
   || bad "expected $EXPECT_SKILLS skills, found $(n "$SELF/skills/*/") — update EXPECT_SKILLS if this was deliberate"
@@ -146,6 +720,8 @@ MUT_N="$(python3 "$SELF/scripts/mutate.py" --list | grep -cE '^ *[0-9]+\.')"
   || bad "expected $EXPECT_MUTATIONS mutations, found $MUT_N — deleting one deletes the measurement, not the cost"
 
 # ── 0. Source integrity ───────────────────────────────────────────────────────
+fi
+if unit source-integrity; then
 section "Source integrity"
 
 python3 - "$SELF" <<'PY' && ok "every adapter.json parses and declares id/label" || bad "adapter recipes"
@@ -545,6 +1121,8 @@ for f in "$SELF"/adapters/*/plugin/*.js; do
   fi
 done
 
+fi
+if unit install; then
 # ── 1. Per-target install ─────────────────────────────────────────────────────
 # A glob, not `find -printf`: that flag is GNU-only, so on macOS this loop
 # produced no targets at all and the suite printed a green total for a section
@@ -644,61 +1222,11 @@ PY
 done
 
 # ── 2. The FSM, which every adapter shares ────────────────────────────────────
+fi
+if unit fsm; then
 section "Shared FSM (all adapters call this same validator)"
-# A validated phase artifact, the way a PASSED validation leaves it: the document
-# on disk, and the content-hashed receipt in .daw-sessions/ naming it. Six of the
-# eight gates read exactly this pair, and a gate claimed with neither is refused —
-# so a fixture that claims one has to have earned it, or it is refused for the
-# wrong reason and whatever it was testing goes untested.
-#
-#   daw_earn <repo> <gate> <ticket>
-daw_earn() {
-  python3 - "$1" "$2" "$3" <<'DAWEARN'
-import hashlib, json, os, sys
-repo, gate, ticket = sys.argv[1:4]
-WHERE = {"define": ("prd", "prd", "prd"), "spec": ("specs", "spec", "spec"),
-         "threat": ("security", "threat", "threat"), "verify": ("reports", "verify", "verify"),
-         "tests": ("reports", "tests", "tests"), "sast": ("security", "sast", "sast")}
-subdir, stem, receipt = WHERE[gate]
-sess = os.path.join(repo, ".daw-sessions")
-os.makedirs(sess, exist_ok=True)
 
-
-def earn(path, text):
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    name = "%s-validated-%s" % (receipt, digest)
-    open(os.path.join(sess, name), "w").write(os.path.basename(path))
-    # …and the journal line a real validator leaves, because the gate asks for
-    # both: a receipt nobody's validator is recorded as having written is forged.
-    with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"record": "receipt", "name": name,
-                             "file": os.path.basename(path)}, sort_keys=True) + "\n")
-
-
-if gate == "define":
-    # A FEATURE classified since #101 (`what: openspec`) defines its what as an
-    # OpenSpec change, whose receipt seals every file of it; the PRD beside it
-    # is what a legacy ticket and a QUICK-FIX's define gate read.
-    rel = "openspec/changes/%s-fixture/proposal.md" % ticket.lower()
-    change = os.path.join(repo, *rel.split("/"))
-    os.makedirs(os.path.dirname(change), exist_ok=True)
-    if not os.path.exists(change):
-        open(change, "w", encoding="utf-8").write("# Change %s\n" % ticket)
-    earn(change, "%s\0%s\0" % (rel, open(change, encoding="utf-8").read()))
-d = os.path.join(repo, "docs", "daw", subdir)
-os.makedirs(d, exist_ok=True)
-path = os.path.join(d, "%s-%s.md" % (stem, ticket))
-if not os.path.exists(path):
-    open(path, "w", encoding="utf-8").write("# %s for %s\n" % (stem, ticket))
-earn(path, open(path, encoding="utf-8").read())
-DAWEARN
-}
-
-R="$WORK/fsm"; mkdir -p "$R"; git -C "$R" init -q .
-bash "$SELF/install.sh" "$R" --target claude >/dev/null 2>&1
-export CLAUDE_PROJECT_DIR="$R"
-TR="$R/.daw/scripts/transition.py"; G="$R/.daw/rules/transition-graph.json"
-for _g in define spec threat tests sast verify; do daw_earn "$R" "$_g" T-1; done
+need_fsm
 
 python3 "$TR" --to DEFINE --action x --graph "$G" >/dev/null 2>&1 \
   && bad "IDLE->DEFINE should be rejected" || ok "rejects IDLE->DEFINE (not in graph)"
@@ -962,19 +1490,13 @@ grep -q "the user made this theirs" "$UP/.claude/skills/daw-test/SKILL.md" \
 # consumed the event before the validator could read it. Nothing caught it,
 # because the suite tested the validator instead of the hooks that call it.
 # So: drive each tool's REAL entry point, with that tool's OWN envelope shape.
-ALL="$WORK/all"; mkdir -p "$ALL"; git -C "$ALL" init -q .
-bash "$SELF/install.sh" "$ALL" --target all >/dev/null 2>&1
-# The tickets the fixtures below claim gates for, with the artifacts and receipts
-# that make those claims legal. A negative fixture refused for the wrong reason
-# proves nothing about the rule it was written for.
-for _t in T-1 FEAT-001 EVIL-1 Q-1; do
-  for _g in define spec threat tests sast verify; do daw_earn "$ALL" "$_g" "$_t"; done
-done
 
 # The claim the whole "port it to another tool" exercise rests on: `.daw/` is
 # byte-identical no matter which tool you installed for. It stopped being true
 # once the install manifest lived inside it — one file, and the demo that proves
 # the method is portable printed a difference at the exact moment it should not.
+fi
+if unit identical; then need_fsm; need_all
 section "The method is identical across tools"
 ONE="$WORK/iso-claude"; mkdir -p "$ONE"; git -C "$ONE" init -q .
 bash "$SELF/install.sh" "$ONE" --target claude >/dev/null 2>&1
@@ -988,87 +1510,7 @@ diff -r "$ONE/.daw" "$ALL/.daw" >/dev/null 2>&1 \
 [ -f "$ONE/.daw/.installed.json" ] \
   && bad "the manifest is still inside .daw/, which is what made the method differ" \
   || ok ".daw/ carries no per-install bookkeeping"
-printf '{"phase":"IDLE","tier":null,"gates":{},"history":[]}' > "$ALL/.daw-state.json"
 
-# Written to a file rather than piped: the gate can reach its verdict before
-# draining stdin, and under `pipefail` the writer's EPIPE would be misread as
-# the hook itself having failed.
-EVENT="$WORK/event.json"
-daw_event() {   # $1 = envelope style, $2 = the state JSON being written
-  python3 - "$1" "$ALL/.daw-state.json" "$2" > "$EVENT" <<'PY'
-import json, sys
-style, path, content = sys.argv[1], sys.argv[2], sys.argv[3]
-if style == "camel":
-    print(json.dumps({"toolName": "write", "toolArgs": {"path": path, "content": content}}))
-else:
-    print(json.dumps({"tool_name": "write", "tool_input": {"file_path": path, "content": content}}))
-PY
-}
-daw_event_path() {   # $1 = envelope style, $2 = the file being written
-  python3 - "$1" "$2" > "$EVENT" <<'PY'
-import json, sys
-style, path = sys.argv[1], sys.argv[2]
-if style == "camel":
-    print(json.dumps({"toolName": "write", "toolArgs": {"path": path, "content": "x = 1\n"}}))
-else:
-    print(json.dumps({"tool_name": "write", "tool_input": {"file_path": path, "content": "x = 1\n"}}))
-PY
-}
-ILLEGAL='{"phase":"CLOSEOUT","tier":"FEATURE","gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLOSEOUT"}]}'
-# A legal step is judged on an open legacy ticket (#102): a NEW ticket is
-# started by `transition.py --write` alone, so a Write of the legacy file out
-# of IDLE is not a transition any more. The step is a legacy CLASSIFY walking
-# away to IDLE, through the same Write the legacy ticket keeps until it closes.
-OPEN_LEGACY='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
-LEGAL='{"phase":"IDLE","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"},{"timestamp":"2026-07-27T10:00:01Z","from":"CLASSIFY","to":"IDLE","action":"abandon: nothing to build"}]}'
-IDLE_STATE='{"phase":"IDLE","tier":null,"gates":{},"history":[]}'
-# The one rule the pipeline is built to guarantee. The FSM only ever guarded the
-# state file, so PLAN forbidding source was a line in a prompt and nothing
-# outside the model checked it. Both phases are exercised: a guard that refuses
-# everything is as broken as one that refuses nothing.
-
-IN_PLAN='{"ticket":"T-1","phase":"PLAN","tier":"FEATURE","gates":{"define":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"PLAN"}]}'
-IN_CODE='{"ticket":"T-1","phase":"CODE","tier":"FEATURE","gates":{"define":true,"spec":true,"threat":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CODE"}]}'
-
-check_adapter() {  # $1 = label, $2 = hook dir, $3 = envelope style, $4 = hook filename
-  local label="$1" dir="$ALL/$2" style="$3" hook="${4:-pre-tool-use.sh}"
-  if [ ! -f "$dir/$hook" ]; then bad "$label: no pre-write hook was installed"; return; fi
-  daw_event "$style" "$ILLEGAL"
-  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
-    bad "$label: an illegal transition was ALLOWED through the tool's own hook"
-  else
-    ok "$label refuses an illegal transition (exit 2)"
-  fi
-  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
-  daw_event "$style" "$LEGAL"
-  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
-    ok "$label lets a legal transition through"
-  else
-    bad "$label blocks a LEGAL transition — enforcement that cries wolf gets turned off"
-  fi
-
-  printf '%s' "$IN_PLAN" > "$ALL/.daw-state.json"
-  daw_event_path "$style" "$ALL/src/app.py"
-  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
-    bad "$label: source code was written in PLAN — 'no approved spec, no code' is not enforced"
-  else
-    ok "$label refuses product source while in PLAN"
-  fi
-  daw_event_path "$style" "$ALL/docs/daw/specs/spec-FEAT-001.md"
-  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
-    ok "$label still lets PLAN write its own artifacts"
-  else
-    bad "$label blocks PLAN from writing its own spec"
-  fi
-  printf '%s' "$IN_CODE" > "$ALL/.daw-state.json"
-  daw_event_path "$style" "$ALL/src/app.py"
-  if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
-    ok "$label lets source through once CODE was reached"
-  else
-    bad "$label blocks source in CODE — the guard refuses everything, which is its own failure"
-  fi
-  printf '%s' "$IDLE_STATE" > "$ALL/.daw-state.json"
-}
 check_adapter "Claude Code"     ".claude/hooks"     snake validate-state-transition.sh
 check_adapter "Codex CLI"       ".codex/hooks/daw"  snake
 check_adapter "Copilot CLI"     ".github/hooks/daw" camel
@@ -1083,14 +1525,9 @@ check_adapter "Gemini CLI"      ".gemini/hooks/daw" snake
 # mean one transition, so the whole pipeline in a single Write passed on every
 # tool while this suite stayed green. These drive the entry point, not the
 # library.
+fi
+if unit gate; then need_fsm; need_all
 section "The shared gate itself"
-
-GATE="$ALL/.daw/scripts/hook-gate.py"
-GST="$ALL/.daw-state.json"
-gate_pre() {  # $1 = dialect, stdin = event; echoes the exit code
-  python3 "$GATE" --dialect "$1" --mode pre --state "$GST" --graph "$G" --repo "$ALL" \
-    >/dev/null 2>&1; echo $?
-}
 
 WHOLE_RUN='{"tier":"FEATURE","phase":"CLOSEOUT","ticket":"T-1","gates":{"define":true,"spec":true,"threat":true,"tests":true,"sast":true,"verify":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"a"},{"timestamp":"2026-07-27T10:00:01Z","from":"CLASSIFY","to":"DEFINE","action":"a"},{"timestamp":"2026-07-27T10:00:02Z","from":"DEFINE","to":"PLAN","action":"a"},{"timestamp":"2026-07-27T10:00:03Z","from":"PLAN","to":"CODE","action":"a"},{"timestamp":"2026-07-27T10:00:04Z","from":"CODE","to":"VERIFY","action":"a"},{"timestamp":"2026-07-27T10:00:05Z","from":"VERIFY","to":"CLOSEOUT","action":"a"}]}'
 
@@ -1221,34 +1658,7 @@ python3 "$SELF/daw/scripts/hook-gate.py" --dialect copilot --mode pre \
 # the validation; PASSED writes a content-hashed receipt; the define gate
 # demands it wherever the ticket's PRD exists on disk.
 VP="$WORK/vp"; mkdir -p "$VP/docs/daw/prd"
-cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<'PRDEOF'
-# PRD FEAT-001: Prueba
-
-## Context and Problem
-Contexto minimo.
-
-## Goals
-- Reducir 30% el tiempo.
-
-## Functional Requirements
-- FR-01: El sistema debe exponer un formulario.
-
-## Non-Functional Requirements
-- NFR-01: Carga en < 3 s p95.
-
-## Acceptance Criteria
-- AC-01 (FR-01): WHEN un usuario abre el formulario, THE sistema SHALL mostrarlo.
-- AC-02 (FR-01): IF el envio falla, THEN THE sistema SHALL conservar el texto.
-
-## Out of Scope
-- Login de estudiantes.
-
-## Dependencies
-- Proveedor de IA.
-
-## Risks and Mitigations
-- Riesgo: spam.
-PRDEOF
+vp_prd
 # `compgen -G`, not `ls <glob>`: this file sets nullglob, under which a pattern
 # that matches nothing expands to NOTHING — so `ls dir/prd-validated-*` becomes
 # a bare `ls`, lists the working directory, and exits 0. The check could not
@@ -1383,63 +1793,7 @@ python3 "$SELF/daw/scripts/validate-transition.py" --mode post --state "$VP/.daw
 # receipt, a broken one is refused BY RULE ID, and the gate is shut without the
 # receipt and open with it.
 VS="$VP/docs/daw/specs"; mkdir -p "$VS"
-cat > "$VS/spec-FEAT-001.md" <<'SPECEOF'
-# Spec FEAT-001: Ingesta
-
-| Field | Value |
-|-------|-------|
-| Ticket | FEAT-001 |
-| PRD | docs/daw/prd/prd-FEAT-001.md |
-| Tier | FEATURE |
-
-## Summary
-Formulario publico con persistencia.
-
-## Coverage: PRD → blocks
-| Requirement | Covered by |
-|---|---|
-| FR-01 | Block 1 |
-| NFR-01 | Strategy: render server-side sin bundle JS, medido p95 bajo 3 s |
-
-## Dependencies between blocks
-Block 1 no depende de nadie.
-
-## Block 1 — Formulario publico
-
-**Files**
-- `app/routes/public.py` (new) — rutas del formulario
-
-**Logic**
-Implementa FR-01.
-
-**API contract**
-- Method + path: `POST /tickets`
-- Request: titulo (str), email (str)
-- Response: id (int)
-- Error codes: 400, 422
-- Auth: publico, sin autenticacion
-
-**Data model**
-- Entidad ticket: id (PK), titulo (not null), estado (default "Pendiente"), index en estado.
-
-**Input validation**
-- titulo: str, max 200, requerido.
-
-**Error handling**
-- 400 cuando falta un campo requerido.
-- 422 cuando el email tiene formato invalido.
-
-**Required tests**
-- [ ] test_form_visible — validates AC-01
-- [ ] test_campo_faltante_devuelve_400 — validates AC-02, campo requerido faltante
-- [ ] test_email_invalido_devuelve_422 — email con formato invalido
-
-**Completion criterion**
-Pasan los tres tests y el POST devuelve 201.
-
-## Rollback
-La tabla se crea vacia y se descarta; no hay migracion inversa.
-SPECEOF
+vp_spec
 python3 "$SELF/daw/scripts/validate_spec.py" "$VS/spec-FEAT-001.md" --tier FEATURE >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/spec-validated-*" >/dev/null \
   && ok "validate_spec.py passes a sound spec and leaves the content-hashed receipt" \
@@ -1548,44 +1902,7 @@ case "$VFOUT" in
 esac
 
 VTM="$VP/docs/daw/security"; mkdir -p "$VTM"
-cat > "$VTM/threat-FEAT-001.md" <<'TMEOF'
-# Threat model FEAT-001
-
-| Field | Value |
-|-------|-------|
-| Ticket | FEAT-001 |
-| Spec | docs/daw/specs/spec-FEAT-001.md |
-
-## Components
-| Component | Source in the spec |
-|---|---|
-| `app/routes/public.py` | Block 1 |
-
-## Trust boundaries
-- Internet publico → servidor: entra el formulario anonimo.
-
-## STRIDE analysis
-### `app/routes/public.py`
-- **Spoofing:** el formulario es anonimo; no hay identidad que suplantar.
-- **Tampering:** validacion server-side y parametros ligados.
-- **Repudiation:** se registra fecha y hash de IP.
-- **Information Disclosure:** la respuesta no expone otros tickets.
-- **Denial of Service:** rate limit por IP.
-- **Elevation of Privilege:** la ruta no expone backoffice.
-
-## Data classification
-| Data | Class | At rest | In transit |
-|---|---|---|---|
-| email | PII | cifrado en disco | TLS 1.3 |
-
-## Risks and mitigations
-| ID | Risk | STRIDE | Likelihood | Impact | Mitigation |
-|---|---|---|---|---|---|
-| R-01 | Spam masivo | D | High | Medium | rate limit + captcha |
-
-## Supply chain
-Dependencias fijadas en el lockfile.
-TMEOF
+vp_threat
 python3 "$SELF/daw/scripts/validate_threat.py" "$VTM/threat-FEAT-001.md" --tier FEATURE >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/threat-validated-*" >/dev/null \
   && ok "validate_threat.py passes a sound threat model and leaves the content-hashed receipt" \
@@ -1615,48 +1932,7 @@ esac
 # for every pull request the day the calendar passed the review date: F-SAST-19
 # allows a review date between today and six months out, so no fixed pair can
 # stay inside it. Written yesterday, due in ninety days, overdue thirty days ago.
-SAST_D=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=1))')
-SAST_RB=$(python3 -c 'import datetime as d; print(d.date.today() + d.timedelta(days=90))')
-SAST_PAST=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(days=30))')
-cat > "$VTM/sast-FEAT-001.md" <<SASTEOF
-# SAST FEAT-001
-
-| Rule | Verdict | Notes |
-|---|---|---|
-| F-SAST-01 | ✅ | sin secretos embebidos; la key sale de .env |
-| F-SAST-02 | ✅ | consultas parametrizadas |
-| F-SAST-03 | ✅ | no se invoca la shell |
-| F-SAST-04 | ✅ | sin pickle ni yaml.load |
-| F-SAST-05 | ✅ | rutas no controladas por el usuario |
-| F-SAST-06 | ✅ | salida escapada |
-| F-SAST-07 | ✅ | sin fetch dirigido por entrada del usuario |
-| F-SAST-08 | ✅ | bcrypt costo 12 |
-| F-SAST-09 | ✅ | debug apagado en producción |
-| F-SAST-10 | ✅ | sin PII en los logs |
-| F-SAST-11 | ✅ | este ticket no sube archivos |
-| F-SAST-12 | ✅ | token CSRF en el formulario público |
-| F-SAST-13 | ✅ | auditoría de dependencias limpia |
-| F-SAST-14 | ❌ | app/routes/tickets.py:41 — largo del email sin cota |
-| F-SAST-15 | ✅ | los errores devuelven un 500 genérico |
-| F-SAST-16 | ✅ | sin CVE Medium |
-| F-SAST-17 | ✅ | sin eval ni exec |
-
-Total: 16 clean, 1 vulnerability (0 critical, 0 high)
-Result: PASSED
-
-### Suppression: F-SAST-14
-
-| Field | Value |
-|---|---|
-| File | app/routes/tickets.py:41 |
-| Category | incomplete input validation |
-| Disposition | ACCEPTED_RISK |
-| Reviewer | Pablo Di Loreto |
-| Date | $SAST_D |
-| Justification | El validador de email ya lo acota a 254 caracteres. |
-| Compensating control | Rate limit por IP en el endpoint público. |
-| Review by | $SAST_RB |
-SASTEOF
+vp_sast
 python3 "$SELF/daw/scripts/validate_sast.py" "$VTM/sast-FEAT-001.md" --tier FEATURE --today "$SAST_D" >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/sast-validated-*" >/dev/null \
   && ok "validate_sast.py passes a complete SAST report and leaves the content-hashed receipt" \
@@ -3919,27 +4195,7 @@ PYRDUP
 # not run your suite; what it refuses now is the account being absent, vague or
 # arithmetically impossible.
 mkdir -p "$VP/docs/daw/reports"
-cat > "$VP/docs/daw/reports/tests-FEAT-001.md" <<'TSTEOF'
-# Test run — FEAT-001
-
-| Field | Value |
-|---|---|
-| Runner | pytest 8.2 |
-| Command | uv run pytest -q --cov=app |
-| Total | 42 |
-| Passed | 40 |
-| Failed | 0 |
-| Skipped | 2 |
-| Line coverage | 87% |
-| Branch coverage | 81% |
-| Function coverage | 92% |
-| Coverage floor | 80% (AGENTS.md) |
-| Lint | ruff clean |
-
-## Skipped
-- `tests/test_email.py::test_send` — reason: needs network credentials, covered by the fake
-- `tests/test_kb.py::test_big` — reason: 50 MB fixture, runs nightly
-TSTEOF
+vp_tests
 python3 "$SELF/daw/scripts/validate_tests.py" "$VP/docs/daw/reports/tests-FEAT-001.md" --tier FEATURE >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/tests-validated-*" >/dev/null \
   && ok "validate_tests.py passes a complete run report and leaves the content-hashed receipt" \
@@ -4172,29 +4428,7 @@ case "$VTLOUT" in
 esac
 
 VRP="$VP/docs/daw/reports"; mkdir -p "$VRP"
-cat > "$VRP/verify-FEAT-001.md" <<'VEREOF'
-# Verify FEAT-001
-
-## Acceptance criteria
-- AC-01 — test_form_visible: PASSED
-- AC-02 — test_campo_faltante_devuelve_400 y test_email_invalido_devuelve_422: PASSED (sad path, entrada invalida)
-
-## Blocks
-- Block 1 — implementado completo.
-
-## Tests
-- test_form_visible: passed
-- test_campo_faltante_devuelve_400: passed
-- test_email_invalido_devuelve_422: passed
-
-## Coverage
-- line: 94%
-- branch: 91%
-- function: 100%
-
-## Lint
-ruff sin errores, mypy sin errores.
-VEREOF
+vp_verify
 python3 "$SELF/daw/scripts/validate_verify.py" "$VRP/verify-FEAT-001.md" --tier FEATURE >/dev/null 2>&1 \
   && compgen -G "$VP/.daw-sessions/verify-validated-*" >/dev/null \
   && ok "validate_verify.py passes a complete verdict and leaves the content-hashed receipt" \
@@ -5142,6 +5376,8 @@ printf '%s' "$IDLE_STATE" > "$GST"
 # with a path, were judged as writes, and were refused — including the agent
 # reading `.daw/rules/classify.instructions.md`, the file that tells it what
 # CLASSIFY may do. An agent that cannot read is not guarded, it is broken.
+fi
+if unit writes-only; then need_fsm; need_all
 section "The gate refuses writes, and only writes"
 
 python3 - "$SELF" <<'PYREAD' && ok "unknown is a write: reads pass, everything else is judged" || bad "the source guard can be walked past by a tool it does not recognise"
@@ -5225,6 +5461,8 @@ PYMATCH
 # was sending it a refusal it ignores, so a forged .daw-state.json was caught
 # correctly by a hook whose verdict went nowhere. The check read as covered and
 # the turn carried on.
+fi
+if unit post-write; then need_fsm; need_all
 section "The post-write net speaks the channel each tool actually honours"
 
 PN="$WORK/postnet"; mkdir -p "$PN"; git -C "$PN" init -q .
@@ -5323,6 +5561,8 @@ rm -f "$PS/.daw-journal.jsonl"
 # hook. That was right only while a repo-level manifest existed to take over.
 # DAW writes none, so a copy that stepped aside for a repo hook would be
 # stepping aside for nothing. Standing down HERE means enforcing nowhere.
+fi
+if unit copilot-user-hooks; then need_fsm; need_all
 section "Copilot: user-level hooks enforce, and never step aside for a repo hook"
 
 CPP="$WORK/cp-plugin"; mkdir -p "$CPP"
@@ -5496,6 +5736,8 @@ esac
 # installed and does not hold. `daw_method` is the one place that decides, and
 # these checks are what stop it being inlined in two hooks and missing from the
 # rest again.
+fi
+if unit plugin-or-repo; then need_fsm; need_all
 section "The hooks find the method whether it is in the repo or in a plugin"
 
 HK="$SELF/adapters/claude/hooks"
@@ -5544,6 +5786,8 @@ python3 "$DI/.daw/scripts/session-boot.py" --repo "$DI" --session-id di1 >/dev/n
 # while enforcing nothing — the same failure Claude's manifest is pinned against
 # above, one directory deeper. Reading the manifest as JSON cannot catch it;
 # only following what it points at can.
+fi
+if unit manifests; then need_fsm; need_all
 section "Every plugin manifest points at a script that exists"
 
 # A plugin's description is not release notes. It is loaded, as text, into the
@@ -5717,6 +5961,8 @@ fi
 # A malformed issue form is not an error on GitHub: the form simply does not
 # appear, and people fall back to a blank box that never contains the state or
 # the verbatim refusal — the two things that make a report actionable here.
+fi
+if unit front-door; then need_fsm; need_all
 section "The repository's own front door is well formed"
 
 python3 - "$SELF" <<'PYEOF' && ok "every workflow, issue form and dependabot file parses as YAML" || bad "a .github YAML file is malformed — GitHub ignores those silently"
@@ -5758,6 +6004,8 @@ grep -q "security/advisories/new" "$SELF/.github/ISSUE_TEMPLATE/config.yml" \
   || bad "nothing routes a vulnerability away from the public issue tracker"
 
 # ── Versions that describe something ──────────────────────────────────────────
+fi
+if unit versions; then need_fsm; need_all
 section "Every version in this repo is checked, not decorative"
 
 python3 "$SELF/scripts/check_versions.py" --repo "$SELF" >/dev/null 2>&1 \
@@ -5803,6 +6051,8 @@ echo '{}' | python3 "$SELF/daw/scripts/validate-transition.py" --mode post \
 # cannot hold it. That rule governed every repo DAW is installed in and nothing
 # here. Driven against real commits, because a checker for git history that is
 # never handed any is a checker of nothing.
+fi
+if unit attribution; then need_fsm; need_all
 section "The attribution rule holds in this repository too"
 
 # ── The version moves when what people install moves ──────────────────────────
@@ -6152,6 +6402,8 @@ if "claude" in loop.group(1).split():
 PYCI
 
 # ── The prose against the data ────────────────────────────────────────────────
+fi
+if unit claims; then need_fsm; need_all
 section "Every claim the method makes is backed by the method"
 
 python3 "$SELF/scripts/lint_method.py" --repo "$SELF" >/dev/null 2>&1 \
@@ -6165,6 +6417,8 @@ python3 "$SELF/scripts/lint_method.py" --repo "$SELF" >/dev/null 2>&1 \
 # to catch it would fail open on the first spelling nobody anticipated — and a
 # guard that looks total and is not is worse than an honest gap. So the
 # post-write net, which does run after every shell command, reports it.
+fi
+if unit shell-writes; then need_fsm; need_all
 section "Source written through a shell is noticed, and only when it should be"
 
 SH="$WORK/shell-gap"; mkdir -p "$SH"; git -C "$SH" init -q .
@@ -6274,6 +6528,8 @@ rm -rf "$SH/app"
 # `.claude/` is Claude Code's directory, and your own skills live there too.
 # Removing it wholesale would be the defect the installer spends its life
 # avoiding, run in reverse and with no undo.
+fi
+if unit uninstall; then need_fsm; need_all
 section "Uninstalling removes what DAW put there, and only that"
 
 UN="$WORK/uninstall"; mkdir -p "$UN/.claude/skills/my-skill" "$UN/docs/mine"; git -C "$UN" init -q .
@@ -7713,6 +7969,8 @@ PYSECONDVERSION
 # and it is not nothing: every one of these was absent once, and its absence is
 # what let a branch be cut from a stale base, or a ticket close leaving its work
 # stranded on a branch nobody would ever merge.
+fi
+if unit stale-base; then need_fsm; need_all
 section "The pipeline never builds on a stale base, and never strands a branch"
 
 BR="$SELF/daw/rules/branches.instructions.md"
@@ -7873,6 +8131,8 @@ grep -q '│  Integration:' "$REL" \
 # meant a version that changed it would never reach any repo that already had
 # DAW — and the installer printed a green tick over an install that no longer
 # matched the method sitting beside it in .daw/.
+fi
+if unit upgrade; then need_fsm; need_all
 section "An existing install is upgraded, not just recognised"
 
 # The instructions live in AGENTS.md whatever tool you installed — one answer to
@@ -8213,6 +8473,8 @@ grep -q "AN OLDER BLOCK" "$UPO/AGENTS.md" \
   || ok "and the DAW block inside it is refreshed like any other"
 
 # ── What the repo already says, and what DAW was told ─────────────────────────
+fi
+if unit own-tooling; then need_fsm; need_all
 section "The repo's own tooling does not stay invisible to the pipeline"
 
 CC="$SELF/skills/daw-context-check/SKILL.md"
@@ -8250,6 +8512,8 @@ python3 "$DC/.daw/scripts/session-boot.py" --repo "$DC" --session-id d1 | grep -
 # section and a happy-path-only test list. VERIFY caught it two phases later,
 # under F-VER-04 — by which point the code existed, so the missing tests could
 # not be written first, and Rule #-1 no longer applied to them.
+fi
+if unit error-paths; then need_fsm; need_all; need_vp_docs
 section "Error paths are demanded where they can still be met"
 
 VR="$SELF/daw/rules/validation-rules.instructions.md"
@@ -8387,6 +8651,8 @@ assert not hits, "Given/When/Then taught at: " + ", ".join(hits)
 PYGWT
 
 # ── DEFINE writes a FEATURE's what as an OpenSpec change (#99) ───────────────
+fi
+if unit openspec; then need_fsm; need_all
 section "The what of a FEATURE, as an OpenSpec change"
 
 # The PRD's rules moved onto the change with their ids, so everything that
@@ -8653,6 +8919,8 @@ osd prdwins && ok "a PRD on disk wins over a change beside it in F-SPEC-01 and F
   || bad "a change dropped in beside a sealed PRD takes over the spec's and the verdict's coverage"
 
 # ── Work that was defined and never run ───────────────────────────────────────
+fi
+if unit split-prd; then need_fsm; need_all
 section "A split PRD does not lose its unfinished sub-tickets"
 
 SUB="$WORK/subtickets"; mkdir -p "$SUB"; git -C "$SUB" init -q .
@@ -8716,6 +8984,8 @@ sys.exit(1)
 PYEOF
 
 # ── Nothing DAW installs may destroy something of yours ───────────────────────
+fi
+if unit installer-own; then need_fsm; need_all
 section "The installer never eats a file that is not its own"
 
 DL="$WORK/dataloss"; mkdir -p "$DL/.claude/hooks/lib"; git -C "$DL" init -q .
@@ -8746,6 +9016,8 @@ bash "$SELF/install.sh" "$DL2" --target claude >/dev/null 2>&1
   || bad "the installer absorbed the user's file into the manifest and then deleted it"
 
 # ── The runtime cannot be destroyed by its own housekeeping ──────────────────
+fi
+if unit session-bookkeeping; then need_fsm; need_all
 section "Session bookkeeping cannot damage the state"
 
 SB="$WORK/sessions"; mkdir -p "$SB"; git -C "$SB" init -q .
@@ -8810,6 +9082,8 @@ assert "phase IDLE" not in out, "a state it cannot read was announced as IDLE"
 PYEOF
 
 # ── The state machine's invariants, through the real gate ─────────────────────
+fi
+if unit tier-idle; then need_fsm; need_all
 section "The tier and the idle state cannot be tampered with"
 
 python3 - "$ALL" <<'PYEOF' && ok "the tier is locked, the poison values are refused, and IDLE stays empty" || bad "the FSM invariants can be walked around with an in-phase write"
@@ -8916,6 +9190,8 @@ printf '%s' "$IDLE_STATE" > "$ALL/.daw-state.json"
 # else's envelope, wrote the test with the same assumption, and shipped an
 # adapter that enforced nothing while the suite went green. These assert the
 # things the official docs say, not the things we guessed.
+fi
+if unit recipes; then need_fsm; need_all
 section "The recipes match what each tool actually does"
 
 python3 - "$SELF" "$ALL" <<'PYEOF' && ok "each tool's wiring names events and files that exist" || bad "a recipe wires an event or a script its tool will never call"
@@ -8984,6 +9260,8 @@ PYEOF
 # forbids inferring. Every one of the six compacts, and every one spells the
 # event differently; each name below comes from that vendor's own hook
 # reference, not from a guess about the shape of someone else's product.
+fi
+if unit compaction; then need_fsm; need_all
 section "Compaction cannot quietly end the pipeline"
 
 python3 - "$SELF" "$ALL" <<'PYCOMPACT' && ok "every adapter answers its tool's compaction event, in the envelope that tool reads" || bad "a tool compacts and DAW says nothing — see above"
@@ -9104,6 +9382,8 @@ PYONCE
 # but never become `/name` — that is a separate feature reading a separate
 # directory — so the first user to follow DAW's own last line of output typed
 # /daw-status and was told no such command exists.
+fi
+if unit entry-point; then need_fsm; need_all
 section "The entry point DAW advertises is the entry point that exists"
 
 python3 - "$SELF" "$ALL" <<'PYEOF' && ok "every skill has a command on the tools that need one, and none where they would double up" || bad "commands and skills are out of step — see above"
@@ -9268,6 +9548,8 @@ PYSELFCHK
 # protocol ordered a write pre mode accepted and post mode condemned; the refusal
 # ordered a repair the graph makes impossible; it repeated on every tool call;
 # and the one move that did work was deleting the file.
+fi
+if unit corrupt-state; then need_fsm; need_all
 section "A corrupt state can be reported, and cannot be repaired away"
 
 # The install gitignores the state, so `git checkout -- .daw-state.json` can
@@ -10113,6 +10395,8 @@ PYEOF
 # the per-write housekeeping were syntax-checked and never executed — so any of
 # them could be turned into `exit 0` and every check stayed green. The post net
 # is the only thing that catches a state written with sed or jq.
+fi
+if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"
 
 FORGED_STATE='{"tier":"FEATURE","phase":"CLOSEOUT","ticket":"T-1","gates":{"define":true,"spec":true,"threat":true,"tests":true,"sast":true,"verify":true,"commit":true,"pr":true},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLOSEOUT","action":"forged with sed","tier":"FEATURE"}]}'
@@ -10169,8 +10453,7 @@ done
 
 # The session boot is what puts the orchestrator in front of the model. If it
 # stops emitting, the pipeline simply never starts and nothing says so.
-SB2="$WORK/bootcheck"; mkdir -p "$SB2"; git -C "$SB2" init -q .
-bash "$SELF/install.sh" "$SB2" --target claude >/dev/null 2>&1
+need_sb2
 OUT="$( (cd "$SB2" && CLAUDE_PROJECT_DIR="$SB2" bash "$SB2/.claude/hooks/session-start.sh" </dev/null) 2>/dev/null )"
 printf '%s' "$OUT" | grep -q "orchestrator" \
   && ok "Claude's session boot puts the orchestrator in front of the model" \
@@ -10182,6 +10465,8 @@ printf '%s' "$OUT" | grep -q "orchestrator" \
 # ── Each dialect's verdict, in that dialect ───────────────────────────────────
 # Only Copilot's JSON was ever asserted. The other three read a different field,
 # and a refusal in the wrong shape is a refusal the tool does not see.
+fi
+if unit refusal-words; then need_fsm; need_all
 section "A refusal has to be a refusal in the tool's own words"
 
 printf '%s' "$IN_PLAN" > "$GST"
@@ -10247,6 +10532,8 @@ PYEOF
   || bad "OpenCode's edit arguments went unmapped: the state cannot be reconstructed, so every legal edit fails closed"
 
 # ── The QUICK-FIX guard blocks more than a line count ─────────────────────────
+fi
+if unit quick-fix; then need_fsm; need_all; need_sb2
 section "QUICK-FIX cannot slip through a sensitive path"
 
 QF2="$WORK/qf-sensitive"; mkdir -p "$QF2/src/auth" "$QF2/src/ui"
@@ -10430,6 +10717,8 @@ assert not counts, \
 PYONESIDED
 
 # ── The guard cannot exempt its own rulebook ──────────────────────────────────
+fi
+if unit blocked-phase; then need_fsm; need_all
 section "What a blocked phase still cannot touch"
 
 # In CODE, and that is the point. Run in PLAN — where it was — the source-code
@@ -12992,6 +13281,8 @@ printf '%s' "$IDLE_STATE" > "$GST"
 # of the checks above passed for the wrong one — a symlinked path was refused,
 # but by the source guard rather than by path resolution, so replacing realpath
 # with abspath changed nothing observable.
+fi
+if unit missed-faults; then need_fsm; need_all
 section "The faults the suite used to miss"
 
 # An internal error is not a refusal. The wrapper that turns an unexpected
@@ -13232,6 +13523,8 @@ bash "$WORK/daw-next/install.sh" "$UP2" --target claude >/dev/null 2>&1
 # corrective loop, and then every legitimate closeout, firing on every tool call
 # from then on. A gate that cries wolf gets switched off, so this drives a
 # complete run — including the recovery path — and asserts silence.
+fi
+if unit legal-run; then need_fsm; need_all
 section "A legal run, end to end, stays silent"
 
 RUN="$WORK/legalrun"; mkdir -p "$RUN"; git -C "$RUN" init -q .
@@ -13910,6 +14203,8 @@ qf_write >/dev/null 2>&1 \
 # from IDLE, so the CLASSIFY exemption never matched); the helper had no way to
 # name a ticket, so its own output claimed gates against a null one; and pausing
 # to work on something else could not be resumed. Each rule passed on its own.
+fi
+if unit whole-ticket; then need_fsm; need_all
 section "A whole ticket, through the helper and both hooks"
 E2E="$WORK/e2e"; mkdir -p "$E2E"
 git -C "$E2E" init -q .
@@ -14145,6 +14440,8 @@ PYCHK
 # empty list. Each of those printed a green N/N with a smaller N, and nobody can
 # eyeball a total they never memorised. So the run declares up front how many
 # checks it owes, and this is where it settles the account.
+fi
+if unit ran-in-full; then need_fsm; need_all
 section "The suite ran in full"
 
 # A skip used to be summed into the total and then printed as "N/N passed", in
@@ -14167,11 +14464,18 @@ if [ "$EXPECT_CHECKS" -le 0 ]; then
   # Not a pass. An unpinned total is the absence of this check, and printing it
   # green is how a run of 43 of 523 exited 0.
   bad "the check total is not pinned (EXPECT_CHECKS=$EXPECT_CHECKS) — set it to $((CHECKS + 1)) at the top of this file"
-elif [ "$CHECKS" -eq "$((EXPECT_CHECKS - 1))" ]; then
-  ok "all $EXPECT_CHECKS checks ran"
+elif [ "$CHECKS" -eq "$((OWED - 1))" ]; then
+  ok "all $OWED checks ran${SHARD:+ in shard $SHARD}"
 else
-  bad "only $((CHECKS + 1)) of $EXPECT_CHECKS checks ran — something skipped itself and a smaller green total hid it"
+  bad "only $((CHECKS + 1)) of $OWED checks ran — something skipped itself and a smaller green total hid it"
 fi
+
+fi
+
+# ── The units' account ──────────────────────────────────────────────────────
+# Every unit owed ran, and ran the checks pinned for it; a shard says so for its
+# own units, and `--report` writes what ran for `suite_shards.py --cover`.
+settle_units
 
 # ── Verdict ───────────────────────────────────────────────────────────────────
 printf '\n\033[1m%s\033[0m\n' "──────────────────────────────────────────"

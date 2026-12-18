@@ -428,6 +428,40 @@ reads the workflow the way GitHub reads it and adds the slices back up, so the
 run has to prove it covered the whole list instead of asserting it. It is the
 pinned check count of `verify_install.sh`, one layer up.
 
+**The suite itself runs in shards too** (#137). It ran whole in one job per system and Python,
+under a 15-minute limit it grew into: 13–14 minutes on macOS, and a pull request that broke
+nothing was cancelled at 15. It is cut into **units** now: each `section` of `verify_install.sh`
+(the three that build one fixture while checking it, the shared gate, the steps prose and the
+family index, are one unit, `gate`) sits behind `if unit <id>; then … fi`, and the `UNITS` table at
+the top of the file pins every unit to the checks it owes. The pins add up to `EXPECT_CHECKS`, or
+the suite refuses to start.
+
+- **Adding a check** means pinning it twice, on purpose: one more in its unit's line of `UNITS`,
+  and one more in `EXPECT_CHECKS`. A new section is a new unit: its own `if unit <id>; then`, its
+  own line in `UNITS`.
+- **A unit stands alone.** In a shard the units before it may not run, so anything a unit uses
+  from another — an install, a repo, a helper — comes from a `need_*` fixture in the prelude
+  (`need_fsm`, `need_all`, `need_vp_docs`, `need_sb2`), built once per run, on first use, and
+  helpers live above the first unit. Run a unit alone to check it:
+  `bash scripts/verify_install.sh --shard I/N` with N the number of units runs one unit per shard.
+- **With no flag every unit runs, in order**, as before: `make pre-pr`, `mutate.py` and the kill
+  map ask the whole suite.
+- **The plan is computed.** `scripts/suite_shards.py --plan` gives the number of shards from the
+  pins (about a minute and a half per hundred checks, the setup every shard pays, six minutes a
+  shard: `MINUTES_PER_CHECK`, `PREFLIGHT_MINUTES`, `SHARD_TARGET_MINUTES`), the fewest that keep
+  every shard under the target, and `--slice I/N` the units of shard I (heaviest first into the
+  lightest shard, so a pull request's shards are main's). Add checks, and the count follows; a
+  single unit too heavy for any shard is refused with the reason: split it.
+- **Every shard settles its own account**: each of its units ran the checks pinned to it, or the
+  shard is red. `--report FILE` writes what ran (`units ran: id=count …`).
+- **The required checks keep their names.** In `verify.yml`, `plan` feeds the `shard` matrix
+  (os × python × `fromJSON(needs.plan.outputs.suite-shards)`), the steps that are not the suite
+  run in a `prose` job of their own, and the four `suite (<os>, python <version>)` jobs are gates:
+  `if: always()`, red unless the plan, every shard and the prose job succeeded, and then
+  `suite_shards.py --cover` over that system's reports, which fails, naming the unit, when a unit
+  ran in no shard, in two, or with a count other than its pin. Branch protection lists the same
+  four names it always did, whatever N is.
+
 ### What still cannot be automated
 
 Driving each of the six tools for real. The suite proves an adapter refuses the

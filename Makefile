@@ -20,6 +20,10 @@ SHELL := bash
 BASE ?= origin/main
 MODEL ?= opencode/claude-sonnet-5
 
+# CI runs the suite in shards and adds their reports back up (#137); here it
+# runs whole, in one report, and the same cover reads it.
+SUITE_REPORT := $(or $(TMPDIR),/tmp)/daw-suite-report.txt
+
 .PHONY: verify mutations behavioral
 pre-pr: verify mutations behavioral
 
@@ -30,7 +34,9 @@ verify:
 	python3 evals/runner.py --repo . --offline
 	python3 evals/runner.py --repo . --offline --control
 	python3 scripts/lint_kill_map.py --repo .
-	bash scripts/verify_install.sh
+	python3 scripts/suite_shards.py --plan
+	bash scripts/verify_install.sh --report "$(SUITE_REPORT)"
+	python3 scripts/suite_shards.py --cover "$(SUITE_REPORT)"
 
 # The shard list the plan computes, which the coverage job is handed by the
 # plan job in CI: here the same list, checked the same way.
