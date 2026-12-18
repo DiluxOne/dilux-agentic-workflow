@@ -187,8 +187,9 @@ for _u in $UNITS; do
   _owed=$((_owed + ${_u#*:}))
 done
 # Not a check: a table that does not add up is a suite that cannot say what it
-# owes, and it does not start.
-if [ "$_owed" -ne "$EXPECT_CHECKS" ]; then
+# owes, and it does not start. An unpinned total (0) is left to the check that
+# settles the account at the end, which names it as what it is.
+if [ "$EXPECT_CHECKS" -gt 0 ] && [ "$_owed" -ne "$EXPECT_CHECKS" ]; then
   printf 'verify_install.sh: the UNITS pins add up to %d and EXPECT_CHECKS is %d — pin the check in its unit and in the total\n' \
     "$_owed" "$EXPECT_CHECKS" >&2
   exit 2
@@ -225,7 +226,7 @@ unit_close() {
 # is the sum of its units' pins. Only a shortfall prints, as a failure: the
 # passing count stays the suite's own.
 settle_units() {
-  local u got want
+  local u got want r
   unit_close
   for u in $RUN_UNITS; do
     want="$(pin_of "$u")"
