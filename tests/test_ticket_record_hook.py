@@ -76,6 +76,10 @@ def _shell(repo, command):
     "git update-ref refs/heads/daw/tickets HEAD",
     "git update-ref refs/remotes/origin/daw/tickets HEAD",
     "git fetch . HEAD:refs/remotes/origin/daw/tickets",
+    # git's shorthand spellings of the same refs (#136's review).
+    "git fetch . HEAD:remotes/origin/daw/tickets",
+    "git update-ref remotes/origin/daw/tickets HEAD",
+    "git push origin HEAD:heads/daw/tickets",
     # A quote before the ref is the same ref (#136's review).
     'git push origin "daw/tickets"',
     "git checkout 'daw/tickets'",

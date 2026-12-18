@@ -76,6 +76,9 @@ ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
 - **A family:** the branch is on the workspace's origin (`tickets.id-source` is an organization
   key, and the workspace is where the organization lives), named through the workspace's clone
   next to the repository, the same clone the config falls back to.
+  Under `issue`, the family's issues are opened (and `--issue <n>` read) in the workspace's
+  repository too, through that clone: issue numbers are per repository, and a member's issue #5
+  and its sibling's #5 would both be `FEAT-5`.
 
 ## Leaving CLASSIFY
 

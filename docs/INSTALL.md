@@ -370,7 +370,8 @@ tickets:
 ```
 
 With `issue`, `daw new` opens the ticket's issue (GitHub, through `gh`) or a Task work item (Azure
-Boards, through `az`), and the ID is `FEAT-<its number>`. Changing the key on an organization that
+Boards, through `az`), and the ID is `FEAT-<its number>`. In a family the issue is opened in the
+workspace's repository, so every member shares one numbering. Changing the key on an organization that
 already has tickets is not supported.
 
 Set the registry up once per repository (or once in the workspace, for a family):

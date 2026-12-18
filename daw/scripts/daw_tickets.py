@@ -10,7 +10,9 @@ The registry's remote is the repository's own `origin` for a standalone
 repository or a monorepo. In a family it is the workspace's origin, read from
 the sibling clone of the workspace `daw_workspace` names, because
 `tickets.id-source` is an organization key and the workspace is where the
-organization lives.
+organization lives. For the same reason, under `tickets.id-source: issue` a
+family's issues are opened and read in the workspace's repository: issue
+numbers are per repository, and two members' issue #5 would both be `FEAT-5`.
 
 `new` (what `daw new` runs) never checks out the registry branch and never
 forces a push:
@@ -274,23 +276,41 @@ def _reason(err, code):
     return said[0][:300] if said else "git exited %d" % code
 
 
-def registry(root):
-    """`(remote, tracking ref)`: where the registry branch is, and the local ref
-    a fetch of it lands in. Raises `Failed` when it cannot be named."""
+def _workspace_clone(root):
+    """`(sibling clone, its origin URL)` of the family's workspace, or None for
+    a repository in no family. Raises `Failed` when it cannot be named."""
     import daw_workspace
     try:
         ws = daw_workspace.find(root)
     except daw_workspace.Invalid as why:
         raise Failed("AGENTS.md § Repo family: %s" % why)
     if ws == daw_workspace.NO_FAMILY:
-        return "origin", "refs/remotes/origin/" + BRANCH
+        return None
     sibling = os.path.join(os.path.dirname(os.path.abspath(root)), ws["slug"].rsplit("/", 1)[-1])
     code, url, err = _git(sibling, "remote", "get-url", "origin")
     if code != 0 or not url:
         raise Failed("the ticket registry is the workspace %s's branch `%s`, and there is no "
                      "clone of the workspace at %s to name its remote: clone it there"
                      % (ws["slug"], BRANCH, sibling))
-    return url, "refs/remotes/%s/%s" % (WORKSPACE_REMOTE, BRANCH)
+    return sibling, url
+
+
+def registry(root):
+    """`(remote, tracking ref)`: where the registry branch is, and the local ref
+    a fetch of it lands in. Raises `Failed` when it cannot be named."""
+    ws = _workspace_clone(root)
+    if ws is None:
+        return "origin", "refs/remotes/origin/" + BRANCH
+    return ws[1], "refs/remotes/%s/%s" % (WORKSPACE_REMOTE, BRANCH)
+
+
+def issue_home(root):
+    """The repository whose forge numbers the issues of `tickets.id-source:
+    issue`: the workspace's clone in a family, so one numbering serves every
+    member (a member's own issue #5 and its sibling's #5 would both be
+    `FEAT-5`), else `root` itself. Raises `Failed` when it cannot be named."""
+    ws = _workspace_clone(root)
+    return root if ws is None else ws[0]
 
 
 def tracking_ref(root):
@@ -590,14 +610,15 @@ def new(root, tier, title, issue=None, out=None, err=None):
     import forge
     opened = None
     if source == "issue":
+        home = issue_home(root)              # a family's issues are the workspace's
         if issue is not None:
-            got, why = forge.issue_view(root, str(issue))
+            got, why = forge.issue_view(home, str(issue))
             if why:
                 raise Failed("issue %s could not be read from the forge: %s" % (issue, why))
         else:
             body = "Opened by `daw new` for a %s ticket; its record is `daw/tickets/%s-<n>.md` " \
                    "on the branch `%s`." % (tier, prefix, BRANCH)
-            got, why = forge.create_issue(root, title, body)
+            got, why = forge.create_issue(home, title, body)
             if why:
                 raise Failed("the forge could not open the issue, so no ID was allocated: %s"
                              % why)

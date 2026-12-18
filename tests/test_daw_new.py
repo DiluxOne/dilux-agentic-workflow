@@ -622,6 +622,50 @@ def test_c9_a_family_member_writes_to_its_workspace(tmp_path, env, monkeypatch):
     assert "| project | - | active |" in record_text(ws_origin, "FEAT-001").splitlines()
 
 
+def family_member(tmp_path, origin_name, name):
+    origin = make_origin(tmp_path, origin_name)
+    repo = clone(tmp_path, origin, name)
+    (repo / "AGENTS.md").write_text("# %s\n\n## Repo family\n\n| Field | Value |\n"
+                                    "|---|---|\n| Workspace | o/ws |\n" % name)
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-q", "-m", "agents")
+    return repo
+
+
+def test_c9_a_familys_issues_are_the_workspaces_so_members_never_share_a_number(
+        tmp_path, env, monkeypatch):
+    # Issue numbers are per repository: a member's issue #5 and its sibling's
+    # #5 would both be FEAT-5. Under `issue` a family opens and reads its
+    # issues in the workspace, so one numbering serves every member.
+    fake = FakeCLI(tmp_path, monkeypatch)
+    ws_origin = make_origin(tmp_path, "ws")
+    ws = clone(tmp_path, ws_origin, "ws", id_source="issue")
+    project = family_member(tmp_path, "project", "project")
+    web = family_member(tmp_path, "web", "web")
+
+    fake.add("gh", {"issue create": {"out": "https://github.com/o/ws/issues/5\n"}})
+    r = daw_new(project, "--tier", "FEATURE", "--title", "first")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-5"
+
+    fake.add("gh", {"issue create": {"out": "https://github.com/o/ws/issues/6\n"},
+                    "issue view 5": {"out": json.dumps(
+                        {"number": 5, "url": "https://github.com/o/ws/issues/5"})}})
+    r = daw_new(web, "--tier", "FEATURE", "--title", "second")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-6"
+    assert "| web | - | active |" in record_text(ws_origin, "FEAT-6").splitlines()
+
+    r = daw_new(web, "--tier", "FIX", "--title", "again", "--issue", "5")
+    assert r.returncode == 2 and "FEAT-5" in r.stderr, r.stderr
+
+    assert records(ws_origin) == ["daw/tickets/FEAT-5.md", "daw/tickets/FEAT-6.md"]
+    assert [c[:2] for c in fake.calls("gh") if c[:1] == ["issue"]] == \
+        [["issue", "create"], ["issue", "create"], ["issue", "view"]]
+    issue_cwds = [d for c, d in zip(fake.calls("gh"), fake.cwds("gh")) if c[:1] == ["issue"]]
+    assert issue_cwds == [os.path.realpath(ws)] * 3
+
+
 # ── C10: no model, no real forge: fakes on PATH, local bare remotes ──────────
 
 def _tools(tmp_path):
