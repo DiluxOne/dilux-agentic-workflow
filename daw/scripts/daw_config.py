@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A project's DAW settings, `.daw/config.yml`, read in one place.
 
-The settings used to be loose lines in `AGENTS.md` (`Spec format: OpenSpec`),
-which nothing validated and every agent read its own way. They are data now:
+The settings used to be loose lines in `AGENTS.md`, which nothing validated
+and every agent read its own way. They are data now:
 one file, committed in the project, validated against `daw/config.schema.json`
 by this reader and by no other. A script that parses the file on its own is the
 second copy that drifts.
@@ -24,10 +24,15 @@ and `user` (`~/.daw/config.yml`). Every key of the schema says which levels may
 set it (`x-daw-levels`) and how a lower level may move what a higher one set
 (`x-daw-merge`); `resolve` refuses a move against it and never clamps one.
 
-A missing file is `None`, and every caller treats `None` exactly like
-`spec-format: daw`: that is what keeps today's flow for a project that set
-nothing. An invalid file is `Invalid`, never read as `daw` — a setting nobody
-can read is not a setting somebody chose.
+A missing file is `None`, and every caller reads `None` as "nothing set": the
+schema's defaults, and today's flow. An invalid file is `Invalid`, never read as
+the defaults — a setting nobody can read is not a setting somebody chose.
+
+A key the method retired (`RETIRED`) is the one exception to "unknown is
+invalid": a file that still has it loads, the key is dropped from that file's
+data before the schema sees it, and a warning naming the file and the key goes
+to stderr. Updating DAW must not stop a repository loading because of a
+setting that no longer does anything.
 
     daw_config.py --repo .
 """
@@ -53,6 +58,35 @@ MERGES = ("lower", "higher", "subset", "superset", "allowed-in", "stricter-enum"
 
 class Invalid(ValueError):
     """The file is there and is not settings this reader can vouch for."""
+
+
+# Keys a file may still carry from an earlier version, and why they do nothing
+# now. Each is dropped with a warning, at every level, before the schema is
+# checked; any other unknown key is still `Invalid`.
+RETIRED = {
+    "spec-format": "the method version is the ticket's now (`what` in its state, "
+                   "written when it leaves CLASSIFY): a new ticket's what is an OpenSpec change",
+}
+
+
+def _drop_retired(data, path):
+    """`data` without the retired keys, each one warned about on stderr: the
+    file and the key, never the value."""
+    if not isinstance(data, dict):
+        return data
+    for key in sorted(set(data) & set(RETIRED)):
+        del data[key]
+        print("daw_config: %s sets `%s`, which no longer does anything and is ignored: %s. "
+              "Remove it from the file." % (path, key, RETIRED[key]), file=sys.stderr)
+    return data
+
+
+def _without_retired(recorded):
+    """A recorded `effective` or `origin` without the retired keys, which a
+    record written before they retired still holds."""
+    if not isinstance(recorded, dict):
+        return recorded
+    return {k: v for k, v in recorded.items() if k not in RETIRED}
 
 
 def _scalar(raw, lineno):
@@ -440,7 +474,7 @@ def _file_text(path):
 
 def read(path):
     """The validated settings in the file at `path`, as written (no defaults)."""
-    return read_text(_file_text(path))
+    return read_text(_file_text(path), path)
 
 
 def read_text(text, label="the file"):
@@ -450,6 +484,7 @@ def read_text(text, label="the file"):
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise Invalid("%s is over %d bytes" % (label, MAX_BYTES))
     data, lines = _parse(text)
+    _drop_retired(data, label)
     if _same(data.get("version"), 1):
         _flat(data, lines)
     schema = load_schema()
@@ -697,7 +732,7 @@ def show(repo, as_json=False, workspace=None, out=None):
     if as_json:
         out.write(json.dumps(view, indent=2, sort_keys=True) + "\n")
     elif not levels:
-        out.write("%s: none at any level — today's flow (spec-format: daw)\n" % CONFIG)
+        out.write("%s: none at any level — the schema's defaults\n" % CONFIG)
     else:
         for dotted, entry in view.items():
             value = entry["value"]
@@ -861,7 +896,11 @@ def verify_record(repo, ticket, expected):
     except Invalid as why:
         raise Tampered("%s no longer resolves (%s): it was edited after it was written"
                        % (where, why))
-    if _jsonable(effective) != rec.get("effective") or origin != rec.get("origin"):
+    # A record written before a key retired still carries it in `effective`
+    # and `origin` (the schema's default, or a file's value): it does nothing
+    # now, so it is no edit, and a ticket in flight at the update moves on.
+    if _without_retired(rec.get("effective")) != _jsonable(effective) \
+            or _without_retired(rec.get("origin")) != origin:
         raise Tampered("%s: its `effective` is not what its files resolve to: it was edited "
                        "after it was written" % where)
     return effective
@@ -898,12 +937,6 @@ def load(repo):
     return _effective(levels_for(repo))[0]
 
 
-def spec_format(repo):
-    """`daw` or `openspec`. No file reads as `daw`; an invalid one raises."""
-    data = load(repo)
-    return "daw" if data is None else data.get("spec-format", "daw")
-
-
 def forge(repo):
     """`github`, `azure`, or None when the file does not set one (the origin
     remote decides then). An invalid file raises."""
@@ -921,7 +954,7 @@ def main():
         print("%s is invalid: %s" % (CONFIG, why), file=sys.stderr)
         return 2
     if data is None:
-        print("%s: none — today's flow (spec-format: daw)" % CONFIG)
+        print("%s: none — the schema's defaults" % CONFIG)
         return 0
     for key in sorted(data):
         print("%s: %s" % (key, data[key]))

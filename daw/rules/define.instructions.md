@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.15.0
+version: 2.16.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -155,16 +155,9 @@ encapsulates the template, naming, file location, `PRD loops` handling and outpu
 > confirm it and I move to PLAN."* Wanting speed is a good reason to be brief. It is not a reason to
 > answer on their behalf.
 
-### PRD Template
+### The what is an OpenSpec change
 
-The canonical template is defined by the `daw-create-prd` skill. **It is not duplicated here**, to
-avoid drift between sources. The file path is `docs/daw/prd/prd-{ticket}.md` (defined in
-`.daw/rules/branches.instructions.md`).
-
-### Under `spec-format: openspec`: the what is an OpenSpec change
-
-When `.daw/config.yml` says `spec-format: openspec`, a FEATURE's what is not a PRD but an OpenSpec
-change, `openspec/changes/{ticket-lowercase}-{short-name}/`: `proposal.md` (Why, Goals, What
+A FEATURE's what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/`: `proposal.md` (Why, Goals, What
 Changes, Out of Scope, Dependencies, Risks and Mitigations, Impact) and
 `specs/{capability}/spec.md`, where every FR and NFR is a `### Requirement:` and every AC a
 `#### Scenario:` under it. **No `tasks.md`**: the how is DAW's spec, written in PLAN.
@@ -177,10 +170,13 @@ seals every file of the change: **an edit to any of them after the approval drop
 gate** until the change is validated and approved again. One folder per ticket: two folders that
 start with `{ticket-lowercase}-` are refused, never picked.
 
-Under `spec-format: daw`, or with no `.daw/config.yml`, DEFINE writes the PRD exactly as above. A
-ticket that already has its PRD keeps it, whatever the setting says now: the validator, the gate and
-PLAN go by what is on disk, never by the setting. Never write both for one ticket: the `define` gate
-holds the PRD when there is one, while PLAN and VERIFY read the change. FIX, QUICK-FIX, DISCOVERY and FREE, and
+The ticket's state records this when it leaves CLASSIFY (`what: openspec`), and for such a ticket
+the change is the only what: a PRD beside it opens nothing, and the `define` gate refuses it with
+the way to write the change. A ticket whose state has no `what` was classified before 0.58.0: it
+keeps its PRD, `docs/daw/prd/prd-{ticket}.md`, until its CLOSEOUT, with the rules and validators it
+had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
+The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
+sources. FIX, QUICK-FIX, DISCOVERY and FREE, and
 the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
 `openspec archive` after the merge stays the user's step.
 

@@ -9,7 +9,7 @@
       "x-daw-levels": ["organization", "repository", "user"],
       "x-daw-merge": "own"
     },
-    "spec-format": {
+    "kind": {
       "enum": ["daw", "openspec"],
       "default": "daw",
       "x-daw-levels": ["organization"],

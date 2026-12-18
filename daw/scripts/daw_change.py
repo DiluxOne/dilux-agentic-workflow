@@ -79,17 +79,32 @@ def find_change(root, ticket):
 
 def define_change(root, ticket):
     """The change that IS the ticket's what, or None: `find_change`, unless a
-    PRD (`docs/daw/prd/prd-<ticket>.md` or `fix-<ticket>.md`) is on disk.
+    FIX's RCA (`docs/daw/prd/fix-<ticket>.md`) is on disk, or a PRD
+    (`prd-<ticket>.md`) is and the ticket is a legacy one.
 
-    The define gate's own rule: a PRD on disk wins, and the gate then seals
-    the PRD, not the change. Every reader of the what (`what_of`, the spec's
-    and the verdict's coverage) decides through this, so a change dropped in
-    beside a sealed PRD cannot take over coverage with a document no gate
-    sealed.
+    The define gate's own rule. A ticket classified with `what: openspec`
+    (`daw_receipt.ticket_what`, the one reader) has the change as its only
+    what, and a PRD beside it is read by nothing; its RCA still wins for a
+    FIX, which the gate seals instead of a change. A ticket with no `what` was
+    classified before: there a PRD on disk wins, and the gate seals the PRD,
+    not the change. Every reader of the what (`what_of`, the spec's and the
+    verdict's coverage) decides through this, so a document no gate sealed
+    cannot take over coverage. A state nobody can read raises: unknown is
+    never the legacy path.
     """
     if not ticket:
         return None
-    for stem in ("prd", "fix"):
+    import daw_receipt  # same directory; imported here so this module stays light
+    what = daw_receipt.ticket_what(root)
+    if what == daw_receipt.WHAT_UNKNOWN:
+        import daw_state  # same directory; names the file the resolver read
+        raise ChangeError("the state of ticket %s (%s) cannot be read, so which method it was "
+                          "classified under is unknown; repair the state"
+                          % (ticket, daw_state.display(daw_state.state_path(root))))
+    # A FIX's RCA wins whatever `what` says: it is the ticket's what, and the
+    # define gate seals it, not a change folder beside it.
+    stems = ("fix",) if what == daw_receipt.WHAT_OPENSPEC else ("prd", "fix")
+    for stem in stems:
         if os.path.isfile(os.path.join(root, "docs", "daw", "prd",
                                        "%s-%s.md" % (stem, ticket))):
             return None
@@ -273,7 +288,8 @@ def what_of(root, ticket, prd_path=None):
     whoever passed it chose it. Otherwise `docs/daw/prd/prd-<ticket>.md`
     when it is on disk (the define gate's rule, `define_change`), else the
     ticket's change, else nothing — tickets classified before
-    DEFINE wrote changes keep their PRD. Returns `(what, source)` with source
+    DEFINE wrote changes keep their PRD; a `what: openspec` ticket with no
+    change reads nothing, never a PRD. Returns `(what, source)` with source
     the repo-relative path read, or `(None, None)` when there is nothing to
     read. ChangeError is raised for two changes for one ticket, and for a
     change whose files cannot be read: unknown is never empty.
@@ -291,6 +307,10 @@ def what_of(root, ticket, prd_path=None):
         except (OSError, UnicodeDecodeError) as exc:
             raise ChangeError("%s cannot be read (%s: %s), so its requirements are unknown, "
                               "never empty" % (change, type(exc).__name__, exc))
+    import daw_receipt  # same directory, as in `define_change`
+    if daw_receipt.ticket_what(root) == daw_receipt.WHAT_OPENSPEC:
+        # Its change is its only what: a PRD beside it was sealed by no gate.
+        return None, None
     prd = os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)
     try:
         with open(prd, encoding="utf-8") as fh:
