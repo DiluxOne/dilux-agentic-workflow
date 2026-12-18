@@ -3085,6 +3085,7 @@ def history_disagrees(state_path):
     path = daw_state.history_path(daw_state.root_of(state_path), ticket)
     rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.HISTORY)
     try:
+        # Text mode reads CRLF (a checkout with `core.autocrlf`) as LF.
         with open(path, encoding="utf-8") as fh:
             have = fh.read()
     except (OSError, UnicodeDecodeError):
@@ -3135,7 +3136,9 @@ def _journal_prefix_rewritten(state_path):
             have = fh.read()
     except OSError:
         have = b""
-    if have.startswith(r.stdout):
+    # Compared without `\r`: a checkout with `core.autocrlf` writes CRLF over
+    # the committed LF, and that is git's rendering, not a rewritten record.
+    if have.replace(b"\r\n", b"\n").startswith(r.stdout.replace(b"\r\n", b"\n")):
         return None
     return ("`%s` no longer starts with the copy committed on this branch: a record DAW "
             "wrote was removed or changed. The journal is append-only; a person restores it "

@@ -648,7 +648,7 @@ def main():
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
-        print("Receipt: .daw-sessions/" + daw_receipt.write(args.spec, "spec", sealed, args.tier,
+        print("Receipt: " + daw_receipt.shown(args.spec, "spec", sealed, args.tier,
                                                            openspec=change))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")

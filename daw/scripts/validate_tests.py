@@ -323,7 +323,7 @@ def main():
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: .daw-sessions/" + daw_receipt.write(args.report, "tests", text, args.tier))
+        print("Receipt: " + daw_receipt.shown(args.report, "tests", text, args.tier))
 
     print("Show the user this table IN FULL — every rule ID, every ✅ / ⚠️ / ❌ — "
           "and the Report line above it.\n"

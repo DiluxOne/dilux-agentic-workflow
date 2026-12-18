@@ -130,7 +130,8 @@ def to_plan(repo):
 def earn_spec(repo):
     """The spec validated and its gate claimed: the claim's commit carries the receipt."""
     write(repo, SPEC, SPEC_TEXT)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    r = ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    assert "Receipt: daw/tickets/FEAT-001/receipts/spec-validated-" in r.stdout, r.stdout[-500:]
     commit_docs(repo, "docs: the spec")
     ok(transition(repo, "--claim", "spec", "--write"))
 
@@ -517,3 +518,15 @@ def test_c9_every_test_here_is_local_with_a_second_clone_and_no_forge():
 def tmp_dir_marker():
     """Every repository here is made under pytest's `tmp_path`."""
     return "make_repo(tmp_path)"
+
+
+def test_c5_a_crlf_checkout_of_the_history_and_journal_is_not_a_difference(tmp_path, env):
+    """`core.autocrlf` writes CRLF over the committed LF: git's rendering of
+    the same lines, never a hand edit."""
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    for name in ("history.md", "journal.jsonl"):
+        path = folder(repo) / name
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    assert hook(repo, "pre").returncode == 0
+    assert hook(repo, "post").returncode == 0

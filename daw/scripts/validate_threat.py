@@ -452,7 +452,7 @@ def main():
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: .daw-sessions/" + daw_receipt.write(args.threat_model, "threat", text, args.tier))
+        print("Receipt: " + daw_receipt.shown(args.threat_model, "threat", text, args.tier))
 
     # The table above is for the USER, and it does not reach them by itself.
     #

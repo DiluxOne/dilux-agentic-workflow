@@ -339,6 +339,16 @@ def witness(root, name, extra=None):
         pass
 
 
+def shown(*args, **kwargs):
+    """`write`, and the receipt's place as a person reads it: relative to the
+    repository, `daw/tickets/<ID>/receipts/<name>` on a ticket's branch,
+    `.daw-sessions/<name>` otherwise. What the validators print."""
+    root = kwargs.get("root") or repo_root(args[0])
+    name = write(*args, **kwargs)
+    folder, _, _ = location(root)
+    return os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+
+
 def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
     """Write the receipt for `artifact_path` and record having written it.
 
