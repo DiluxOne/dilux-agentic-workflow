@@ -18,7 +18,6 @@ if [ ! -f "$DAW/scripts/hook-gate.py" ] && [ -n "$PLUGIN_ROOT" ] \
   DAW="$PLUGIN_ROOT/daw"
 fi
 GATE="$DAW/scripts/hook-gate.py"
-STATE="$REPO/.daw-state.json"
 GRAPH="$DAW/rules/transition-graph.json"
 
 cat > /dev/null   # drain the event; post mode reads the disk, not stdin
@@ -29,4 +28,4 @@ command -v python3 >/dev/null 2>&1 || {
   exit 2
 }
 
-exec python3 "$GATE" --dialect gemini --mode post --state "$STATE" --graph "$GRAPH" --repo "$REPO"
+exec python3 "$GATE" --dialect gemini --mode post --graph "$GRAPH" --repo "$REPO"

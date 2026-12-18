@@ -44,7 +44,6 @@ command -v python3 >/dev/null 2>&1 || {
 }
 
 GATE="$DAW/scripts/hook-gate.py"
-STATE="$REPO/.daw-state.json"
 GRAPH="$DAW/rules/transition-graph.json"
 
-exec python3 "$GATE" --dialect copilot --mode pre --state "$STATE" --graph "$GRAPH" --repo "$REPO" --method "$DAW"
+exec python3 "$GATE" --dialect copilot --mode pre --graph "$GRAPH" --repo "$REPO" --method "$DAW"

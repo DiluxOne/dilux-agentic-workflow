@@ -30,6 +30,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import daw_receipt  # noqa: E402  (the one clock every record is stamped with)
+import daw_state  # noqa: E402  (where the state is, #102)
 
 
 def _touch_marker(repo, session_id):
@@ -265,7 +266,7 @@ _IS_PR_MERGE = re.compile(r"\bgh\b[^|&;]*\bpr\b[^|&;]*\bmerge\b")
 # order to repair cannot be carried out: restoring the header without a history
 # entry is refused for missing the entry, and adding the entry is refused because
 # that edge is not in the graph. Told to fix it, a model tried eight times and
-# then found the one thing that does work — `rm .daw-state.json` — which is
+# then found the one thing that does work — `rm <the state file>` — which is
 # precisely the outcome this net exists to prevent.
 STOP_AND_REPORT = (
     "\n\nSTOP. Do not continue the pipeline, do not repair the state, and do not delete it. "
@@ -285,7 +286,7 @@ STOP_AND_REPORT = (
 
 def corrupt_state_reason(exc):
     """One sentence of finding, one instruction, on every dialect."""
-    return ("DAW FSM found an ILLEGAL .daw-state.json on disk: "
+    return ("DAW FSM found an ILLEGAL state file on disk: "
             f"{str(exc).rstrip('.')}. This can come from a Bash/jq/sed write, which bypasses "
             "the pre-write hook, or from a write that was legal when it was made and is not "
             "legal now." + STOP_AND_REPORT)
@@ -307,7 +308,7 @@ def already_reported(state_path, reason):
     try:
         with open(state_path, "rb") as fh:
             key = hashlib.sha256(fh.read() + reason.encode()).hexdigest()
-        marker = os.path.join(os.path.dirname(os.path.abspath(state_path)),
+        marker = os.path.join(daw_state.root_of(state_path),
                               ".daw-sessions", "corrupt-reported")
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         if os.path.exists(marker):
@@ -625,7 +626,7 @@ def consume_spent_goback(repo):
     except OSError:
         return
     try:
-        with open(os.path.join(repo or ".", ".daw-state.json"), encoding="utf-8") as fh:
+        with open(daw_state.state_path(repo or "."), encoding="utf-8") as fh:
             history = (json.load(fh) or {}).get("history") or []
     except (OSError, ValueError, AttributeError):
         return
@@ -690,10 +691,13 @@ def _pipeline_started(repo, state=None):
     install. The same test as `started` in session-boot.py. A plugin's hooks
     load in every repository the person opens, and DAW stays read-only in one
     with no pipeline, so the timing bookkeeping writes nothing there."""
-    root = repo or (os.path.dirname(os.path.abspath(state)) if state else ".")
+    root = repo or (daw_state.root_of(state) if state else ".")
     if not state:
-        state = os.path.join(root, ".daw-state.json")
-    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))
+        state = daw_state.state_path(root)
+    return (os.path.exists(state) or daw_state.resolve(root)[0] != "none"
+            or os.path.exists(daw_state.legacy_path(root))
+            or os.path.isdir(os.path.join(root, *daw_state.TICKETS.split("/")))
+            or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md")))
 
 
 def mark_activity(repo, idle_from):
@@ -791,7 +795,8 @@ def main():
                     default="pre")
     ap.add_argument("--event", choices=("start", "end"), default="start",
                     help="--mode subagent: the call is starting or has ended")
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--state", default=None,
+                    help="the state file; omitted, daw_state.resolve finds it from --repo (#102)")
     ap.add_argument("--graph", required=True)
     ap.add_argument("--repo", default=None,
                     help="repo root; relative paths in the event resolve against it")
@@ -805,6 +810,11 @@ def main():
     ap.add_argument("--method", default=None,
                     help="the method root (.daw, or the plugin's copy); no phase writes inside it")
     args = ap.parse_args()
+    if args.state is None:
+        # Every adapter passes the repository root and lets the resolver say
+        # where the state is: the ticket's file on its branch, the CLASSIFY
+        # file, an open legacy ticket's, or none (IDLE).
+        args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
 
     if args.mode == "subagent":
         # Timing, separate from the write gate: it records and always allows.
@@ -870,7 +880,7 @@ def main():
         def refuse(dialect, reason):
             """Still refuses every time; says the whole finding only the first."""
             if already_reported(args.state, reason):
-                reason = ("DAW: .daw-state.json is still the corrupt one reported above. "
+                reason = ("DAW: the state file is still the corrupt one reported above. "
                           "STOP and wait for the user — nothing here is yours to repair.")
             _refuse(dialect, reason)
 
