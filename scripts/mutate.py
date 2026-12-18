@@ -3668,6 +3668,10 @@ MUTATIONS = [
           '                                       "%s-%s.md" % (stem, ticket))):\n'
           '            return None\n',
           '        pass\n')),
+    ("a stray change beside a FIX's RCA takes over its what when the ticket has what: openspec (#101)",
+     edit("daw/scripts/daw_change.py",
+          '    stems = ("fix",) if what == daw_receipt.WHAT_OPENSPEC else ("prd", "fix")',
+          '    stems = () if what == daw_receipt.WHAT_OPENSPEC else ("prd", "fix")')),
     ("F-VER-01 stops reading the change DEFINE wrote (#99)",
      edit("daw/scripts/validate_verify.py",
           "            change = daw_change.define_change(daw_receipt.repo_root(args.report), ticket)",

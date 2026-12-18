@@ -230,6 +230,18 @@ def test_c1_the_define_gate_refuses_a_prd_and_asks_for_the_change(repo, tmp_path
     assert why and "OpenSpec change" in why and "daw-create-prd" in why, why
 
 
+def test_c1_a_fix_rca_still_wins_over_a_stray_change_with_what_openspec(repo):
+    # A FIX's what is its RCA (`fix-<ticket>.md`), which the define gate
+    # seals; a change folder beside it must not supply the coverage the
+    # verdict reads, `what: openspec` or not.
+    write_state(repo, what="openspec")
+    daw_change = _load("change_fix_retire", os.path.join(SCRIPTS, "daw_change.py"))
+    assert daw_change.define_change(str(repo), TICKET) == CHANGE
+    (repo / "docs" / "daw" / "prd" / ("fix-%s.md" % TICKET)).write_text("# RCA\n")
+    assert daw_change.define_change(str(repo), TICKET) is None, \
+        "a stray change took over a FIX ticket's sealed RCA"
+
+
 def test_c1_the_spec_of_a_new_feature_is_held_to_the_openspec_bridge(repo):
     write_state(repo, what="openspec", phase="PLAN")
     out = validate_spec(repo, OSD.SPEC_FEAT)
