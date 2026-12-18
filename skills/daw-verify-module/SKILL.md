@@ -20,7 +20,7 @@ spec. A blocking gate.
 - The tests, and their results.
 - `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-06, W-VER-01 to
   W-VER-03) — the single source of truth.
-- The `tier` from `.daw-state.json`.
+- The `tier` from `daw/tickets/<ID>/state.json`.
 
 ## Execution Protocol
 
@@ -226,7 +226,7 @@ replace it: the receipt says the verdict is complete, not that anyone independen
 ## Tier modifier: QUICK-FIX
 Does not apply — that tier has no VERIFY phase.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.verify` → `true` on PASS. The report is saved to `docs/daw/reports/verify-{ticket}.md`
   (derived path), including the WARNINGs that did not block. A BLOCKED run is written too — the
   round that failed is what explains the corrective loop that follows it.

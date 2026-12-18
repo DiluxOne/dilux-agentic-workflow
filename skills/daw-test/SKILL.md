@@ -128,7 +128,7 @@ is refused by a rule that names it.
 > `daw-verify-module`, against §5 of the rule catalog. A green suite here does not mean the tests
 > are good enough — it means they pass.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.tests` → `true` on PASS in the closeout sequence.
 
 ## Language

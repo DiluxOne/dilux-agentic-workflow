@@ -1,7 +1,7 @@
 ---
 name: daw-status
 description: >
-  Reads .daw-state.json and prints a formatted summary of where the pipeline is. Read-only — it
+  Reads the ticket's state (daw/tickets/<ID>/state.json) and prints a formatted summary of where the pipeline is. Read-only — it
   modifies no file.
   Trigger: /daw-status, available in any DAW phase.
 ---
@@ -9,16 +9,16 @@ description: >
 # Skill: /daw-status
 
 ## Description
-Reads `.daw-state.json` and prints a formatted summary of the current state. Read-only — it modifies
+Reads `daw/tickets/<ID>/state.json` and prints a formatted summary of the current state. Read-only — it modifies
 no file.
 
 ## Inputs
-- `.daw-state.json`
+- `daw/tickets/<ID>/state.json`
 - `docs/daw/prd/` — the directory listing only, to work out what is still unfinished
 
 ## Execution Protocol
 
-1. Read `.daw-state.json` in full.
+1. Read `daw/tickets/<ID>/state.json` in full.
 2. Derive the artifact paths from the ticket (they are not stored in the state).
 3. **Work out the unfinished sub-tickets.** List `docs/daw/prd/`: a file named `prd-{TICKET}{letter}.md`
    is a sub-ticket of a split PRD. It is finished if `history` holds an entry with that `ticket`
@@ -80,7 +80,7 @@ stays empty forever and teaches you to ignore the panel. QUICK-FIX has `define`,
 ## PASS/FAIL criteria
 - N/A — this skill is informational; it has no verdict.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - NONE. This skill is strictly read-only.
 
 ## Language

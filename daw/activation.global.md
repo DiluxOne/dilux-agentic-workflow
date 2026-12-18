@@ -11,6 +11,6 @@ Before answering, run the Boot Sequence of the orchestrator, resolved repo-first
 - Otherwise read `~/.config/opencode/daw/orchestrator.md`.
 
 It is a strict state machine: it decides what you are allowed to do based on the
-phase recorded in `.daw-state.json` at the repo root. No state file means IDLE —
-no pipeline has been started in this repo yet: work that touches the repo starts
+phase recorded in `daw/tickets/<ID>/state.json` on the ticket's branch. No state file means
+IDLE — no ticket is open on this branch: work that touches the repo starts
 by CLASSIFYING it into a ticket, not by writing code.

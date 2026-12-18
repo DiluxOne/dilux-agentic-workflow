@@ -21,7 +21,7 @@ file.
   `BEGIN DAW` block
 - That tool's hook wiring (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
   `.gemini/settings.json`, `.github/hooks/`, `.opencode/plugins/`)
-- `.daw-state.json` (the pipeline state, at the repo root)
+- `daw/tickets/<ID>/state.json` (the pipeline state, at the repo root)
 - The artifacts derived from the ticket (PRD, spec, branch)
 
 ## Execution Protocol
@@ -60,7 +60,7 @@ done
   echo "INCONSISTENCY: no enforcement is wired for any tool. Reinstall with install.sh --target <tool>."
 ```
 
-### 1. Validate the `.daw-state.json` schema
+### 1. Validate the `daw/tickets/<ID>/state.json` schema
 
 - The file exists (if it does not, ASSUMING IDLE is valid — it is created on the first write by the
   `enforce.sh` hook).
@@ -116,7 +116,7 @@ A state that claims a gate no artifact backs is the failure this skill exists to
 - **SOUND:** zero inconsistencies.
 - **INCONSISTENCIES (N):** report every one of them, with the fix, and STOP.
 
-## Updating `.daw-state.json`
+## Updating the ticket's state
 
 **None. This skill is strictly read-only.** It never repairs what it finds — a state machine that
 quietly fixes its own state is a state machine you cannot trust the next time it says it is fine.

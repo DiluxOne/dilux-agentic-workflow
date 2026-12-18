@@ -129,8 +129,10 @@ def _read_json(path):
             text = fh.read()
     except OSError:
         return None
+    if not text.strip():
+        return None                     # an empty file is the install's IDLE, not a ticket
     try:
-        data = json.loads(text) if text.strip() else None
+        data = json.loads(text)
     except ValueError:
         return {"phase": "?"}           # unreadable is open: the reader reports it
     return data if isinstance(data, dict) else {"phase": "?"}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hook PreToolUse (Edit|Write|NotebookEdit) — DAW.
 #
-# Refuses a write to .daw-state.json that is not a legal FSM transition. The
+# Refuses a write to the ticket's state that is not a legal FSM transition. The
 # decision — per-tier graph, mandatory gates, the append-only invariant — is the
 # method's, and it is made once for every tool in .daw/scripts/hook-gate.py.
 # This wrapper only supplies what is true of Claude Code: where the project root

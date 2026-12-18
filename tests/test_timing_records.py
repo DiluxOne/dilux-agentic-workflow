@@ -528,7 +528,7 @@ GUARDED = [
     ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "last-tool")'),
     ("daw/scripts/hook-gate.py", "os.unlink(_last_activity_path(repo))"),
     ("daw/scripts/hook-gate.py", '"idle_since": since, "idle_from": source}'),
-    ("daw/scripts/hook-gate.py", "return os.path.exists(state) or os.path.isfile("),
+    ("daw/scripts/hook-gate.py", "return (os.path.exists(state) or daw_state.resolve(root)"),
     ("daw/scripts/session-boot.py", "record_session(repo, args.tool, args.measures, event)"),
     ("daw/scripts/daw.py", 'row["human_wait"] = NOT_MEASURED'),
     ("daw/scripts/daw.py", "untimed += 1"),

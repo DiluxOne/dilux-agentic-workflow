@@ -1,15 +1,53 @@
 ---
 applyTo: '**'
-version: 2.8.0
+version: 2.9.0
 ---
 
-# State — Schema and Management of `.daw-state.json`
+# State — Schema and Management of `daw/tickets/<ID>/state.json`
 
 > **This file is loaded ALWAYS, regardless of the phase.**
 
 ---
 
-## `.daw-state.json` Schema
+## Where the state is
+
+A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and DAW commits it.
+`.daw/scripts/daw_state.py` is the one resolver every script and hook asks; it answers, in order:
+
+| The checkout | The state |
+|--------------|-----------|
+| A ticket opened before this layout is still open | the legacy file at the root, with the rules it started under (`docs/LEGACY-STATE.md`) |
+| On a branch `<prefix>/<ID>-<short-name>` whose `daw/tickets/<ID>/state.json` exists, and not closed | that file |
+| In CLASSIFY (no ID or branch yet) | `.daw-sessions/classify.json`, local and ignored |
+| Anything else | **no state file: IDLE** |
+
+- **`transition.py --write` is the only writer.** The pre hook refuses any edit inside
+  `daw/tickets/` — Write, Edit, or a shell redirect — as it refused hand edits of the state file.
+- **Leaving CLASSIFY** (`--branch-name <short-name>` is required, 2–4 kebab-case words): the helper
+  fetches `origin/<default>`, creates `<prefix>/<ID>-<short-name>` from it (or checks it out if it
+  exists), writes `daw/tickets/<ID>/state.json`, removes the CLASSIFY file and commits. Every tier
+  gets its branch and folder; FREE's prefix is `free/`.
+- **Each step is a commit** of `daw/tickets/<ID>/` and nothing else:
+  `🔧 chore(daw): <from> → <to> (<ID>)`, signed or not as the repository's git config says, with the
+  repository's own git hooks. If signing would need a prompt that cannot be shown, the step stops
+  with that reason before anything is written; if the commit fails, the state is restored and the
+  reason named. DAW never turns signing off.
+- **From the claim of the `pr` gate on, DAW stops committing**, so its bookkeeping never moves the
+  head CI and the reviewers saw. The closing records stay in the working tree and the local
+  journal.
+- **The agent's commits may carry the folder as DAW left it** (`git add -A` is fine): the commit gate
+  does not count it as the agent's work, and refuses a staged copy that differs from DAW's.
+- **Pause and resume.** A pause commits the folder and checks out the default branch; the state stays
+  on the ticket's branch. `transition.py --resume <ID> --write` checks the branch out and appends the
+  `resume:` entry. `.daw-paused/` is used only for legacy tickets.
+- **The history is the ticket's own**, compared with the journal entries that carry its `ticket`.
+- **The schema** is `.daw/state.schema.json`. A file that breaks it is corrupt state.
+- **After closing**, a branch whose ticket closed (its file, or the local journal, says so)
+  resolves to IDLE; the checkout is never moved by the closing.
+
+---
+
+## `daw/tickets/<ID>/state.json` Schema
 
 ```json
 {

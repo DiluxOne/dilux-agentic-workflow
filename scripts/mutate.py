@@ -521,8 +521,8 @@ MUTATIONS = [
           "    if True:\n        return None")),
     ("an unreadable state reads as a fresh IDLE",
      edit("daw/scripts/validate-transition.py",
-          '        raise Block(\n            f".daw-state.json exists but cannot be read',
-          '        return "", _idle_template()  # noqa\n        raise Block(\n            f".daw-state.json exists but cannot be read')),
+          '        raise Block(\n            f"{daw_state.display(state_path)} exists but cannot be read',
+          '        return "", _idle_template()  # noqa\n        raise Block(\n            f"{daw_state.display(state_path)} exists but cannot be read')),
     ("only the first path in an event is judged",
      edit("daw/scripts/validate-transition.py",
           "    named = [pth for pth in paths if isinstance(pth, str) and pth]",
@@ -582,8 +582,8 @@ MUTATIONS = [
           "")),
     ("--write stops writing and the redirect footgun is the only path",
      edit("daw/scripts/transition.py",
-          "        os.replace(tmp, args.state)",
-          "        pass")),
+          "            os.replace(tmp, dest)",
+          "            pass")),
     ("FREE stops needing the user's words and the model can hand it to itself",
      edit("daw/scripts/validate-transition.py",
           "    _check_free_is_the_users_word(old_state, new_state, appended, replaying=_replaying)\n",
@@ -675,7 +675,7 @@ MUTATIONS = [
      edit("adapters/opencode/plugin/daw.js",
           '        "The method STAYS with the plugin: do NOT install DAW into this repo — no install.sh, no copying .daw/ or .opencode/. " +\n'
           '        "Where the method\'s documents say `.daw/...`, resolve them under the path above. " +\n'
-          '        "Only .daw-state.json, the context file and the phase artifacts (docs/) belong in the repo.",\n',
+          '        "Only the ticket\'s folder (daw/tickets/<ID>/, which DAW writes and commits), the context file and the phase artifacts (docs/) belong in the repo.",\n',
           '')),
     ("the bootstrap lets DAW content leak into the project's context file",
      edit("adapters/opencode/plugin/daw.js",
@@ -1201,7 +1201,8 @@ MUTATIONS = [
           '        elif "x-daw-allowed-in" in rule:\n', "        elif False:\n")),
     ("a type the validator does not know passes every value",
      edit("daw/scripts/daw_config.py",
-          '    if rule.get("type") is not None and kind is None:\n', "    if False:\n")),
+          '    if rule.get("type") is not None and not isinstance(rule.get("type"), list) and kind is None:\n',
+          "    if False:\n")),
     ("a value under its minimum is read in the config",
      edit("daw/scripts/daw_config.py",
           '        if "minimum" in rule and value < rule["minimum"]:\n', "        if False:\n")),
@@ -1407,7 +1408,7 @@ MUTATIONS = [
           "        reason = None")),
     ("the shell can still set a gate that owes evidence",
      edit("daw/scripts/validate-transition.py",
-          "        reason = gate_evidence_missing(os.path.dirname(os.path.abspath(state_path)),\n"
+          "        reason = gate_evidence_missing(daw_state.root_of(state_path),\n"
           "                                       disk_state, sorted(set(owed)))\n"
           "        if reason:\n"
           "            raise Block(reason)",
@@ -1528,7 +1529,7 @@ MUTATIONS = [
     ("the review gate disappears from the helper's --block path",
      edit("daw/scripts/transition.py",
           "            _reason = vt.block_review_missing(\n"
-          "                os.path.dirname(os.path.abspath(args.state)),\n"
+          "                daw_state.root_of(args.state),\n"
           "                old_state.get(\"block\"), block_val)",
           "            _reason = None")),
     ("the review gate disappears from the hook's pre path",
@@ -2213,11 +2214,11 @@ MUTATIONS = [
           "    orch = \".daw/orchestrator.md\"")),
     ("merely opening a repo under a plugin starts writing files into it",
      edit("daw/scripts/session-boot.py",
-          "    started = dropped_in or os.path.exists(os.path.join(repo, \".daw-state.json\"))",
+          "    started = dropped_in or _state_module().resolve(repo)[0] != \"none\"",
           "    started = True")),
     ("a drop-in stops materialising its state, regressing every existing install",
      edit("daw/scripts/session-boot.py",
-          "    started = dropped_in or os.path.exists(os.path.join(repo, \".daw-state.json\"))",
+          "    started = dropped_in or _state_module().resolve(repo)[0] != \"none\"",
           "    started = False")),
     # A plugin manifest is data the tool resolves elsewhere, so a wrong path is
     # never an error anyone sees — the hook is simply never run. These four each
@@ -2724,7 +2725,7 @@ MUTATIONS = [
      edit("adapters/codex/hooks/pre-compact.sh",
           "  --format nested --event PreCompact", "  --format text --event PreCompact")),
     ("the root walk asks whether .git is a directory again, so a worktree has no root",
-     edit("daw/scripts/transition.py",
+     edit("daw/scripts/daw_state.py",
           'or os.path.exists(os.path.join(cur, ".git")):',
           'or os.path.isdir(os.path.join(cur, ".git")):')),
     ("a validator crashes on the counterpart document it finds by itself",
@@ -3001,8 +3002,8 @@ MUTATIONS = [
           "    if any(pre in rel for pre in ALLOWED_DIR_PREFIXES):")),
     ("deleting .daw-state.json starts a clean run again",
      edit("daw/scripts/validate-transition.py",
-          '        raise Block(\n            f".daw-state.json is gone, but ',
-          '        return  # noqa\n        raise Block(\n            f".daw-state.json is gone, but ')),
+          '        raise Block(\n            f"{daw_state.display(state_path)} is gone, but ',
+          '        return  # noqa\n        raise Block(\n            f"{daw_state.display(state_path)} is gone, but ')),
     ("the header can declare a phase no transition ever reached",
      edit("daw/scripts/validate-transition.py",
           '    if appended[-1]["to"] != new_phase:', "    if False:")),
@@ -3118,7 +3119,7 @@ MUTATIONS = [
     ("Copilot's post net answers every write with a bare {} — the one tool whose post hook cannot "
      "refuse stops speaking too, and a forged state reaches the model as nothing",
          edit("adapters/copilot/scripts/post-write.sh",
-              'exec python3 "$GATE" --dialect copilot --mode post --state "$STATE" --graph "$GRAPH" --repo "$REPO"',
+              'exec python3 "$GATE" --dialect copilot --mode post --graph "$GRAPH" --repo "$REPO"',
               "echo '{}'")),
     ("Copilot's pre-write gate stands down for a repo hook again, and every headless write lands",
          edit("adapters/copilot/scripts/pre-tool-use.sh",
@@ -3503,8 +3504,8 @@ MUTATIONS = [
           "- **Blocked:** source code. Specs/fix-plans. Writing outside `docs/daw/prd/`")),
     ("the Boot Sequence stops naming the file a new turn recovers from",
      edit("daw/orchestrator.md",
-          "1. Read `.daw-state.json` from the repo.",
-          "1. Load the pipeline state from the repo.")),
+          "1. Read the state where `.daw/scripts/daw_state.py` finds it",
+          "1. Load the pipeline state from wherever")),
     ("the template stops shipping a heading the method tells every repo to quote",
      edit("daw/AGENTS.template.md", "## Testing", "## Tests")),
     ("the tier that asks for no gate stops being explained to people",
@@ -4249,8 +4250,8 @@ MUTATIONS = [
           "        pass")),
     ("the timing hooks write the journal and last-activity in a repo with no pipeline",
      edit("daw/scripts/hook-gate.py",
-          '    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))',
-          "    return True")),
+          '    return (os.path.exists(state) or daw_state.resolve(root)[0] != "none"\n',
+          '    return True or (os.path.exists(state) or daw_state.resolve(root)[0] != "none"\n')),
     ("a turn stops consuming the activity it measured, so one wait is counted twice",
      edit("daw/scripts/hook-gate.py",
           "        os.unlink(_last_activity_path(repo))",

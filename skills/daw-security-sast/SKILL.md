@@ -184,7 +184,7 @@ tool.
 ## Tier modifier: QUICK-FIX
 SAST **applies in full**. It is that tier's only security validation and it is not relaxed.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.sast` → `true` on PASS. The report is saved to `docs/daw/security/sast-{ticket}.md` (derived
   from the ticket).
 

@@ -727,7 +727,6 @@ def _effective(levels):
 # The hooks never call the network: only `record` reads the workspace.
 
 SESSIONS = ".daw-sessions"
-STATE = ".daw-state.json"
 _TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # The phases where the live files are read: no ticket, or the ticket is being
 # classified and has recorded nothing yet.
@@ -871,7 +870,11 @@ def verify_record(repo, ticket, expected):
 def _ticket_config(repo):
     """`(ticket, config)` when the state is past CLASSIFY and holds `config`."""
     try:
-        with open(os.path.join(repo, STATE), encoding="utf-8") as fh:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import daw_state
+        with open(daw_state.state_path(repo), encoding="utf-8") as fh:
             state = json.load(fh)
     except (OSError, ValueError, UnicodeDecodeError):
         return None

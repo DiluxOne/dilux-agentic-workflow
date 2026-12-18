@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """DAW's sanctioned FSM transition primitive.
 
-Prints the COMPLETE JSON of the next .daw-state.json for ONE phase transition to
-stdout, ready to paste into a `Write` tool call. Read-only: it does NOT write the
-state. The actual write is done by the model with `Write`, which the PreToolUse
-hook validates.
+Builds the COMPLETE JSON of the next state for ONE phase transition and, with
+`--write`, lands it: the one writer of a ticket's `daw/tickets/<ID>/state.json`
+(#102), which it commits on the ticket's branch until the pull request opens.
+Without `--write` it only prints the state (a legacy ticket's file is still
+written by the model's `Write`, which the PreToolUse hook validates).
 
 It builds the transition deterministically (reads the state from disk, appends
 {timestamp, from, to, action} at the END of history, sets phase + gates) and
@@ -430,7 +431,7 @@ def _take_state_lock(state_path, vt):
     file exists to make impossible.
 
     The lock lives under `.daw-sessions/`, which git already ignores and the
-    uninstaller already removes; a sidecar next to `.daw-state.json` would be an
+    uninstaller already removes; a sidecar next to the state file would be an
     untracked file in every repo instead. It is advisory and best-effort — a
     filesystem without flock gets a no-op, which is why `_emit` also refuses to
     write over a state that changed since it was read.
@@ -736,7 +737,7 @@ def _drop_classify(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Emit the next .daw-state.json for an FSM transition.")
+    ap = argparse.ArgumentParser(description="Emit (and with --write, land) the next state for an FSM transition.")
     ap.add_argument("--to", default=None, help="Destination phase (CLASSIFY, DEFINE, PLAN, CODE, VERIFY, CLOSEOUT, IDLE, DISCOVERY). Omit only with --claim.")
     ap.add_argument("--action", default=None, help="Description of the transition, for the history entry.")
     ap.add_argument("--claim", action="append", default=[],

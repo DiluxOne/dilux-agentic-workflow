@@ -398,7 +398,11 @@ def pending_subtickets(repo):
         return []
 
     try:
-        with open(_state_module().state_path(repo), encoding="utf-8") as fh:
+        ds = _state_module()
+        path = ds.state_path(repo)
+        if not os.path.exists(path):
+            path = ds.legacy_path(repo)     # the closeouts a legacy history records
+        with open(path, encoding="utf-8") as fh:
             state = json.load(fh)
     except (OSError, ValueError):
         return []

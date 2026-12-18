@@ -12,7 +12,7 @@ and the ticket itself.
 > model in PLAN, code and tests in CODE). By the time you get here, the branch already holds the
 > whole trail; CLOSEOUT commits what is left.
 
-Read `.daw-state.json.tier` to determine your behavior.
+Read the state's `tier` to determine your behavior.
 
 ---
 
@@ -83,7 +83,7 @@ the step in silence.
    - The PR is created **ready for review, not a draft**: every gate is green by now, and step 4
      immediately asks whether this PR waits for feedback or merges — a draft can do neither.
 2. Ask the user to confirm before creating the PR.
-3. Add the `pr` gate to `.daw-state.json.gates`.
+3. Add the `pr` gate to the state's `gates`.
 
 ---
 
@@ -147,7 +147,7 @@ user's call.
 
 ## Step 5: Tracker Update
 
-If there is an associated tracker ticket (check `.daw-state.json.tracker`):
+If there is an associated tracker ticket (check the state's `tracker`):
 
 1. Propose a transition for the ticket in the tracker per `.daw/rules/tracker.instructions.md`:
    - FIX → propose transitioning to "Done" or "Resolved".
@@ -168,7 +168,7 @@ If there is no tracker ticket:
 ## Step 6: Closeout
 
 **Precondition:** verify that ALL the mandatory CLOSEOUT gates are present in
-`.daw-state.json.gates`: `commit` and `pr`. If any is missing → STOP and complete the corresponding step.
+the state's `gates`: `commit` and `pr`. If any is missing → STOP and complete the corresponding step.
 
 **And the `Integration` line below must not be blank.** It is not a gate — the FSM cannot see
 whether anyone merged anything — so what keeps it honest is that the closeout does not get presented
@@ -221,9 +221,10 @@ Only after the user confirms:
    (see `.daw/rules/state.instructions.md`). The reset on the next line wipes `ticket`, so this
    entry is where the finished ticket's name survives — and what stops the session boot from
    offering work that is already done.
-3. Reset `.daw-state.json` to the IDLE state (see the template in
+3. Take the edge to IDLE with `transition.py --write` (it resets the header; see
    `.daw/rules/state.instructions.md`). **`history` is NOT reset** — it is preserved as an audit
-   log.
+   log. The pull request is open, so DAW no longer commits its folder: the closing record stays in
+   the working tree and the local journal, and the head the reviewers saw does not move.
 4. Report: "Ticket completed. System back to IDLE." If sub-tickets remain, name them.
 
 ---

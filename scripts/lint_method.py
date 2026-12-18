@@ -377,11 +377,12 @@ def check_boot_reads_every_state_field(root):
              "compared the boot against nothing")
         return
     text = read(orch)
-    m = re.search(r"^1\. Read `\.daw-state\.json`.*?(?=^\s*\d+\.\s)", text, re.M | re.S)
+    m = re.search(r"^1\. Read the state where `\.daw/scripts/daw_state\.py` finds it.*?(?=^\s*\d+\.\s)",
+                  text, re.M | re.S)
     boot = m.group(0) if m else ""
     if not boot:
         fail("daw/orchestrator.md",
-             "the Boot Sequence no longer starts by reading `.daw-state.json` — nothing says "
+             "the Boot Sequence no longer starts by reading the state — nothing says "
              "what a new turn recovers")
         return
     # `gates`, `history` and `discovery` are read by the hook itself, not by

@@ -73,7 +73,7 @@ iteratively throughout the conversation.
 
 - The sections are **suggested, not blocking**. They get filled in progressively.
 - The concept is updated whenever relevant new information comes out of the conversation.
-- The "Identified PRDs" table stays in sync with `.daw-state.json.discovery.prds`.
+- The "Identified PRDs" table stays in sync with the state's `discovery.prds`.
 - When closing DISCOVERY, every section must have content (it does not need to be perfect, but it
   cannot be empty).
 
@@ -86,7 +86,7 @@ iteratively throughout the conversation.
 On entering DISCOVERY (after CLASSIFY):
 
 1. Create the concept document at `docs/daw/discovery/concept-{ticket}.md` from the template.
-2. Initialize `.daw-state.json.discovery`:
+2. Initialize the state's `discovery`:
    ```json
    {
      "concept": "draft",
@@ -211,7 +211,7 @@ When the user indicates they want to close the DISCOVERY:
    - Commit anything not yet committed (the concept and each PRD are committed as they are
      approved; here you only close what is left).
    - Create a PR with the discovery artifacts.
-   - Reset `.daw-state.json` to IDLE (`discovery` → `null`).
+   - Reset `daw/tickets/<ID>/state.json` to IDLE (`discovery` → `null`).
    - Add an entry to `history`: transition DISCOVERY → IDLE, **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`).
 
 ### Discovery PR Format
@@ -239,7 +239,7 @@ rules as the rest of the framework (see `.daw/rules/commits.instructions.md`).
 
 ---
 
-## Tracking in .daw-state.json
+## Tracking in the ticket's state
 
 Full state schema and the `discovery` sub-schema: see
 `.daw/rules/state.instructions.md`.

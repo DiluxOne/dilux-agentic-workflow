@@ -1952,11 +1952,14 @@ PYCHANGED
 SBA="$WORK/autonomy-boot"; mkdir -p "$SBA"; git -C "$SBA" init -q .
 mkdir -p "$SBA/.daw"; : > "$SBA/.daw/orchestrator.md"
 python3 "$SELF/daw/scripts/session-boot.py" --repo "$SBA" --session-id a1 >/dev/null 2>&1
-python3 - "$SBA" <<'PYSB' && ok "a freshly materialised state carries `autonomy`, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
+python3 - "$SBA" "$SELF" <<'PYSB' && ok "a fresh checkout is IDLE with no state file (#102), and the state's schema carries `autonomy`, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
 import json, os, sys
-st = json.load(open(os.path.join(sys.argv[1], ".daw-state.json"), encoding="utf-8"))
-assert "autonomy" in st, "the materialised state has no `autonomy` key"
-assert st["autonomy"] is None, f"a fresh state opts into a mode: {st['autonomy']!r}"
+assert not os.listdir(os.path.join(sys.argv[1], ".daw-sessions")) or \
+    not os.path.exists(os.path.join(sys.argv[1], ".daw-sessions", "classify.json")), \
+    "the session boot wrote a state at IDLE"
+schema = json.load(open(os.path.join(sys.argv[2], "daw", "state.schema.json"), encoding="utf-8"))
+assert "autonomy" in schema["properties"], "the state's schema has no `autonomy` key"
+assert None in schema["properties"]["autonomy"]["enum"], "a fresh state cannot leave the mode unset"
 PYSB
 
 # `ticket` was the only header field with no shape check. A ticket of the wrong
@@ -2453,7 +2456,7 @@ assert "one in-phase entry" in same.lower() and "--claim" in same, \
 apart = refusal(st("DEFINE", H), st("CODE", H + [{"timestamp": "2026-01-01T00:02:00Z",
                                                   "from": "PLAN", "to": "CODE", "action": "c",
                                                   "tier": "FEATURE", "ticket": "T-1"}]))
-assert "re-read" in apart.lower() and ".daw-state.json" in apart, \
+assert "re-read" in apart.lower() and "state file" in apart, \
     "the mismatch names the two phases and no way back: " + apart[:200]
 PYSAYSHOW
 
@@ -5075,9 +5078,9 @@ graph = os.path.join(src, "daw/rules/transition-graph.json")
 r = run(sys.executable, helper, "--to", "CLASSIFY", "--action", "start", "--graph", graph,
         "--write", cwd=sibling)
 assert r.returncode == 0, "the helper could not resolve a root inside a worktree: " + (r.stdout + r.stderr)[:200]
-assert os.path.exists(os.path.join(sibling, ".daw-state.json")), \
+assert os.path.exists(os.path.join(sibling, ".daw-sessions", "classify.json")), \
     "the worktree's own root was skipped"
-assert not os.path.exists(os.path.join(main, ".daw-state.json")), \
+assert not os.path.exists(os.path.join(main, ".daw-sessions", "classify.json")), \
     "the state landed in the main checkout, not in the worktree the work is in"
 PYWORKTREE
 
@@ -5490,9 +5493,9 @@ esac
 DI="$WORK/dropin-writes"; mkdir -p "$DI"; git -C "$DI" init -q .
 bash "$SELF/install.sh" "$DI" --target claude >/dev/null 2>&1
 python3 "$DI/.daw/scripts/session-boot.py" --repo "$DI" --session-id di1 >/dev/null 2>&1
-[ -f "$DI/.daw-state.json" ] \
-  && ok "while a drop-in still materialises the state, as it always did" \
-  || bad "the drop-in stopped creating its state file — every existing install regressed"
+[ -f "$DI/.gitignore" ] && grep -qF ".daw-sessions/" "$DI/.gitignore" && [ ! -e "$DI/.daw-state.json" ] \
+  && ok "while a drop-in still keeps its runtime out of git, and writes no state at IDLE (#102)" \
+  || bad "the drop-in stopped finishing its install — every existing install regressed"
 
 # ── A plugin manifest is only as good as the paths in it ─────────────────────
 #
@@ -9006,7 +9009,7 @@ CN="$WORK/compact-nudge"; mkdir -p "$CN"; git -C "$CN" init -q .
 CNOUT="$(python3 "$SELF/daw/scripts/session-boot.py" --repo "$CN" --method "$SELF/daw" \
           --compact --format text 2>&1)"
 CN_MISS=""
-for NEEDLE in "orchestrator.md" ".daw-state.json" "Router: Phase" "status line" "Do NOT answer"; do
+for NEEDLE in "orchestrator.md" "state.json" "Router: Phase" "status line" "Do NOT answer"; do
   case "$CNOUT" in *"$NEEDLE"*) ;; *) CN_MISS="$CN_MISS '$NEEDLE'" ;; esac
 done
 [ -z "$CN_MISS" ] \
@@ -10115,9 +10118,9 @@ OUT="$( (cd "$SB2" && CLAUDE_PROJECT_DIR="$SB2" bash "$SB2/.claude/hooks/session
 printf '%s' "$OUT" | grep -q "orchestrator" \
   && ok "Claude's session boot puts the orchestrator in front of the model" \
   || bad "the session boot emitted nothing — the pipeline never starts and nothing reports it"
-[ -f "$SB2/.daw-state.json" ] \
-  && ok "and it materialises the state file" \
-  || bad "the session boot did not create the state, so the first write has nothing to judge"
+[ ! -e "$SB2/.daw-state.json" ] && [ ! -e "$SB2/.daw-sessions/classify.json" ] \
+  && ok "and it writes no state at IDLE: no state file is IDLE (#102)" \
+  || bad "the session boot wrote a state at IDLE, which the resolver would read as a ticket"
 
 # ── Each dialect's verdict, in that dialect ───────────────────────────────────
 # Only Copilot's JSON was ever asserted. The other three read a different field,
@@ -10339,6 +10342,9 @@ elif os.path.exists(live):
     os.remove(live)
 os.makedirs(live, exist_ok=True)
 state = os.path.join(repo, ".daw-state.json")
+if not os.path.exists(state):
+    # No state file is IDLE now (#102): plant one, so a climb has something to hit.
+    open(state, "w", encoding="utf-8").write('{"phase": "IDLE"}\n')
 before = open(state, "rb").read() if os.path.exists(state) else None
 assert before is not None, "this repository has no state file, so the case cannot be planted"
 run("../../.daw-state.json")
