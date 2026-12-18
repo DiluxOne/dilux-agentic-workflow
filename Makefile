@@ -34,6 +34,7 @@ verify:
 
 mutations:
 	python3 scripts/mutate.py --check-anchors
+	python3 scripts/mutate.py --plan-shards
 	python3 scripts/mutate.py --cover .github/workflows/mutations.yml
 
 # The layer that needs a model (behavioral.yml, run on demand there). Without

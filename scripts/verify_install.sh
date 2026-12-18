@@ -6033,7 +6033,8 @@ for needle in ("scripts/verify_install.sh", "scripts/lint_method.py", "scripts/c
 mut = yaml.safe_load(open(os.path.join(sys.argv[1], ".github/workflows/mutations.yml"),
                           encoding="utf-8"))
 msteps = [s for job in mut["jobs"].values() for s in job.get("steps", [])]
-for needle in ("scripts/mutate.py --shard", "--check-anchors", "--cover"):
+for needle in ("scripts/mutate.py --plan-shards", "scripts/mutate.py --shard", "--check-anchors",
+               "--cover"):
     owning = [s for s in msteps if needle in str(s.get("run", ""))]
     assert owning, f"mutations.yml no longer runs `{needle}`"
     for s in owning:
@@ -11842,13 +11843,25 @@ r = cover(swallowed, "swallowed.yml")
 assert r.returncode != 0 and "continue-on-error" in r.stdout, \
     "a shard whose failure is swallowed was counted as coverage: " + r.stdout[-200:]
 
-# Two mutations injected twice is not "each exactly once", and the phrase was
-# printed without ever being measured. Two jobs sharding the same list is the
-# everyday way to get there.
+# A job that writes its own shard count is refused as a literal, whatever it
+# adds up to (#130): a count written in the workflow is one every pull request
+# that adds faults has to edit, in the file the autopilot cannot push.
 doubled = real.replace("jobs:\n", "jobs:\n  second:\n    runs-on: ubuntu-latest\n    strategy:\n"
                        "      matrix:\n        shard: [1]\n    steps:\n"
                        "      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/1\n", 1)
 r = cover(doubled, "doubled.yml")
+assert r.returncode != 0 and "literal" in r.stdout, \
+    "a job that writes its own shard count was not refused as a literal: " + r.stdout[-200:]
+
+# Two mutations injected twice is not "each exactly once", and the phrase was
+# printed without ever being measured. Two jobs sharding the same list is the
+# everyday way to get there — here both reading the plan, as the real one does.
+twice = real.replace("jobs:\n", "jobs:\n  second:\n    needs: plan\n    runs-on: ubuntu-latest\n"
+                     "    strategy:\n      matrix:\n"
+                     "        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}\n"
+                     "    steps:\n      - run: python3 scripts/mutate.py --shard "
+                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}\n", 1)
+r = cover(twice, "twice.yml")
 assert r.returncode != 0 and "more than once" in r.stdout, \
     "the same mutations injected by two jobs still read as each exactly once: " + r.stdout[-200:]
 
@@ -11891,8 +11904,15 @@ _sharded = {name: job for name, job in _wf["jobs"].items()
 assert len(_sharded) > 1, (
     "only %d job shards the list; this check was written because asking it of one job by name "
     "is how the other one went unmeasured" % len(_sharded))
+# The count is the plan's (#130): the matrix reads `<job>-shards` from the plan
+# job, and the arithmetic asks `shard_plan`, the function that printed it.
+_plan = _mut.shard_plan(len(_mut.MUTATIONS))
 for _name, _job in sorted(_sharded.items()):
-    _shards = len(_job["strategy"]["matrix"]["shard"])
+    _which = re.search(r"outputs\.([\w-]+)-shards", str(_job["strategy"]["matrix"]["shard"]))
+    assert _which and _which.group(1) in _plan, (
+        "`%s` shards the list from %r, which is not a plan job's output: its count cannot be "
+        "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
+    _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
     assert _per_shard * 2 < _ceiling, (
