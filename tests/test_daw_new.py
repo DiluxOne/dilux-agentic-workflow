@@ -206,3 +206,73 @@ def test_c2_a_refusal_that_is_not_a_race_fails_at_once(tmp_path, env):
     assert "refused" in r.stderr and "no ID was allocated" in r.stderr
     assert calls.read_text().strip() == "1"           # one attempt: a retry changes nothing
     assert records(origin) == ["daw/tickets/FEAT-001.md"]
+
+
+# ── C3: `issue`: the forge opens 123, the record is FEAT-123 with its link ────
+
+GH_URL = "git@github.com:o/project.git"
+AZ_URL = "git@ssh.dev.azure.com:v3/o/p/project"
+AZ_ITEM = {"id": 123, "_links": {"html": {"href": "https://dev.azure.com/o/p/_workitems/edit/123"}}}
+
+
+def forge_origin(tmp_path, monkeypatch, url):
+    """A bare repository the forge-shaped `url` reaches through a fake `ssh`:
+    the remote parses as GitHub or Azure DevOps, and is a local directory."""
+    hosts = tmp_path / "hosts"
+    path = url.split(":", 1)[1]
+    origin = hosts / path
+    origin.parent.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    ssh = tmp_path / "fake-ssh"
+    ssh.write_text('#!/bin/sh\nfor last; do :; done\ncd %s && exec sh -c "$last"\n' % hosts)
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    return origin
+
+
+def issue_repo(tmp_path, monkeypatch, url):
+    origin = forge_origin(tmp_path, monkeypatch, url)
+    repo = clone(tmp_path, origin, "project", id_source="issue")
+    git(repo, "remote", "set-url", "origin", url)
+    return origin, repo
+
+
+@pytest.mark.parametrize("provider", ["gh", "az"])
+def test_c3_issue_source_takes_the_forges_number_and_link(tmp_path, env, monkeypatch, provider):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    if provider == "gh":
+        origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+        fake.add("gh", {"issue create": {"out": "https://github.com/o/project/issues/123\n"}})
+        link = "https://github.com/o/project/issues/123"
+    else:
+        origin, repo = issue_repo(tmp_path, monkeypatch, AZ_URL)
+        fake.add("az", {"boards work-item create": {"out": json.dumps(AZ_ITEM)}})
+        link = "https://dev.azure.com/o/p/_workitems/edit/123"
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-123"
+    assert records(origin) == ["daw/tickets/FEAT-123.md"]
+    text = record_text(origin, "FEAT-123")
+    assert text.splitlines()[0] == "# FEAT-123: x"
+    assert "- Issue: %s" % link in text.splitlines()
+    assert "| project | - | active |" in text.splitlines()
+
+    calls = fake.calls(provider)
+    assert len(calls) == 1
+    if provider == "gh":
+        assert calls[0][:4] == ["issue", "create", "--title", "x"]
+    else:
+        assert calls[0][:5] == ["boards", "work-item", "create", "--title", "x"]
+        assert calls[0][calls[0].index("--type") + 1] == "Task"
+        assert calls[0][calls[0].index("--org") + 1] == "https://dev.azure.com/o"
+        assert calls[0][calls[0].index("--project") + 1] == "p"
+
+
+def test_c3_an_answer_that_is_not_an_issue_allocates_nothing(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    fake.add("gh", {"issue create": {"out": "created, probably\n"}})
+    r = daw_new(repo, "--tier", "FIX", "--title", "x")
+    assert r.returncode == 2 and "not an issue" in r.stderr
+    assert records(origin) == []
