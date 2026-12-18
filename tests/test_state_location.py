@@ -216,3 +216,36 @@ def test_c6_a_ticket_paused_in_code_resumes_from_the_state_on_its_branch(tmp_pat
     committed = json.loads(git(repo, "show", "HEAD:daw/tickets/FIX-002/state.json"))
     assert committed == state
     assert not (repo / ".daw-paused").exists()
+
+
+# ── C9: once the pull request is open, DAW's bookkeeping stays off the branch ─
+
+def test_c9_from_the_pr_claim_on_no_commit_lands_on_the_ticket_branch(tmp_path, env):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    repo = make_repo(tmp_path)
+    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
+                    to="DISCOVERY", action="classified: a discovery")
+    assert r.returncode == 0, r.stderr
+    branch = "discovery/DISC-001-market-research"
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == branch
+    # Until the pull request, every step is committed.
+    r = transition(repo, "--claim", "commit", "--write")
+    assert r.returncode == 0, r.stderr
+    assert last_commit(repo)[0] == "\U0001f527 chore(daw): DISCOVERY → DISCOVERY (DISC-001)"
+    head = git(repo, "rev-parse", "HEAD")
+
+    # The pull request is open: the `pr` gate is claimed. From here on the
+    # head that CI and the reviewers saw does not move.
+    r = transition(repo, "--claim", "pr", "--write")
+    assert r.returncode == 0, r.stderr
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert state_of(repo, "DISC-001")["gates"]["pr"] is True
+    r = transition(repo, "--to", "IDLE", "--action", "done: the discovery closed", "--write")
+    assert r.returncode == 0, r.stderr
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "rev-parse", branch) == head
+    # The closing record is written, in the working tree only.
+    assert state_of(repo, "DISC-001")["phase"] == "IDLE"
+    assert "daw/tickets/DISC-001/state.json" in git(repo, "status", "--porcelain")
+    assert daw_state.resolve(str(repo))[0] == "none"
