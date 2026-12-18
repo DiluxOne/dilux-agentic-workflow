@@ -365,3 +365,81 @@ def test_c6_the_state_keeps_its_own_reason(tmp_path, env):
     r = hook(repo, "pre", rel="daw/tickets/FEAT-001/state.json")
     assert r.returncode == 2
     assert DAW_ONLY_REASON not in r.stdout + r.stderr
+
+
+# ── C7: dates, in a fresh clone ──────────────────────────────────────────────
+
+SAST = "docs/daw/security/sast-FEAT-001.md"
+SAST_TEXT = _fixture('cat > "$VTM/sast-FEAT-001.md" <<SASTEOF', "SASTEOF")
+
+ASK_GATE = """
+import importlib.util, json, sys
+sys.path.insert(0, sys.argv[1])
+import daw_state
+spec = importlib.util.spec_from_file_location("vt", sys.argv[1] + "/validate-transition.py")
+vt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vt)
+kind, path, ticket = daw_state.resolve(".")
+state = json.load(open(path, encoding="utf-8"))
+print(vt.gate_evidence_missing(daw_state.root_of(path), state, [sys.argv[2]]) or "OPEN")
+"""
+
+
+def gate(repo, name):
+    """A gate asked directly, as the hooks ask it, of the checkout at `repo`."""
+    r = run(repo, "-c", ASK_GATE, SCRIPTS, name)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def _backdate(repo, prefix, when):
+    """The receipt's moment, set back to `when`: the receipt file's `at:` line
+    and its journal record's `at`, as if it had been earned then."""
+    for name in receipt_names(repo):
+        if name.startswith(prefix):
+            path = folder(repo) / "receipts" / name
+            path.write_text("".join(ln if not ln.startswith("at: ") else "at: %s\n" % when
+                                    for ln in path.read_text().splitlines(keepends=True)))
+    path = folder(repo) / "journal.jsonl"
+    out = []
+    for line in path.read_text().splitlines():
+        rec = json.loads(line)
+        if rec.get("record") == "receipt" and str(rec.get("name", "")).startswith(prefix):
+            rec["at"] = when
+        out.append(json.dumps(rec, sort_keys=True))
+    path.write_text("\n".join(out) + "\n")
+
+
+def test_c7_yesterdays_sast_receipt_is_refused_and_last_weeks_spec_opens(tmp_path, env):
+    today = datetime.date.today()
+    yesterday = (today - datetime.timedelta(days=1)).isoformat()
+    last_week = (today - datetime.timedelta(days=7)).isoformat() + "T10:00:00Z"
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    # Reviewed yesterday, due yesterday: valid on the day it was validated,
+    # expired today.
+    write(repo, SAST, SAST_TEXT.replace("$SAST_D", yesterday).replace("$SAST_RB", yesterday))
+    ok(run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE",
+           "--today", yesterday))
+    write(repo, SPEC, SPEC_TEXT)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the spec and the SAST report")
+    _backdate(repo, "spec-validated-", last_week)
+    ok(transition(repo, "--claim", "spec", "--write"))
+    assert any(n.startswith("sast-validated-") for n in receipt_names(repo))
+
+    # The local gate refuses it today; the clone refuses it the same way.
+    local = gate(repo, "sast")
+    assert "earned against the date %s" % yesterday in local, local
+    other = clone(repo, tmp_path)
+    assert gate(other, "sast") == local
+    # Run again today, the validator itself refuses the expired suppression.
+    r = run(other, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE")
+    assert r.returncode != 0 and "F-SAST-19" in r.stdout + r.stderr
+
+    # The spec receipt carries no date the gate reads: a week old, it opens.
+    with open(folder(other) / "receipts" / next(
+            n for n in receipt_names(other) if n.startswith("spec-validated-"))) as fh:
+        assert "at: %s\n" % last_week in fh.read()
+    assert gate(other, "spec") == "OPEN"
+    assert spec_gate(other).returncode == 0
