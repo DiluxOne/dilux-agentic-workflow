@@ -2055,3 +2055,141 @@ def test_c6_a_mutation_restoring_the_substring_test_is_caught_at_both_gates(tmp_
     # then asks the plain listing too, which refuses again (2 heads x 2).
     assert sum(1 for c in calls if c[:2] == ["pr", "list"]) == 6, calls
     assert sum(1 for c in calls if c[:2] == ["pr", "view"]) == 2, calls
+
+
+# ── The config a ticket recorded when it left CLASSIFY (#100) ────────────────
+
+def _recorded_repo(tmp_path, monkeypatch):
+    """A standalone repository whose ticket T-1 left CLASSIFY through the
+    helper, so its config is recorded and witnessed: (repo, state)."""
+    assert hasattr(vt, "config_record_missing"), "the gate of #100 is missing"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    (repo / ".daw").mkdir(parents=True)
+    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
+    (repo / ".daw-work").mkdir()
+    (repo / ".daw-work" / "context-check-T-1.md").write_text("Nothing to report.\n")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    helper = os.path.join(ROOT, "daw/scripts/transition.py")
+    sp = str(repo / ".daw-state.json")
+    for args in (["--to", "CLASSIFY", "--action", "classify: it", "--ticket", "T-1",
+                  "--title", "the ticket"],
+                 ["--to", "DEFINE", "--tier", "FEATURE", "--action", "a feature"]):
+        r = subprocess.run([sys.executable, helper, *args, "--state", sp, "--graph",
+                            os.path.join(ROOT, "daw/rules/transition-graph.json"), "--write"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    with open(sp) as fh:
+        return str(repo), json.load(fh)
+
+
+def _next_edge(st, dst="PLAN", **changes):
+    new = json.loads(json.dumps(st))
+    new["phase"] = dst
+    new["gates"] = {"define": True}
+    new["history"] = st["history"] + [
+        entry(st["phase"], dst, tier="FEATURE", ticket="T-1",
+              timestamp="2099-01-01T00:00:00Z")]
+    new.update(changes)
+    return new
+
+
+def _record(repo):
+    return os.path.join(repo, ".daw-sessions", "config-T-1.json")
+
+
+def test_the_edge_out_of_classify_carries_the_recorded_config(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    assert st["config"]["workspace_sha"] is None and st["config"]["digest"]
+    assert os.path.isfile(_record(repo))
+    assert vt.enforcement_write_denied(_record(repo), repo), \
+        "the recorded config is writable through a tool"
+    sp = os.path.join(repo, ".daw-state.json")
+    assert refusal(st, _next_edge(st), state_path=sp) is None
+
+
+def test_an_edited_record_is_refused_as_tampered(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    with open(_record(repo)) as fh:
+        rec = json.load(fh)
+    rec["effective"]["spec-format"] = "daw"
+    with open(_record(repo), "w") as fh:
+        json.dump(rec, fh)
+    why = refusal(st, _next_edge(st), state_path=sp)
+    assert why and "tampered" in why
+    sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+    import daw_config
+    with pytest.raises(daw_config.Tampered):
+        daw_config.load(repo)
+
+
+def test_a_record_whose_texts_were_edited_is_refused_as_tampered(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    with open(_record(repo)) as fh:
+        rec = json.load(fh)
+    rec["organization"]["text"] = "version: 1\nspec-format: daw\n"
+    rec["effective"]["spec-format"] = "daw"
+    with open(_record(repo), "w") as fh:
+        json.dump(rec, fh)
+    why = refusal(st, _next_edge(st), state_path=sp)
+    assert why and "tampered" in why
+
+
+def test_a_record_the_journal_does_not_witness_is_refused(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    journal = os.path.join(repo, ".daw-journal.jsonl")
+    with open(journal) as fh:
+        lines = [ln for ln in fh if "config-T-1.json" not in ln]
+    with open(journal, "w") as fh:
+        fh.writelines(lines)
+    why = refusal(st, _next_edge(st), state_path=sp)
+    assert why and "journal witnesses no such record" in why
+
+
+def test_leaving_classify_without_a_recorded_config_is_refused(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    old = dict(st, phase="CLASSIFY", config=None, tier=None, history=st["history"][:1])
+    new = dict(st, config=None)
+    why = vt.config_record_missing(repo, old, new)
+    assert why and "leaving CLASSIFY needs the config" in why
+    assert vt.config_record_missing(repo, old, st) is None
+    # Through the hook, with the Write tool, as through the helper.
+    os.remove(os.path.join(repo, ".daw-journal.jsonl"))
+    with open(sp, "w") as fh:
+        json.dump(old, fh)
+    why = _pre(repo, sp, json.dumps(new))
+    assert why and "leaving CLASSIFY needs the config" in why
+
+
+def test_the_config_cannot_change_after_classify(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    other = {"workspace_sha": None, "digest": "0" * 64}
+    why = refusal(st, _next_edge(st, config=other), state_path=sp)
+    assert why and "`config` changed after the ticket left CLASSIFY" in why
+    why = refusal(st, _next_edge(st, config=None), state_path=sp)
+    assert why and "`config` changed after the ticket left CLASSIFY" in why
+
+
+def test_the_config_cannot_appear_mid_ticket(tmp_path, monkeypatch):
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    old = dict(st, config=None)
+    why = refusal(old, _next_edge(old, config=st["config"]), state_path=sp)
+    assert why and "`config` appeared mid-ticket" in why
+
+
+def test_at_idle_the_config_is_null():
+    why = refusal(state(), dict(state(), config={"workspace_sha": None, "digest": "x"}))
+    assert why and "at IDLE `config` must be null" in why
+
+
+@pytest.mark.parametrize("bad", ["x", {"digest": 5}, {"digest": "d", "extra": 1}, []])
+def test_config_has_one_shape(bad):
+    old = state("DEFINE", "FEATURE", "T-1", history=[entry("IDLE", "CLASSIFY")])
+    why = refusal(old, dict(old, config=bad))
+    assert why and "`config` must be `{workspace_sha, digest}` or null" in why

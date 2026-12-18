@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=725
+EXPECT_CHECKS=726
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=975
+EXPECT_MUTATIONS=1008
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -2326,6 +2326,17 @@ open(state, "w", encoding="utf-8").write(json.dumps({
                  "to": "CLASSIFY", "action": "c", "tier": "FEATURE",
                  "ticket": "T-1"}]}))
 START = open(state, encoding="utf-8").read()
+# Leaving CLASSIFY reads the workspace's config (#100): a fake `gh` answers
+# for acme/ws, whose default branch holds no `.daw/config.yml`, so no real
+# forge is asked and the impact gate is what this check measures.
+fake = os.path.join(repo, ".fakebin")
+os.makedirs(fake, exist_ok=True)
+open(os.path.join(fake, "gh"), "w").write(
+    "#!%s\nimport sys\na = sys.argv[1:]\n"
+    "if a == ['api', 'repos/acme/ws']: print('{\"default_branch\": \"main\"}')\n"
+    "elif a[:2] == ['api', 'repos/acme/ws/commits/main']: print('c' * 40)\n"
+    "else: sys.stderr.write('gh: Not Found (HTTP 404)\\n'); sys.exit(1)\n" % sys.executable)
+os.chmod(os.path.join(fake, "gh"), 0o755)
 def helper():
     return subprocess.run(
         [sys.executable, os.path.join(self_dir, "daw/scripts/transition.py"),
@@ -2333,7 +2344,8 @@ def helper():
          os.path.join(self_dir, "daw/rules/transition-graph.json"),
          "--to", "DEFINE", "--action", "definir", "--write"],
         capture_output=True, text=True, cwd=repo,
-        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo))
+        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo,
+                 PATH=fake + os.pathsep + os.environ.get("PATH", "")))
 r = helper()
 assert r.returncode == 2 and "family_impact.py" in r.stderr, \
     "no verdict on disk and the edge opened anyway: " + (r.stderr or r.stdout)[:200]
@@ -2353,7 +2365,7 @@ PYIMPACT
 TKS="$WORK/ticket-shape"; mkdir -p "$TKS/.daw-work"; git -C "$TKS" init -q .
 # The classify edge's context check — a different gate than the one under test.
 printf 'Nothing to report.\n' > "$TKS/.daw-work/context-check-T-1.md"
-python3 - "$SELF" "$TKS" <<'PYTICKET' && ok "a `ticket` of the wrong TYPE is refused, like every other header field" || bad "the state header takes a ticket of any type — the one field whose shape nothing checks"
+python3 - "$SELF" "$TKS" <<'PYTICKET' && ok "a ticket of the wrong TYPE is refused by its own shape check, like every other header field" || bad "the state header takes a ticket of any type — the one field whose shape nothing checks"
 import json, os, subprocess, sys
 src, repo = sys.argv[1], sys.argv[2]
 graph = os.path.join(src, "daw/rules/transition-graph.json")
@@ -2368,16 +2380,24 @@ for args in (["--to", "CLASSIFY", "--action", "classify the request"],
 good = json.load(open(state, encoding="utf-8"))
 
 
-def rc(ticket):
+def run(ticket):
     json.dump(dict(good, ticket=ticket), open(state, "w", encoding="utf-8"))
     return subprocess.run([sys.executable, os.path.join(src, "daw/scripts/validate-transition.py"),
                            "--mode", "post", "--state", state, "--graph", graph],
-                          capture_output=True, text=True).returncode
+                          capture_output=True, text=True)
 
 
-assert rc("T-1") == 0, "the run that was just built is refused with its own ticket"
+r = run("T-1")
+assert r.returncode == 0, "the run that was just built is refused with its own ticket"
+# The exit code alone is not enough: since #100 the config record's check also
+# trips on a ticket that is not a string, so the refusal has to be the shape
+# check's own, which says what a ticket must be.
 for wrong in (["T-1"], {"id": "T-1"}, 5, True, ""):
-    assert rc(wrong) == 2, f"a ticket of type {type(wrong).__name__} was accepted: {wrong!r}"
+    r = run(wrong)
+    assert r.returncode == 2, f"a ticket of type {type(wrong).__name__} was accepted: {wrong!r}"
+    assert "must be a non-empty string or null" in r.stdout + r.stderr, \
+        f"a ticket of type {type(wrong).__name__} was refused, but not by its shape check: " \
+        + (r.stdout + r.stderr)[:200]
 PYTICKET
 
 # A refusal that states the fact and not the move is where a model starts

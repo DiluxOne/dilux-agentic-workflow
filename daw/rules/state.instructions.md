@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.7.0
+version: 2.8.0
 ---
 
 # State — Schema and Management of `.daw-state.json`
@@ -22,6 +22,7 @@ version: 2.7.0
   "gates": {},
   "block": "string | null",
   "discovery": "object | null",
+  "config": "object | null",
   "history": []
 }
 ```
@@ -39,6 +40,7 @@ version: 2.7.0
 | `gates` | `object` | `{"spec": true, …}` | The gates earned in the current phase. A transition reads them; it never trusts a promise. |
 | `block` | `string \| null` | Free text | Which block of the spec is being implemented (CODE phase). |
 | `discovery` | `object \| null` | Free object | DISCOVERY's working notes. |
+| `config` | `object \| null` | `{"workspace_sha": "<sha> \| null", "digest": "<sha256>"}` | The config this ticket recorded when it left CLASSIFY, written by `transition.py` with `.daw-sessions/config-<ticket>.json` (the workspace's commit and the digest of the organization and repository files). Every reader of `.daw/config.yml` reads that record for the rest of the ticket; it cannot change after CLASSIFY, an edited record is refused as tampered, and it is `null` in IDLE. Never write it by hand. |
 | `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
 
 ### The history entry
