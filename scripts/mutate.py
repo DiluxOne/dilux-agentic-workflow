@@ -2644,6 +2644,21 @@ MUTATIONS = [
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
           "--shard ${{ matrix.shard }}/92")),
+    # The coverage check proves the list that RAN only if it reads it, and the
+    # two gates branch protection requires stand for every shard only if a
+    # failed shard makes them red instead of skipped (#130).
+    ("the coverage check ignores the shard list that ran and checks the plan's",
+     edit("scripts/mutate.py",
+          "        ran = list(range(1, n + 1)) if planned is None else list(planned)",
+          "        ran = list(range(1, n + 1))", last=True)),
+    ("the required coverage gate is skipped, so passes, when a shard fails",
+     edit(".github/workflows/mutations.yml",
+          "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n",
+          "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")),
+    ("the required ledger gate is skipped, so passes, when a kill-map shard fails",
+     edit(".github/workflows/mutations.yml",
+          "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n",
+          "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")),
 
     ("the helper cannot claim a gate in the phase that owns it",
      edit("daw/scripts/transition.py", "    if args.claim:", "    if False:")),
@@ -5122,6 +5137,9 @@ def main():
                     help="run slice I of N; the slices together are the whole list")
     ap.add_argument("--cover", metavar="WORKFLOW",
                     help="check that workflow's shards cover every mutation, then exit")
+    ap.add_argument("--shards", metavar="JSON",
+                    help="with --cover: the shard list that actually ran (the plan job's "
+                         "<job>-shards output), checked instead of the one the plan computes")
     ap.add_argument("--plan-shards", action="store_true",
                     help="print how many shards each sharded job needs, as the lines "
                          "$GITHUB_OUTPUT reads, then exit")
@@ -5155,8 +5173,23 @@ def main():
     if args.check_anchors:
         return check_anchors()
 
+    if args.shards is not None and not args.cover:
+        raise SystemExit("--shards is the list a --cover run checks; give it with --cover")
+
     if args.cover:
-        return cover(args.cover, len(MUTATIONS))
+        planned = None
+        if args.shards is not None:
+            # The list the plan job handed the matrix, as JSON: what actually
+            # ran, and the only thing that proves the run and not just the file.
+            try:
+                planned = json.loads(args.shards)
+            except ValueError:
+                planned = None
+            if not (isinstance(planned, list) and planned
+                    and all(type(i) is int for i in planned)):
+                raise SystemExit("--shards %r: expected the plan's JSON list of shard numbers, "
+                                 "as in [1,2,3]" % args.shards)
+        return cover(args.cover, len(MUTATIONS), planned)
 
     if args.plan_shards:
         return plan_shards(len(MUTATIONS))

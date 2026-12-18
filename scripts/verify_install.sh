@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1010
+EXPECT_MUTATIONS=1013
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -11929,8 +11929,16 @@ for _name, _job in sorted(_sharded.items()):
 # almost every push here: a new `bad` and a new fault are half of what lands. The
 # book went untouched from PR #7 to PR #25, and the only job that could have said
 # so was the one switched off.
+#
+# `always()` is the one condition allowed, and only on the gate that reads the
+# shards (#130): it is what makes the gate run, and fail, when a shard failed,
+# instead of being skipped — a skipped required check reads as passed. It is
+# unconditional in effect; anything else is a job that may not run.
 for _name in ("kill-map", "kill-map-ledger"):
     _cond = _wf["jobs"][_name].get("if")
+    if _name == "kill-map-ledger" and _cond is not None and \
+            re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", str(_cond).strip()):
+        _cond = None
     assert _cond is None, (
         "`%s` runs only when `%s`. The book it produces is an expectation the CI compares, and a "
         "comparison that happens on request is one nobody makes: it is how the file aged eighteen "

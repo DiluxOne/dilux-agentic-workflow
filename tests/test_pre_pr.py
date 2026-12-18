@@ -5,8 +5,8 @@ The commands are read from the workflows themselves, so a step added to
 verify.yml or mutations.yml and not to the Makefile fails here. What CI alone
 runs is named and left out: the mutation slice of the change (`mutations`, one
 full run of the suite per fault: over two hours on one machine for a change to
-the validators, longer than an autopilot run, #78; CI runs it in 96 shards,
-required before a merge), and the kill map with its ledger (2.5 hours on one
+the validators, longer than an autopilot run, #78; CI runs it in as many
+shards as `mutate.py --plan-shards` computes, required before a merge), and the kill map with its ledger (2.5 hours on one
 machine; mutations.yml says why).
 """
 import os

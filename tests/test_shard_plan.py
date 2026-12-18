@@ -180,3 +180,83 @@ def test_both_ways_back_to_a_written_count_are_faults_in_the_list():
     for fault in ("the plan names one shard fewer than the list needs",
                   "`--shard` goes back to a written count"):
         assert fault in labels, "the fault is gone from mutate.py: %s" % fault
+
+
+# ── C3: the coverage check runs on the computed count ───────────────────────
+
+def planned_list():
+    mod = mutate_module()
+    return list(range(1, mod.shard_plan(len(mod.MUTATIONS))["mutations"] + 1))
+
+
+def cover_with(shards):
+    return mutate("--cover", WORKFLOW, "--shards", json.dumps(shards))
+
+
+def test_cover_passes_on_the_planned_list():
+    r = cover_with(planned_list())
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "each exactly once" in r.stdout, r.stdout
+
+
+def _in_no_shard(stdout):
+    m = re.search(r"(\d+) mutations are in no shard: ([\d, …]+)", stdout)
+    assert m, stdout
+    return int(m.group(1)), [int(x) for x in re.findall(r"\d+", m.group(2))]
+
+
+def test_cover_fails_and_names_the_faults_when_a_shard_is_left_out():
+    mod = mutate_module()
+    shards = planned_list()
+    n = len(shards)
+    gone = shards.pop(n // 2)
+    r = cover_with(shards)
+    assert r.returncode != 0, r.stdout
+    total, named = _in_no_shard(r.stdout)
+    lost = mod.slice_of("%d/%d" % (gone, n), len(mod.MUTATIONS))
+    assert total == len(lost) and named == lost[:len(named)] and named, (lost, r.stdout)
+
+
+def test_cover_fails_when_the_list_is_one_shard_short_of_its_count():
+    mod = mutate_module()
+    shards = planned_list()[:-1]
+    r = cover_with(shards)
+    assert r.returncode != 0, r.stdout
+    total, named = _in_no_shard(r.stdout)
+    lost = mod.slice_of("%d/%d" % (len(shards) + 1, len(shards) + 1), len(mod.MUTATIONS))
+    assert total == len(lost) and named == lost[:len(named)] and named, (lost, r.stdout)
+
+
+def test_cover_refuses_a_shards_value_that_is_not_a_list_of_shards():
+    for bad in ("", "92", "[1, \"two\"]", "not json"):
+        r = mutate("--cover", WORKFLOW, "--shards", bad)
+        assert r.returncode != 0, (bad, r.stdout)
+
+
+def test_the_coverage_job_checks_the_list_that_ran():
+    jobs = workflow()["jobs"]
+    cov = jobs["coverage"]
+    needs = cov.get("needs", [])
+    assert "plan" in needs and "mutations" in needs, needs
+    runs = [str(s.get("run", "")) + json.dumps(s.get("env", {})) for s in cov["steps"]
+            if "--cover" in str(s.get("run", ""))]
+    assert runs and all("--shards" in r and "needs.plan.outputs.mutations-shards" in r
+                        for r in runs), runs
+
+
+def test_the_required_gates_run_and_go_red_when_what_they_read_failed():
+    # The shards' names follow the count, so branch protection requires these
+    # two instead; a skipped required check reads as passed, hence `always()`
+    # and a step that is red unless every job it needs succeeded.
+    jobs = workflow()["jobs"]
+    for gate, needed in (("coverage", ("plan", "anchors", "mutations")),
+                         ("kill-map-ledger", ("kill-map",))):
+        job = jobs[gate]
+        assert str(job.get("if", "")).strip() in ("always()", "${{ always() }}"), \
+            "%s is skipped when a job it needs fails: if=%r" % (gate, job.get("if"))
+        text = json.dumps(job["steps"])
+        for need in needed:
+            assert "needs.%s.result" % need in text, "%s does not read %s's result" % (gate, need)
+        first = job["steps"][0]
+        assert "test " in str(first.get("run", "")), \
+            "%s's first step does not fail on a job that did not succeed" % gate
