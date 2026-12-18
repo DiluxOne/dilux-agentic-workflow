@@ -2348,6 +2348,14 @@ def _in_ticket_folder(rel):
     return rel == daw_state.TICKETS or rel.startswith(daw_state.TICKETS + "/")
 
 
+def _is_ticket_record(rel):
+    """`daw/tickets/<ID>.md`: a ticket record's path (#106), not a ticket's
+    state folder (`daw/tickets/<ID>/`)."""
+    parts = (rel or "").replace(os.sep, "/").lstrip("./").split("/")
+    return (len(parts) == 3 and "/".join(parts[:2]) == daw_state.TICKETS
+            and parts[2].endswith(".md") and parts[2] != ".md")
+
+
 def ticket_folder_write_denied(target, root):
     """A write by the agent inside `daw/tickets/` (#102). Refused in every phase.
 
@@ -2360,6 +2368,14 @@ def ticket_folder_write_denied(target, root):
     rel = os.path.relpath(target, root).replace(os.sep, "/")
     if not _in_ticket_folder(rel):
         return None
+    if _is_ticket_record(rel):
+        return (
+            f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
+            "writes one. A ticket's ID and its record come from "
+            "`python3 .daw/scripts/daw.py new --tier <TIER> --title \"<title>\"`, which pushes "
+            "the record to the registry branch `daw/tickets`; an existing ticket is named by "
+            "its ID."
+        )
     return (
         f"`{rel}` is the ticket's state, and DAW writes it: the agent never edits it, as it "
         "never edited the state file before. Move the ticket with "
