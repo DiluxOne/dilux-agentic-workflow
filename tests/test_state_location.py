@@ -249,3 +249,71 @@ def test_c9_from_the_pr_claim_on_no_commit_lands_on_the_ticket_branch(tmp_path, 
     assert state_of(repo, "DISC-001")["phase"] == "IDLE"
     assert "daw/tickets/DISC-001/state.json" in git(repo, "status", "--porcelain")
     assert daw_state.resolve(str(repo))[0] == "none"
+
+
+def test_c9_the_next_ticket_leaves_classify_after_one_closed_past_its_pr(tmp_path, env):
+    """DAW's closing write after the pull request stays uncommitted on the old
+    branch; the next ticket's branch still opens from origin/<default>."""
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    repo = make_repo(tmp_path)
+    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
+                    to="DISCOVERY", action="classified: a discovery")
+    assert r.returncode == 0, r.stderr
+    old = "discovery/DISC-001-market-research"
+    for args in (("--claim", "commit"), ("--claim", "pr"),
+                 ("--to", "IDLE", "--action", "done: the discovery closed")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    head = git(repo, "rev-parse", old)
+
+    r = open_ticket(repo, ticket="DISC-002", short="pricing-research", tier="DISCOVERY",
+                    to="DISCOVERY", action="classified: a discovery")
+    assert r.returncode == 0, r.stderr
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == "discovery/DISC-002-pricing-research"
+    assert git(repo, "merge-base", "HEAD", "origin/main") == git(repo, "rev-parse", "origin/main")
+    assert git(repo, "rev-parse", old) == head
+    assert daw_state.resolve(str(repo))[2] == "DISC-002"
+    assert last_commit(repo)[1] == ["daw/tickets/DISC-002/state.json"]
+
+
+def test_c6_a_classify_started_on_a_paused_tickets_branch_is_the_state(tmp_path, env):
+    """On a paused ticket's branch, a new CLASSIFY is what the hooks judge, and
+    it leaves CLASSIFY onto its own branch."""
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    repo = make_repo(tmp_path)
+    _to_code(repo)
+    branch = "fix/FIX-002-typo-log-message"
+    r = transition(repo, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    git(repo, "checkout", "-q", branch)
+    assert daw_state.resolve(str(repo))[2] == "FIX-002"
+
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: another request", "--write")
+    assert r.returncode == 0, r.stderr
+    assert daw_state.resolve(str(repo))[0] == "classify"
+    context_check(repo, "FEAT-009")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-009",
+                   "--title", "t", "--branch-name", "other-thing", "--action", "classified: x",
+                   "--write")
+    assert r.returncode == 0, r.stderr
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == "feat/FEAT-009-other-thing"
+    assert json.loads(git(repo, "show", "%s:daw/tickets/FIX-002/state.json" % branch))[
+        "phase"] == "IDLE"
+
+
+def test_a_refused_daw_commit_leaves_nothing_staged(tmp_path, env):
+    repo = make_repo(tmp_path)
+    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
+                    to="DISCOVERY", action="classified: a discovery")
+    assert r.returncode == 0, r.stderr
+    before = state_of(repo, "DISC-001")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho 'refused by the repository' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    r = transition(repo, "--claim", "commit", "--write")
+    assert r.returncode == 2
+    assert "refused by the repository" in r.stderr
+    assert state_of(repo, "DISC-001") == before
+    assert git(repo, "diff", "--cached", "--name-only") == ""

@@ -213,7 +213,11 @@ def resolve(root):
         return "legacy", legacy_path(root), None
     ticket = branch_ticket(root)
     if ticket and not closed_in_journal(root, ticket) and not closed_in_state(root, ticket):
-        return "ticket", ticket_path(root, ticket), ticket
+        # A paused ticket (its file at IDLE) yields to a CLASSIFY started on
+        # its branch: the new request is the one in progress.
+        paused = (_read_json(ticket_path(root, ticket)) or {}).get("phase") == IDLE
+        if not (paused and os.path.isfile(classify_path(root))):
+            return "ticket", ticket_path(root, ticket), ticket
     if os.path.isfile(classify_path(root)):
         return "classify", classify_path(root), None
     return "none", None, None

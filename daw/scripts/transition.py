@@ -134,7 +134,43 @@ def _commit_folder(root, ticket, frm, to):
     msg = "\U0001f527 chore(daw): %s \u2192 %s (%s)" % (frm, to, ticket)
     code, _, err = _git(root, "commit", "--only", "-m", msg, "--", rel, timeout=120)
     if code != 0:
+        # The refused state leaves the index too, or a plain commit records it.
+        _git(root, "reset", "--quiet", "--", rel)
         return err or "git commit failed"
+    return None
+
+
+def _settle_closed_folders(root):
+    """Before switching branches: DAW's uncommitted writes in `daw/tickets/`.
+
+    From the `pr` claim on DAW stops committing (C9), so a ticket closed after
+    its pull request leaves its folder modified in the working tree, and git
+    would refuse to switch branches over it. A closed ticket's record is the
+    journal's; its working copy goes back to what its branch holds. A ticket
+    that is not closed keeps its writes, and the switch stops with the reason.
+    None, or the reason.
+    """
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD")[0] != 0:
+        return None                      # no commit yet: nothing of DAW's to set aside
+    code, out, err = _git(root, "diff", "--name-only", "HEAD", "--", daw_state.TICKETS + "/")
+    if code != 0:
+        return "git could not tell whether DAW's folder is clean: %s" % (err or code)
+    tickets = set()
+    for path in out.splitlines():
+        parts = path.strip().split("/")
+        if len(parts) >= 3 and "/".join(parts[:2]) == daw_state.TICKETS:
+            tickets.add(parts[2])
+    for ticket in sorted(tickets):
+        if not (daw_state.ticket_id_ok(ticket)
+                and (daw_state.closed_in_journal(root, ticket)
+                     or daw_state.closed_in_state(root, ticket))):
+            return ("ticket %s has state DAW wrote after its pull request opened, which is not "
+                    "committed and would be lost by leaving its branch. Resume and close it "
+                    "first." % ticket)
+        rel = "%s/%s/" % (daw_state.TICKETS, ticket)
+        code, _, err = _git(root, "checkout", "HEAD", "--", rel)
+        if code != 0:
+            return "git could not set aside %s's closed state: %s" % (ticket, err)
     return None
 
 
@@ -155,6 +191,9 @@ def _default_branch(root):
 def _open_branch(root, branch):
     """Check out the ticket's branch: created from the fetched default when new.
     None, or the reason."""
+    settled = _settle_closed_folders(root)
+    if settled:
+        return settled
     if _git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)[0] == 0:
         code, _, err = _git(root, "checkout", "--quiet", branch)
         return None if code == 0 else "git could not check out %s: %s" % (branch, err)
