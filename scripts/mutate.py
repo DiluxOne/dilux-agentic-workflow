@@ -4538,6 +4538,52 @@ MUTATIONS = [
     ("/daw-init prints any --owners value into the proposal",
      edit("daw/scripts/daw_init.py",
           "    if owners is not None and not _OWNER.match(owners):\n", "    if False:\n")),
+    # #102: a ticket's state lives on its branch. One fault per refusal, each
+    # killed by tests/test_state_*.py (C11).
+    ("the agent may edit the ticket's state in daw/tickets/ with a write tool",
+     edit("daw/scripts/validate-transition.py",
+          "    if not _in_ticket_folder(rel):\n        return None\n    return (\n"
+          "        f\"`{rel}` is the ticket's state",
+          "    if True:\n        return None\n    return (\n"
+          "        f\"`{rel}` is the ticket's state")),
+    ("the agent may write daw/tickets/ through the shell",
+     edit("daw/scripts/hook-gate.py",
+          "    return bool(_TICKET_FOLDER_WRITE.search(command or \"\"))",
+          "    return False")),
+    ("the commit gate counts DAW's folder as the agent's change",
+     edit("daw/scripts/validate-transition.py",
+          "        if _in_ticket_folder(path):\n            continue                     # DAW's own folder",
+          "        if False:\n            continue                     # DAW's own folder")),
+    ("an altered copy of DAW's folder rides along with the agent's commit",
+     edit("daw/scripts/hook-gate.py",
+          "    altered = sorted(names(\"--cached\") & names())\n",
+          "    altered = []\n")),
+    ("a signature that needs a prompt no longer stops the transition",
+     edit("daw/scripts/transition.py",
+          "    code, out, _ = _git(root, \"config\", \"--bool\", \"commit.gpgsign\")\n"
+          "    if code != 0 or out != \"true\":\n",
+          "    code, out, _ = _git(root, \"config\", \"--bool\", \"commit.gpgsign\")\n"
+          "    if True:\n")),
+    ("DAW keeps committing to the branch after the pull request opens",
+     edit("daw/scripts/transition.py",
+          "    return not (held(old_state) or held(new_state))",
+          "    return True")),
+    ("a new ticket starts beside an open legacy ticket",
+     edit("daw/scripts/transition.py",
+          "            and daw_state.resolve(daw_state.root_of(args.state))[0] == \"legacy\"):",
+          "            and False):")),
+    ("a state.json that breaks the schema is read as sound",
+     edit("daw/scripts/daw_state.py",
+          "        if errors:\n            raise Corrupt(\"%s breaks daw/state.schema.json",
+          "        if False:\n            raise Corrupt(\"%s breaks daw/state.schema.json")),
+    ("the resolver matches a ticket's folder by substring of the branch",
+     edit("daw/scripts/daw_state.py",
+          "        if (ticket_id_ok(name) and daw_branch.ticket_names_branch(name, branch)",
+          "        if (ticket_id_ok(name) and name in branch")),
+    ("DAW's commit takes the whole index, not only its folder",
+     edit("daw/scripts/transition.py",
+          "    code, _, err = _git(root, \"commit\", \"--only\", \"-m\", msg, \"--\", rel, timeout=120)",
+          "    code, _, err = _git(root, \"commit\", \"-m\", msg, timeout=120)")),
 ]
 
 

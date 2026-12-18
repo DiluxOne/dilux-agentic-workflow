@@ -266,7 +266,7 @@ and **reports** where it cannot. It is not pretended to be the same everywhere.
 **Why.** GitHub documents Copilot CLI's `postToolUse` as able to modify a result
 or add context and nothing more: `permissionDecision` belongs to `preToolUse`,
 and a non-zero exit is logged and skipped. DAW was sending it a refusal it
-ignores — so a `.daw-state.json` forged with `sed` was detected correctly, by a
+ignores — so a state file forged with `sed` was detected correctly, by a
 hook whose verdict went nowhere, while the suite reported the check as passing.
 
 What Copilot's post hook *can* do is put the finding in front of the model. That
@@ -300,7 +300,7 @@ worth reading.
 
 ## 14. A corrupt state is reported to a human, never repaired by the agent
 
-**The decision.** When DAW finds a `.daw-state.json` that cannot be true, the agent is told to stop
+**The decision.** When DAW finds a state file that cannot be true, the agent is told to stop
 and report it. It is not told to fix it, and it is refused if it tries. Recovery is the user's:
 their own backup, or `transition.py` from the last state the history supports. Not `git checkout` —
 the install gitignores the state, so git never has a copy. The first live run on OpenCode proved
@@ -321,7 +321,7 @@ that only showed up under a real agent:
 
 An agent that obeys an impossible instruction does not stop — it escalates. In the run that
 produced this entry it wrote the state eight times, then found the one move that always worked:
-`rm -f .daw-state.json`, which took the run's history with it. The net had caught the corruption
+`rm -f` on the state file, which took the run's history with it. The net had caught the corruption
 correctly and then rewarded the only action that destroyed the evidence of it.
 
 **The cost.** A human is now in the loop for a class of problem an agent could sometimes have
@@ -599,9 +599,10 @@ state the hook exists to refuse.
 
 **The decision.** DAW's own machinery is unwritable from inside a ticket, in every phase: the method
 (`.daw/`), the receipts (`.daw-sessions/`), the journal, the install manifest, and each tool's hook
-scripts and the settings key that wires them. `.daw-state.json`, `.daw-paused/` and `docs/` stay
-writable — writing the state is how the pipeline advances, and every other rule here judges that
-write.
+scripts and the settings key that wires them. `.daw-paused/` and `docs/` stay writable, and so did
+the legacy state file ([`LEGACY-STATE.md`](LEGACY-STATE.md)) — writing the state is how the pipeline
+advanced, and every other rule here judges that write. Since #102 a ticket's state in
+`daw/tickets/` is written by `transition.py` alone, and the agent's edits there are refused.
 
 **Why it needed saying at all.** The guard existed, and it was inside the rule about which phases may
 write source. That rule returns early for CODE and CLOSEOUT, so the protection covered exactly the

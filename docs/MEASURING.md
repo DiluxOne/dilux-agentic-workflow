@@ -83,7 +83,8 @@ Until then their figures are reported as not measured.
     python3 .daw/scripts/daw.py report FEAT-001 --json
     python3 .daw/scripts/daw.py report FEAT-001 --repo path/to/repo
 
-It only reads `.daw-state.json` and `.daw-journal.jsonl`, and writes nothing.
+It only reads the ticket's state (as the resolver finds it) and
+`.daw-journal.jsonl`, and writes nothing.
 A ticket with no transition exits 2 with `daw report: no ticket <ID> in
 <state>`.
 

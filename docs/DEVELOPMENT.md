@@ -33,9 +33,9 @@ Two consequences of the method being outside the repo:
   points at a file that is not there.
 - **Nothing is written until a pipeline exists.** A plugin at user scope loads in
   every repository you open, including one cloned to read for five minutes.
-  `session-boot.py` materialises the state and the gitignore block only when the
-  repo is a drop-in or already has a `.daw-state.json`. Otherwise it reports and
-  writes nothing.
+  `session-boot.py` writes the gitignore block only when the repo is a drop-in
+  or already has a ticket's state (see [Pipeline state](#pipeline-state)).
+  Otherwise it reports and writes nothing.
 
 `/daw-eject` copies the method into the repo when you want to edit it, after
 which the repo's copy is the one that runs — see the skill for the trade.
@@ -47,7 +47,7 @@ which the repo's copy is the one that runs — see the skill for the trade.
                                               wires the hooks, adds the import to CLAUDE.md
 2. Open Claude Code in the repo             ← CLAUDE.md imports @AGENTS.md and @.daw/orchestrator.md
 3. The orchestrator enters the context      ← no approval gate (it is an internal import)
-4. The state machine boots                  ← reads .daw-state.json, applies the phase router,
+4. The state machine boots                  ← resolves the state, applies the phase router,  
                                               emits the status line (IDLE if there is no state)
 ```
 
@@ -63,7 +63,7 @@ update quietly left the repo running a mix of two versions.
 
 `.daw/orchestrator.md` is a strict state machine. Its boot sequence (silent, every turn):
 
-1. Read `.daw-state.json`. If it does not exist → assume `phase: IDLE`.
+1. Read the state the resolver names (below). If there is none → `phase: IDLE`.
 2. Load `.daw/rules/state.instructions.md` (the state schema).
 3. Find the "Router: Phase `{phase}`" section and load **only** the files listed there.
 
@@ -72,8 +72,14 @@ tool from the project root.
 
 ## Pipeline state
 
-`.daw-state.json` (per-repo, gitignored). `.daw/scripts/session-boot.py` materializes it — at
-session start, and again before the first write — and keeps the runtime files out of git. Schema in `.daw/rules/state.instructions.md`. Transitions are **append-only**
+A ticket's state lives on its own branch, in `daw/tickets/<ID>/state.json`, committed by
+`transition.py` at each transition with `🔧 chore(daw): <from> → <to> (<ID>)` (signed as the
+repository's git config says) until the pull request opens for review. Before the ticket has an ID,
+CLASSIFY keeps it in `.daw-sessions/classify.json`, local and ignored. A checkout with neither is
+IDLE: there is no state file. `daw/scripts/daw_state.py` is the one resolver every hook, script and
+adapter asks; tickets opened before #102 keep the legacy file until they close
+([`LEGACY-STATE.md`](LEGACY-STATE.md)). `.daw/scripts/session-boot.py` keeps the runtime files out
+of git, and never ignores `daw/tickets/`. Schema in `.daw/rules/state.instructions.md`. Transitions are **append-only**
 over `history` and atomic (phase + gate + history entry in a single `Write`).
 
 The `.daw/scripts/transition.py` helper builds the next state's JSON for a transition and
