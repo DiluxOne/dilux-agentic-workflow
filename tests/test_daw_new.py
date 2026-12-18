@@ -606,3 +606,16 @@ def test_daw_init_says_why_when_origin_is_down(tmp_path, env):
     r = subprocess.run([sys.executable, INIT, "--repo", str(repo), "--registry"],
                        capture_output=True, text=True)
     assert r.returncode == 1 and "cannot be reached" in r.stderr
+
+
+def test_c8_a_record_whose_file_names_another_id_is_refused(tmp_path, env):
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    push_raw(repo, {"daw/tickets/FEAT-002.md": GOOD})
+    tip = git(repo, "rev-parse", "refs/remotes/origin/daw/tickets")
+    with pytest.raises(daw_tickets.Invalid) as exc:
+        daw_tickets.load_all(str(repo), tip)
+    assert "FEAT-002.md:1" in str(exc.value)
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
+    assert r.returncode == 2 and "FEAT-002.md:1" in r.stderr

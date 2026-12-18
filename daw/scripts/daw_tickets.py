@@ -364,6 +364,51 @@ def load(root, ticket, ref=None):
     return parse(text + "\n", path)
 
 
+def load_all(root, tip):
+    """Every record at `tip`, parsed, by ID: one `cat-file --batch` for the
+    lot, never a process per record. Raises `Invalid` naming the file and line."""
+    if not tip:
+        return {}
+    code, out, err = _git(root, "ls-tree", tip, FOLDER + "/")
+    if code != 0:
+        raise Failed("git could not list the registry at %s: %s" % (tip, _reason(err, code)))
+    blobs = []
+    for line in out.splitlines():
+        meta, _, path = line.partition("\t")
+        parts = meta.split()
+        name = os.path.basename(path)
+        if len(parts) == 3 and parts[1] == "blob" and name.endswith(".md") \
+                and name != "README.md":
+            blobs.append((parts[2], path))
+    if not blobs:
+        return {}
+    try:
+        r = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
+                           input="".join(sha + "\n" for sha, _ in blobs).encode("ascii"),
+                           timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Failed("git could not read the registry's records: %s" % exc)
+    if r.returncode != 0:
+        raise Failed("git could not read the registry's records: %s"
+                     % _reason(r.stderr.decode("utf-8", "replace"), r.returncode))
+    data, at, records = r.stdout, 0, {}
+    for sha, path in blobs:
+        end = data.index(b"\n", at)
+        size = int(data[at:end].split()[2])
+        body = data[end + 1:end + 1 + size]
+        at = end + 1 + size + 1
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Invalid("%s: not UTF-8 text" % path)
+        rec = parse(text, path)
+        if "%s.md" % rec["id"] != os.path.basename(path):
+            raise Invalid("%s:1: the record names %s, and its file is %s"
+                          % (path, rec["id"], os.path.basename(path)))
+        records[rec["id"]] = rec
+    return records
+
+
 def _author(root):
     code, out, err = _git(root, "var", "GIT_AUTHOR_IDENT")
     if code != 0 or ">" not in out:
@@ -501,11 +546,10 @@ def new(root, tier, title, issue=None, out=None):
     source = "issue" if issue is not None else id_source(root)
     remote, ref = registry(root)
     tip = ensure(root, remote, ref)          # reachable, or Failed: before any issue opens
-    for name in names_at(root, tip):
-        try:
-            load(root, name[:-3], tip)
-        except Invalid as bad:
-            raise Failed("the registry holds a record that breaks its schema: %s" % bad)
+    try:
+        load_all(root, tip)
+    except Invalid as bad:
+        raise Failed("the registry holds a record that breaks its schema: %s" % bad)
     import forge
     opened = None
     if source == "issue":
@@ -540,7 +584,10 @@ def new(root, tier, title, issue=None, out=None):
         sha = _commit(root, tip, {path: text}, "daw: %s %s" % (ticket, title))
         last = _push(root, remote, sha)
         if last is None:
-            fetch(root, remote, ref)
+            try:
+                fetch(root, remote, ref)         # the local ref the gate reads, best effort:
+            except Failed:                       # the record landed, whatever this says
+                pass
             return {"id": ticket, "path": path, "issue": url}
         if last != "moved":
             break

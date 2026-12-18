@@ -266,7 +266,13 @@ def registry_main(repo):
     print("")
     print("Protect it:")
     print("")
-    print(registry_protection(forge.resolve(repo)))
+    import daw_workspace
+    try:
+        ws = daw_workspace.find(repo)
+    except daw_workspace.Invalid:
+        ws = daw_workspace.NO_FAMILY
+    print(registry_protection(forge.resolve(repo) if ws == daw_workspace.NO_FAMILY
+                              else ws["provider"]))
     print("")
     print("This is a proposal: nothing was changed on the forge's settings.")
     return 0

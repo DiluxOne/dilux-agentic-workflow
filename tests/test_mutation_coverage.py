@@ -64,6 +64,7 @@ REGISTRY_RULES = (
     "a record's table is read without its rules",
     "a record's header is read without its schema",
     "daw new writes over a registry holding a broken record",
+    "a record filed under another ID is read as that ID's",
     "the gate lets an ID with no record leave CLASSIFY",
     "the hook lets a Write leave CLASSIFY with an ID that has no record",
     "transition.py judges the registry without fetching it",
