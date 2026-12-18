@@ -576,7 +576,7 @@ def _main_change(args, root, change):
     if fails == 0:
         # One receipt for the whole change, under the `prd-` prefix the define
         # gate reads, naming the change it seals.
-        print("Receipt: .daw-sessions/" + daw_receipt.write(
+        print("Receipt: " + daw_receipt.shown(
             proposal_path, "prd", sealed, args.tier, openspec=change, root=root))
         print("Seals: " + change)
     print("Show the user this table IN FULL — every rule ID, every ✅ / ⚠️ / ❌ — "
@@ -791,7 +791,7 @@ def main():
         if not fails:
             # The receipt, like every artifact that earns a gate: the family
             # gate trusts rows only from an index a validator vouched for.
-            print("Receipt: .daw-sessions/" + daw_receipt.write(args.prd, "prd", text, args.tier))
+            print("Receipt: " + daw_receipt.shown(args.prd, "prd", text, args.tier))
         sys.exit(2 if fails else 0)
 
     if args.tier == "QUICK-FIX":
@@ -1005,7 +1005,7 @@ def main():
         # PRD after validating and the hash no longer matches — validate again.
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: .daw-sessions/" + daw_receipt.write(args.prd, "prd", text, args.tier))
+        print("Receipt: " + daw_receipt.shown(args.prd, "prd", text, args.tier))
 
     # The table above is for the USER, and it does not reach them by itself.
     #

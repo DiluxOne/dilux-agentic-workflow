@@ -76,8 +76,133 @@ def ticket_path(root, ticket):
 
 
 def journal_path(root):
-    """The journal stays at the worktree's root, where it is today."""
+    """The worktree's own journal, at its root: the records that have no
+    ticket yet, a legacy ticket's, and one local mirror line per transition
+    of a ticket (#103), which is what tells this machine a folder was erased."""
     return os.path.join(root, JOURNAL)
+
+
+# ── Where a ticket's proof lives (#103) ──────────────────────────────────────
+#
+# A ticket's receipts, journal, evidence, recorded config and history live in
+# its folder and ride along in DAW's commits, so a clone of the branch judges
+# its gates on the same files. Everything else (legacy, CLASSIFY, IDLE) keeps
+# today's places: `.daw-sessions/`, `.daw-journal.jsonl` and `.daw-work/`.
+SESSIONS = ".daw-sessions"
+WORK = ".daw-work"
+RECEIPTS = "receipts"
+TICKET_JOURNAL = "journal.jsonl"
+EVIDENCE = "evidence"
+HISTORY = "history.md"
+CONFIG = "config.json"
+# What only DAW's scripts write in a ticket's folder (the pre hook names it).
+DAW_ONLY = (RECEIPTS + "/", TICKET_JOURNAL, HISTORY)
+
+
+_DAW_ONLY = re.compile(r"(?:^|[\s'\"=/>])(?:\./)?(daw/tickets/[^/\s'\"]+/"
+                       r"(?:receipts(?:/|\b)|journal\.jsonl\b|history\.md\b))")
+
+
+def daw_only_reason(text):
+    """The refusal for a write that reaches a ticket's receipts, journal or
+    history (a repo-relative path, or a shell command naming one), or None.
+
+    The whole folder is DAW's (#102); these three are the proof the gates and
+    a clone read, written only by the validators and `transition.py`, so the
+    refusal says so by name (#103).
+    """
+    m = _DAW_ONLY.search((text or "").replace(os.sep, "/"))
+    if not m:
+        return None
+    return ("`%s` is the ticket's proof: only DAW's validators and transition.py write it. "
+            "A receipt is earned by running the validator on the document "
+            "(`python3 .daw/scripts/validate_<kind>.py <file> --tier <tier>`), and the "
+            "journal and its history by moving the ticket with "
+            "`.daw/scripts/transition.py --write`." % m.group(1).rstrip("/"))
+
+
+def receipts_dir(root, ticket):
+    if ticket:
+        return os.path.join(ticket_dir(root, ticket), RECEIPTS)
+    return os.path.join(root, SESSIONS)
+
+
+def ticket_journal_path(root, ticket):
+    if ticket:
+        return os.path.join(ticket_dir(root, ticket), TICKET_JOURNAL)
+    return journal_path(root)
+
+
+def evidence_dir(root, ticket):
+    if ticket:
+        return os.path.join(ticket_dir(root, ticket), EVIDENCE)
+    return os.path.join(root, WORK)
+
+
+def history_path(root, ticket):
+    return os.path.join(ticket_dir(root, ticket), HISTORY) if ticket else None
+
+
+def config_path(root, ticket):
+    """The recorded config of #100: `config.json` in the ticket's folder when
+    its proof lives there, else `.daw-sessions/config-<ticket>.json` (legacy)."""
+    legacy = os.path.join(root, SESSIONS, "config-%s.json" % ticket)
+    if record_in_folder(root, ticket):
+        folder = os.path.join(ticket_dir(root, ticket), CONFIG)
+        # A ticket that left CLASSIFY before #103 recorded its config in
+        # `.daw-sessions/`, and its folder has none: that record stays its own.
+        # Only a folder that already holds the ticket's `state.json` is one: a
+        # new ticket leaves CLASSIFY with none, so a stale file left by an
+        # abandoned run of the same id never takes its record.
+        if (not os.path.lexists(folder) and os.path.lexists(legacy)
+                and os.path.lexists(ticket_path(root, ticket))):
+            return legacy
+        return folder
+    return legacy
+
+
+def proof_ticket(root):
+    """The ticket whose folder holds this checkout's proof, or None.
+
+    Only `resolve()` saying `ticket` moves the proof into the folder; a legacy
+    ticket, CLASSIFY and IDLE keep today's places (C8).
+    """
+    kind, _, ticket = resolve(root)
+    return ticket if kind == "ticket" else None
+
+
+def proof_ticket_for(root, ticket):
+    """`ticket` when its proof lives in its folder here, else None.
+
+    A gate knows the ticket it judges from the state it is handed; the
+    validators that write the receipts know only the checkout. Both ask
+    `resolve()`, so they agree: the folder when the checkout is on that
+    ticket (its branch, its `state.json`), today's places otherwise.
+    """
+    if not ticket_id_ok(ticket):
+        return None
+    kind, _, current = resolve(root)
+    return ticket if kind == "ticket" and current == ticket else None
+
+
+def record_in_folder(root, ticket):
+    """Does the record `transition.py` writes when `ticket` leaves CLASSIFY
+    (its config, and the journal line that witnesses it) go in its folder?
+
+    Yes in every checkout but one whose legacy ticket is still open: the
+    record is written before the branch exists, and it is the folder's first
+    file, committed with the ticket's first commit.
+    """
+    return ticket_id_ok(ticket) and not _legacy_open(os.path.abspath(root))
+
+
+def proof_location(root):
+    """Where this checkout's proof is written and read: a dict with the
+    `ticket` (or None), `receipts`, `journal` and `evidence`."""
+    ticket = proof_ticket(root)
+    return {"ticket": ticket, "receipts": receipts_dir(root, ticket),
+            "journal": ticket_journal_path(root, ticket),
+            "evidence": evidence_dir(root, ticket)}
 
 
 def kind_of(path):

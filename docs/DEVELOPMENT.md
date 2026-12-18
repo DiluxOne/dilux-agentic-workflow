@@ -89,6 +89,24 @@ only prints a preview. The pre hook refuses any `Write`, `Edit` or shell write i
 `daw/tickets/`. Only a legacy ticket is still written by the model, copying the helper's output
 into a `Write` of the legacy file ([`LEGACY-STATE.md`](LEGACY-STATE.md)).
 
+The ticket's proof lives in the same folder and rides along in DAW's commits (#103), so a fresh
+clone of the branch judges every gate on the files the first machine wrote: `receipts/` (one file
+per receipt, written by `daw_receipt.write` with an `at:` line), `journal.jsonl` (the ticket's
+records, append-only; the hooks refuse a journal that no longer starts with the copy committed at
+`HEAD`), `history.md` (rendered from the journal at every transition, one line per transition; the
+hooks refuse any difference), `evidence/` (the context check on the edge out of CLASSIFY, the impact
+verdict and its receipt on CLASSIFY → DEFINE, and `review-block-<N>.md` on the `--block` update that
+finishes block N, copied byte for byte from `.daw-work/` by the move whose gate reads them; the
+gates read the copy where `.daw-work/` has no draft, and a go-back proposal, whose gate reads only
+this session's proposal and seal, is not copied) and `config.json` (the config recorded on
+leaving CLASSIFY). `daw_state` resolves every one of those paths (`proof_location`,
+`receipts_dir`, `ticket_journal_path`, `evidence_dir`, `history_path`, `config_path`). The root
+`.daw-journal.jsonl` keeps the records with no ticket yet and one local mirror line per ticket
+transition, which is how this machine still notices a folder deleted whole. `.daw-sessions/` keeps
+what only means something in this session: the lock, the turn counter, the last activity, the
+CLASSIFY file and the pending commit, merge and go-back proposals. Legacy tickets keep every path
+they started with.
+
 ## Hooks
 
 Wired in `.claude/settings.json` with `${CLAUDE_PROJECT_DIR}/.claude/hooks/...` paths.

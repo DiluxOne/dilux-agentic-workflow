@@ -27,10 +27,13 @@ free text (e.g. a title with spaces) through shell args broke the quoting, so
 `--set` was removed.
 """
 import argparse
+import atexit
+import hashlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))   # <repo>/.daw/scripts
@@ -635,11 +638,21 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
             except OSError:
                 pass
             raise
+        # A ticket's proof rides along in the commit of the step that earned
+        # it (#103): the transition goes into the ticket's journal (and its
+        # local mirror), `history.md` is rendered from it, and the evidence
+        # this edge's gates accepted is copied into the folder. Undone with
+        # the state when the commit is refused.
+        undo = None
+        if vt is not None and daw_state.kind_of(dest)[0] == "ticket":
+            undo = _record_proof(root, dest, vt, old_state or {}, state)
         if after is not None:
             reason = after("commit")
             if reason:
                 # The commit failed (a repository hook refused it, say): the
                 # state goes back to what it was, and the reason is named.
+                if undo is not None:
+                    undo()
                 _restore(dest, previous)
                 print("daw-transition: the state was not changed, because DAW's commit of its "
                       "folder failed: %s" % reason, file=sys.stderr)
@@ -676,6 +689,120 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
               "because that is the door PreToolUse guards. It has NOT been written yet: copy "
               "the JSON into that Write. A shell redirect (`>`, tee, sed -i) bypasses the guard "
               "and is refused.", file=sys.stderr)
+
+
+def _snapshot(paths):
+    """What each file held, so a refused commit can put it back."""
+    out = {}
+    for path in paths:
+        try:
+            with open(path, "rb") as fh:
+                out[path] = fh.read()
+        except OSError:
+            out[path] = None
+    return out
+
+
+def _put_back(saved):
+    for path, data in saved.items():
+        try:
+            if data is None:
+                if os.path.lexists(path):
+                    os.unlink(path)
+            else:
+                with open(path, "wb") as fh:
+                    fh.write(data)
+        except OSError:
+            pass
+
+
+# The drafts the agent writes in `.daw-work/` that a gate reads, copied byte
+# for byte into the ticket's `evidence/` by the move whose gate read them
+# (#103, B1): later checks, and a clone, read the copy. The agent never writes
+# the folder; DAW does, here. Each name is copied only on the move that used
+# it, so a draft left in `.daw-work/` is not re-copied at every later step.
+# The go-back proposal is not copied: its gate is about this session's turn
+# (its seal lives in `.daw-sessions/`), and no gate would read the copy.
+def _evidence_for_edge(root, vt, old_state, new_state):
+    old_h = old_state.get("history") or []
+    new_h = new_state.get("history") or []
+    fresh = [e for e in new_h[len(old_h):] if isinstance(e, dict)]
+    ticket = new_state.get("ticket") or old_state.get("ticket")
+    work = os.path.join(root, ".daw-work")
+    names = []
+    for entry in fresh:
+        if entry.get("from") == "CLASSIFY":
+            names.append("context-check-%s.md" % ticket)
+            if entry.get("to") == "DEFINE":
+                # The one edge `impact_receipt_missing` reads the verdict on.
+                names.append("impact-%s.md" % ticket)
+    # Moving the block marker inside CODE spends the finished block's reviews
+    # (`block_review_missing`): `--block N/M` is an in-phase update, with no
+    # history entry, and the file is named by the block number alone.
+    if old_state.get("phase") == new_state.get("phase"):
+        finished = vt.finished_block(old_state.get("block"), new_state.get("block"))
+        if finished is not None:
+            names.append("review-block-%s.md" % finished)
+    return [n for n in dict.fromkeys(names) if os.path.isfile(os.path.join(work, n))]
+
+
+def _digest_of_file(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return daw_receipt.digest_of(fh.read())
+    except (OSError, UnicodeDecodeError):
+        return "unreadable"
+
+
+def _record_proof(root, dest, vt, old_state, new_state):
+    """Journal the step, render `history.md` and copy the edge's evidence into
+    the ticket's folder. Returns the undo for a refused commit."""
+    ticket = daw_state.kind_of(dest)[1]
+    evidence = daw_state.evidence_dir(root, ticket)
+    names = _evidence_for_edge(root, vt, old_state, new_state)
+    names_and_receipts = names + ["impact-validated-%s" % _digest_of_file(
+        os.path.join(root, ".daw-work", n)) for n in names if n.startswith("impact-")]
+    saved = _snapshot([daw_state.ticket_journal_path(root, ticket),
+                       daw_state.journal_path(root),
+                       daw_state.history_path(root, ticket)]
+                      + [os.path.join(evidence, n) for n in names_and_receipts])
+    copied = []
+    for name in names:
+        src = os.path.join(root, ".daw-work", name)
+        try:
+            with open(src, "rb") as fh:
+                data = fh.read()
+            os.makedirs(evidence, exist_ok=True)
+            with open(os.path.join(evidence, name), "wb") as fh:
+                fh.write(data)
+        except OSError:
+            continue
+        copied.append({"record": "evidence", "name": name, "ticket": ticket,
+                       "digest": hashlib.sha256(data).hexdigest()[:12]})
+        if name.startswith("impact-"):
+            # …and the receipt its validation earned, written in CLASSIFY,
+            # where nothing had a folder yet: DAW puts it beside the verdict.
+            receipt = "impact-validated-%s" % _digest_of_file(src)
+            held = os.path.join(daw_state.receipts_dir(root, None), receipt)
+            if os.path.isfile(held):
+                shutil.copyfile(held, os.path.join(evidence, receipt))
+    vt.record_journal(dest)
+    if copied:
+        vt._journal_append(dest, copied)
+    return lambda: _put_back(saved)
+
+
+def _drop_unborn_folder(root, ticket):
+    """A ticket's folder whose `state.json` never landed: the edge out of
+    CLASSIFY was refused after its config was recorded. Nothing of it stays."""
+    if not os.path.exists(daw_state.ticket_path(root, ticket)):
+        shutil.rmtree(daw_state.ticket_dir(root, ticket), ignore_errors=True)
+        for empty in (os.path.join(root, *daw_state.TICKETS.split("/")),
+                      os.path.join(root, daw_state.TICKETS.split("/")[0])):
+            try:
+                os.rmdir(empty)          # only when nothing else is in it
+            except OSError:
+                break
 
 
 def _restore(path, previous):
@@ -1107,7 +1234,14 @@ def main():
     # reads the network; the hook verifies the record. Fail closed: a workspace
     # that cannot be read, or files that do not resolve, refuse the edge and
     # write no record.
-    _rec = config_for_edge(daw_state.root_of(args.state), old_state, new_state)
+    _cfg_root = daw_state.root_of(args.state)
+    _cfg_ticket = new_state.get("ticket") or old_state.get("ticket")
+    if (old_state.get("phase") == "CLASSIFY" and daw_state.ticket_id_ok(_cfg_ticket)
+            and not os.path.exists(daw_state.ticket_dir(_cfg_root, _cfg_ticket))):
+        # The record is the folder's first file (#103), written before the
+        # edge is judged: an edge refused after it leaves no folder behind.
+        atexit.register(_drop_unborn_folder, _cfg_root, _cfg_ticket)
+    _rec = config_for_edge(_cfg_root, old_state, new_state)
     if _rec is not None:
         new_state["config"] = _rec
 
