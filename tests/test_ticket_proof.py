@@ -254,3 +254,71 @@ def test_c4_a_ticket_journal_removed_whole_witnesses_nothing(tmp_path, env):
     r = spec_gate(other)
     assert r.returncode == 2, r.stderr
     assert "no validator is recorded as having written it" in r.stderr, r.stderr
+
+
+# ── C5: history.md edited by hand is refused by the next hook ────────────────
+
+def hook(repo, mode, rel="docs/daw/prd/notes.md"):
+    event = {"tool_name": "Write", "tool_input": {"file_path": rel, "content": "notes\n"}}
+    return subprocess.run([sys.executable, GATE, "--mode", mode, "--graph", GRAPH,
+                           "--repo", str(repo)], input=json.dumps(event),
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def to_define(repo):
+    ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
+    write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
+    ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                  "--title", "the catalog", "--branch-name", "product-catalog",
+                  "--action", "classified: a feature", "--write"))
+
+
+def test_c5_history_is_the_journal_one_line_per_transition(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    lines = [ln for ln in (folder(repo) / "history.md").read_text().splitlines()
+             if ln.startswith("- ")]
+    assert len(lines) == 2, lines
+    assert " · IDLE → CLASSIFY · t <t@t> · attended" in lines[0], lines
+    assert " · CLASSIFY → DEFINE · t <t@t> · attended" in lines[1], lines
+    assert hook(repo, "pre").returncode == 0
+    assert hook(repo, "post").returncode == 0
+
+
+@pytest.mark.parametrize("mode", ["pre", "post"])
+def test_c5_a_hand_edited_history_is_refused_naming_the_first_line_that_differs(
+        tmp_path, env, mode):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    path = folder(repo) / "history.md"
+    text = path.read_text()
+    lines = text.splitlines()
+    n = next(i for i, ln in enumerate(lines) if "CLASSIFY → DEFINE" in ln)
+    lines[n] = lines[n].replace("CLASSIFY → DEFINE", "CLASSIFY → CODE")
+    path.write_text("\n".join(lines) + "\n")
+
+    r = hook(repo, mode)
+    assert r.returncode == 2, r.stdout + r.stderr
+    out = r.stdout + r.stderr
+    assert "history.md" in out and "line %d" % (n + 1) in out, out
+    assert "CLASSIFY → CODE" in out and "CLASSIFY → DEFINE" in out, out
+
+
+def test_c5_a_missing_history_is_a_difference_too(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    os.unlink(folder(repo) / "history.md")
+    r = hook(repo, "pre")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "history.md" in r.stdout + r.stderr and "missing" in r.stdout + r.stderr
+
+
+def test_c5_a_rewritten_journal_prefix_is_refused_by_the_hook(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    path = folder(repo) / "journal.jsonl"
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text("".join(ln for ln in lines if '"record": "gates"' not in ln))
+    r = hook(repo, "pre")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "append-only" in r.stdout + r.stderr

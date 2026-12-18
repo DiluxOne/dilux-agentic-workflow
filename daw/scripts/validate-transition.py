@@ -3105,8 +3105,48 @@ def history_disagrees(state_path):
             "`journal.jsonl` says %s. It is DAW's readable view of the journal and is never "
             "edited by hand, so it can never say what the journal does not; a person restores "
             "it from the branch (`git checkout HEAD -- %s`)."
-            % (rel, n + 1, json.dumps(b) if b is not None else "nothing",
-               json.dumps(a) if a is not None else "nothing", rel))
+            % (rel, n + 1, json.dumps(b, ensure_ascii=False) if b is not None else "nothing",
+               json.dumps(a, ensure_ascii=False) if a is not None else "nothing", rel))
+
+
+def _journal_prefix_rewritten(state_path):
+    """The refusal when a ticket's `journal.jsonl` no longer starts with the
+    copy committed at HEAD, or None. Append-only means the committed lines
+    stay as they are: a record removed or edited (a `spent` one, say) is a
+    rewritten prefix, whatever it was for."""
+    kind, ticket = daw_state.kind_of(state_path)
+    if kind != "ticket":
+        return None
+    root = daw_state.root_of(state_path)
+    rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.TICKET_JOURNAL)
+    try:
+        r = subprocess.run(["git", "-C", root, "show", "HEAD:" + rel],
+                           capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout:
+        return None                     # not committed yet: nothing to compare
+    try:
+        with open(journal_path(state_path), "rb") as fh:
+            have = fh.read()
+    except OSError:
+        have = b""
+    if have.startswith(r.stdout):
+        return None
+    return ("`%s` no longer starts with the copy committed on this branch: a record DAW "
+            "wrote was removed or changed. The journal is append-only; a person restores it "
+            "(`git checkout HEAD -- %s`) and tells the user what happened." % (rel, rel))
+
+
+def _check_ticket_proof(state_path):
+    """What the hooks ask of a ticket's folder before anything else (#103):
+    `history.md` says what the journal says, and the journal kept its
+    committed lines."""
+    if daw_state.kind_of(state_path)[0] != "ticket" or not os.path.exists(state_path):
+        return
+    reason = history_disagrees(state_path) or _journal_prefix_rewritten(state_path)
+    if reason:
+        raise Block(reason)
 
 
 def _same_entry(a, b):
@@ -3373,6 +3413,7 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
     # state alongside the real target bought a write that nothing looked at —
     # the mirror image of the decoy this function was written to close.
     _, disk = _read_state_or_refuse(state_path)
+    _check_ticket_proof(state_path)
     phase = disk.get("phase", IDLE)
     for target, lexical in zip(targets, lexicals):
         if writing:
@@ -4253,6 +4294,7 @@ def decide_post(state_path, graph_path):
         _check_state_not_erased(state_path)
         return None
     _, disk_state = _read_state_or_refuse(state_path)
+    _check_ticket_proof(state_path)
     # IDLE with no history: nothing to validate. Avoids noise — the post matcher
     # fires on EVERY Bash, and most of them do not touch the state.
     if disk_state.get("phase", IDLE) == IDLE and not (disk_state.get("history") or []):
