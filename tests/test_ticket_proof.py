@@ -218,3 +218,39 @@ def test_c3_the_spec_edited_after_its_receipt_is_refused_in_the_clone(tmp_path, 
         r.stderr
     # The receipt is still there: it names the bytes that were validated.
     assert any(n.startswith("spec-validated-") for n in receipt_names(other))
+
+
+# ── C4: a receipt whose journal record was removed is unwitnessed ────────────
+
+def _drop_receipt_records(repo, prefix):
+    path = folder(repo) / "journal.jsonl"
+    kept = [line for line in path.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not (line.strip() and json.loads(line).get("record") == "receipt"
+                    and str(json.loads(line).get("name", "")).startswith(prefix))]
+    path.write_text("".join(kept), encoding="utf-8")
+
+
+@pytest.mark.parametrize("where", ["first", "clone"])
+def test_c4_a_receipt_whose_record_was_removed_is_refused_as_unwitnessed(tmp_path, env, where):
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+    target = clone(repo, tmp_path) if where == "clone" else repo
+    assert spec_gate(target).returncode == 0
+
+    _drop_receipt_records(target, "spec-validated-")
+    r = spec_gate(target)
+    assert r.returncode == 2, r.stderr
+    assert "no validator is recorded as having written it" in r.stderr, r.stderr
+    assert "daw/tickets/FEAT-001/receipts/spec-validated-" in r.stderr, r.stderr
+
+
+def test_c4_a_ticket_journal_removed_whole_witnesses_nothing(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+    other = clone(repo, tmp_path)
+    os.unlink(folder(other) / "journal.jsonl")
+    r = spec_gate(other)
+    assert r.returncode == 2, r.stderr
+    assert "no validator is recorded as having written it" in r.stderr, r.stderr
