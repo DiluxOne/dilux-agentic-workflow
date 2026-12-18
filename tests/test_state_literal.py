@@ -20,9 +20,28 @@ ALLOWED = {
 
 
 def tracked():
-    out = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", *SHIPPED],
-                         capture_output=True, text=True, check=True).stdout
-    return [p for p in out.split("\0") if p]
+    """The shipped files: git's list when this is a checkout, else a walk of
+    the same paths (the test also runs in a tree that is not a repository)."""
+    r = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", *SHIPPED],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout:
+        return [p for p in r.stdout.split("\0") if p]
+    found = []
+    for top in SHIPPED:
+        full = os.path.join(ROOT, top)
+        if os.path.isfile(full):
+            found.append(top)
+            continue
+        for base, dirs, files in os.walk(full):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            found += [os.path.relpath(os.path.join(base, f), ROOT).replace(os.sep, "/")
+                      for f in files]
+    return found
+
+
+def test_the_list_holds_the_shipped_files():
+    files = tracked()
+    assert "install.sh" in files and "daw/scripts/daw_state.py" in files
 
 
 def strays(files):
