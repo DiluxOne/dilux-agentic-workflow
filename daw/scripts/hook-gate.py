@@ -974,6 +974,9 @@ def main():
     if args.mode in ("pre", "commit"):
         _shell = tool_input.get("command")
         if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
+            _proof = daw_state.daw_only_reason(_shell)
+            if _proof:
+                deny(args.dialect, "DAW blocked this command: " + _proof)
             deny(args.dialect, "DAW blocked this command: it writes inside `daw/tickets/`, the "
                  "ticket's state, which DAW writes and the agent never edits. Move the ticket "
                  "with `.daw/scripts/transition.py --write`.")

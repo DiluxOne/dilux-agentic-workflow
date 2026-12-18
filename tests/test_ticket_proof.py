@@ -322,3 +322,46 @@ def test_c5_a_rewritten_journal_prefix_is_refused_by_the_hook(tmp_path, env):
     r = hook(repo, "pre")
     assert r.returncode == 2, r.stdout + r.stderr
     assert "append-only" in r.stdout + r.stderr
+
+
+# ── C6: the agent cannot write the receipts, the journal or the history ──────
+
+DAW_ONLY_REASON = "only DAW's validators and transition.py write it"
+
+
+@pytest.mark.parametrize("rel", [
+    "daw/tickets/FEAT-001/receipts/spec-validated-0123456789ab",
+    "daw/tickets/FEAT-001/journal.jsonl",
+    "daw/tickets/FEAT-001/history.md",
+])
+def test_c6_a_write_to_the_folders_proof_is_refused_with_its_reason(tmp_path, env, rel):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    r = hook(repo, "pre", rel=rel)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert DAW_ONLY_REASON in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not (repo / rel).exists() or rel.endswith(("journal.jsonl", "history.md"))
+
+
+@pytest.mark.parametrize("command", [
+    "printf 'spec-FEAT-001.md\\n' > daw/tickets/FEAT-001/receipts/spec-validated-0123456789ab",
+    "echo '{\"record\": \"receipt\"}' >> daw/tickets/FEAT-001/journal.jsonl",
+    "sed -i 's/DEFINE/CODE/' daw/tickets/FEAT-001/history.md",
+])
+def test_c6_the_shell_guard_gives_the_same_reason(tmp_path, env, command):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    event = {"tool_name": "Bash", "tool_input": {"command": command}}
+    r = subprocess.run([sys.executable, GATE, "--mode", "pre", "--graph", GRAPH,
+                        "--repo", str(repo)], input=json.dumps(event),
+                       capture_output=True, text=True, cwd=str(repo))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert DAW_ONLY_REASON in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_c6_the_state_keeps_its_own_reason(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    r = hook(repo, "pre", rel="daw/tickets/FEAT-001/state.json")
+    assert r.returncode == 2
+    assert DAW_ONLY_REASON not in r.stdout + r.stderr

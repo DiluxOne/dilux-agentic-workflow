@@ -2360,6 +2360,10 @@ def ticket_folder_write_denied(target, root):
     rel = os.path.relpath(target, root).replace(os.sep, "/")
     if not _in_ticket_folder(rel):
         return None
+    # Its receipts, journal and history by name (#103): the proof a clone reads.
+    proof = daw_state.daw_only_reason(rel)
+    if proof:
+        return proof
     return (
         f"`{rel}` is the ticket's state, and DAW writes it: the agent never edits it, as it "
         "never edited the state file before. Move the ticket with "

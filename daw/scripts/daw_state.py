@@ -99,6 +99,28 @@ CONFIG = "config.json"
 DAW_ONLY = (RECEIPTS + "/", TICKET_JOURNAL, HISTORY)
 
 
+_DAW_ONLY = re.compile(r"(?:^|[\s'\"=/>])(?:\./)?(daw/tickets/[^/\s'\"]+/"
+                       r"(?:receipts(?:/|\b)|journal\.jsonl\b|history\.md\b))")
+
+
+def daw_only_reason(text):
+    """The refusal for a write that reaches a ticket's receipts, journal or
+    history (a repo-relative path, or a shell command naming one), or None.
+
+    The whole folder is DAW's (#102); these three are the proof the gates and
+    a clone read, written only by the validators and `transition.py`, so the
+    refusal says so by name (#103).
+    """
+    m = _DAW_ONLY.search((text or "").replace(os.sep, "/"))
+    if not m:
+        return None
+    return ("`%s` is the ticket's proof: only DAW's validators and transition.py write it. "
+            "A receipt is earned by running the validator on the document "
+            "(`python3 .daw/scripts/validate_<kind>.py <file> --tier <tier>`), and the "
+            "journal and its history by moving the ticket with "
+            "`.daw/scripts/transition.py --write`." % m.group(1).rstrip("/"))
+
+
 def receipts_dir(root, ticket):
     if ticket:
         return os.path.join(ticket_dir(root, ticket), RECEIPTS)
