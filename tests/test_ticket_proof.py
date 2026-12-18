@@ -332,6 +332,47 @@ def test_c5_a_missing_history_is_a_difference_too(tmp_path, env):
     assert "history.md" in r.stdout + r.stderr and "missing" in r.stdout + r.stderr
 
 
+@pytest.mark.parametrize("mode", ["pre", "post"])
+def test_c5_a_ticket_opened_before_103_is_not_refused_for_a_history_never_written(
+        tmp_path, env, mode):
+    """A folder with `state.json` and its transitions only in the root journal
+    (no `journal.jsonl`, no `history.md`, neither ever committed) is a ticket
+    opened before #103: the hooks let it work, and its next transition writes
+    both files."""
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    root_journal = (repo / ".daw-journal.jsonl").read_text()
+    assert "CLASSIFY" in root_journal and TICKET in root_journal
+    # Before #103 every record was in the root journal and the config in
+    # `.daw-sessions/`: the transitions are mirrored there already, the rest
+    # (the config's witness) is moved, and the config with it.
+    with open(repo / ".daw-journal.jsonl", "a", encoding="utf-8") as fh:
+        for line in journal(repo):
+            if "from" not in line:
+                fh.write(json.dumps(line, sort_keys=True) + "\n")
+    (repo / ".daw-sessions").mkdir(exist_ok=True)
+    (repo / ".daw-sessions" / ("config-%s.json" % TICKET)).write_bytes(
+        (folder(repo) / "config.json").read_bytes())
+    git(repo, "rm", "-q", "--", "daw/tickets/%s/journal.jsonl" % TICKET,
+        "daw/tickets/%s/history.md" % TICKET, "daw/tickets/%s/config.json" % TICKET)
+    git(repo, "commit", "-q", "-m", "the folder as it was before #103")
+    assert (folder(repo) / "state.json").exists()
+
+    r = hook(repo, mode)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    _OS.write_change(repo)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the OpenSpec change")
+    ok(transition(repo, "--claim", "define", "--write"))
+    ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
+    assert (folder(repo) / "journal.jsonl").exists()
+    assert not (folder(repo) / "config.json").exists()
+    assert "DEFINE → PLAN" in (folder(repo) / "history.md").read_text()
+    r = hook(repo, mode)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_c5_a_rewritten_journal_prefix_is_refused_by_the_hook(tmp_path, env):
     repo = make_repo(tmp_path)
     to_define(repo)

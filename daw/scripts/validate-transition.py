@@ -862,6 +862,11 @@ def _config_witness(root, name, ticket=None):
     folder (#103), the root's for a legacy ticket."""
     in_folder = daw_state.record_in_folder(root, ticket)
     journal = daw_state.ticket_journal_path(root, ticket if in_folder else None)
+    if in_folder and (daw_state.config_path(root, ticket)
+                      != os.path.join(daw_state.ticket_dir(root, ticket), daw_state.CONFIG)):
+        # A ticket that left CLASSIFY before #103: its record is still in
+        # `.daw-sessions/`, and its witness in the root journal.
+        journal = daw_state.journal_path(root)
     if not os.path.exists(journal):
         state_file = (daw_state.ticket_path(root, ticket) if in_folder
                       else daw_state.state_path(root))
@@ -3209,6 +3214,12 @@ def history_disagrees(state_path):
     kind, ticket = daw_state.kind_of(state_path)
     path = daw_state.history_path(daw_state.root_of(state_path), ticket)
     rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.HISTORY)
+    if not os.path.lexists(journal_path(state_path)) and not os.path.lexists(path):
+        # A ticket opened before #103: its transitions are in the root journal,
+        # and neither `journal.jsonl` nor `history.md` was ever written, so no
+        # branch holds one to restore. Its next transition writes both; until
+        # then there is no view to disagree with.
+        return None
     try:
         # Text mode reads CRLF (a checkout with `core.autocrlf`) as LF.
         with open(path, encoding="utf-8") as fh:

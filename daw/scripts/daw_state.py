@@ -146,9 +146,15 @@ def history_path(root, ticket):
 def config_path(root, ticket):
     """The recorded config of #100: `config.json` in the ticket's folder when
     its proof lives there, else `.daw-sessions/config-<ticket>.json` (legacy)."""
+    legacy = os.path.join(root, SESSIONS, "config-%s.json" % ticket)
     if record_in_folder(root, ticket):
-        return os.path.join(ticket_dir(root, ticket), CONFIG)
-    return os.path.join(root, SESSIONS, "config-%s.json" % ticket)
+        folder = os.path.join(ticket_dir(root, ticket), CONFIG)
+        # A ticket that left CLASSIFY before #103 recorded its config in
+        # `.daw-sessions/`, and its folder has none: that record stays its own.
+        if not os.path.lexists(folder) and os.path.lexists(legacy):
+            return legacy
+        return folder
+    return legacy
 
 
 def proof_ticket(root):
