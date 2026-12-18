@@ -185,10 +185,11 @@ When the user wants to resume a paused ticket:
 1. Does my current `phase` match `daw/tickets/<ID>/state.json`?
 2. Is this action allowed by the router for this phase?
 3. Am I violating any prohibition?
-4. Am I transitioning `daw/tickets/<ID>/state.json`? → Primary path: `.daw/scripts/transition.py` → copy its
-   stdout into a `Write`. Fallback: a full-file `Write` composed by hand. **NEVER** with `Edit` (it
-   cannot touch the header and the history in one operation) and never by writing the file with
-   `Bash/jq/sed/echo` (those paths bypass PreToolUse).
+4. Am I changing a ticket's state? → **Only** `.daw/scripts/transition.py ... --write`: it is the
+   one writer of `daw/tickets/<ID>/state.json` (and of the CLASSIFY file), and the pre hook refuses
+   any `Write`, `Edit` or shell write inside `daw/tickets/`. Never by writing the file with
+   `Bash/jq/sed/echo` (those paths bypass PreToolUse). Only a legacy ticket (the legacy file,
+   `docs/LEGACY-STATE.md`) is still written by copying the helper's stdout into a full-file `Write`.
 5. Am I writing product source? → **With `Write` or `Edit`, never with a shell command.**
    `cat >`, `echo >`, `tee`, `sed -i`, a heredoc: every one of those bypasses PreToolUse, which is
    the guard that answers whether this phase may write this file at all. A phase that is not allowed
@@ -596,25 +597,27 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
 2. **An action from another phase →** "That action belongs to [X]. We are in [Y]."
 3. **Every change to `daw/tickets/<ID>/state.json` → an entry in `history`, per the schema in
    `.daw/rules/state.instructions.md`.** **Append-only:** the new entry ALWAYS goes at the **end**
-   of the array — never prepend, reorder or mutate previous entries. **Atomic — `transition.py`
-   helper (primary) or a full `Write` (fallback):** `phase`, the corresponding `gate` and the
-   `history` entry all go in **a single write**. Primary path: run
-   `.daw/scripts/transition.py --to <PHASE> --action "<reason>" [--gate <g>...] [--tier <TIER>]
-   [--ticket <ID>]` (once per transition) and copy its stdout into a `Write` of the state. `--tier`
-   (an enum) and `--ticket` are the metadata the helper sets — **set the ticket on the edge that
-   classifies the request**, because a gate cannot be claimed without one: the ticket is how every
-   receipt finds its document. `title`/`tracker` you fill in the SAME `Write`. Fallback:
-   compose the full-file `Write` by hand (header + history together). **NEVER** transition the state
-   with `Edit` (it cannot touch the header at the top and append to history at the end in one
-   operation) or with `Bash/jq/sed/echo` (those writes bypass PreToolUse). `Edit` is only valid for
-   in-phase updates that do NOT change `phase`. **Shape:** `{timestamp, from, to, action, ticket,
+   of the array — never prepend, reorder or mutate previous entries.
+   **Shape:** `{timestamp, from, to, action, ticket,
    tier}` — `from`/`to`/`action` are required even on resets or abandons to IDLE, and `ticket`/`tier`
    are what make the entry attributable after a closeout wipes them from the header (the helper
    stamps both; see `.daw/rules/state.instructions.md`). No other keys.
+   **Atomic, and only through `transition.py --write`:** `phase`, the corresponding `gate` and the
+   new entry all go in **a single write**. Run `.daw/scripts/transition.py --to <PHASE>
+   --action "<reason>" [--gate <g>...] [--tier <TIER>] [--ticket <ID>] [--title "<title>"]
+   [--tracker <ref>] --write` (once per transition); leaving CLASSIFY also takes
+   `--branch-name <short-name>`. The helper validates, writes and commits the ticket's folder
+   itself; without `--write` it only prints a preview. `--tier` (an enum) and `--ticket` are the
+   metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
+   gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
+   updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any
+   `Write`, `Edit` or `Bash/jq/sed/echo` write inside `daw/tickets/`. A legacy ticket only
+   (`docs/LEGACY-STATE.md`) keeps the old path: copy the helper's stdout into a full-file `Write` of
+   the legacy file, never an `Edit` for a phase change.
    (The `validate-state-transition.sh` hook rejects prepends, truncation and phase changes without
    an entry; `validate-state-postwrite.sh` (PostToolUse) revalidates the state on disk and blocks
-   illegal transitions written by any path, including Bash — but get it right the first time with
-   Write.)
+   illegal transitions written by any path, including Bash — but get it right the first time
+   with the helper.)
 4. **Corrupt state → STOP and report.** Do not self-repair.
 5. **`/daw-status`, `/daw-self-check`, `/daw-context-check` and `/daw-help`** are available in EVERY
    phase. None of them writes to the state or sets a gate.

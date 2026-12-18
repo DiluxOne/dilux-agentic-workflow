@@ -80,11 +80,14 @@ IDLE: there is no state file. `daw/scripts/daw_state.py` is the one resolver eve
 adapter asks; tickets opened before #102 keep the legacy file until they close
 ([`LEGACY-STATE.md`](LEGACY-STATE.md)). `.daw/scripts/session-boot.py` keeps the runtime files out
 of git, and never ignores `daw/tickets/`. Schema in `.daw/rules/state.instructions.md`. Transitions are **append-only**
-over `history` and atomic (phase + gate + history entry in a single `Write`).
+over `history` and atomic (phase + gate + history entry in a single write by the helper).
 
 The `.daw/scripts/transition.py` helper builds the next state's JSON for a transition and
-self-validates it with the same `validate()` the hook uses before emitting it. It is read-only: the
-actual write is done by the model with `Write`.
+self-validates it with the same `validate()` the hook uses. With `--write` it is the only writer of a
+ticket's state: it writes the file atomically and commits the ticket's folder; without `--write` it
+only prints a preview. The pre hook refuses any `Write`, `Edit` or shell write inside
+`daw/tickets/`. Only a legacy ticket is still written by the model, copying the helper's output
+into a `Write` of the legacy file ([`LEGACY-STATE.md`](LEGACY-STATE.md)).
 
 ## Hooks
 
