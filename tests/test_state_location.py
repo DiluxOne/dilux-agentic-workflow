@@ -113,7 +113,11 @@ def test_c1_leaving_classify_creates_the_branch_the_folder_and_the_commit(tmp_pa
     assert not (repo / ".daw-state.json").exists()
     subject, files = last_commit(repo)
     assert subject == "\U0001f527 chore(daw): CLASSIFY → DEFINE (FEAT-007)"
-    assert files == ["daw/tickets/FEAT-007/state.json"]
+    # Only the ticket's folder: its state, and the proof that rides with it (#103).
+    assert all(f.startswith("daw/tickets/FEAT-007/") for f in files), files
+    assert {"daw/tickets/FEAT-007/state.json", "daw/tickets/FEAT-007/config.json",
+            "daw/tickets/FEAT-007/journal.jsonl", "daw/tickets/FEAT-007/history.md",
+            "daw/tickets/FEAT-007/evidence/context-check-FEAT-007.md"} == set(files), files
     # The user's staged change is still staged, and still not committed.
     assert "README.md" in git(repo, "diff", "--cached", "--name-only")
     assert daw_state.resolve(str(repo))[:3] == (
@@ -150,7 +154,8 @@ def test_c5_two_worktrees_each_commit_only_their_own_folder(tmp_path, env):
         assert git(repo, "symbolic-ref", "--short", "HEAD") == "free/%s-quick-look" % ticket
         subject, files = last_commit(repo)
         assert subject == "\U0001f527 chore(daw): FREE → IDLE (%s)" % ticket
-        assert files == ["daw/tickets/%s/state.json" % ticket]
+        assert all(f.startswith("daw/tickets/%s/" % ticket) for f in files), files
+        assert "daw/tickets/%s/state.json" % ticket in files
         log = git(repo, "log", "--format=%s", "origin/main..HEAD").splitlines()
         assert all(ticket in line and other not in line for line in log), log
         assert not (repo / "daw" / "tickets" / other).exists()
@@ -165,13 +170,18 @@ def test_c5_two_worktrees_each_commit_only_their_own_folder(tmp_path, env):
 # ── C6: a pause leaves the state on its branch, a resume takes it back ───────
 
 def _receipt(repo, rel, tier):
-    """A receipt as a validator writes it: the file, and the journal's line."""
+    """A receipt as a validator writes it: the file, and the journal's line,
+    in the ticket's folder (#103)."""
     import hashlib
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
     text = (repo / rel).read_text()
     name = "prd-validated-%s" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    (repo / ".daw-sessions").mkdir(exist_ok=True)
-    (repo / ".daw-sessions" / name).write_text("%s\ntier: %s\n" % (os.path.basename(rel), tier))
-    with open(repo / ".daw-journal.jsonl", "a", encoding="utf-8") as fh:
+    where = daw_state.proof_location(str(repo))
+    os.makedirs(where["receipts"], exist_ok=True)
+    with open(os.path.join(where["receipts"], name), "w", encoding="utf-8") as fh:
+        fh.write("%s\ntier: %s\n" % (os.path.basename(rel), tier))
+    with open(where["journal"], "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"record": "receipt", "name": name, "file": os.path.basename(rel),
                              "tier": tier}, sort_keys=True) + "\n")
 
@@ -278,7 +288,9 @@ def test_c9_the_next_ticket_leaves_classify_after_one_closed_past_its_pr(tmp_pat
     assert git(repo, "merge-base", "HEAD", "origin/main") == git(repo, "rev-parse", "origin/main")
     assert git(repo, "rev-parse", old) == head
     assert daw_state.resolve(str(repo))[2] == "DISC-002"
-    assert last_commit(repo)[1] == ["daw/tickets/DISC-002/state.json"]
+    files = last_commit(repo)[1]
+    assert all(f.startswith("daw/tickets/DISC-002/") for f in files), files
+    assert "daw/tickets/DISC-002/state.json" in files
 
 
 def test_c6_a_classify_started_on_a_paused_tickets_branch_is_the_state(tmp_path, env):

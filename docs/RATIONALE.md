@@ -256,6 +256,14 @@ not.
 next tool call, and you decide. The README says this where it makes the promise rather than leaving
 the reader to discover it.
 
+**The ticket's proof (#103).** A ticket's receipts, `journal.jsonl` and `history.md` live in its
+folder, and the pre hook refuses a write to them by name, through the write tools and through the
+shell spellings its guard reads. A shell spelling the guard does not name still reaches them, so the
+same bargain holds: a forged receipt needs a second, coordinated write to the journal, the journal
+must keep the lines committed at `HEAD`, both writes are in the branch's history, and the next
+issue's CI recomputes every receipt from the documents. A receipt earned before the upgrade, in
+`.daw-sessions/`, is not read on a ticket's branch: re-running its validator is the whole fix.
+
 ---
 
 ## 12. What each tool's hooks can actually do is not uniform
@@ -374,6 +382,11 @@ having just landed and every gate its edges declare is owed again.
 
 **The decision.** Every gate is refused-without and recorded. What backs the claim is graded, on
 purpose, and the grade is written down rather than implied:
+
+(Where the attestations live, since #103: a ticket's receipts and the journal that witnesses them
+are in `daw/tickets/<ID>/` on its branch and ride along in DAW's commits, so a clone judges each row
+below on the files the first machine wrote. The SAST receipt's `asof` is still compared with today
+where the gate runs; the other receipts carry no date a gate reads and are judged by their bytes.)
 
 | Gate | What it rests on |
 |---|---|
