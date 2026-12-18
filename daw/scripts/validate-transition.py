@@ -223,7 +223,13 @@ def _is_resume(entry):
 
 
 def _paused_at(history, upto, ticket=None):
-    """The phase the last UNRESUMED pause left, or None if there is none.
+    """The phase the last UNRESUMED pause left, or None if there is none."""
+    pause = _paused_entry(history, upto, ticket)
+    return pause.get("from") if pause else None
+
+
+def _paused_entry(history, upto, ticket=None):
+    """The last UNRESUMED pause, the entry itself, or None if there is none.
 
     It used to read `history[-1]` alone — the entry immediately before the
     resume — which assumed the pause was the last thing that ever happened. That
@@ -261,7 +267,7 @@ def _paused_at(history, upto, ticket=None):
         if pending_resumes:
             pending_resumes -= 1           # this pause was already picked back up
             continue
-        return entry.get("from")
+        return entry
     return None
 
 
@@ -468,6 +474,12 @@ def _check_idle_invariant(new_state):
             "when a request is classified and it ends with the ticket — otherwise the next one "
             "inherits a decision to stop asking that nobody made for it."
         )
+    if new_state.get("what") is not None:
+        raise Block(
+            f"at IDLE `what` must be null (it is {new_state.get('what')!r}). It is the method "
+            "version a ticket was classified under, and it ends with the ticket: the next one "
+            "records its own when it leaves CLASSIFY."
+        )
     if new_state.get("config") is not None:
         raise Block(
             "at IDLE `config` must be null. It names the config a ticket recorded when it left "
@@ -607,6 +619,76 @@ def _check_autonomy(old_state, new_state, appended):
         "waits for a human is decided when the request is classified, with the user looking at "
         "the box, and again when a paused ticket is resumed — and nowhere else. To change it "
         'now, walk away from this ticket (action "abandon: …") and reclassify.'
+    )
+
+
+WHAT_VALUES = ("openspec",)
+
+
+def reentry_what(history, upto, entry):
+    """The `what` a resume or a split child re-enters with: the one stamped on
+    the pause it rests on (null when that run was a legacy ticket's).
+
+    A resume answers this ticket's last unresumed pause; a split child, its
+    parent's split-pause. The helper restores it from here, and the hook
+    demands exactly this value, so neither can pick another path on the way
+    back in."""
+    if _is_resume(entry):
+        pause = _paused_entry(history, upto, entry.get("ticket"))
+    elif _is_split_open(entry):
+        parent = _split_parent(entry.get("ticket"))
+        pause = _split_pause_of(history, upto, parent) if parent else None
+    else:
+        pause = None
+    what = pause.get("what") if isinstance(pause, dict) else None
+    return what if what in WHAT_VALUES else None
+
+
+def _check_what(old_state, new_state, appended, history_before):
+    """`what`, the method version, is recorded on the edge out of CLASSIFY, and
+    holds until IDLE.
+
+    A ticket with `what: openspec` writes its what as an OpenSpec change; a
+    state with no `what` is one classified before the field existed, which
+    keeps the PRD path. So dropping or changing the field is a way to take the
+    legacy path on a new ticket, and it is refused: null to `openspec` only on
+    an edge out of CLASSIFY (or back from a pause, to the value the pause
+    carried), and back to null only at IDLE. Absent reads as null, so every
+    state written before the field existed still loads. Leaving CLASSIFY with
+    no `what` at all is refused by the edge gate `what_missing`, on a real
+    write, so a new ticket cannot take the legacy path by omission either.
+    """
+    raw_new = new_state.get("what")
+    if raw_new is not None and raw_new not in WHAT_VALUES:
+        raise Block(
+            f"`what` must be null or \"openspec\", got {raw_new!r}. It is the method version "
+            "the ticket was classified under, and the helper writes it; nothing else is a value."
+        )
+    edges = [e for e in appended if isinstance(e, dict)]
+    leaving = [e for e in edges if e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY)]
+    old_what = old_state.get("what")
+    if old_what == raw_new:
+        return
+    if new_state.get("phase", IDLE) == IDLE:
+        return                       # the reset; `_check_idle_invariant` demands null
+    if leaving and old_what is None:
+        return
+    history = list(history_before) + edges
+    base = len(history_before)
+    for idx, e in enumerate(edges):
+        if e.get("from") == IDLE and (_is_resume(e) or _is_split_open(e)):
+            expected = reentry_what(history, base + idx, e)
+            if raw_new == expected:
+                return
+            raise Block(
+                f"`what` is {raw_new!r} on the way back in, and the pause this rests on carried "
+                f"{expected!r}. A ticket keeps the method version it was classified under."
+            )
+    raise Block(
+        f"`what` changed {old_what!r}→{raw_new!r} outside CLASSIFY. It is the method version "
+        "the ticket was classified under, recorded on the edge out of CLASSIFY, and it holds "
+        "until the ticket ends. To change it, walk away from this ticket (action \"abandon: …\") "
+        "and classify it again."
     )
 
 
@@ -823,6 +905,28 @@ def config_record_missing(root, old_state, new_state):
             "`config` is null. Take this edge with `transition.py`, which reads the "
             "organization's config (the workspace's `.daw/config.yml` in a family, this "
             "repository's otherwise) and records it in `daw/tickets/<ticket>/config.json`.")
+
+
+def what_missing(root, old_state, new_state):
+    """The edge out of CLASSIFY records the ticket's method version (#101).
+
+    `_check_what` refuses `what` dropped or changed once it is set, but a
+    state that left CLASSIFY with no `what` at all reads as a ticket
+    classified before the field existed, and keeps the legacy PRD path for
+    good: nothing after that edge may add it. So the one fresh edge out of
+    CLASSIFY into a ticket's work must carry `what: openspec`. An edge gate,
+    asked by the hook on a real write beside the config record, so a
+    hand-built state judged by `validate()` alone still loads."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]):
+        return None
+    if new_state.get("what") == "openspec" or not new_state.get("ticket"):
+        return None
+    return ("leaving CLASSIFY needs the ticket's method version: the state's `what` is "
+            f"{new_state.get('what')!r}, and a new ticket is classified as \"openspec\". A "
+            "state with no `what` would take the legacy PRD path for good. Take this edge "
+            "with `transition.py`, which writes it.")
 
 
 def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
@@ -1086,6 +1190,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_free_is_the_users_word(old_state, new_state, appended, replaying=_replaying)
     _check_the_ticket_has_a_name(new_state, appended, replaying=_replaying)
     _check_autonomy(old_state, new_state, appended)
+    _check_what(old_state, new_state, appended, old_h)
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
@@ -2207,11 +2312,31 @@ def _prd_receipt_missing(root, state):
     # receipt seals every file of the change (`daw_receipt.change_sealed`, the
     # one definition the validator hashes too), so an edit to any of them —
     # the proposal or a capability's spec — drops the gate until the change is
-    # validated again. A PRD on disk wins, which is how it always was.
+    # validated again. For a ticket classified with `what: openspec` the change
+    # is the only what: a PRD beside it opens nothing. A ticket with no `what`
+    # was classified before, and there a PRD on disk wins, as it always did.
     ticket = state.get("ticket")
-    if ticket and not any(os.path.isfile(os.path.join(root, "docs", "daw", "prd",
-                                                      "%s-%s.md" % (stem, ticket)))
-                          for stem in ("prd", "fix")):
+    try:
+        what = _daw_module("daw_receipt").what_of_state(state)
+    except ImportError:
+        return ("the define gate cannot tell which method ticket %s was classified under: "
+                "daw_receipt.py could not be loaded." % ticket)
+    if what not in (None, "openspec"):
+        return ("the define gate cannot tell which method ticket %s was classified under: its "
+                "`what` is %r, and the helper writes only \"openspec\"." % (ticket, state.get("what")))
+    new_ticket = what == "openspec" and (state.get("tier") or "FEATURE") == "FEATURE"
+    if new_ticket and ticket and _define_change(root, ticket) is None:
+        prd = os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)
+        return ("the define gate is being claimed for ticket %s, classified with `what: openspec`, "
+                "and it has no OpenSpec change. Its what is the change "
+                "`openspec/changes/%s-<name>/`, written as `daw-create-prd` says%s; then run "
+                "`python3 .daw/scripts/validate_prd.py openspec/changes/%s-<name> --tier FEATURE`."
+                % (ticket, ticket.lower(),
+                   " (the PRD at docs/daw/prd/prd-%s.md is the legacy format and opens nothing "
+                   "for this ticket)" % ticket if os.path.isfile(prd) else "", ticket.lower()))
+    if ticket and (new_ticket or not any(
+            os.path.isfile(os.path.join(root, "docs", "daw", "prd", "%s-%s.md" % (stem, ticket)))
+            for stem in ("prd", "fix"))):
         found = _define_change(root, ticket)
         if found is not None:
             change, why = found
@@ -2281,8 +2406,8 @@ def _spec_sealed(path, text, root):
     """The spec's text and the OpenSpec change it names, as `(text, why_not)`.
 
     `daw_receipt.sealed_text`, the one definition the validator also hashes. It
-    goes by what the SPEC names, never by `.daw/config.yml`: switching the config
-    back to `daw` must not reopen a gate over a change edited after approval.
+    goes by what the SPEC names, never by the ticket's `what` or a setting: a
+    legacy ticket whose spec named a change keeps that change sealed.
     Fails closed when the module cannot be loaded and the spec names a change.
     """
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3515,6 +3640,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = config_record_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = what_missing(root, old_state, new_state)
             if reason:
                 return reason
             _record_arrow(root)

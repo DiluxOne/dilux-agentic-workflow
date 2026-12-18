@@ -282,7 +282,10 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # `autonomy` resets with the ticket, for the reason tier and gates do:
         # otherwise the next request inherits a decision to stop asking that
         # nobody made for it. The hook refuses an IDLE state that keeps it.
-        for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy"):
+        # `what`, the method version the ticket was classified under, ends
+        # with the ticket too: the next one records its own when it leaves
+        # CLASSIFY.
+        for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy", "what"):
             new_state[key] = None
         # The recorded config ends with the ticket too (#100).
         new_state["config"] = None
@@ -290,6 +293,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     else:
         if tier is not None:
             new_state["tier"] = tier
+        # The method version, recorded once, on the edge out of CLASSIFY: a
+        # new ticket's what is an OpenSpec change. A state with no `what` is a
+        # ticket classified before this field existed, and keeps the PRD path
+        # until its CLOSEOUT. The hook refuses it removed or changed later.
+        if from_phase == "CLASSIFY":
+            new_state["what"] = "openspec"
         if autonomy is not None:
             new_state["autonomy"] = autonomy
         # The ticket a gate is earned for. `--write` lands the state on disk with
@@ -407,6 +416,18 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     run_auto = new_state.get("autonomy") or old_state.get("autonomy")
     if run_auto == "minimal":
         entry["autonomy"] = "minimal"
+    # A resume or a split child re-enters the work from IDLE, where `what` is
+    # null by definition: it gets back the method version of the run it picks
+    # up, read from that run's own pause, which is what the hook demands too.
+    _verb = (action or "").strip().lower().split(":", 1)[0].strip()
+    if (from_phase == "IDLE" and to_phase not in ("IDLE", "CLASSIFY")
+            and _verb in ("resume", "split")):
+        new_state["what"] = _load_validator().reentry_what(history, len(history), entry)
+    # …and the method version is stamped on the edge, for the reason the tier
+    # is: the pause that resets the header must still say which path it left.
+    run_what = new_state.get("what") or old_state.get("what")
+    if run_what:
+        entry["what"] = run_what
     history.append(entry)
     new_state["history"] = history
     return new_state
@@ -491,16 +512,16 @@ def _take_state_lock(state_path, vt):
 def define_artifact(root, state):
     """Where the ticket's what is, repo-relative, or None.
 
-    The PRD when there is one (it wins, as it does at the gate), else the
-    OpenSpec change DEFINE wrote for the ticket. FIX's RCA and QUICK-FIX's
-    brief are not a what and are not shown. Never raises: a status line
-    never breaks a write.
+    The OpenSpec change DEFINE wrote for the ticket. For a legacy ticket (no
+    `what` in its state) the PRD wins when there is one, as it does at the
+    gate. FIX's RCA and QUICK-FIX's brief are not a what and are not shown.
+    Never raises: a status line never breaks a write.
     """
     ticket = state.get("ticket")
     if not ticket or (state.get("tier") or "") in ("FIX", "QUICK-FIX"):
         return None
     prd = "docs/daw/prd/prd-%s.md" % ticket
-    if os.path.isfile(os.path.join(root, *prd.split("/"))):
+    if state.get("what") is None and os.path.isfile(os.path.join(root, *prd.split("/"))):
         return prd
     try:
         here = os.path.dirname(os.path.abspath(__file__))

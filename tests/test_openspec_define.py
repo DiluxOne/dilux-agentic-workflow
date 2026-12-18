@@ -301,9 +301,9 @@ def _change_template():
     return proposal[0], spec[0]
 
 
-def test_c4_daw_create_prd_writes_the_change_under_spec_format_openspec():
+def test_c4_daw_create_prd_writes_the_change_for_a_feature():
     skill = _read("skills/daw-create-prd/SKILL.md")
-    assert "spec-format: openspec" in skill
+    assert "spec-format" not in skill  # retired (#101): the change is the only what
     assert "openspec/changes/{ticket-lowercase}-{short-name}/" in skill
     assert "tasks.md" in skill  # it says DEFINE writes none
     proposal, spec = _change_template()
@@ -492,8 +492,6 @@ def linked(spec, change=CHANGE):
 
 
 def validate_spec(repo, text, *extra):
-    (repo / ".daw").mkdir(exist_ok=True)
-    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
     path = repo / "docs" / "daw" / "specs" / ("spec-%s.md" % TICKET)
     path.write_text(text, encoding="utf-8")
     return subprocess.run([sys.executable, VALIDATE_SPEC, str(path), "--tier", "FEATURE"]

@@ -1,6 +1,6 @@
 """The OpenSpec bridge: a spec that names one change, and a receipt that seals it.
 
-Under `spec-format: openspec` the what lives in `openspec/changes/<name>` and
+For a ticket with `what: openspec` the what lives in `openspec/changes/<name>` and
 the ticket's spec writes only the how. Approving the spec approves both, so the
 receipt hashes both (`daw_receipt.sealed_text`), and the spec gate refuses the
 moment either one changes. The bridge is @mdiloreto's idea and code (#57,
@@ -73,15 +73,14 @@ def repo(tmp_path):
     (r / "docs" / "daw" / "specs").mkdir(parents=True)
     (r / "docs" / "daw" / "prd").mkdir(parents=True)
     (r / "docs" / "daw" / "prd" / "prd-FEAT-001.md").write_text(PRD, encoding="utf-8")
-    (r / ".daw").mkdir()
-    (r / ".daw" / "config.yml").write_text("version: 1\nspec-format: openspec\n")
     ch = r / CHANGE
     (ch / "specs" / "invoices").mkdir(parents=True)
     (ch / "proposal.md").write_text(PROPOSAL, encoding="utf-8")
     (ch / "tasks.md").write_text("- [ ] 1.1 Add the export\n", encoding="utf-8")
     (ch / "specs" / "invoices" / "spec.md").write_text(REQUIREMENT, encoding="utf-8")
     (r / ".daw-state.json").write_text(json.dumps(
-        {"phase": "PLAN", "tier": "FEATURE", "ticket": "FEAT-001", "gates": {}, "history": []}))
+        {"phase": "PLAN", "tier": "FEATURE", "ticket": "FEAT-001", "what": "openspec",
+         "gates": {}, "history": []}))
     return r
 
 
@@ -236,10 +235,13 @@ def test_a_change_past_the_caps_is_refused(repo, monkeypatch):
         daw_receipt.change_files(str(repo), CHANGE)
 
 
-def test_an_invalid_config_stops_the_validation(repo):
-    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: open\n")
+def test_a_what_the_helper_never_writes_stops_the_validation(repo):
+    (repo / ".daw-state.json").write_text(json.dumps(
+        {"phase": "PLAN", "tier": "FEATURE", "ticket": "FEAT-001", "what": "daw",
+         "gates": {}, "history": []}))
     out, _ = validate(repo, linked())
-    assert out.returncode == 3 and "config.yml is invalid" in out.stderr
+    assert out.returncode == 2 and failed(out, "F-SPEC-OS-01"), out.stdout[-800:]
+    assert ".daw-state.json" in out.stdout
 
 
 # ── C5: an edit to the change after the seal drops the approval ───────────────
@@ -263,23 +265,23 @@ def test_editing_the_change_after_the_seal_drops_the_approval(repo, edit):
     assert gate(repo) is None, "validating again did not reopen the gate"
 
 
-def test_switching_the_config_to_daw_does_not_reopen_it(repo):
+def test_a_state_without_what_does_not_reopen_it(repo):
     out, _ = validate(repo, linked())
     assert out.returncode == 0
     with open(repo / CHANGE / "proposal.md", "a", encoding="utf-8") as fh:
         fh.write("- And PDFs, while we are at it.\n")
     assert gate(repo)
-    (repo / ".daw" / "config.yml").write_text("version: 1\nspec-format: daw\n")
-    assert gate(repo), "switching the config to daw unsealed an edited change"
-    shutil.rmtree(repo / ".daw")
-    assert gate(repo), "removing the config unsealed an edited change"
-    # Validated again with no config at all, the receipt still covers the change
+    state = json.load(open(repo / ".daw-state.json"))
+    del state["what"]
+    (repo / ".daw-state.json").write_text(json.dumps(state))
+    assert gate(repo), "a state with no `what` unsealed an edited change"
+    # Validated again as a legacy ticket, the receipt still covers the change
     # the spec names: the gate opens, and the next edit closes it again.
     out, _ = validate(repo, (repo / "docs" / "daw" / "specs" / "spec-FEAT-001.md").read_text())
-    assert out.returncode == 0 and "F-SPEC-OS" not in out.stdout, out.stdout[-800:]
-    assert gate(repo) is None, "a spec validated with no config does not open its own gate"
+    assert out.returncode == 0, out.stdout[-800:]
+    assert gate(repo) is None, "a legacy ticket's spec does not open its own gate"
     (repo / CHANGE / "tasks.md").write_text("- [ ] 1.1 Something else entirely\n")
-    assert gate(repo), "with no config, the change the spec names was no longer sealed"
+    assert gate(repo), "for a legacy ticket, the change the spec names was no longer sealed"
 
 
 def test_a_change_removed_after_the_seal_refuses(repo):
