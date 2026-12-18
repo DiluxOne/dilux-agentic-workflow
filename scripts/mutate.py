@@ -3893,7 +3893,7 @@ MUTATIONS = [
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
     # The kill map's timeout, the last 75 in the file: at 96 shards a mutations
     # shard runs about ten faults, which 30 minutes holds, so lowering ITS
-    # timeout is no longer a fault (#78); the kill map's 28 shards still need 75.
+    # timeout is no longer a fault (#78); the kill map's 30 shards still need 75.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -4037,16 +4037,16 @@ MUTATIONS = [
           '  echo "  DAW: $TARGET"')),
     ("the kill map goes back to running only when somebody asks for it",
      edit(".github/workflows/mutations.yml",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/28)\n"
+          "    name: which checks can never fail? (shard ${{ matrix.shard }}/30)\n"
           "    needs: anchors",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/28)\n"
+          "    name: which checks can never fail? (shard ${{ matrix.shard }}/30)\n"
           "    if: github.event_name == 'workflow_dispatch'\n"
           "    needs: anchors")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # shards meant 39 runs a shard, about 78 minutes; 28 bring it to 33.\n"
+          "    # At 1021 faults (#102), 28 meant 38 runs, about 76 minutes; 30 bring it to 36.\n"
           "    timeout-minutes: 75",
-          "    # shards meant 39 runs a shard, about 78 minutes; 28 bring it to 33.\n"
+          "    # At 1021 faults (#102), 28 meant 38 runs, about 76 minutes; 30 bring it to 36.\n"
           "    timeout-minutes: 45")),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",

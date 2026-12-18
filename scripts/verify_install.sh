@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=726
+EXPECT_CHECKS=727
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -997,7 +997,12 @@ else:
 PY
 }
 ILLEGAL='{"phase":"CLOSEOUT","tier":"FEATURE","gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLOSEOUT"}]}'
-LEGAL='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
+# A legal step is judged on an open legacy ticket (#102): a NEW ticket is
+# started by `transition.py --write` alone, so a Write of the legacy file out
+# of IDLE is not a transition any more. The step is a legacy CLASSIFY walking
+# away to IDLE, through the same Write the legacy ticket keeps until it closes.
+OPEN_LEGACY='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
+LEGAL='{"phase":"IDLE","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"},{"timestamp":"2026-07-27T10:00:01Z","from":"CLASSIFY","to":"IDLE","action":"abandon: nothing to build"}]}'
 IDLE_STATE='{"phase":"IDLE","tier":null,"gates":{},"history":[]}'
 # The one rule the pipeline is built to guarantee. The FSM only ever guarded the
 # state file, so PLAN forbidding source was a line in a prompt and nothing
@@ -1016,6 +1021,7 @@ check_adapter() {  # $1 = label, $2 = hook dir, $3 = envelope style, $4 = hook f
   else
     ok "$label refuses an illegal transition (exit 2)"
   fi
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   daw_event "$style" "$LEGAL"
   if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
     ok "$label lets a legal transition through"
@@ -12095,7 +12101,7 @@ CLAIMS = {
     "daw-init":              ["daw_init.py", "--detect", "--spec-format", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],
     "daw-self-check":        ["INCONSISTENCY", "```bash"],
-    "daw-status":            [".daw-state.json"],
+    "daw-status":            ["daw/tickets/<ID>/state.json"],
     "daw-test":              ["validate_tests.py", "docs/daw/reports/tests-"],
     "daw-threat-modeling":   ["validate_threat.py", "docs/daw/security/threat-"],
     "daw-validate-arch":     ["architecture", "AGENTS.md"],
@@ -13203,9 +13209,11 @@ PROBE
   node "$WORK/opencode-probe.mjs" "$ILLEGAL" >/dev/null 2>&1 \
     && bad "OpenCode: an illegal transition was ALLOWED through the plugin" \
     || ok "OpenCode refuses an illegal transition (the plugin throws)"
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   node "$WORK/opencode-probe.mjs" "$LEGAL" >/dev/null 2>&1 \
     && ok "OpenCode lets a legal transition through" \
     || bad "OpenCode blocks a LEGAL transition"
+  printf '%s' "$IDLE_STATE" > "$ALL/.daw-state.json"
 
   cat > "$WORK/opencode-src-probe.mjs" <<PROBE
 import { DawPlugin } from "$ALL/.opencode/plugins/daw.js"
@@ -13373,9 +13381,12 @@ PROBE
     || bad "OpenCode V2: an illegal transition was ALLOWED — the V2 gate is not registered or does not refuse"
   V2_STATE_CASES=$(python3 -c 'import json,sys; print(json.dumps([["write", {"path": sys.argv[1], "content": sys.argv[2]}]]))' \
                      "$ALL/.daw-state.json" "$LEGAL")
+  _v2_before=$(cat "$ALL/.daw-state.json" 2>/dev/null || true)
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   [ "$(v2pre "$V2_STATE_CASES")" = "[false]" ] \
     && ok "OpenCode V2 lets a legal transition through" \
     || bad "OpenCode V2 blocks a LEGAL transition"
+  printf '%s' "$_v2_before" > "$ALL/.daw-state.json"
   # Product source in PLAN, through each V2 write tool and its own argument
   # names. `patch` carries its path only inside `patchText`: without reading it
   # from there the gate has no path and the write sails through unjudged.
@@ -13951,6 +13962,11 @@ runtime = set(ast.literal_eval(m.group(1)))
 start = sh.index("'# BEGIN DAW")
 end = sh.index("'# END DAW", start)
 shipped = set(re.findall(r"^\s*'(\.[^']+)'\s*\\?$", sh[start:end], re.M))
+# The legacy state file is written through its variable, the one line that
+# names it (#102, docs/LEGACY-STATE.md).
+legacy = re.search(r'^LEGACY_STATE_FILE="([^"]+)"', sh, re.M)
+if legacy and re.search(r'^\s*"\$LEGACY_STATE_FILE"\s*\\?$', sh[start:end], re.M):
+    shipped.add(legacy.group(1))
 assert shipped, "the installer's .gitignore block has no entries to compare"
 assert shipped == runtime, (
     "the installer ignores %s and the runtime ignores %s; the difference is %s"
