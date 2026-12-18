@@ -276,3 +276,42 @@ def test_c3_an_answer_that_is_not_an_issue_allocates_nothing(tmp_path, env, monk
     r = daw_new(repo, "--tier", "FIX", "--title", "x")
     assert r.returncode == 2 and "not an issue" in r.stderr
     assert records(origin) == []
+
+
+# ── C4: origin or the forge cannot be reached: nothing is allocated ──────────
+
+def local_refs(repo):
+    return git(repo, "for-each-ref", "--format=%(refname)").splitlines()
+
+
+@pytest.mark.parametrize("source", ["counter", "issue"])
+def test_c4_an_unreachable_origin_allocates_nothing(tmp_path, env, monkeypatch, source):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {"issue create": {"out": "https://github.com/o/project/issues/1\n"}})
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project", id_source=source)
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert "cannot be reached" in r.stderr and "gone.git" in r.stderr
+    assert not any("daw/tickets" in ref for ref in local_refs(repo))
+    assert records(origin) == []
+    assert fake.calls("gh") == []                  # no issue opened for a record with nowhere to go
+    assert "FEAT-" not in r.stdout
+
+
+@pytest.mark.parametrize("provider", ["gh", "az"])
+def test_c4_an_unreachable_forge_allocates_nothing(tmp_path, env, monkeypatch, provider):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    url = GH_URL if provider == "gh" else AZ_URL
+    origin, repo = issue_repo(tmp_path, monkeypatch, url)
+    fake.add(provider, {"issue create": {"err": "error connecting to api.github.com\n", "rc": 1},
+                        "boards work-item create": {"err": "Failed to establish a connection\n",
+                                                    "rc": 1}})
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert "could not open the issue" in r.stderr and "no ID was allocated" in r.stderr
+    assert ("error connecting" in r.stderr) if provider == "gh" else ("az:" in r.stderr)
+    assert records(origin) == []
+    assert "FEAT-" not in r.stdout

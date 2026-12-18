@@ -268,8 +268,10 @@ def _git(root, *args, env=None, stdin=None, timeout=TIMEOUT):
 
 
 def _reason(err, code):
-    lines = [l for l in (err or "").splitlines() if l.strip()]
-    return lines[-1].strip() if lines else "git exited %d" % code
+    """git's own sentence: its first `fatal:`/`error:` line, else its first line."""
+    lines = [l.strip() for l in (err or "").splitlines() if l.strip()]
+    said = [l for l in lines if l.startswith(("fatal:", "error:"))] or lines
+    return said[0][:300] if said else "git exited %d" % code
 
 
 def registry(root):
