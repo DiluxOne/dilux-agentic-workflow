@@ -76,6 +76,11 @@ def _shell(repo, command):
     "git update-ref refs/heads/daw/tickets HEAD",
     "git update-ref refs/remotes/origin/daw/tickets HEAD",
     "git fetch . HEAD:refs/remotes/origin/daw/tickets",
+    # A quote before the ref is the same ref (#136's review).
+    'git push origin "daw/tickets"',
+    "git checkout 'daw/tickets'",
+    'git branch -D "daw/tickets"',
+    'git update-ref "refs/heads/daw/tickets" HEAD',
     "echo '# FEAT-001: x' > daw/tickets/FEAT-001.md",
 ])
 def test_c7_a_shell_write_of_the_registry_is_refused(command, repo):

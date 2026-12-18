@@ -385,6 +385,65 @@ def test_c5_five_rejections_name_the_issue_and_issue_n_reuses_it(tmp_path, env, 
     assert r.returncode == 2 and "already has a record" in r.stderr
 
 
+def test_c5_issue_n_with_another_tier_is_refused_when_the_issue_has_a_ticket(
+        tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    issue = "https://github.com/o/project/issues/123"
+    fake.add("gh", {"issue view 123": {"out": json.dumps({"number": 123, "url": issue})}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    assert r.returncode == 0, r.stderr
+    for tier in ("FIX", "QUICK-FIX", "DISCOVERY"):
+        r = daw_new(repo, "--tier", tier, "--title", "x", "--issue", "123")
+        assert r.returncode == 2, tier
+        assert "issue 123 already has a record" in r.stderr and "FEAT-123.md" in r.stderr
+    assert records(origin) == ["daw/tickets/FEAT-123.md"]
+
+
+def test_c5_a_collision_after_the_issue_opened_names_it_and_the_remedy(
+        tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    issue = "https://github.com/o/project/issues/123"
+    fake.add("gh", {"issue create": {"out": issue + "\n"}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    push_raw(repo, {"daw/tickets/FIX-123.md": GOOD.replace("FEAT-001", "FIX-123")
+                    .replace("Tier: FEATURE", "Tier: FIX")})
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert "#123" in r.stderr and issue in r.stderr and "FIX-123.md" in r.stderr
+    assert "--issue 123" in r.stderr
+    assert records(origin) == ["daw/tickets/FIX-123.md"]
+
+
+def test_c5_a_record_given_to_the_issue_during_the_retries_names_it_and_the_remedy(
+        tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    issue = "https://github.com/o/project/issues/123"
+    fake.add("gh", {"issue create": {"out": issue + "\n"}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    # The registry exists; on the record's first push, another clone records
+    # the same issue under FIX.
+    import daw_tickets as dt
+    dt.ensure(str(repo), *dt.registry(str(repo)))
+    other = clone(tmp_path, origin, "other")
+    fix = GOOD.replace("FEAT-001", "FIX-123").replace("Tier: FEATURE", "Tier: FIX")
+    script = tmp_path / "other.py"
+    script.write_text(
+        "import sys; sys.path.insert(0, %r)\n"
+        "import daw_tickets as dt\n"
+        "remote, ref = dt.registry(%r)\n"
+        "tip = dt.ensure(%r, remote, ref)\n"
+        "assert dt._push(%r, remote, dt._commit(%r, tip, {'daw/tickets/FIX-123.md': %r}, 'x')) "
+        "is None\n"
+        % (str(SCRIPTS), str(other), str(other), str(other), str(other), fix))
+    race_hook(repo, "%s %s >%s 2>&1" % (sys.executable, script, tmp_path / "other.log"))
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2, r.stderr + (tmp_path / "other.log").read_text()
+    assert "FIX-123 was given a record by someone else" in r.stderr
+    assert "#123" in r.stderr and issue in r.stderr and "--issue 123" in r.stderr
+    assert records(origin) == ["daw/tickets/FIX-123.md"]
+
+
 def test_c5_issue_takes_digits_only(tmp_path, env, monkeypatch):
     fake = FakeCLI(tmp_path, monkeypatch)
     fake.add("gh", {})
@@ -411,7 +470,8 @@ def push_raw(repo, files):
     dt.fetch(str(repo), remote, ref)
 
 
-def test_c8_a_corrupted_table_line_is_refused_by_daw_new_and_the_reader(tmp_path, env):
+def test_c8_a_corrupted_record_is_named_and_skipped_by_daw_new_and_refused_by_the_reader(
+        tmp_path, env):
     import daw_tickets
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
@@ -422,10 +482,14 @@ def test_c8_a_corrupted_table_line_is_refused_by_daw_new_and_the_reader(tmp_path
         daw_tickets.load(str(repo), "FEAT-001")
     assert "daw/tickets/FEAT-001.md:9" in str(exc.value) and "finished" in str(exc.value)
 
+    # One broken record blocks nobody: daw new names it, skips it, and its ID
+    # stays taken.
     r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
-    assert r.returncode == 2
-    assert "daw/tickets/FEAT-001.md:9" in r.stderr
-    assert records(origin) == ["daw/tickets/FEAT-001.md"]      # nothing else was written
+    assert r.returncode == 0, r.stderr
+    assert "skipped" in r.stderr and "daw/tickets/FEAT-001.md:9" in r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-002"
+    assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md"]
+    assert record_text(origin, "FEAT-001") == bad.strip()        # left as it was
 
 
 @pytest.mark.parametrize("old,new,line", [
@@ -618,4 +682,5 @@ def test_c8_a_record_whose_file_names_another_id_is_refused(tmp_path, env):
         daw_tickets.load_all(str(repo), tip)
     assert "FEAT-002.md:1" in str(exc.value)
     r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
-    assert r.returncode == 2 and "FEAT-002.md:1" in r.stderr
+    assert r.returncode == 0 and "FEAT-002.md:1" in r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-003"

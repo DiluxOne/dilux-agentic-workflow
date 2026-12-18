@@ -60,10 +60,14 @@ REGISTRY_RULES = (
     "a record push that fails after the issue opened does not name the issue",
     "daw new --issue opens another issue instead of reading the one named",
     "daw new writes a second record for an issue that has one",
+    "daw new --issue under another tier writes a second ticket for the issue",
+    "a record found for the issue just opened does not name the issue or --issue",
+    "a record given to the issue during the retries does not name the issue or --issue",
     "a title with a `|` or a newline reaches the record",
     "a record's table is read without its rules",
     "a record's header is read without its schema",
-    "daw new writes over a registry holding a broken record",
+    "one broken record blocks daw new for everyone",
+    "daw new skips a broken record without naming it",
     "a record filed under another ID is read as that ID's",
     "the gate lets an ID with no record leave CLASSIFY",
     "the hook lets a Write leave CLASSIFY with an ID that has no record",
@@ -71,6 +75,7 @@ REGISTRY_RULES = (
     "transition.py lets an ID with no record leave CLASSIFY",
     "a Write of a ticket record is not sent to daw new",
     "the agent may write the registry branch through the shell",
+    "a quoted ref slips past the hook's registry-write check",
     "/daw-init leaves a missing registry branch missing",
 )
 

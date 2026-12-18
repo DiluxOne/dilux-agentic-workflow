@@ -277,14 +277,15 @@ def staged_ticket_folder_altered(repo):
 # forced move or deletion of it, and `update-ref` or a fetch into it or into
 # the remote-tracking ref the gate reads offline. `daw new` is a Python script
 # and is not matched; reading the branch (`log`, `show`, `fetch origin`) is not.
-_REGISTRY_REF = r"(?:\+?[^\s:]*:)?(?:refs/heads/|refs/remotes/[^\s/]+/|origin/)?daw/tickets(?![\w/.-])"
+# A quote before the ref (`"daw/tickets"`, `'HEAD:daw/tickets'`) is matched too.
+_REGISTRY_REF = r"[\"']?(?:\+?[^\s:]*:)?(?:refs/heads/|refs/remotes/[^\s/]+/|origin/)?daw/tickets(?![\w/.-])"
 _REGISTRY_WRITE = re.compile(
     r"\bgit\b[^|;&]*?\s(?:"
     r"push\b[^|;&]*\s" + _REGISTRY_REF + r"|"
     r"(?:checkout|switch)\b[^|;&]*\s" + _REGISTRY_REF + r"|"
     r"worktree\s+add\b[^|;&]*\s" + _REGISTRY_REF + r"|"
     r"branch\b[^|;&]*\s-(?:-force|-delete|-move|[A-Za-z]*[fdDmM])\b[^|;&]*\s" + _REGISTRY_REF + r"|"
-    r"update-ref\b[^|;&]*\srefs/(?:heads|remotes/[^\s/]+)/daw/tickets(?![\w/.-])|"
+    r"update-ref\b[^|;&]*\s[\"']?refs/(?:heads|remotes/[^\s/]+)/daw/tickets(?![\w/.-])|"
     r"fetch\b[^|;&]*:refs/(?:heads|remotes/[^\s/]+)/daw/tickets(?![\w/.-])"
     r")")
 

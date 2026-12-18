@@ -364,9 +364,10 @@ def load(root, ticket, ref=None):
     return parse(text + "\n", path)
 
 
-def load_all(root, tip):
+def load_all(root, tip, broken=None):
     """Every record at `tip`, parsed, by ID: one `cat-file --batch` for the
-    lot, never a process per record. Raises `Invalid` naming the file and line."""
+    lot, never a process per record. Raises `Invalid` naming the file and line,
+    or, given a list `broken`, appends that reason to it and skips the record."""
     if not tip:
         return {}
     code, out, err = _git(root, "ls-tree", tip, FOLDER + "/")
@@ -398,15 +399,25 @@ def load_all(root, tip):
         body = data[end + 1:end + 1 + size]
         at = end + 1 + size + 1
         try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            raise Invalid("%s: not UTF-8 text" % path)
-        rec = parse(text, path)
-        if "%s.md" % rec["id"] != os.path.basename(path):
-            raise Invalid("%s:1: the record names %s, and its file is %s"
-                          % (path, rec["id"], os.path.basename(path)))
-        records[rec["id"]] = rec
+            records.update(_one(body, path))
+        except Invalid as bad:
+            if broken is None:
+                raise
+            broken.append(str(bad))
     return records
+
+
+def _one(body, path):
+    """{ID: record} for one record's bytes at `path`, or `Invalid`."""
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("%s: not UTF-8 text" % path)
+    rec = parse(text, path)
+    if "%s.md" % rec["id"] != os.path.basename(path):
+        raise Invalid("%s:1: the record names %s, and its file is %s"
+                      % (path, rec["id"], os.path.basename(path)))
+    return {rec["id"]: rec}
 
 
 def _author(root):
@@ -528,9 +539,29 @@ def _record(root, ticket, tier, title, issue_url):
     return rec
 
 
-def new(root, tier, title, issue=None, out=None):
+def issue_taken(names, number):
+    """The record file among `names` that already holds the issue `number`,
+    under any tier's prefix (`FEAT-123.md` for `FIX-123`), else None."""
+    for prefix in sorted(set(PREFIX.values())):
+        if "%s-%s.md" % (prefix, number) in names:
+            return "%s-%s.md" % (prefix, number)
+    return None
+
+
+def _opened_but(opened, why, tier, title):
+    """The failure once an issue was opened: it names the issue and the remedy."""
+    return Failed("the issue #%s (%s) was opened, and its record could not be pushed to "
+                  "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
+                  "record without opening another."
+                  % (opened["number"], opened["url"], BRANCH, why, tier, title,
+                     opened["number"]))
+
+
+def new(root, tier, title, issue=None, out=None, err=None):
     """Allocate a ticket and push its record; `{"id", "path", "issue"}`.
-    Raises `Failed` with the reason; nothing is ever allocated locally."""
+    Raises `Failed` with the reason; nothing is ever allocated locally. A
+    record that breaks its schema is named on `err` and skipped: it blocks
+    nobody's new ticket (its own ID stays taken)."""
     root = os.path.abspath(root)
     if tier == "FREE":
         raise Failed("FREE takes no ticket ID: a FREE request has no record")
@@ -546,10 +577,11 @@ def new(root, tier, title, issue=None, out=None):
     source = "issue" if issue is not None else id_source(root)
     remote, ref = registry(root)
     tip = ensure(root, remote, ref)          # reachable, or Failed: before any issue opens
-    try:
-        load_all(root, tip)
-    except Invalid as bad:
-        raise Failed("the registry holds a record that breaks its schema: %s" % bad)
+    broken = []
+    load_all(root, tip, broken)
+    for bad in broken:
+        print("daw new: skipped a record that breaks its schema (repair it on `%s`): %s"
+              % (BRANCH, bad), file=err or sys.stderr)
     import forge
     opened = None
     if source == "issue":
@@ -567,8 +599,10 @@ def new(root, tier, title, issue=None, out=None):
             opened = got
         number, url = got["number"], got["url"]
         ticket = "%s-%s" % (prefix, number)
-        if "%s.md" % ticket in names_at(root, tip):
-            raise Failed("%s already has a record on `%s`" % (ticket, BRANCH))
+        taken = issue_taken(names_at(root, tip), number)
+        if taken:
+            why = "issue %s already has a record on `%s`, %s" % (number, BRANCH, taken)
+            raise _opened_but(opened, why, tier, title) if opened else Failed(why)
     else:
         url = None
     last = None
@@ -576,9 +610,10 @@ def new(root, tier, title, issue=None, out=None):
         names = names_at(root, tip)
         if source == "counter":
             ticket = next_id(prefix, names)
-        elif "%s.md" % ticket in names:
-            raise Failed("%s was given a record by someone else while this one was being "
-                         "pushed" % ticket)
+        elif issue_taken(names, number):
+            why = ("%s was given a record by someone else while this one was being pushed"
+                   % issue_taken(names, number)[:-3])
+            raise _opened_but(opened, why, tier, title) if opened else Failed(why)
         path = "%s/%s.md" % (FOLDER, ticket)
         text = render(_record(root, ticket, tier, title, url), path)
         sha = _commit(root, tip, {path: text}, "daw: %s %s" % (ticket, title))
@@ -595,11 +630,7 @@ def new(root, tier, title, issue=None, out=None):
     why = ("the remote's tip moved on each of %d attempts" % ATTEMPTS if last == "moved"
            else "the push was refused: %s" % last)
     if opened is not None:
-        raise Failed("the issue #%s (%s) was opened, and its record could not be pushed to "
-                     "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
-                     "record without opening another."
-                     % (opened["number"], opened["url"], BRANCH, why, tier, title,
-                        opened["number"]))
+        raise _opened_but(opened, why, tier, title)
     raise Failed("the record could not be pushed to `%s`, so no ID was allocated: %s"
                  % (BRANCH, why))
 
@@ -609,7 +640,7 @@ def main_new(root, tier, title, issue=None, out=None, err=None):
     out = out or sys.stdout
     err = err or sys.stderr
     try:
-        got = new(root, tier, title, issue)
+        got = new(root, tier, title, issue, err=err)
     except (Failed, Invalid) as why:
         print("daw new: %s" % why, file=err)
         return 2

@@ -25,7 +25,7 @@ It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. Wha
      (`az boards work-item create`) with the title and tier, and the ID carries its number
      (`FEAT-123`); the issue's link goes in the record. `--issue <n>` names an issue already
      opened instead (read with `gh issue view` / `az boards work-item show`), and is refused when
-     that ID already has a record.
+     that issue already has a record under any tier (`FIX-123` when `FEAT-123` exists).
 3. Writes the record's commit with git's plumbing, in a temporary index: the checkout, its branch
    and its index are never touched. The commit is the person's own git identity, signed when
    `commit.gpgsign` says so.
@@ -35,7 +35,11 @@ It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. Wha
    reason.
 
 When an issue was opened and its record could not be pushed, the error names the issue and the
-command that writes its record without opening another: `daw new … --issue <n>`.
+command that writes its record without opening another: `daw new … --issue <n>`, whether the push
+was refused or the issue's number was found already recorded.
+
+A record on the branch that breaks its schema blocks nobody: `daw new` names it (file and line),
+skips it and allocates as usual, and its ID stays taken until someone repairs it.
 
 The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX, `DISC` for DISCOVERY. FREE takes no
 ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
@@ -85,7 +89,7 @@ resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it g
 `daw new`, and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
 the shell commands that write the branch directly: a push to it, a checkout, switch or worktree of
 it, a forced move or deletion of it, and `git update-ref` or a fetch into it or into its
-remote-tracking ref.
+remote-tracking ref, with the ref bare or quoted (`"daw/tickets"`).
 
 ## It is never merged
 
