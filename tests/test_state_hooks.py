@@ -219,3 +219,85 @@ def test_c3_reading_and_committing_the_folder_stay_allowed(ticket_repo):
                            input=event, capture_output=True, text=True, cwd=str(ticket_repo),
                            env=_hook_env(ticket_repo))
         assert r.returncode == 0, (command, r.stderr)
+
+
+# ── C4: DAW's folder rides along with the agent's commit ─────────────────────
+
+def _validator():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vt_state_hooks", os.path.join(SCRIPTS, "validate-transition.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _daw_writes(repo):
+    """What DAW leaves in the working tree once it stops committing (#102 C9):
+    a newer state, written by DAW, not yet committed."""
+    path = repo / "daw" / "tickets" / TICKET / "state.json"
+    state = json.loads(path.read_text())
+    state["block"] = None
+    state["title"] = "the ticket, renamed by DAW"
+    path.write_text(json.dumps(state, indent=2) + "\n")
+
+
+def _commit_hook(repo, command):
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    return subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/confirm-commit.sh")],
+                          input=event, capture_output=True, text=True, cwd=str(repo),
+                          env=_hook_env(repo))
+
+
+def _approve(repo, message):
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / "commit-message.txt").write_text(message)
+    r = subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/user-turn.sh")],
+                       input="{}", capture_output=True, text=True, cwd=str(repo),
+                       env=_hook_env(repo))
+    assert r.returncode == 0, r.stderr
+
+
+def test_c4_git_add_all_with_daws_folder_changed_is_allowed_and_not_the_agents_work(
+        ticket_repo):
+    vt = _validator()
+    _daw_writes(ticket_repo)
+    (ticket_repo / "src").mkdir()
+    (ticket_repo / "src" / "app.py").write_text("print('block 1')\n")
+    git(ticket_repo, "add", "-A")
+    _approve(ticket_repo, "✨ feat(app): block 1 (FEAT-007)\n\nAI-assisted: yes\n")
+
+    r = _commit_hook(ticket_repo, "git commit -F .daw-work/commit-message.txt")
+    assert r.returncode == 0, r.stderr
+    git(ticket_repo, "commit", "-q", "-F", ".daw-work/commit-message.txt")
+    files = git(ticket_repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert sorted(files) == ["daw/tickets/FEAT-007/state.json", "src/app.py"]
+
+    # The commit gate does not count DAW's folder as the agent's work: with
+    # only DAW's file changed, the work is committed.
+    _daw_writes(ticket_repo)
+    path = ticket_repo / "daw" / "tickets" / TICKET / "state.json"
+    path.write_text(path.read_text().replace("renamed by DAW", "renamed again by DAW"))
+    assert vt._commit_evidence_missing(str(ticket_repo), {}) is None
+    # …while a change of the agent's still is.
+    (ticket_repo / "src" / "app.py").write_text("print('changed')\n")
+    assert "src/app.py" in vt._commit_evidence_missing(str(ticket_repo), {})
+
+
+def test_c4_a_staged_copy_that_is_not_what_daw_wrote_is_refused(ticket_repo):
+    _daw_writes(ticket_repo)
+    path = ticket_repo / "daw" / "tickets" / TICKET / "state.json"
+    honest = path.read_text()
+    path.write_text(honest.replace('"DEFINE"', '"CODE"'))
+    git(ticket_repo, "add", "-A")
+    path.write_text(honest)                 # what DAW wrote is back in the tree
+    _approve(ticket_repo, "✨ feat(app): block 1 (FEAT-007)\n\nAI-assisted: yes\n")
+    r = _commit_hook(ticket_repo, "git commit -F .daw-work/commit-message.txt")
+    assert r.returncode == 2, r.stderr
+    assert "daw/tickets/FEAT-007/state.json" in r.stderr
+
+
+def test_c4_daws_folder_is_not_product_source_in_a_no_source_phase(ticket_repo):
+    vt = _validator()
+    _daw_writes(ticket_repo)
+    assert vt.source_changed_in_no_source_phase(str(ticket_repo), "DEFINE") is None

@@ -252,6 +252,26 @@ _TICKET_FOLDER_WRITE = re.compile(
     r"daw/tickets(?:/|\b)")
 
 
+def staged_ticket_folder_altered(repo):
+    """The refusal when the index holds a copy of `daw/tickets/` that is not
+    what DAW wrote (the working tree, which only DAW writes), or None."""
+    def names(*extra):
+        try:
+            r = subprocess.run(["git", "-C", repo or ".", "diff", "--name-only", *extra, "--",
+                                daw_state.TICKETS + "/"],
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        return set(r.stdout.split()) if r.returncode == 0 else set()
+    altered = sorted(names("--cached") & names())
+    if not altered:
+        return None
+    return ("DAW: the commit stages %s with content DAW did not write: the copy in the index "
+            "differs from the one DAW left in the working tree. The ticket's folder may ride "
+            "along with your commit only as DAW wrote it. Run `git add -- %s/` (or `git restore "
+            "--staged` it) and commit again." % (", ".join(altered), daw_state.TICKETS))
+
+
 def shell_writes_ticket_folder(command):
     """Does this shell command write inside `daw/tickets/`?"""
     return bool(_TICKET_FOLDER_WRITE.search(command or ""))
@@ -975,6 +995,12 @@ def main():
             allow(args.dialect)
         if not _IS_COMMIT.search(command):
             allow(args.dialect)
+        # DAW's folder may ride along with the agent's commit, as DAW wrote it
+        # (#102) — and only so: a staged copy that differs from the one in the
+        # working tree is not DAW's. Held in both autonomy modes.
+        reason = staged_ticket_folder_altered(args.repo)
+        if reason:
+            deny(args.dialect, reason)
         # `minimal` was opted into with the cost stated out loud, and what it
         # removes is the asking, not the showing. A commit is local and
         # reversible, so it is not one of the acts that keep their confirmation
