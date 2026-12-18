@@ -825,6 +825,17 @@ def main():
         sys.exit(2)
     graph = vt._load_graph(args.graph)  # exits 2 with a message if the graph will not load
     _kind = daw_state.kind_of(args.state)[0]
+    if (_kind == "ticket" and args.resume is None and args.to == "CLASSIFY"
+            and old_state.get("phase", "IDLE") == "IDLE"):
+        # A new ticket from a paused ticket's branch: it starts in the CLASSIFY
+        # file, never in the paused ticket's folder.
+        args.state = daw_state.classify_path(daw_state.root_of(args.state))
+        _kind = "classify"
+        try:
+            old_text, old_state = vt._read_state_or_refuse(args.state)
+        except vt.Block as exc:
+            print("daw-transition: %s" % exc, file=sys.stderr)
+            sys.exit(2)
     if args.resume is not None:
         if old_state.get("phase", "IDLE") != "IDLE":
             print("daw-transition: %s is not paused: its state is in %s."

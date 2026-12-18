@@ -186,6 +186,17 @@ def closed_in_journal(root, ticket):
     return closed
 
 
+def closed_in_state(root, ticket):
+    """Is the ticket's own file at IDLE by an edge that is not a pause (closed)?"""
+    data = _read_json(ticket_path(root, ticket))
+    if not data or data.get("phase") != IDLE:
+        return False
+    history = data.get("history") or []
+    last = history[-1] if history and isinstance(history[-1], dict) else {}
+    verb = str(last.get("action") or "").strip().lower().split(":", 1)[0].strip()
+    return verb not in ("pause", "paused")
+
+
 def resolve(root):
     """(kind, path, ticket) for the checkout at `root`.
 
@@ -199,7 +210,7 @@ def resolve(root):
     if _legacy_open(root):
         return "legacy", legacy_path(root), None
     ticket = branch_ticket(root)
-    if ticket and not closed_in_journal(root, ticket):
+    if ticket and not closed_in_journal(root, ticket) and not closed_in_state(root, ticket):
         return "ticket", ticket_path(root, ticket), ticket
     if os.path.isfile(classify_path(root)):
         return "classify", classify_path(root), None

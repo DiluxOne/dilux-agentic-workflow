@@ -64,14 +64,15 @@ def context_check(repo, ticket):
     (repo / ".daw-work" / ("context-check-%s.md" % ticket)).write_text("Nothing to report.\n")
 
 
-def open_ticket(repo, ticket="FEAT-007", short="product-catalog", tier="FEATURE", to="DEFINE"):
+def open_ticket(repo, ticket="FEAT-007", short="product-catalog", tier="FEATURE", to="DEFINE",
+                action="classified: a feature"):
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
     assert (repo / ".daw-sessions" / "classify.json").is_file()
     context_check(repo, ticket)
     return transition(repo, "--to", to, "--tier", tier, "--ticket", ticket,
                       "--title", "the ticket", "--branch-name", short,
-                      "--action", "classified: a feature", "--write")
+                      "--action", action, "--write")
 
 
 def state_of(repo, ticket="FEAT-007"):
@@ -123,3 +124,35 @@ def test_c1_the_branch_name_is_required_and_checked(tmp_path, env):
     assert git(repo, "symbolic-ref", "--short", "HEAD") == "main"
     assert (repo / ".daw-sessions" / "classify.json").is_file()
     assert not (repo / "daw").exists()
+
+
+# ── C5: two worktrees, two tickets, two folders ──────────────────────────────
+
+def test_c5_two_worktrees_each_commit_only_their_own_folder(tmp_path, env):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    first = make_repo(tmp_path)
+    second = tmp_path / "project-wt"
+    git(first, "worktree", "add", "-q", "--detach", str(second), "main")
+
+    for repo, ticket in ((first, "FREE-001"), (second, "FREE-002")):
+        r = open_ticket(repo, ticket=ticket, short="quick-look", tier="FREE", to="FREE",
+                        action='free: "just let me look around"')
+        assert r.returncode == 0, r.stderr
+    for repo, ticket, other in ((first, "FREE-001", "FREE-002"),
+                                (second, "FREE-002", "FREE-001")):
+        r = transition(repo, "--to", "IDLE", "--action", "done: looked", "--write")
+        assert r.returncode == 0, r.stderr
+        assert git(repo, "symbolic-ref", "--short", "HEAD") == "free/%s-quick-look" % ticket
+        subject, files = last_commit(repo)
+        assert subject == "\U0001f527 chore(daw): FREE → IDLE (%s)" % ticket
+        assert files == ["daw/tickets/%s/state.json" % ticket]
+        log = git(repo, "log", "--format=%s", "origin/main..HEAD").splitlines()
+        assert all(ticket in line and other not in line for line in log), log
+        assert not (repo / "daw" / "tickets" / other).exists()
+        state = state_of(repo, ticket)
+        assert {e["ticket"] for e in state["history"]} == {ticket}
+        assert [e["to"] for e in state["history"]] == ["CLASSIFY", "FREE", "IDLE"]
+    # Each worktree resolves its own: both closed, so both are IDLE now.
+    assert daw_state.resolve(str(first))[0] == "none"
+    assert daw_state.resolve(str(second))[0] == "none"
