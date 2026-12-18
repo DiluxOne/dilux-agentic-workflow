@@ -363,3 +363,77 @@ def test_c5_issue_takes_digits_only(tmp_path, env, monkeypatch):
         r = daw_new(repo, "--tier", "FIX", "--title", "x", "--issue", bad)
         assert r.returncode == 2, bad
     assert fake.calls("gh") == []
+
+
+# ── C8: a record whose table breaks the schema is refused, naming the line ───
+
+GOOD = ("# FEAT-001: x\n\n- Tier: FEATURE\n- Created by: t <t@t>\n- Created: 2026-01-01T00:00:00Z\n"
+        "\n| Repo | Depends on | Status |\n|------|------------|--------|\n"
+        "| project | - | active |\n")
+
+
+def push_raw(repo, files):
+    import daw_tickets as dt
+    remote, ref = dt.registry(str(repo))
+    tip = dt.ensure(str(repo), remote, ref)
+    sha = dt._commit(str(repo), tip, files, "raw")
+    assert dt._push(str(repo), remote, sha) is None
+    dt.fetch(str(repo), remote, ref)
+
+
+def test_c8_a_corrupted_table_line_is_refused_by_daw_new_and_the_reader(tmp_path, env):
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    bad = GOOD.replace("| project | - | active |", "| project | - | finished |")
+    push_raw(repo, {"daw/tickets/FEAT-001.md": bad})
+
+    with pytest.raises(daw_tickets.Invalid) as exc:
+        daw_tickets.load(str(repo), "FEAT-001")
+    assert "daw/tickets/FEAT-001.md:9" in str(exc.value) and "finished" in str(exc.value)
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
+    assert r.returncode == 2
+    assert "daw/tickets/FEAT-001.md:9" in r.stderr
+    assert records(origin) == ["daw/tickets/FEAT-001.md"]      # nothing else was written
+
+
+@pytest.mark.parametrize("old,new,line", [
+    ("| project | - | active |", "| project | - |", 9),                       # a missing cell
+    ("| project | - | active |", "| project | web | active |", 9),             # no such repo
+    ("| project | - | active |", "| project | - | dropped: |", 9),            # no reason
+    ("| project | - | active |\n", "| project | - | active |\n| project | - | done |\n", 10),
+    ("|------|------------|--------|", "| -- | -- | -- |", 8),                  # no separator
+    ("| Repo | Depends on | Status |", "| Repo | Status |", 7),               # wrong head
+    ("- Tier: FEATURE", "- Tier: FREE", None),                               # not a tier
+    ("- Tier: FEATURE", "- Tier: FIX", 1),                                   # FEAT is not FIX
+    ("- Created: 2026-01-01T00:00:00Z", "- Created: yesterday", None),
+    ("- Tier: FEATURE\n", "- Tier: FEATURE\n- Owner: me\n", 4),               # no such field
+    ("# FEAT-001: x", "# FEAT-001 x", 1),
+])
+def test_c8_the_reader_refuses_each_break(old, new, line):
+    import daw_tickets
+    assert daw_tickets.parse(GOOD, "r.md")["parts"][0]["status"] == "active"
+    text = GOOD.replace(old, new)
+    assert text != GOOD
+    with pytest.raises(daw_tickets.Invalid) as exc:
+        daw_tickets.parse(text, "r.md")
+    if line:
+        assert "r.md:%d" % line in str(exc.value), str(exc.value)
+
+
+def test_c8_render_refuses_what_parse_would_refuse():
+    import daw_tickets
+    rec = daw_tickets.parse(GOOD, "r.md")
+    assert daw_tickets.render(rec, "r.md") == GOOD
+    rec["parts"][0]["status"] = "finished"
+    with pytest.raises(daw_tickets.Invalid):
+        daw_tickets.render(rec, "r.md")
+    rec = daw_tickets.parse(GOOD, "r.md")
+    rec["tier"] = "FREE"
+    with pytest.raises(daw_tickets.Invalid):
+        daw_tickets.render(rec, "r.md")
+    two = GOOD.replace("| project | - | active |",
+                       "| project | - | active |\n| web | project | pending |")
+    parts = daw_tickets.parse(two, "r.md")["parts"]
+    assert parts[1] == {"repo": "web", "depends": ["project"], "status": "pending"}

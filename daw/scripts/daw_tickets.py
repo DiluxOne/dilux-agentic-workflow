@@ -134,11 +134,11 @@ def _check_parts(parts, rows_at, where):
     names = [p["repo"] for p in parts]
     if not parts:
         raise Invalid("%s: the table of parts has no row" % where)
-    for part, line in zip(parts, rows_at):
+    for n, (part, line) in enumerate(zip(parts, rows_at)):
         at = "%s:%d" % (where, line)
         if not _REPO.match(part["repo"]) or ".." in part["repo"]:
             raise Invalid("%s: `%s` is not a repository name" % (at, part["repo"]))
-        if names.count(part["repo"]) > 1:
+        if part["repo"] in names[:n]:
             raise Invalid("%s: the repository `%s` has two rows" % (at, part["repo"]))
         status = part["status"]
         if status not in STATUSES and not (status.startswith("dropped: ")
