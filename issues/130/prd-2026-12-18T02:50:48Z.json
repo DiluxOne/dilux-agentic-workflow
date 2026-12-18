@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 130,
+  "prd_sha256": "b2385ae5975c6e7a57afe31ac19c46bb39b90642aecb122a1410841188c45b10",
+  "prd": "### Problem\n\n`.github/workflows/mutations.yml` hard-codes how many shards the mutation run uses (the matrix list, the job name and the `--shard N/M` argument). Every pull request that adds enough faults has to change that number, and a workflow is the one file the autopilot's bot cannot push. When two pull requests change it, the second conflicts with `main` in a workflow and stalls: https://github.com/DiluxOne/dilux-agentic-workflow/pull/126 was stopped that way (`the merge leaves .github/workflows/ in conflict`), after its round had resolved everything.\n\n### Scope\n\n- The mutation workflow takes its shard count from the repository, not from its own text: a first job computes it from the faults `scripts/mutate.py` lists and a target time per shard, and the matrix reads that job's output.\n- Adding or removing faults never requires editing `.github/workflows/mutations.yml`.\n- The check that the shards cover every fault keeps working with the computed count.\n\n### Out of scope\n\n- How mutations are written or caught.\n- The engine's handling of workflow conflicts (DiluxOne/.github#1308).\n\n### Acceptance criteria\n\n- C1: Given `.github/workflows/mutations.yml`, when it is read, then no shard count is written in it: the matrix comes from a job's output.\n- C2: Given a change that adds faults to `scripts/mutate.py`, when the mutation workflow runs, then the shard count follows without editing the workflow, and every fault runs in exactly one shard.\n- C3: Given the shard-coverage check, when it runs with the computed count, then it passes, and it fails when a fault is left out.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-18T02:50:48Z",
+  "policy": "DiluxOne/.github@afd95008b31c"
+}
