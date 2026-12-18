@@ -78,6 +78,7 @@ REFUSALS_103 = (
     "a ticket opened before #103 is refused for a history.md it never had",
     "a missing history.md beside the ticket's journal is not refused",
     "a ticket opened before #103 loses the config it recorded in .daw-sessions/",
+    "a stale .daw-sessions config takes a new ticket's record from its folder",
     "a ticket opened before #103 has its config's witness read from its folder",
     "a rewritten prefix of a ticket's journal is not refused",
     "the pre hook never asks the ticket's proof",

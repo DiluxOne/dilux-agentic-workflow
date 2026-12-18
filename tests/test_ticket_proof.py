@@ -373,6 +373,27 @@ def test_c5_a_ticket_opened_before_103_is_not_refused_for_a_history_never_writte
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_c5_a_stale_sessions_config_does_not_take_a_new_tickets_record(tmp_path, env):
+    """A `.daw-sessions/config-<ID>.json` left by an abandoned run of the same
+    ticket id is not a ticket opened before #103: the new ticket, whose folder
+    holds no `state.json` when it leaves CLASSIFY, records its config in its
+    folder, and its later edges read it there."""
+    repo = make_repo(tmp_path)
+    (repo / ".daw-sessions").mkdir(exist_ok=True)
+    stale = repo / ".daw-sessions" / ("config-%s.json" % TICKET)
+    stale.write_text('{"digest": "stale"}\n')
+    to_define(repo)
+    assert (folder(repo) / "config.json").exists()
+    assert stale.read_text() == '{"digest": "stale"}\n'
+    r = hook(repo, "pre")
+    assert r.returncode == 0, r.stdout + r.stderr
+    _OS.write_change(repo)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the OpenSpec change")
+    ok(transition(repo, "--claim", "define", "--write"))
+    ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
+
+
 def test_c5_a_rewritten_journal_prefix_is_refused_by_the_hook(tmp_path, env):
     repo = make_repo(tmp_path)
     to_define(repo)

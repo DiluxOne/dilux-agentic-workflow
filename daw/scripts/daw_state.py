@@ -151,7 +151,11 @@ def config_path(root, ticket):
         folder = os.path.join(ticket_dir(root, ticket), CONFIG)
         # A ticket that left CLASSIFY before #103 recorded its config in
         # `.daw-sessions/`, and its folder has none: that record stays its own.
-        if not os.path.lexists(folder) and os.path.lexists(legacy):
+        # Only a folder that already holds the ticket's `state.json` is one: a
+        # new ticket leaves CLASSIFY with none, so a stale file left by an
+        # abandoned run of the same id never takes its record.
+        if (not os.path.lexists(folder) and os.path.lexists(legacy)
+                and os.path.lexists(ticket_path(root, ticket))):
             return legacy
         return folder
     return legacy
