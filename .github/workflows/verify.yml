@@ -25,8 +25,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  suite:
-    name: suite (${{ matrix.os }}, python ${{ matrix.python }})
+  # The steps that are not the suite, on every system and Python as before, in
+  # a job of their own so that no shard carries them.
+  prose:
+    name: prose (${{ matrix.os }}, python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -35,7 +37,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # check_versions --since needs the base commit to diff against, and a
           # shallow clone does not have it.
@@ -48,7 +50,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
       - name: Install what the suite asserts it needs
@@ -123,5 +125,133 @@ jobs:
       - name: Every check of the prose linter can still go red, or says why not
         run: python3 scripts/lint_kill_map.py --repo .
 
+  # How many shards the suite needs, asked of the suite. It ran whole in one job
+  # per system and Python, under a 15-minute limit it had grown into: 8–10
+  # minutes on macOS in the morning of 2026-12-18, 13–14 by the afternoon, and
+  # #136 was cancelled at 15 for no fault of its own (#137). The suite is cut in
+  # units now, each pinned to the checks it owes (`UNITS` in the suite), and
+  # `suite_shards.py` holds the arithmetic: about a minute and a half per
+  # hundred checks, the setup every shard pays, six minutes a shard. Growth adds
+  # shards, never minutes, and nothing here is edited when it does. The values
+  # are integers printed from the checked-out tree, never from the event.
+  plan:
+    name: how many shards does the suite need?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suite-shards: ${{ steps.plan.outputs.suite-shards }}
+      suite-count: ${{ steps.plan.outputs.suite-count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - id: plan
+        run: |
+          python3 scripts/suite_shards.py --plan | tee -a "$GITHUB_OUTPUT"
+
+  # A shard of the suite: the units `suite_shards.py` assigns to slice I of N.
+  # No count in the name that branch protection reads: the required checks are
+  # the `suite (…)` jobs below, whose names never move with N.
+  shard:
+    name: suite shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} (${{ matrix.os }}, python ${{ matrix.python }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+        shard: ${{ fromJSON(needs.plan.outputs.suite-shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # check_versions --since needs the base commit to diff against, and a
+          # shallow clone does not have it.
+          fetch-depth: 0
+          # `--depth=0` is not "no limit", it is an error: `fatal: depth 0 is not
+          # a positive number`. Both pull-request-only steps carried it, so both
+          # died at the fetch and neither had ever run — on the first pull
+          # request this repository ever opened, which is where it surfaced. The
+          # explicit refspec is what makes `origin/<base>` exist for the diff.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+      - name: Install what the suite asserts it needs
+        run: |
+          # pytest alongside pyyaml, and for the same reason as the note below:
+          # without it, the fast layer over the enforcement core gets SKIPPED
+          # in CI, and a skip is summed into "N/N passed". Which means the 54
+          # tests that run on the author's machine had never once run here.
+          python3 -m pip install --quiet pyyaml pytest
+          # The Claude CLI validates the plugin manifests against the real
+          # schema. Without it those two checks used to SKIP, and a skip was
+          # summed into "N/N passed" — so the manifests had never once been
+          # validated in CI. A skip now fails the run, which means this install
+          # is load-bearing rather than a convenience.
+          npm install -g @anthropic-ai/claude-code
+      - name: rsync (absent from the macOS runner image)
+        if: runner.os == 'macOS'
+        run: command -v rsync >/dev/null || brew install rsync
+
+      # The eval controls re-inject the regression each scenario came from, and
+      # some of those commits live on branches that are not ancestors of this
+      # one. `fetch-depth: 0` brings the PR branch's history and nothing else,
+      # so there `git show <commit>^:<file>` finds nothing — and a control that
+      # cannot be applied fails, rightly.
+      - name: The history the eval controls reach back into
+        run: git fetch --quiet --no-tags origin "+refs/heads/*:refs/remotes/origin/*" || true
+
+      # Each shard settles its own account: the checks it ran against the pins
+      # of its units. The report is what the gate adds back up.
       - name: The suite
-        run: bash scripts/verify_install.sh
+        run: bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} --report "suite-report-${{ matrix.shard }}.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: suite-report-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.shard }}
+          path: suite-report-${{ matrix.shard }}.txt
+          if-no-files-found: error
+
+  # The required checks, under the names branch protection has always listed:
+  # one per system and Python, whatever N is. Always, and red unless the plan,
+  # every shard and the prose checks passed: without `always()` a failed shard
+  # makes this job SKIPPED, and a required check that was skipped reads as
+  # passed. Then the shards' reports, which must add up to every unit exactly
+  # once with its pinned count: a shard dropped from the matrix, or a unit no
+  # slice holds, is green job by job and red here.
+  suite:
+    name: suite (${{ matrix.os }}, python ${{ matrix.python }})
+    needs: [plan, shard, prose]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - name: the plan, every shard and the prose checks passed
+        run: |
+          echo "plan: $PLAN, shard: $SHARD, prose: $PROSE"
+          test "$PLAN" = success && test "$SHARD" = success && test "$PROSE" = success
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SHARD: ${{ needs.shard.result }}
+          PROSE: ${{ needs.prose.result }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: suite-report-${{ matrix.os }}-${{ matrix.python }}-*
+          path: reports
+          merge-multiple: true
+      - name: every unit ran once, with the checks pinned to it
+        run: python3 scripts/suite_shards.py --cover reports/*
