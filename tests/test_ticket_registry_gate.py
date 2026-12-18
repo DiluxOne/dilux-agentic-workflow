@@ -190,7 +190,11 @@ def test_c6_the_hook_refuses_a_write_that_leaves_classify_unregistered(tmp_path,
     assert r.returncode == 0, r.stderr
     new = r.stdout[r.stdout.index("{"):r.stdout.rindex("}") + 1]
     json.loads(new)
-    sp = str(repo / ".daw-sessions" / "classify.json")
+    # A preview leaves no folder behind (#103), so the config record the edge
+    # names is written here, as `--write` would, before the hand-made Write.
+    import daw_config
+    assert daw_config.record(str(repo), "FEAT-007") == json.loads(new)["config"]
+    sp =str(repo / ".daw-sessions" / "classify.json")
     # The helper stamps the ticket onto CLASSIFY's entries as it leaves; the
     # state on disk carries them stamped, so the Write appends one entry.
     with open(sp, encoding="utf-8") as fh:
