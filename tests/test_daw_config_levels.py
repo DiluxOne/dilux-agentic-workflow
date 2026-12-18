@@ -67,7 +67,8 @@ def test_a_version_1_file_resolves_as_today(repo):
     assert effective["spec-format"] == "openspec"
     assert origin["spec-format"] == "organization"
     assert daw_config.spec_format(str(repo)) == "openspec"
-    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": "openspec"}
+    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": "openspec",
+                                          "tickets": {"id-source": "counter"}}
 
 
 def test_a_missing_value_comes_from_the_schema_default(repo):
@@ -479,7 +480,9 @@ def test_config_show_json_prints_each_value_with_its_level(tmp_path, home):
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == {"spec-format": {"value": "openspec",
-                                                      "level": "organization"}}
+                                                      "level": "organization"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
     levels = daw_config.levels_for(str(repo), workspace=str(ws))
     assert [lv for lv, _, _ in levels] == ["organization", "repository"]
 
@@ -499,9 +502,12 @@ def test_config_show_prints_lines_and_defaults(repo, home):
     write(repo, "version: 1\n")
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "spec-format: daw  (default)"
+    assert out.stdout.strip() == ("spec-format: daw  (default)\n"
+                                  "tickets.id-source: counter  (default)")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))
-    assert json.loads(out.stdout) == {"spec-format": {"value": "daw", "level": "default"}}
+    assert json.loads(out.stdout) == {"spec-format": {"value": "daw", "level": "default"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
 
 
 def test_config_show_exits_2_on_a_config_it_cannot_read(repo, home):

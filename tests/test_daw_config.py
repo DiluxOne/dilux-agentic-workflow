@@ -100,7 +100,8 @@ def test_init_writes_a_config_that_passes_its_schema(repo, fmt):
     path = repo / ".daw" / "config.yml"
     data = daw_config.parse(path.read_text())
     assert daw_config.validate(data, json.load(open(daw_config.SCHEMA))) == []
-    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": fmt}
+    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": fmt,
+                                          "tickets": {"id-source": "counter"}}
     assert daw_config.spec_format(str(repo)) == fmt
 
 
