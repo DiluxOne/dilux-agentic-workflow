@@ -1,0 +1,161 @@
+"""#103: a ticket's proof lives in its folder, `daw/tickets/<ID>/`, on its branch.
+
+Receipts (`receipts/`), the ticket's journal (`journal.jsonl`), the evidence the
+gates read (`evidence/`), the recorded config (`config.json`) and a readable
+view of the journal (`history.md`) are written there by DAW's scripts and
+committed with the ticket, so a fresh clone of the branch judges the gates on
+the same files the first machine did.
+
+Every test builds a temporary repository with a bare `origin`, walks the
+ticket with `transition.py --write` and the real validators, and, where the
+criterion says so, clones the branch into a second directory and evaluates
+the gate there. No model and no forge: `forge.py` stays unconfigured.
+"""
+import datetime
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+GATE = os.path.join(SCRIPTS, "hook-gate.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+TICKET = "FEAT-001"
+BRANCH = "feat/FEAT-001-product-catalog"
+PRD = "docs/daw/prd/prd-FEAT-001.md"
+SPEC = "docs/daw/specs/spec-FEAT-001.md"
+
+
+def _fixture(marker, tag):
+    """The healthy PRD and spec the suite already carries, read rather than copied."""
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        suite = fh.read()
+    at = suite.index(marker)
+    return suite[suite.index("\n", at) + 1:suite.index("\n" + tag, at)]
+
+
+PRD_TEXT = _fixture('cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<\'PRDEOF\'', "PRDEOF")
+SPEC_TEXT = _fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF")
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def run(repo, *argv, stdin=None):
+    return subprocess.run([sys.executable, *argv], capture_output=True, text=True,
+                          cwd=str(repo), input=stdin)
+
+
+def transition(repo, *args):
+    return run(repo, TRANSITION, "--graph", GRAPH, *args)
+
+
+def ok(r):
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    return r
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
+
+
+def make_repo(tmp_path):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "first"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# project\n")
+    (repo / ".gitignore").write_text(".daw-sessions/\n.daw-work/\n.daw-journal.jsonl\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "fetch", "-q", "origin")
+    return repo
+
+
+def write(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def folder(repo):
+    return repo / "daw" / "tickets" / TICKET
+
+
+def journal(repo):
+    with open(folder(repo) / "journal.jsonl", encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def to_plan(repo):
+    """A FEATURE walked from IDLE to PLAN with its define gate earned."""
+    ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
+    write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
+    ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                  "--title", "the catalog", "--branch-name", "product-catalog",
+                  "--action", "classified: a feature", "--write"))
+    write(repo, PRD, PRD_TEXT)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), PRD, "--tier", "FEATURE"))
+    ok(transition(repo, "--claim", "define", "--write"))
+    ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
+
+
+def earn_spec(repo):
+    """The spec validated and its gate claimed: the claim's commit carries the receipt."""
+    write(repo, SPEC, SPEC_TEXT)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    ok(transition(repo, "--claim", "spec", "--write"))
+
+
+def receipt_names(repo):
+    d = folder(repo) / "receipts"
+    return sorted(os.listdir(d)) if d.is_dir() else []
+
+
+# ── C1: the receipt and its record live in the ticket's folder ───────────────
+
+def test_c1_the_spec_receipt_is_in_the_folder_and_its_record_in_the_journal(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+
+    specs = [n for n in receipt_names(repo) if n.startswith("spec-validated-")]
+    assert len(specs) == 1, receipt_names(repo)
+    with open(folder(repo) / "receipts" / specs[0], encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    assert lines[0] == "spec-FEAT-001.md"
+    assert "tier: FEATURE" in lines
+    assert any(ln.startswith("at: ") for ln in lines), lines
+
+    records = [e for e in journal(repo)
+               if e.get("record") == "receipt" and e.get("name") == specs[0]]
+    assert records and records[-1].get("at"), journal(repo)
+
+    sessions = repo / ".daw-sessions"
+    stray = [n for n in (os.listdir(sessions) if sessions.is_dir() else [])
+             if "-validated-" in n or n.startswith("config-")]
+    assert stray == [], stray
+    # The claim's commit carries the receipt and the journal with it.
+    committed = git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", "daw/tickets/FEAT-001/")
+    assert "daw/tickets/FEAT-001/receipts/" + specs[0] in committed.splitlines(), committed
+    assert "daw/tickets/FEAT-001/journal.jsonl" in committed.splitlines(), committed

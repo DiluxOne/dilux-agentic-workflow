@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 
 JOURNAL = ".daw-journal.jsonl"
@@ -297,14 +298,42 @@ def change_sealed(root, change):
                    if not relp.endswith(".validation.md"))
 
 
+def _state_module():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_state
+    return daw_state
+
+
+def location(root, ticket=None):
+    """(receipts folder, journal, ticket or None) where a receipt of this checkout is written.
+
+    A ticket's own folder (`daw/tickets/<ID>/receipts/` and its
+    `journal.jsonl`, #103) when the checkout is on a ticket; for a record
+    `transition.py` writes on leaving CLASSIFY (`ticket` named), whenever no
+    legacy ticket is open; today's `.daw-sessions/` and
+    `.daw-journal.jsonl` otherwise (legacy, CLASSIFY, IDLE).
+    """
+    ds = _state_module()
+    if ticket:
+        proof = ticket if ds.record_in_folder(root, ticket) else None
+    else:
+        proof = ds.proof_ticket(root)
+    return ds.receipts_dir(root, proof), ds.ticket_journal_path(root, proof), proof
+
+
 def witness(root, name, extra=None):
-    """Record in the journal that a DAW helper wrote `.daw-sessions/<name>`
-    (the recorded config of #100), as `write` does for a receipt. Best effort:
-    an unwritten line costs the witness, and the gate then refuses."""
+    """Record in the journal that a DAW helper wrote `name` (the recorded
+    config of #100), as `write` does for a receipt: the ticket's journal when
+    `extra` names a ticket whose proof is its folder. Best effort: an
+    unwritten line costs the witness, and the gate then refuses."""
     record = dict(extra or {})
-    record.update({"record": "receipt", "name": name, "file": name})
+    record.update({"record": "receipt", "name": name, "file": name, "at": now_iso()})
+    _, journal, _ = location(root, record.get("ticket"))
     try:
-        with open(os.path.join(root, JOURNAL), "a", encoding="utf-8") as fh:
+        os.makedirs(os.path.dirname(journal), exist_ok=True)
+        with open(journal, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, sort_keys=True) + "\n")
     except OSError:
         pass
@@ -335,9 +364,13 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     """
     root = root or repo_root(artifact_path)
     name = "%s-validated-%s" % (prefix, digest_of(text))
-    sess = os.path.join(root, SESSIONS)
+    # Where: the ticket's folder on a ticket's branch, so the receipt is
+    # committed with the ticket and a clone reads it (#103); `.daw-sessions/`
+    # for a legacy ticket and outside a ticket, as before.
+    sess, journal, ticket = location(root)
     os.makedirs(sess, exist_ok=True)
     filename = os.path.basename(os.path.abspath(artifact_path))
+    at = now_iso()
     with open(os.path.join(sess, name), "w", encoding="utf-8") as fh:
         fh.write(filename + "\n")
         if tier:
@@ -346,20 +379,28 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
             fh.write("asof: %s\n" % asof)
         if openspec:
             fh.write("openspec: %s\n" % openspec)
+        # The moment it was written: read by people and by `daw report`,
+        # never by a gate, which judges a receipt by its bytes (and SAST's
+        # by its `asof`).
+        if ticket:
+            fh.write("at: %s\n" % at)
     # Best effort, like every other write to the journal: a record that cannot be
     # kept must not stop a validation that passed. It costs the extra guarantee,
     # not the run.
     try:
         record = {"record": "receipt", "name": name, "file": filename}
+        if ticket:
+            record["ticket"] = ticket
         if tier:
             record["tier"] = tier
         if asof:
             record["asof"] = asof
         if openspec:
             record["openspec"] = openspec
-        record["at"] = now_iso()
+        record["at"] = at
         line = json.dumps(record, sort_keys=True)
-        with open(os.path.join(root, JOURNAL), "a+", encoding="utf-8") as fh:
+        os.makedirs(os.path.dirname(journal), exist_ok=True)
+        with open(journal, "a+", encoding="utf-8") as fh:
             # Re-validating unchanged bytes is legitimate and common — the same
             # digest, the same record. Twice in a row is noise the audit then
             # has to explain (measured: lines 48/49 of a live journal, identical
