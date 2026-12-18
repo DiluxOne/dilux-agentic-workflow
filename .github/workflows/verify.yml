@@ -47,7 +47,7 @@ jobs:
           # died at the fetch and neither had ever run — on the first pull
           # request this repository ever opened, which is where it surfaced. The
           # explicit refspec is what makes `origin/<base>` exist for the diff.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -143,11 +143,14 @@ jobs:
       suite-count: ${{ steps.plan.outputs.suite-count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - id: plan
         run: |
+          # Without pipefail the step's exit is tee's, and a plan that failed
+          # would pass with nothing written for the shards to read.
+          set -o pipefail
           python3 scripts/suite_shards.py --plan | tee -a "$GITHUB_OUTPUT"
 
   # A shard of the suite: the units `suite_shards.py` assigns to slice I of N.
@@ -175,7 +178,7 @@ jobs:
           # died at the fetch and neither had ever run — on the first pull
           # request this repository ever opened, which is where it surfaced. The
           # explicit refspec is what makes `origin/<base>` exist for the diff.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -216,6 +219,9 @@ jobs:
           name: suite-report-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.shard }}
           path: suite-report-${{ matrix.shard }}.txt
           if-no-files-found: error
+          # A re-run of a failed shard uploads the same name in the same run:
+          # without this it fails on the name, and the shard stays red.
+          overwrite: true
 
   # The required checks, under the names branch protection has always listed:
   # one per system and Python, whatever N is. Always, and red unless the plan,
@@ -245,7 +251,7 @@ jobs:
           SHARD: ${{ needs.shard.result }}
           PROSE: ${{ needs.prose.result }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
