@@ -181,6 +181,31 @@ def test_c1_the_hook_lets_what_be_recorded_on_the_edge_out_of_classify():
     assert "`what`" not in (refusal(old, new) or ""), refusal(old, new)
 
 
+def test_c1_the_hook_refuses_a_write_that_leaves_classify_with_no_what(tmp_path):
+    """Null to null on the edge out of CLASSIFY would read as a legacy ticket
+    for good, so the hook demands the method version on that edge."""
+    p = classified(tmp_path)
+    st = json.load(open(p, encoding="utf-8"))
+    old = dict(st, phase="CLASSIFY", tier=None, what=None, config=None,
+               history=st["history"][:1])
+    new = {k: v for k, v in st.items() if k != "what"}
+    root = str(tmp_path)
+    why = vt.what_missing(root, old, new)
+    assert why and "leaving CLASSIFY needs the ticket's method version" in why, why
+    assert vt.what_missing(root, old, st) is None
+    # A run with no ticket, and an edge back to IDLE, record nothing.
+    assert vt.what_missing(root, old, dict(new, ticket=None)) is None
+    # Through the hook, as a plain Write of the state file.
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(old, fh)
+    try:
+        why = vt.decide_pre(p, GRAPH_PATH, "Write", {"file_path": p, "content": json.dumps(new)},
+                            [p], repo=root)
+    except vt.Block as exc:
+        why = str(exc)
+    assert why and "method version" in why, why
+
+
 def test_c1_the_hook_refuses_what_at_idle():
     new = {"phase": "IDLE", "tier": None, "ticket": None, "gates": {}, "history": [],
            "what": "openspec"}
@@ -439,13 +464,15 @@ def test_c4_the_skill_asks_no_question_about_a_format():
 # ── C5: nothing installed offers `spec-format`; the PRD format is one page ───
 
 INSTALLED = ("daw", "skills", "agents", "adapters")
-LEGACY = os.path.join(ROOT, "docs", "LEGACY-PRD.md")
+LEGACY = os.path.join(ROOT, "daw", "LEGACY-PRD.md")
 # The PRD template's own lines, and the PRD variant of the spec's header row:
 # what makes a text a description of the PRD format rather than a mention.
 PRD_FORMAT = ("# PRD {ticket}: [Title]", "| PRD loops | 0 |", "## Functional Requirements\n- FR-01:",
               "| PRD | docs/daw/prd/prd-{ticket}.md |", "## Coverage: PRD → blocks")
 # The one installed file that may name the key: the table that retires it.
-MAY_NAME_THE_KEY = {os.path.join("daw", "scripts", "daw_config.py")}
+# The legacy page names it too: it says the setting is retired.
+MAY_NAME_THE_KEY = {os.path.join("daw", "scripts", "daw_config.py"),
+                    os.path.join("daw", "LEGACY-PRD.md")}
 
 
 def _installed_texts():
@@ -476,11 +503,11 @@ def test_c5_no_installed_file_offers_spec_format():
 
 def test_c5_the_prd_format_is_described_only_on_the_legacy_page():
     found = [(rel, line) for rel, text in _installed_texts() for line in PRD_FORMAT
-             if line in text]
+             if line in text and os.path.join(ROOT, rel) != LEGACY]
     assert found == [], "the PRD format is still described in installed files: %s" % found
     legacy = open(LEGACY, encoding="utf-8").read()
     for line in PRD_FORMAT:
-        assert line in legacy, "docs/LEGACY-PRD.md does not carry %r" % line
+        assert line in legacy, "daw/LEGACY-PRD.md does not carry %r" % line
     assert "Retired in 0.58.0; valid only for a ticket whose state has no `what`" in legacy
     others = [os.path.relpath(os.path.join(b, f), ROOT)
               for b, _, fs in os.walk(os.path.join(ROOT, "docs")) for f in fs
@@ -492,7 +519,7 @@ def test_c5_the_prd_format_is_described_only_on_the_legacy_page():
 def test_c5_the_skills_point_a_legacy_ticket_to_the_page():
     for rel in ("skills/daw-create-prd/SKILL.md", "skills/daw-create-spec/SKILL.md",
                 "skills/daw-validate-prd/SKILL.md"):
-        assert "docs/LEGACY-PRD.md" in open(os.path.join(ROOT, rel), encoding="utf-8").read(), rel
+        assert ".daw/LEGACY-PRD.md" in open(os.path.join(ROOT, rel), encoding="utf-8").read(), rel
     assert "LEGACY-PRD.md" in open(os.path.join(ROOT, "docs", "INSTALL.md"), encoding="utf-8").read()
 
 
@@ -513,6 +540,10 @@ REMOVED_BRANCHES = {
     "#101: transition.py stops recording what: openspec on the edge out of CLASSIFY":
         "daw/scripts/transition.py",
     "#101: the hook lets `what` be removed or changed mid-ticket":
+        "daw/scripts/validate-transition.py",
+    "#101: the edge out of CLASSIFY may leave with no `what`":
+        "daw/scripts/validate-transition.py",
+    "#101: the hook lets a Write leave CLASSIFY with no `what`":
         "daw/scripts/validate-transition.py",
     "#101: a config that still sets spec-format is refused instead of warned about":
         "daw/scripts/daw_config.py",

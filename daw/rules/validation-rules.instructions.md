@@ -73,7 +73,7 @@ Valuable, Estimable, Small, Testable), EARS (Easy Approach to Requirements Synta
 A new FEATURE's what is an OpenSpec change, and these rules judge it with their IDs (the table under
 "On an OpenSpec change" below). As written, on a PRD, they apply to a ticket whose `.daw-state.json`
 has no `what`: one classified before 0.58.0, which keeps its PRD until its CLOSEOUT (its format is
-in `docs/LEGACY-PRD.md`), and to the split and multirepo index files.
+in `.daw/LEGACY-PRD.md`), and to the split and multirepo index files.
 
 ### FAIL rules
 

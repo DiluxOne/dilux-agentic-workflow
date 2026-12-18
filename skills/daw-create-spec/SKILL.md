@@ -54,7 +54,7 @@ what the implementation is judged against.
 6. Every block carries: files to create/modify, logic, required tests, completion criterion.
 
 A ticket whose `.daw-state.json` has no `what` was classified before 0.58.0 and keeps its PRD: its
-spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `docs/LEGACY-PRD.md`.
+spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LEGACY-PRD.md`.
 
 ### Creation mode — FIX (lightweight fix-plan)
 1. Read the diagnosis of the problem.
@@ -84,7 +84,7 @@ changes too small to deserve one, and it has no PLAN phase at all.
 
 The what is the OpenSpec change DEFINE wrote and the `define` gate sealed; the spec names it in one
 line and writes only the how. (A ticket whose state has no `what` was classified before 0.58.0 and
-keeps its PRD: its spec takes the PRD variant in `docs/LEGACY-PRD.md`.)
+keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 
 ```markdown
 # Spec {ticket}: [Title]

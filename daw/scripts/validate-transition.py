@@ -649,7 +649,9 @@ def _check_what(old_state, new_state, appended, history_before):
     legacy path on a new ticket, and it is refused: null to `openspec` only on
     an edge out of CLASSIFY (or back from a pause, to the value the pause
     carried), and back to null only at IDLE. Absent reads as null, so every
-    state written before the field existed still loads.
+    state written before the field existed still loads. Leaving CLASSIFY with
+    no `what` at all is refused by the edge gate `what_missing`, on a real
+    write, so a new ticket cannot take the legacy path by omission either.
     """
     raw_new = new_state.get("what")
     if raw_new is not None and raw_new not in WHAT_VALUES:
@@ -888,6 +890,28 @@ def config_record_missing(root, old_state, new_state):
             "`config` is null. Take this edge with `transition.py`, which reads the "
             "organization's config (the workspace's `.daw/config.yml` in a family, this "
             "repository's otherwise) and records it in `.daw-sessions/config-<ticket>.json`.")
+
+
+def what_missing(root, old_state, new_state):
+    """The edge out of CLASSIFY records the ticket's method version (#101).
+
+    `_check_what` refuses `what` dropped or changed once it is set, but a
+    state that left CLASSIFY with no `what` at all reads as a ticket
+    classified before the field existed, and keeps the legacy PRD path for
+    good: nothing after that edge may add it. So the one fresh edge out of
+    CLASSIFY into a ticket's work must carry `what: openspec`. An edge gate,
+    asked by the hook on a real write beside the config record, so a
+    hand-built state judged by `validate()` alone still loads."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]):
+        return None
+    if new_state.get("what") == "openspec" or not new_state.get("ticket"):
+        return None
+    return ("leaving CLASSIFY needs the ticket's method version: the state's `what` is "
+            f"{new_state.get('what')!r}, and a new ticket is classified as \"openspec\". A "
+            "state with no `what` would take the legacy PRD path for good. Take this edge "
+            "with `transition.py`, which writes it.")
 
 
 def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
@@ -3311,6 +3335,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = config_record_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = what_missing(root, old_state, new_state)
             if reason:
                 return reason
             _record_arrow(root)

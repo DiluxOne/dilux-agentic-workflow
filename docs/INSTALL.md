@@ -280,7 +280,7 @@ is written at IDLE only, so the settings do not change under a ticket that is ru
 **`spec-format` is retired (0.58.0).** It used to choose between DAW's own PRD and an OpenSpec
 change. A file that still sets it loads, with a warning on stderr naming the file and the key, and
 the key is ignored. A ticket classified before 0.58.0 has no `what` in its state and keeps the PRD
-path until its CLOSEOUT; the format of its PRD is described in [`LEGACY-PRD.md`](LEGACY-PRD.md).
+path until its CLOSEOUT; the format of its PRD is described in [`.daw/LEGACY-PRD.md`](../daw/LEGACY-PRD.md).
 
 ### Version 2: nested settings
 

@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=727
+EXPECT_CHECKS=733
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1019
+EXPECT_MUTATIONS=1022
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -566,6 +566,9 @@ for MANIFEST in "$SELF"/adapters/*/adapter.json; do
   have "$R/.daw/orchestrator.md"          ".daw/orchestrator.md"
   have "$R/.daw/rules/transition-graph.json" ".daw/rules/transition-graph.json"
   have "$R/.daw/scripts/transition.py"    ".daw/scripts/transition.py"
+  # A ticket classified before #101 still writes its PRD from this page, and
+  # the installed skills and rules send it here: it has to land with the method.
+  have "$R/.daw/LEGACY-PRD.md"            ".daw/LEGACY-PRD.md"
   have "$R/AGENTS.md"                     "AGENTS.md"
   [ -d "$R/.daw/skills" ] && bad ".daw/skills should NOT exist (adapters place them)" \
                           || ok ".daw carries no tool payload"
@@ -4667,7 +4670,7 @@ python3 - "$SELF" <<'PYTEMPLATE' && ok "the shipped PRD template names an FR in 
 import re, sys, os
 # The PRD template lives on the legacy page since #101: a ticket classified before
 # it still writes its PRD from there, so it still has to pass its own gate.
-tpl = open(os.path.join(sys.argv[1], "docs/LEGACY-PRD.md"), encoding="utf-8").read()
+tpl = open(os.path.join(sys.argv[1], "daw/LEGACY-PRD.md"), encoding="utf-8").read()
 frs = re.findall(r"^- (FR-\d+):", tpl, re.MULTILINE)
 acs = re.findall(r"^- (AC-\d+)([^\n]*)", tpl, re.MULTILINE)
 assert frs and acs, "the template no longer shows an FR and AC section to check"
@@ -4695,10 +4698,10 @@ python3 - "$SELF" <<'PYPRDSHAPE' && ok "a PRD and a fix-brief written the way da
 import os, re, subprocess, sys, tempfile
 src = sys.argv[1]
 skill = open(os.path.join(src, "skills/daw-create-prd/SKILL.md"), encoding="utf-8").read()
-legacy = open(os.path.join(src, "docs/LEGACY-PRD.md"), encoding="utf-8").read()
+legacy = open(os.path.join(src, "daw/LEGACY-PRD.md"), encoding="utf-8").read()
 fenced = [m.group(1) for m in re.finditer(r"```markdown\n(.*?)```", skill, re.S)]
 old = [m.group(1) for m in re.finditer(r"```markdown\n(.*?)```", legacy, re.S)]
-assert fenced and old, "daw-create-prd lost its fix-brief, or docs/LEGACY-PRD.md its PRD template"
+assert fenced and old, "daw-create-prd lost its fix-brief, or daw/LEGACY-PRD.md its PRD template"
 brief, prd = fenced[0], old[0]
 d = tempfile.mkdtemp(dir=os.environ["WORK"])
 
@@ -12159,7 +12162,7 @@ CLAIMS = {
     "daw-commit":            ["AI-assisted:", "gitmoji", "git status"],
     "daw-create-adr":        ["docs/adr/", "ADR"],
     "daw-create-pr":         ["gh pr create", "gates.pr"],
-    "daw-create-prd":        ["docs/daw/prd/fix-", "Define loops", "docs/LEGACY-PRD.md"],
+    "daw-create-prd":        ["docs/daw/prd/fix-", "Define loops", ".daw/LEGACY-PRD.md"],
     "daw-create-spec":       ["docs/daw/specs/", "Spec loops"],
     "daw-context-check":     ["AGENTS.md", "## Stack"],
     "daw-family-catalog":    ["family_catalog.py", "## Repo family", "--write-members"],

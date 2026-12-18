@@ -253,7 +253,7 @@ with `daw-create-spec`, whose template names the change. The spec covers every
 headings (F-SPEC-01, 02, 03, 12, 13, and F-VER-01 in VERIFY). If PLAN shows the what is wrong, go
 back to DEFINE and change it there, through `daw-create-prd`. A ticket whose `.daw-state.json` has
 no `what` was classified before 0.58.0 and keeps its PRD: its spec covers the PRD, from the PRD
-variant of the template in `docs/LEGACY-PRD.md`.
+variant of the template in `.daw/LEGACY-PRD.md`.
 
 A FIX is not held to it: a fix-plan answers to its RCA and needs no OpenSpec change. If it names
 one anyway (`**OpenSpec change:**`), both rules apply to it and its receipt seals that change.

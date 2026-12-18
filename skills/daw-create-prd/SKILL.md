@@ -19,7 +19,7 @@ Creates a FEATURE's what, or updates it: an OpenSpec change,
 `openspec/changes/{ticket-lowercase}-{short-name}/`, that defines WHAT will be built — functional
 requirements, non-functional requirements, acceptance criteria, scope and risks. The skill keeps
 its name from when the what was a PRD; a ticket whose `.daw-state.json` has no `what` was
-classified before 0.58.0 and keeps its PRD, written from `docs/LEGACY-PRD.md`.
+classified before 0.58.0 and keeps its PRD, written from `.daw/LEGACY-PRD.md`.
 
 ### What the what is, and what it is not
 
@@ -83,7 +83,7 @@ Write **no `tasks.md`**: the how stays in DAW's spec, written in PLAN. Ask the q
 writing (the Socratic protocol in `.daw/rules/define.instructions.md`) and keep to Scope Control.
 The change is the only what a ticket with `what: openspec` in `.daw-state.json` has: a PRD beside
 it opens nothing. A ticket whose state has no `what` was classified before 0.58.0 and keeps its
-PRD, written from `docs/LEGACY-PRD.md`, until its CLOSEOUT.
+PRD, written from `.daw/LEGACY-PRD.md`, until its CLOSEOUT.
 
 The folder's name starts with the ticket in lower case and a hyphen: that prefix is how the
 validator, the `define` gate and PLAN find it, and two folders for one ticket are refused, never

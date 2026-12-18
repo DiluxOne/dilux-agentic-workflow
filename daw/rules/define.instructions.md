@@ -174,7 +174,7 @@ The ticket's state records this when it leaves CLASSIFY (`what: openspec`), and 
 the change is the only what: a PRD beside it opens nothing, and the `define` gate refuses it with
 the way to write the change. A ticket whose state has no `what` was classified before 0.58.0: it
 keeps its PRD, `docs/daw/prd/prd-{ticket}.md`, until its CLOSEOUT, with the rules and validators it
-had (its template is in `docs/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
+had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
 The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
 sources. FIX, QUICK-FIX, DISCOVERY and FREE, and
 the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
