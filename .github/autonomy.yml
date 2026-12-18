@@ -1,0 +1,21 @@
+# DAW's own autonomy, added to the organisation's policy in DiluxOne/.github
+# (policy/autonomy.yml, merged by scripts/autonomy.py from the base branch).
+#
+# It raises what the `human-issue` and `delegated` lanes merge on their own to
+# risk and complexity `high`, the lanes' ceiling: nearly every change here is
+# rated high risk (the gates and hooks are the product), so at the
+# organisation's `medium` a person merged almost every pull request by hand,
+# green and unblocked (https://github.com/DiluxOne/dilux-agentic-workflow/pull/127).
+# The maintainer decided that an accepted issue here merges on its own once
+# green and not blocked by the review, whatever its rating
+# (https://github.com/DiluxOne/dilux-agentic-workflow/issues/129).
+#
+# Everything else is the organisation's: a Critical issue, a `person-merges`
+# label, a protected path (this file, the workflows, review-policy.yml,
+# CODEOWNERS), security-sensitive code, a change that widens autonomy and a
+# review that blocks still leave the merge to a person.
+lanes:
+  human-issue:
+    merge: {max-risk: high, max-complexity: high}
+  delegated:
+    merge: {max-risk: high, max-complexity: high}

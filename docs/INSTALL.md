@@ -298,9 +298,14 @@ The same file can be written at three levels, and where it is decides its level,
 
 | Level | The file | Who writes it |
 |---|---|---|
-| `organization` | the workspace's `.daw/config.yml`; until DAW finds the workspace, the repository's own file, which is also the rule for a repository with no family | whoever sets the policy |
-| `repository` | the repository's `.daw/config.yml`, when it is not the workspace | the repository |
+| `organization` | in a member of a family, the workspace's `.daw/config.yml`; in the workspace itself, and in a repository with no family (a standalone repository or a monorepo), the repository's own file | whoever sets the policy |
+| `repository` | a member's own `.daw/config.yml` (there is none in the workspace or a repository with no family) | the repository |
 | `user` | `~/.daw/config.yml` (`HOME` decides where) | you, for every repository you open |
+
+A repository is the workspace itself when its `origin` remote is the Workspace slug, or when its
+committed tree holds the family map (`daw-family.md` or `familia.md`). A map that is only in the
+working tree, untracked, does not count; the `origin` remote is the clone's own git config, trusted
+like the rest of it.
 
 Every key of the schema says which levels may set it (`x-daw-levels`); a file that sets a key its
 level may not, such as a user file setting `forge`, is refused naming the key and the file.
@@ -328,6 +333,41 @@ python3 .daw/scripts/daw.py config show --json   # {"key": {"value": …, "level
 
 A value that comes from the schema's default shows the level `default`. Under a plugin install, run
 `daw.py` from the plugin's `daw/scripts/`.
+
+### Where the organization's config lives, and when it is read
+
+A repository is in a family when the `## Repo family` section of its committed `AGENTS.md` names a
+`Workspace`: `owner/repo` on GitHub, `org/project/repo` on Azure DevOps (`/daw-init` asks, and
+writes the section). A repository in two families is refused until that is decided.
+
+The workspace's file is read **once per ticket, when the ticket leaves CLASSIFY**, by
+`transition.py`, at the commit the workspace's default branch points at: through the forge first
+(`gh api` on GitHub, `az repos show` and `az devops invoke` on Azure DevOps), then from a clone of
+the workspace next to this repository (`../<workspace>`), fetched first. DAW never clones it. The
+effective config is recorded in `.daw-sessions/config-<ticket>.json`, with the workspace's commit,
+how it was read, and a digest of the organization and repository files (your user file is
+recorded too, and left out of the digest: it holds no key a gate reads); the state's `config`
+names that digest. For the rest of the ticket every reader of the config reads the record, so a
+change in the workspace reaches the next ticket, never the one under way. A record edited after
+CLASSIFY is refused as tampered.
+
+It fails closed. When neither the forge nor a sibling clone answers, the ticket does not leave
+CLASSIFY, and the refusal says how to fix it: log in (`gh auth login` or `az login`), run
+`git fetch` in the sibling clone, or clone the workspace next to this repository. An older copy is
+never used. A repository's file that relaxes a rule the workspace set is refused at the same
+moment, naming the key, both files and both values.
+
+### Protecting the workspace's config
+
+The workspace's `.daw/config.yml` decides the rules of every member, so changing it should need
+the review of whoever owns the policy. `/daw-init` prints the proposal; it changes no forge
+setting.
+
+- **GitHub:** in the workspace, add `/.daw/config.yml @your-org/your-team` to `.github/CODEOWNERS`
+  and require a code owner's review in the default branch's protection.
+- **Azure DevOps:** in the workspace, add a **Required reviewers** branch policy on the default
+  branch with the path filter `/.daw/config.yml`
+  (`az repos policy required-reviewer create … --path-filter /.daw/config.yml`).
 
 ## Pull requests on Azure DevOps
 

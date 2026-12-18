@@ -437,6 +437,7 @@ def test_a_broken_user_file_is_named(repo, home):
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.load(str(repo))
     assert user in str(exc.value) and "line 2" in str(exc.value)
+    assert "(the user level)" in str(exc.value)
 
 
 def test_a_symlinked_user_file_is_refused(repo, home, tmp_path):
@@ -448,6 +449,8 @@ def test_a_symlinked_user_file_is_refused(repo, home, tmp_path):
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.load(str(repo))
     assert "not a regular file" in str(exc.value)
+    # The path alone does not say which level it is; the refusal does.
+    assert "(the user level)" in str(exc.value)
 
 
 def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):

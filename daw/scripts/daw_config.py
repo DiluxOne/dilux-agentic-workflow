@@ -436,15 +436,27 @@ def _defaults(rule, prefix, out):
     return out
 
 
-def read(path):
-    """The validated settings in the file at `path`, as written (no defaults)."""
+def _file_text(path):
     try:
         if os.path.getsize(path) > MAX_BYTES:
             raise Invalid("%s is over %d bytes" % (path, MAX_BYTES))
         with open(path, encoding="utf-8") as fh:
-            text = fh.read()
+            return fh.read()
     except (OSError, UnicodeDecodeError) as exc:
         raise Invalid("cannot read it (%s)" % type(exc).__name__)
+
+
+def read(path):
+    """The validated settings in the file at `path`, as written (no defaults)."""
+    return read_text(_file_text(path))
+
+
+def read_text(text, label="the file"):
+    """The validated settings `text` writes, as written (no defaults): the
+    same reading as `read`, for a file read from somewhere else (the
+    workspace's, at a commit of the forge)."""
+    if len(text.encode("utf-8")) > MAX_BYTES:
+        raise Invalid("%s is over %d bytes" % (label, MAX_BYTES))
     data, lines = _parse(text)
     _drop_retired(data, path)
     if _same(data.get("version"), 1):
@@ -567,8 +579,15 @@ def resolve(levels, schema=None):
         for dotted, value, rule in _leaves(data, schema):
             allowed = rule.get("x-daw-levels", [])
             if level not in allowed:
-                raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it"
-                              % (dotted, path, level, ", ".join(allowed) or "no level"))
+                above = ""
+                if dotted in setter:
+                    # A relaxation of what a higher level set: name both files
+                    # and both values, so the reader knows which one to change.
+                    above = (" (it is %s here, and %s (%s) set it to %s)"
+                             % (json.dumps(value), setter[dotted][1], setter[dotted][0],
+                                json.dumps(setter[dotted][2])))
+                raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it%s"
+                              % (dotted, path, level, ", ".join(allowed) or "no level", above))
             if isinstance(value, dict) and rule.get("x-daw-merge") != "fixed":
                 continue
             if dotted in setter:
@@ -588,15 +607,21 @@ def resolve(levels, schema=None):
     return effective, origin
 
 
-def _level_file(path, label):
-    """The settings in `path`, or None when there is none. A file that is a
-    symlink, or is not a regular file, is `Invalid`: settings that live
+def _level_text(path, label):
+    """The text of the file at `path`, or None when there is none. A file that
+    is a symlink, or is not a regular file, is `Invalid`: settings that live
     somewhere else are somebody else's."""
     if not os.path.lexists(path):
         return None
     if os.path.islink(path) or not os.path.isfile(path):
         raise Invalid("%s is not a regular file" % label)
-    return read(path)
+    return _file_text(path)
+
+
+def _level_file(path, label):
+    """The settings in `path`, or None when there is none."""
+    text = _level_text(path, label)
+    return None if text is None else read_text(text, label)
 
 
 def user_config():
@@ -604,35 +629,59 @@ def user_config():
     return os.path.join(os.path.expanduser("~"), CONFIG)
 
 
-def levels_for(repo, workspace=None):
-    """The `(level, path, data)` of every file that applies to `repo`, highest
-    first.
+def level_texts(repo, workspace=None, organization=None):
+    """`[(level, label, text)]` of every file that applies to `repo`, highest
+    first, the text None where a level has no file.
 
-    The workspace's file is the organization level and the repository's the
-    repository level; with no workspace (finding it is a later issue), or when
-    the repository is the workspace, the repository's own file is the
-    organization level. The user's file, `~/.daw/config.yml`, comes last.
+    The organization level is the workspace's file: a directory (`workspace`,
+    as `daw config show --workspace` passes it) or text read from the forge
+    (`organization`, a `(label, text)` pair; text None when the workspace has
+    no file). The repository's own file is then the repository level. With
+    neither, or when the repository is the workspace, the repository's own
+    file is the organization level and there is no repository level. The
+    user's file, `~/.daw/config.yml`, comes last.
     """
     out, files = [], []
     own = os.path.join(repo, CONFIG)
-    if workspace is not None and os.path.realpath(workspace) != os.path.realpath(repo):
+    if organization is not None:
+        out.append(("organization", organization[0], organization[1]))
+        chain = [("repository", own, CONFIG)]
+    elif workspace is not None and os.path.realpath(workspace) != os.path.realpath(repo):
         top = os.path.join(workspace, CONFIG)
         chain = [("organization", top, top), ("repository", own, CONFIG)]
     else:
         chain = [("organization", own, CONFIG)]
     for level, path, label in chain:
-        data = _level_file(path, label)
-        if data is not None:
-            out.append((level, path, data))
+        out.append((level, path, _level_text(path, label)))
         files.append(os.path.realpath(path))
     user = user_config()
     if os.path.lexists(user) and os.path.realpath(user) not in files:
         try:
-            data = _level_file(user, user)
+            out.append(("user", user, _level_text(user, user)))
         except Invalid as why:
             raise Invalid("%s (the user level): %s" % (user, why))
-        out.append(("user", user, data))
     return out
+
+
+def levels_from(texts):
+    """The `(level, label, data)` of each text that is there."""
+    out = []
+    for level, label, text in texts:
+        if text is None:
+            continue
+        try:
+            out.append((level, label, read_text(text, label)))
+        except Invalid as why:
+            if level == "user":
+                raise Invalid("%s (the user level): %s" % (label, why))
+            raise
+    return out
+
+
+def levels_for(repo, workspace=None, organization=None):
+    """The `(level, path, data)` of every file that applies to `repo`, highest
+    first (`level_texts` says which file is which level)."""
+    return levels_from(level_texts(repo, workspace, organization))
 
 
 def _flat_view(effective, origin):
@@ -666,17 +715,193 @@ def show(repo, as_json=False, workspace=None, out=None):
     return 0
 
 
+def _effective(levels):
+    """`(effective, origin)` of resolved levels, `(None, {})` when there are
+    none; `version` is the highest file's."""
+    if not levels:
+        return None, {}
+    effective, origin = resolve(levels)
+    effective["version"] = levels[0][2]["version"]
+    return effective, origin
+
+
+# ── the config a ticket used, recorded when it leaves CLASSIFY (#100) ────────
+#
+# A member repository's organization level is its workspace's file, read from
+# the forge. It is read once per ticket, when the ticket leaves CLASSIFY, and
+# written to `.daw-sessions/config-<ticket>.json`; the state carries
+# `config: {workspace_sha, digest}`. For the rest of the ticket every reader
+# goes through `load`, which reads that record and never the live files, so a
+# change in the workspace reaches the next ticket and not the one under way.
+# The hooks never call the network: only `record` reads the workspace.
+
+SESSIONS = ".daw-sessions"
+STATE = ".daw-state.json"
+_TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# The phases where the live files are read: no ticket, or the ticket is being
+# classified and has recorded nothing yet.
+_LIVE_PHASES = ("IDLE", "CLASSIFY")
+
+
+class Tampered(Invalid):
+    """The recorded config no longer matches what the state recorded."""
+
+
+def record_path(repo, ticket):
+    if not isinstance(ticket, str) or not _TICKET.match(ticket):
+        raise Invalid("the ticket %r cannot name a recorded config (letters, digits, `.`, "
+                      "`_` and `-` only)" % (ticket,))
+    return os.path.join(repo, SESSIONS, "config-%s.json" % ticket)
+
+
+def record_name(ticket):
+    return "config-%s.json" % ticket
+
+
+def digest(organization_text, repository_text):
+    """sha256 over the canonical JSON of the two texts a gate's keys come
+    from. The user level holds no key a gate reads (`x-daw-levels`), so it is
+    recorded and left out."""
+    import hashlib
+    blob = json.dumps([organization_text, repository_text], sort_keys=True,
+                      separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _jsonable(value):
+    return json.loads(json.dumps(value, sort_keys=True))
+
+
+def build_record(repo, ticket):
+    """The record of `ticket` for `repo`, read now, as a dict; nothing is
+    written. Raises `daw_workspace.Unreachable` when the workspace cannot be
+    read, and `Invalid` when the files do not resolve (a relaxation names the
+    key, both files and both values)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_workspace
+    try:
+        ws = daw_workspace.find(repo)
+    except daw_workspace.Invalid as why:
+        raise Invalid("AGENTS.md § Repo family: %s" % why)
+    if ws == daw_workspace.NO_FAMILY:
+        workspace, texts = None, level_texts(repo)
+    else:
+        got = daw_workspace.read_config(repo, ws)
+        workspace = {"slug": ws["slug"], "sha": got["sha"], "how": got["how"]}
+        label = "%s@%s:%s" % (ws["slug"], got["sha"], daw_workspace.CONFIG_PATH)
+        texts = level_texts(repo, organization=(label, got["text"]))
+    effective, origin = _effective(levels_from(texts))
+    by_level = {level: {"label": label, "text": text} for level, label, text in texts}
+    org = by_level.get("organization")
+    rep = by_level.get("repository")
+    return {
+        "ticket": ticket,
+        "workspace": workspace,
+        "organization": org,
+        "repository": rep,
+        "user": by_level.get("user"),
+        "effective": _jsonable(effective),
+        "origin": origin,
+        "digest": digest(org["text"] if org else None, rep["text"] if rep else None),
+    }
+
+
+def record(repo, ticket):
+    """Read the config `ticket` will use, write its record and witness it in
+    the journal. Returns `{"workspace_sha", "digest"}`, the state's `config`.
+
+    Fails closed: `daw_workspace.Unreachable` and `Invalid` propagate, and no
+    record is written; an older copy is never read.
+    """
+    path = record_path(repo, ticket)
+    rec = build_record(repo, ticket)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_receipt
+    daw_receipt.witness(repo, record_name(ticket), {"ticket": ticket, "digest": rec["digest"]})
+    return {"workspace_sha": rec["workspace"]["sha"] if rec["workspace"] else None,
+            "digest": rec["digest"]}
+
+
+def verify_record(repo, ticket, expected):
+    """The recorded effective config of `ticket`, once it is the one the state
+    recorded: `expected` is the state's `config`. Raises `Tampered` when the
+    record is missing, its digest differs from the state's or from its own
+    texts, or its texts no longer resolve to its `effective`."""
+    path = record_path(repo, ticket)
+    where = "%s/%s" % (SESSIONS, record_name(ticket))
+    if not isinstance(expected, dict) or not isinstance(expected.get("digest"), str):
+        raise Tampered("the state's `config` is not `{workspace_sha, digest}`")
+    try:
+        if os.path.islink(path) or os.path.getsize(path) > 4 * MAX_BYTES:
+            raise Tampered("%s is not a regular file of a recorded config" % where)
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        raise Tampered("%s cannot be read (%s)" % (where, type(exc).__name__))
+    if not isinstance(rec, dict):
+        raise Tampered("%s is not a recorded config" % where)
+
+    def text(level):
+        entry = rec.get(level)
+        if entry is None:
+            return None, None
+        if not isinstance(entry, dict) or not isinstance(entry.get("label"), str) \
+                or not (entry.get("text") is None or isinstance(entry.get("text"), str)):
+            raise Tampered("%s: its `%s` level is not `{label, text}`" % (where, level))
+        return entry["label"], entry["text"]
+
+    org, rep, usr = text("organization"), text("repository"), text("user")
+    ws = rec.get("workspace")
+    ws_sha = ws.get("sha") if isinstance(ws, dict) else None
+    if rec.get("ticket") != ticket or rec.get("digest") != expected["digest"] \
+            or digest(org[1], rep[1]) != expected["digest"] \
+            or ws_sha != expected.get("workspace_sha"):
+        raise Tampered("%s does not match the config the state recorded when %s left "
+                       "CLASSIFY: it was edited after it was written" % (where, ticket))
+    texts = [(lv, t[0], t[1]) for lv, t in
+             (("organization", org), ("repository", rep), ("user", usr)) if t[0] is not None]
+    try:
+        effective, origin = _effective(levels_from(texts))
+    except Invalid as why:
+        raise Tampered("%s no longer resolves (%s): it was edited after it was written"
+                       % (where, why))
+    if _jsonable(effective) != rec.get("effective") or origin != rec.get("origin"):
+        raise Tampered("%s: its `effective` is not what its files resolve to: it was edited "
+                       "after it was written" % where)
+    return effective
+
+
+def _ticket_config(repo):
+    """`(ticket, config)` when the state is past CLASSIFY and holds `config`."""
+    try:
+        with open(os.path.join(repo, STATE), encoding="utf-8") as fh:
+            state = json.load(fh)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(state, dict) or state.get("phase", "IDLE") in _LIVE_PHASES:
+        return None
+    if state.get("config") is None or not state.get("ticket"):
+        return None
+    return state["ticket"], state["config"]
+
+
 def load(repo):
     """The project's effective settings, or None when no level has a file.
 
-    The levels are resolved (`resolve`); `version` is the highest file's.
+    Inside a ticket past CLASSIFY whose state holds `config`, the recorded
+    config (`verify_record`, `Tampered` when it was edited); otherwise the
+    levels on this disk, resolved (`resolve`); `version` is the highest file's.
     """
-    levels = levels_for(repo)
-    if not levels:
-        return None
-    effective, _ = resolve(levels)
-    effective["version"] = levels[0][2]["version"]
-    return effective
+    held = _ticket_config(repo)
+    if held is not None:
+        return verify_record(repo, held[0], held[1])
+    return _effective(levels_for(repo))[0]
 
 
 def forge(repo):

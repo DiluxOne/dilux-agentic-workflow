@@ -2,8 +2,9 @@
 name: daw-init
 description: >
   Sets a project up with DAW: writes `.daw/config.yml`, the project's DAW settings, validated
-  against its schema, and lays out `openspec/` where there is none. Use it when the session boot
-  offers it, or when the user asks to set DAW up, configure it, or use OpenSpec. Trigger: /daw-init.
+  against its schema, lays out `openspec/` where there is none, and records whether it works
+  alone or in a family. Use it when the session boot offers it, or when the user asks to set DAW
+  up, configure it, or use OpenSpec. Trigger: /daw-init.
 ---
 
 # Skill: /daw-init — Set a project up with DAW
@@ -41,6 +42,28 @@ file by hand from this skill: the script is what the schema holds to.
 3. **Suggest `openspec init`** when it created `openspec/`: the OpenSpec CLI writes its own agent
    files that way. It is the user's step to run, never this skill's.
 
+4. **Ask whether this repository works alone or in a family.** In a family, the organization's
+   rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket
+   leaves CLASSIFY; alone, this repository's own file is the organization level.
+   - Alone:
+
+     ```bash
+     python3 .daw/scripts/daw_init.py --repo . --family alone
+     ```
+
+   - In a family, ask for the workspace (`owner/repo` on GitHub, `org/project/repo` on Azure
+     DevOps) and, optionally, who owns its config (`@org/team`), then:
+
+     ```bash
+     python3 .daw/scripts/daw_init.py --repo . --family family --workspace <slug> [--owners <@team>]
+     ```
+
+     It records the workspace in the `## Repo family` section of `AGENTS.md` (refusing to replace
+     one that exists unless the user asked, with `--force`) and prints how to protect the
+     workspace's `.daw/config.yml`: a CODEOWNERS line on GitHub, a required-reviewer branch
+     policy on Azure DevOps. Show the proposal to the user: applying it is theirs, on the forge;
+     this skill changes no forge setting.
+
 ## If the user declines
 
 Skipping it changes nothing for the flow. Add `<!-- daw:declined init daw-init -->` to the
@@ -48,9 +71,10 @@ project's `AGENTS.md`, and the session boot stops offering it.
 
 ## What this skill does NOT do
 
-- It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one), and nothing
-  outside the repository.
+- It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one) and the
+  `## Repo family` section of `AGENTS.md`, and nothing outside the repository.
 - It does not run `openspec init` or anything else that reaches the network.
+- It changes no forge setting: the protection of the workspace's config is printed as a proposal.
 - It does not change a ticket in flight: run it at IDLE.
 
 ## Language

@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=981
+EXPECT_MUTATIONS=1019
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -2341,6 +2341,17 @@ open(state, "w", encoding="utf-8").write(json.dumps({
                  "to": "CLASSIFY", "action": "c", "tier": "FEATURE",
                  "ticket": "T-1"}]}))
 START = open(state, encoding="utf-8").read()
+# Leaving CLASSIFY reads the workspace's config (#100): a fake `gh` answers
+# for acme/ws, whose default branch holds no `.daw/config.yml`, so no real
+# forge is asked and the impact gate is what this check measures.
+fake = os.path.join(repo, ".fakebin")
+os.makedirs(fake, exist_ok=True)
+open(os.path.join(fake, "gh"), "w").write(
+    "#!%s\nimport sys\na = sys.argv[1:]\n"
+    "if a == ['api', 'repos/acme/ws']: print('{\"default_branch\": \"main\"}')\n"
+    "elif a[:2] == ['api', 'repos/acme/ws/commits/main']: print('c' * 40)\n"
+    "else: sys.stderr.write('gh: Not Found (HTTP 404)\\n'); sys.exit(1)\n" % sys.executable)
+os.chmod(os.path.join(fake, "gh"), 0o755)
 def helper():
     return subprocess.run(
         [sys.executable, os.path.join(self_dir, "daw/scripts/transition.py"),
@@ -2348,7 +2359,8 @@ def helper():
          os.path.join(self_dir, "daw/rules/transition-graph.json"),
          "--to", "DEFINE", "--action", "definir", "--write"],
         capture_output=True, text=True, cwd=repo,
-        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo))
+        env=dict(os.environ, CLAUDE_PROJECT_DIR=repo,
+                 PATH=fake + os.pathsep + os.environ.get("PATH", "")))
 r = helper()
 assert r.returncode == 2 and "family_impact.py" in r.stderr, \
     "no verdict on disk and the edge opened anyway: " + (r.stderr or r.stdout)[:200]
@@ -2368,7 +2380,7 @@ PYIMPACT
 TKS="$WORK/ticket-shape"; mkdir -p "$TKS/.daw-work"; git -C "$TKS" init -q .
 # The classify edge's context check — a different gate than the one under test.
 printf 'Nothing to report.\n' > "$TKS/.daw-work/context-check-T-1.md"
-python3 - "$SELF" "$TKS" <<'PYTICKET' && ok "a `ticket` of the wrong TYPE is refused, like every other header field" || bad "the state header takes a ticket of any type — the one field whose shape nothing checks"
+python3 - "$SELF" "$TKS" <<'PYTICKET' && ok "a ticket of the wrong TYPE is refused by its own shape check, like every other header field" || bad "the state header takes a ticket of any type — the one field whose shape nothing checks"
 import json, os, subprocess, sys
 src, repo = sys.argv[1], sys.argv[2]
 graph = os.path.join(src, "daw/rules/transition-graph.json")
@@ -2383,16 +2395,24 @@ for args in (["--to", "CLASSIFY", "--action", "classify the request"],
 good = json.load(open(state, encoding="utf-8"))
 
 
-def rc(ticket):
+def run(ticket):
     json.dump(dict(good, ticket=ticket), open(state, "w", encoding="utf-8"))
     return subprocess.run([sys.executable, os.path.join(src, "daw/scripts/validate-transition.py"),
                            "--mode", "post", "--state", state, "--graph", graph],
-                          capture_output=True, text=True).returncode
+                          capture_output=True, text=True)
 
 
-assert rc("T-1") == 0, "the run that was just built is refused with its own ticket"
+r = run("T-1")
+assert r.returncode == 0, "the run that was just built is refused with its own ticket"
+# The exit code alone is not enough: since #100 the config record's check also
+# trips on a ticket that is not a string, so the refusal has to be the shape
+# check's own, which says what a ticket must be.
 for wrong in (["T-1"], {"id": "T-1"}, 5, True, ""):
-    assert rc(wrong) == 2, f"a ticket of type {type(wrong).__name__} was accepted: {wrong!r}"
+    r = run(wrong)
+    assert r.returncode == 2, f"a ticket of type {type(wrong).__name__} was accepted: {wrong!r}"
+    assert "must be a non-empty string or null" in r.stdout + r.stderr, \
+        f"a ticket of type {type(wrong).__name__} was refused, but not by its shape check: " \
+        + (r.stdout + r.stderr)[:200]
 PYTICKET
 
 # A refusal that states the fact and not the move is where a model starts
@@ -6051,7 +6071,8 @@ for needle in ("scripts/verify_install.sh", "scripts/lint_method.py", "scripts/c
 mut = yaml.safe_load(open(os.path.join(sys.argv[1], ".github/workflows/mutations.yml"),
                           encoding="utf-8"))
 msteps = [s for job in mut["jobs"].values() for s in job.get("steps", [])]
-for needle in ("scripts/mutate.py --shard", "--check-anchors", "--cover"):
+for needle in ("scripts/mutate.py --plan-shards", "scripts/mutate.py --shard", "--check-anchors",
+               "--cover"):
     owning = [s for s in msteps if needle in str(s.get("run", ""))]
     assert owning, f"mutations.yml no longer runs `{needle}`"
     for s in owning:
@@ -11875,13 +11896,25 @@ r = cover(swallowed, "swallowed.yml")
 assert r.returncode != 0 and "continue-on-error" in r.stdout, \
     "a shard whose failure is swallowed was counted as coverage: " + r.stdout[-200:]
 
-# Two mutations injected twice is not "each exactly once", and the phrase was
-# printed without ever being measured. Two jobs sharding the same list is the
-# everyday way to get there.
+# A job that writes its own shard count is refused as a literal, whatever it
+# adds up to (#130): a count written in the workflow is one every pull request
+# that adds faults has to edit, in the file the autopilot cannot push.
 doubled = real.replace("jobs:\n", "jobs:\n  second:\n    runs-on: ubuntu-latest\n    strategy:\n"
                        "      matrix:\n        shard: [1]\n    steps:\n"
                        "      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/1\n", 1)
 r = cover(doubled, "doubled.yml")
+assert r.returncode != 0 and "literal" in r.stdout, \
+    "a job that writes its own shard count was not refused as a literal: " + r.stdout[-200:]
+
+# Two mutations injected twice is not "each exactly once", and the phrase was
+# printed without ever being measured. Two jobs sharding the same list is the
+# everyday way to get there — here both reading the plan, as the real one does.
+twice = real.replace("jobs:\n", "jobs:\n  second:\n    needs: plan\n    runs-on: ubuntu-latest\n"
+                     "    strategy:\n      matrix:\n"
+                     "        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}\n"
+                     "    steps:\n      - run: python3 scripts/mutate.py --shard "
+                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}\n", 1)
+r = cover(twice, "twice.yml")
 assert r.returncode != 0 and "more than once" in r.stdout, \
     "the same mutations injected by two jobs still read as each exactly once: " + r.stdout[-200:]
 
@@ -11924,8 +11957,15 @@ _sharded = {name: job for name, job in _wf["jobs"].items()
 assert len(_sharded) > 1, (
     "only %d job shards the list; this check was written because asking it of one job by name "
     "is how the other one went unmeasured" % len(_sharded))
+# The count is the plan's (#130): the matrix reads `<job>-shards` from the plan
+# job, and the arithmetic asks `shard_plan`, the function that printed it.
+_plan = _mut.shard_plan(len(_mut.MUTATIONS))
 for _name, _job in sorted(_sharded.items()):
-    _shards = len(_job["strategy"]["matrix"]["shard"])
+    _which = re.search(r"outputs\.([\w-]+)-shards", str(_job["strategy"]["matrix"]["shard"]))
+    assert _which and _which.group(1) in _plan, (
+        "`%s` shards the list from %r, which is not a plan job's output: its count cannot be "
+        "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
+    _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
     assert _per_shard * 2 < _ceiling, (
@@ -11942,8 +11982,16 @@ for _name, _job in sorted(_sharded.items()):
 # almost every push here: a new `bad` and a new fault are half of what lands. The
 # book went untouched from PR #7 to PR #25, and the only job that could have said
 # so was the one switched off.
+#
+# `always()` is the one condition allowed, and only on the gate that reads the
+# shards (#130): it is what makes the gate run, and fail, when a shard failed,
+# instead of being skipped — a skipped required check reads as passed. It is
+# unconditional in effect; anything else is a job that may not run.
 for _name in ("kill-map", "kill-map-ledger"):
     _cond = _wf["jobs"][_name].get("if")
+    if _name == "kill-map-ledger" and _cond is not None and \
+            re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", str(_cond).strip()):
+        _cond = None
     assert _cond is None, (
         "`%s` runs only when `%s`. The book it produces is an expectation the CI compares, and a "
         "comparison that happens on request is one nobody makes: it is how the file aged eighteen "

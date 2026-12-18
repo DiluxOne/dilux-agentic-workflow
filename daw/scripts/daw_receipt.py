@@ -339,6 +339,19 @@ def change_sealed(root, change):
                    if not relp.endswith(".validation.md"))
 
 
+def witness(root, name, extra=None):
+    """Record in the journal that a DAW helper wrote `.daw-sessions/<name>`
+    (the recorded config of #100), as `write` does for a receipt. Best effort:
+    an unwritten line costs the witness, and the gate then refuses."""
+    record = dict(extra or {})
+    record.update({"record": "receipt", "name": name, "file": name})
+    try:
+        with open(os.path.join(root, JOURNAL), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
 def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
     """Write the receipt for `artifact_path` and record having written it.
 
