@@ -161,7 +161,7 @@ proof of what it said.
   transition.** DAW cannot know that your project ought to run a linter — only that it has one
   configured and DAW was not told. Reporting a fact is useful; blocking on an inference is not.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 
 - NONE.
 

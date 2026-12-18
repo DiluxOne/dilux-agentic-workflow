@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.19.0
+version: 2.20.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -19,12 +19,14 @@ user's request:
 .daw/scripts/transition.py --to CLASSIFY --action "clasificar: <the request, in a few words>"
 ```
 
-**The helper PRINTS the next state; it does not write it.** Copy its stdout into a `Write` of
-`.daw-state.json` — that `Write` is the transition, and it is what PreToolUse judges. Running the
-command and moving on leaves the phase where it was: measured live, a model read back a state
+**Add `--write`: the helper is the only writer of the state.** Without it, it only PRINTS the next
+state. Until the ticket has an ID and a branch, CLASSIFY keeps its state in
+`.daw-sessions/classify.json`, local and ignored; the edge that leaves CLASSIFY creates the ticket's
+branch `<prefix>/<ID>-<short-name>` from `origin/<default>`, writes `daw/tickets/<ID>/state.json`
+there and commits it (see `.daw/rules/state.instructions.md`). Running the command without
+`--write` and moving on leaves the phase where it was: measured live, a model read back a state
 saying `"phase": "CLASSIFY"`, announced the pipeline had advanced, and on disk the phase was still
-IDLE with an empty history. The helper now says so on stderr; this line is here because the phase
-rule is what gets loaded, and a warning only reaches whoever runs the command.
+IDLE. The helper says so on stderr; this line is here because the phase rule is what gets loaded.
 
 **A second ticket while one is in flight opens its own worktree, not a negotiation.** When the
 state already carries a mid-phase ticket and the new request is not about it, the choice is never
@@ -224,7 +226,7 @@ Analyze the user's request:
 ### QUERY (Stateless)
 The user asks something informational, without requesting code changes.
 - Examples: "how does X work?", "where is the file that does Y?", "explain this function to me"
-- **Action:** answer directly. Do not touch `.daw-state.json`. Do not change phase. Done.
+- **Action:** answer directly. Do not touch `daw/tickets/<ID>/state.json`. Do not change phase. Done.
 
 > **Anything that is not about the repo's code is not classified at all.** Drafting an email,
 > putting a deck together, summarizing a sprint: do it and move on, with no tier, no state and no
@@ -331,7 +333,7 @@ If the classification is **QUERY**:
 - Answer per the rule defined above.
 - **Do NOT continue to Steps 3 through 6.** Those steps only apply to the stateful tiers
   (QUICK-FIX, FIX, FEATURE, DISCOVERY, FREE).
-- Do not touch `.daw-state.json`. Do not change phase. Done.
+- Do not touch `daw/tickets/<ID>/state.json`. Do not change phase. Done.
 
 ---
 
@@ -490,7 +492,9 @@ anyone to watch it.
 
 ## Step 6: Transition
 
-1. Update `.daw-state.json`:
+1. Take the edge with the helper (`transition.py`, with `--write`), passing `--tier`, `--ticket`, `--title`
+   and `--branch-name <short-name>` (2–4 kebab-case words, see `.daw/rules/branches.instructions.md`).
+   It creates and checks out the branch, then writes `daw/tickets/<ID>/state.json` with:
    - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"` or
      `"FREE"`)
    - `autonomy` → `"assisted"` unless the user asked for the other one (see below)

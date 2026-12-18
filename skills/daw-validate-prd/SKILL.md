@@ -134,7 +134,7 @@ read the complete checklist instead of asking for it again.
   re-validate.
 - A PRD in the FAILED state cannot be approved.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - Does not modify flags directly (the user's approval is what sets `gates.define`).
 
 ## Language

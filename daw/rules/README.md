@@ -32,7 +32,7 @@ DAW implements three mechanisms:
 When the user makes a request, CLASSIFY sorts it into one of two families:
 
 **Stateless** — `QUERY` (an informational question, read-only). It is resolved inside IDLE: it
-does **not** modify `.daw-state.json`, does not start a phase, and is not recorded in the `tier`
+does **not** modify `daw/tickets/<ID>/state.json`, does not start a phase, and is not recorded in the `tier`
 field. A request that has nothing to do with the repo's code is not classified at all: DAW governs
 what happens to the code, not everything you are asked for.
 
@@ -109,7 +109,7 @@ each phase. The agent **never** loads instructions from a phase other than the c
 - **User approval**: every phase transition is confirmed by the user. Under `minimal`, only the acts that leave the repository are (a merge, a tracker ticket).
 
 ### 3. Multi-session persistence
-The state is stored in `.daw-state.json`. If a session is interrupted, the next one picks up where
+The state is stored in `daw/tickets/<ID>/state.json`. If a session is interrupted, the next one picks up where
 it left off. Block-by-block progress is tracked in the state's `block` field.
 
 ### 4. Self-check
@@ -158,7 +158,7 @@ what it is doing and the current phase, it stops and reports.
   hooks/                            The enforcement scripts
 
 AGENTS.md                    ← The project's context — you fill this in
-.daw-state.json              ← The pipeline's state, at the repo root (gitignored)
+daw/tickets/<ID>/state.json  ← The ticket's state, on its branch (DAW writes and commits it)
 
 docs/
   daw/                              Everything the pipeline produces, namespaced
@@ -198,7 +198,7 @@ rule and `scripts/check_versions.py` enforces it.
 
 - **Architecture conventions** — defined in the target project's `AGENTS.md` (not a DAW file; the
   user fills it in)
-- [state.instructions.md](state.instructions.md) — The `.daw-state.json` schema and how to write it
+- [state.instructions.md](state.instructions.md) — The `daw/tickets/<ID>/state.json` schema and how to write it
 - [validation-rules.instructions.md](validation-rules.instructions.md) — The 91 validation rules
 - [testing.instructions.md](testing.instructions.md) — Testing and coverage conventions
 - [commits.instructions.md](commits.instructions.md) — Gitmoji + Conventional Commits and PRs

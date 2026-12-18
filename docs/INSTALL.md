@@ -190,7 +190,7 @@ first ticket.
 
 AGENTS.md                  your project's context — you fill this in
 docs/daw/                  everything the pipeline produces, committed
-.daw-state.json            the pipeline's memory (gitignored: it is yours)
+daw/tickets/<ID>/          each ticket's state, committed on the ticket's branch
 ```
 
 That split is the point. **`.daw/` is byte-identical across tools.** Supporting a new one means

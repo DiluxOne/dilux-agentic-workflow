@@ -17,9 +17,11 @@ wins.
 
 ## Boot Sequence (run ALWAYS, SILENTLY, in this order)
 
-1. Read `.daw-state.json` from the repo. If it **does not exist**, ASSUME `phase: "IDLE"` — the
-   state is materialized when the pipeline transitions to `CLASSIFY`, or when the PreToolUse hook
-   creates it before the first write. If it **does exist**, extract `phase`, `tier`, `ticket`,
+1. Read the state where `.daw/scripts/daw_state.py` finds it (`python3 .daw/scripts/daw_state.py`
+   prints it): `daw/tickets/<ID>/state.json` on the ticket's branch, `.daw-sessions/classify.json`
+   during CLASSIFY, or — for a ticket opened before DAW kept state on branches — the legacy file
+   (`docs/LEGACY-STATE.md`). If there is **none**, ASSUME `phase: "IDLE"` — the state is
+   materialized when the pipeline transitions to `CLASSIFY`. If it **does exist**, extract `phase`, `tier`, `ticket`,
    `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
    `assisted`.**
    Extract `config` too: it names the config the ticket recorded when it left CLASSIFY, and it is
@@ -111,7 +113,8 @@ wins.
        2. Go back to the ticket's branch and resume
        3. Discard this ticket and reset to IDLE
      ```
-   - If the user chooses to reset → clear `.daw-state.json` to IDLE with an entry in `history`.
+   - If the user chooses to reset → take the ticket to IDLE with `transition.py --write` (an
+     `abandon:` entry in `history`).
 
 2. If the branch is correct, show a summary of the work in progress:
    ```
@@ -139,21 +142,25 @@ wins.
 ## Working in parallel
 
 The state is **one per repo**: one ticket at a time. If the user wants to work on two things
-simultaneously, the answer is **git worktree** (each worktree has its own `.daw-state.json` and its
+simultaneously, the answer is **git worktree** (each worktree has its own `daw/tickets/<ID>/state.json` and its
 own flow), not the pause protocol — that one is for alternating, not for parallelizing. If you
 detect another active session on the same directory, say so: they will share the state.
 
 ## Pause Protocol
 
 When the user wants to pause the current ticket:
-1. Save the current `.daw-state.json` as `.daw-paused/[ticket].daw-state.json`.
-2. Reset `.daw-state.json` to IDLE with
-   `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>"`. The `pause:` prefix
-   is what tells the FSM this is not a closeout that skipped its gates.
-3. Report: "Ticket [ticket] paused. You can resume it any time."
+1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`. The
+   `pause:` prefix is what tells the FSM this is not a closeout that skipped its gates. The helper
+   commits the ticket's folder on its branch — the state stays there — and checks out the default
+   branch.
+2. Report: "Ticket [ticket] paused. You can resume it any time."
+
+(A ticket opened before DAW kept state on branches still pauses into `.daw-paused/`, as
+`docs/LEGACY-STATE.md` describes.)
 
 When the user wants to resume a paused ticket:
-1. List the paused tickets in `.daw-paused/`.
+1. List the paused tickets: the local branches whose `daw/tickets/<ID>/state.json` is at IDLE after
+   a `pause:` entry.
 2. The user picks which one to resume.
 3. **Ask about the mode, before restoring anything.** `autonomy` does NOT come back on its own: it
    is the setting that decides whether a person is asked before each step, and days have passed.
@@ -167,24 +174,24 @@ When the user wants to resume a paused ticket:
    CLASSIFY where that field may be set, and it may only be set by asking — the hook can see that a
    real pause is being resumed, it cannot see whether you asked. Do not skip the question because
    the previous value was `minimal`; that is exactly the answer that needs re-confirming.
-4. Restore the saved metadata — `tier`, `ticket`, `title`, `tracker`, `block`, `gates` — into the
-   CURRENT `.daw-state.json`, and append a `IDLE → <phase>` entry with
-   `action: "resume: <ticket>"`. **Never overwrite the file with the saved copy:** its `history` is
-   shorter than the one on disk, and history is append-only — restoring it wholesale reads as a
-   truncation and gets refused.
+4. Run `.daw/scripts/transition.py --resume <ticket> --autonomy <their answer> --write`. It checks
+   the ticket's branch out, takes back what the ticket held when it was paused — `tier`, `title`,
+   `tracker`, `block`, `gates` — and appends the `IDLE → <phase>` entry with
+   `action: "resume: <ticket>"` to the state committed there.
 5. Run the normal "work in progress" flow (propose, do not auto-resume).
 
 ## Self-Check before write actions
 
 **Before using Write, Edit or Bash (writing), verify internally:**
 
-1. Does my current `phase` match `.daw-state.json`?
+1. Does my current `phase` match `daw/tickets/<ID>/state.json`?
 2. Is this action allowed by the router for this phase?
 3. Am I violating any prohibition?
-4. Am I transitioning `.daw-state.json`? → Primary path: `.daw/scripts/transition.py` → copy its
-   stdout into a `Write`. Fallback: a full-file `Write` composed by hand. **NEVER** with `Edit` (it
-   cannot touch the header and the history in one operation) and never by writing the file with
-   `Bash/jq/sed/echo` (those paths bypass PreToolUse).
+4. Am I changing a ticket's state? → **Only** `.daw/scripts/transition.py ... --write`: it is the
+   one writer of `daw/tickets/<ID>/state.json` (and of the CLASSIFY file), and the pre hook refuses
+   any `Write`, `Edit` or shell write inside `daw/tickets/`. Never by writing the file with
+   `Bash/jq/sed/echo` (those paths bypass PreToolUse). Only a legacy ticket (the legacy file,
+   `docs/LEGACY-STATE.md`) is still written by copying the helper's stdout into a full-file `Write`.
 5. Am I writing product source? → **With `Write` or `Edit`, never with a shell command.**
    `cat >`, `echo >`, `tee`, `sed -i`, a heredoc: every one of those bypasses PreToolUse, which is
    the guard that answers whether this phase may write this file at all. A phase that is not allowed
@@ -318,7 +325,7 @@ and may share the promise; the arrows themselves go one per banner, one per ok.
 
 ## Autonomy
 
-`.daw-state.json` carries `autonomy`, set in CLASSIFY. Absent or `null` reads as `"assisted"`.
+`daw/tickets/<ID>/state.json` carries `autonomy`, set in CLASSIFY. Absent or `null` reads as `"assisted"`.
 
 **`assisted`** — what everything above describes: every arrow waits for the user. The arrow the
 user's own message just took — `IDLE→CLASSIFY` in the response to the request that names it — is
@@ -384,7 +391,7 @@ Artifact paths are derived from the ticket, not stored in the state. Full table 
 
 # Phase Router
 
-Read `phase` from `.daw-state.json`. Apply the corresponding section's rules STRICTLY. Do not read
+Read `phase` from `daw/tickets/<ID>/state.json`. Apply the corresponding section's rules STRICTLY. Do not read
 any other section.
 
 ---
@@ -590,27 +597,29 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
 
 1. **Never load files from a phase other than `phase`.**
 2. **An action from another phase →** "That action belongs to [X]. We are in [Y]."
-3. **Every change to `.daw-state.json` → an entry in `history`, per the schema in
+3. **Every change to `daw/tickets/<ID>/state.json` → an entry in `history`, per the schema in
    `.daw/rules/state.instructions.md`.** **Append-only:** the new entry ALWAYS goes at the **end**
-   of the array — never prepend, reorder or mutate previous entries. **Atomic — `transition.py`
-   helper (primary) or a full `Write` (fallback):** `phase`, the corresponding `gate` and the
-   `history` entry all go in **a single write**. Primary path: run
-   `.daw/scripts/transition.py --to <PHASE> --action "<reason>" [--gate <g>...] [--tier <TIER>]
-   [--ticket <ID>]` (once per transition) and copy its stdout into a `Write` of the state. `--tier`
-   (an enum) and `--ticket` are the metadata the helper sets — **set the ticket on the edge that
-   classifies the request**, because a gate cannot be claimed without one: the ticket is how every
-   receipt finds its document. `title`/`tracker` you fill in the SAME `Write`. Fallback:
-   compose the full-file `Write` by hand (header + history together). **NEVER** transition the state
-   with `Edit` (it cannot touch the header at the top and append to history at the end in one
-   operation) or with `Bash/jq/sed/echo` (those writes bypass PreToolUse). `Edit` is only valid for
-   in-phase updates that do NOT change `phase`. **Shape:** `{timestamp, from, to, action, ticket,
+   of the array — never prepend, reorder or mutate previous entries.
+   **Shape:** `{timestamp, from, to, action, ticket,
    tier}` — `from`/`to`/`action` are required even on resets or abandons to IDLE, and `ticket`/`tier`
    are what make the entry attributable after a closeout wipes them from the header (the helper
    stamps both; see `.daw/rules/state.instructions.md`). No other keys.
+   **Atomic, and only through `transition.py --write`:** `phase`, the corresponding `gate` and the
+   new entry all go in **a single write**. Run `.daw/scripts/transition.py --to <PHASE>
+   --action "<reason>" [--gate <g>...] [--tier <TIER>] [--ticket <ID>] [--title "<title>"]
+   [--tracker <ref>] --write` (once per transition); leaving CLASSIFY also takes
+   `--branch-name <short-name>`. The helper validates, writes and commits the ticket's folder
+   itself; without `--write` it only prints a preview. `--tier` (an enum) and `--ticket` are the
+   metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
+   gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
+   updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any
+   `Write`, `Edit` or `Bash/jq/sed/echo` write inside `daw/tickets/`. A legacy ticket only
+   (`docs/LEGACY-STATE.md`) keeps the old path: copy the helper's stdout into a full-file `Write` of
+   the legacy file, never an `Edit` for a phase change.
    (The `validate-state-transition.sh` hook rejects prepends, truncation and phase changes without
    an entry; `validate-state-postwrite.sh` (PostToolUse) revalidates the state on disk and blocks
-   illegal transitions written by any path, including Bash — but get it right the first time with
-   Write.)
+   illegal transitions written by any path, including Bash — but get it right the first time
+   with the helper.)
 4. **Corrupt state → STOP and report.** Do not self-repair.
 5. **`/daw-status`, `/daw-self-check`, `/daw-context-check` and `/daw-help`** are available in EVERY
    phase. None of them writes to the state or sets a gate.

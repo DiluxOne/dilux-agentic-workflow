@@ -30,8 +30,8 @@ what the implementation is judged against.
 ## Inputs
 - The OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (for
   FEATURE, once `gates.define` is true)
-- The ticket info in `.daw-state.json` (for FIX)
-- The `tier` from `.daw-state.json`
+- The ticket info in `daw/tickets/<ID>/state.json` (for FIX)
+- The `tier` from `daw/tickets/<ID>/state.json`
 - The project's architecture conventions (`AGENTS.md`)
 
 ## Execution Protocol
@@ -400,7 +400,7 @@ Low — the only caller is the config writer, and its output is asserted byte fo
 └─────────────────────────────────────────────────────────┘
 ```
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.spec` → `true` once the user approves the spec. The path is derived from the ticket:
   `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md`.
 - `block` → `"1/N"` where N is the number of blocks (FEATURE only, indicating the current block).

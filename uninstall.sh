@@ -3,7 +3,7 @@
 #
 #   bash uninstall.sh [/path/to/repo] [--plan] [--force] [--yes]
 #
-# Removes the method (.daw/), the runtime (.daw-state.json, .daw-paused/,
+# Removes the method (.daw/), the runtime (the legacy state file, .daw-paused/,
 # .daw-sessions/, .daw-work/), each installed tool's wiring, and the DAW block
 # from the context files and .gitignore.
 #

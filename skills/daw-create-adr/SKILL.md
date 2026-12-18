@@ -122,7 +122,7 @@ The user invokes `/daw-create-adr <title>`.
   new ADR that names the one it replaces, and set the old one's `Status` to
   `Superseded by ADR-NNN`. Correcting a typo is fine; correcting the past is not.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - None. This skill does not modify the pipeline's state.
 
 ## Language

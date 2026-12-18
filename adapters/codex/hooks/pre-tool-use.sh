@@ -20,7 +20,6 @@ if [ ! -f "$DAW/scripts/hook-gate.py" ] && [ -n "$PLUGIN_ROOT" ] \
   DAW="$PLUGIN_ROOT/daw"
 fi
 GATE="$DAW/scripts/hook-gate.py"
-STATE="$REPO/.daw-state.json"
 GRAPH="$DAW/rules/transition-graph.json"
 
 # Not installed here → say nothing and allow. A hook is not the place to
@@ -31,4 +30,4 @@ command -v python3 >/dev/null 2>&1 || {
   exit 2
 }
 
-exec python3 "$GATE" --dialect codex --mode pre --state "$STATE" --graph "$GRAPH" --repo "$REPO" --method "$DAW"
+exec python3 "$GATE" --dialect codex --mode pre --graph "$GRAPH" --repo "$REPO" --method "$DAW"

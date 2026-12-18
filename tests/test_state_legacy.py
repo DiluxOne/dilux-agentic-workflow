@@ -1,0 +1,153 @@
+"""#102 C7: a ticket opened before the update keeps `.daw-state.json` until it
+closes, judged by today's rules and paths, and no new ticket starts in that
+checkout while it is open.
+
+The legacy ticket is opened the way it was before #102 (an explicit `--state`
+naming the legacy file) and then driven as the model drives it now, with no
+`--state`: the resolver finds the legacy file. No model, no network.
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+GATE = os.path.join(SCRIPTS, "hook-gate.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+LEGACY = ".daw-state.json"
+TICKET = "FIX-003"
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def repo(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    d = tmp_path / "project"
+    d.mkdir()
+    git(d, "init", "-q", "-b", "main")
+    (d / "README.md").write_text("# project\n")
+    (d / ".gitignore").write_text(".daw-state.json\n.daw-sessions/\n.daw-work/\n"
+                                  ".daw-journal.jsonl\n")
+    git(d, "add", "-A")
+    git(d, "commit", "-q", "-m", "init")
+    git(d, "checkout", "-q", "-b", "fix/FIX-003-typo-log")
+    return d
+
+
+def transition(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def receipt(repo, rel, prefix, tier="QUICK-FIX"):
+    text = (repo / rel).read_text()
+    name = "%s-validated-%s" % (prefix, hashlib.sha256(text.encode("utf-8")).hexdigest()[:12])
+    (repo / ".daw-sessions").mkdir(exist_ok=True)
+    (repo / ".daw-sessions" / name).write_text("%s\ntier: %s\n" % (os.path.basename(rel), tier))
+    with open(repo / ".daw-journal.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "receipt", "name": name, "file": os.path.basename(rel),
+                             "tier": tier}, sort_keys=True) + "\n")
+
+
+def doc(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def legacy_ticket_in_define(repo):
+    """Opened before the update: the state is the legacy file at the root."""
+    r = transition(repo, "--state", LEGACY, "--to", "CLASSIFY", "--action", "classify: a typo",
+                   "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
+    r = transition(repo, "--state", LEGACY, "--to", "DEFINE", "--tier", "QUICK-FIX",
+                   "--ticket", TICKET, "--title", "a typo", "--action", "classified", "--write")
+    assert r.returncode == 0, r.stderr
+
+
+def state(repo):
+    return json.loads((repo / LEGACY).read_text())
+
+
+def pre_hook(repo, rel):
+    event = json.dumps({"tool_name": "Write",
+                        "tool_input": {"file_path": rel, "content": "x = 1\n"}})
+    return subprocess.run([sys.executable, GATE, "--mode", "pre", "--graph", GRAPH,
+                           "--repo", str(repo)], input=event, capture_output=True, text=True)
+
+
+def test_c7_a_legacy_ticket_continues_to_closeout_on_todays_paths(repo):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    legacy_ticket_in_define(repo)
+    head = git(repo, "rev-parse", "HEAD")
+    assert daw_state.resolve(str(repo)) == ("legacy", str(repo / LEGACY), None)
+
+    # Judged by today's rules: no source in DEFINE, read from the legacy file.
+    r = pre_hook(repo, "src/app.py")
+    assert r.returncode == 2 and "DEFINE" in r.stderr, r.stderr
+    # A new ticket cannot start while it is open.
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: another thing", "--write")
+    assert r.returncode == 2
+    assert "legacy" in r.stderr and "Finish or pause it" in r.stderr, r.stderr
+
+    doc(repo, "docs/daw/prd/fix-%s.md" % TICKET, "# Fix\n\nThe typo.\n")
+    receipt(repo, "docs/daw/prd/fix-%s.md" % TICKET, "prd")
+    for args in (("--claim", "define"), ("--to", "CODE", "--action", "brief approved")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    assert state(repo)["phase"] == "CODE"
+    assert pre_hook(repo, "src/app.py").returncode == 0     # CODE writes source
+
+    doc(repo, "docs/daw/reports/tests-%s.md" % TICKET, "# Tests\n\nAll green.\n")
+    receipt(repo, "docs/daw/reports/tests-%s.md" % TICKET, "tests")
+    doc(repo, "docs/daw/security/sast-%s.md" % TICKET, "# SAST\n\nNothing found.\n")
+    receipt(repo, "docs/daw/security/sast-%s.md" % TICKET, "sast")
+    doc(repo, "docs/daw/specs/decisions-%s.md" % TICKET,
+        "No decisions were approved outside the spec during this ticket.\n")
+    for args in (("--claim", "tests", "--claim", "sast"),
+                 ("--to", "CLOSEOUT", "--action", "implemented")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    assert state(repo)["phase"] == "CLOSEOUT"
+
+    # Today's paths, all the way: no ticket folder, no CLASSIFY file, no
+    # commit of DAW's, and the branch is the one the ticket was opened on.
+    assert not (repo / "daw").exists()
+    assert not (repo / ".daw-sessions" / "classify.json").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == "fix/FIX-003-typo-log"
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: another thing", "--write")
+    assert r.returncode == 2 and "legacy" in r.stderr
+
+
+def test_c7_once_the_legacy_ticket_is_closed_a_new_ticket_starts_in_the_classify_file(repo):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    legacy_ticket_in_define(repo)
+    r = transition(repo, "--to", "IDLE", "--action", "abandon: not worth it", "--write")
+    assert r.returncode == 0, r.stderr
+    assert state(repo)["phase"] == "IDLE"
+    assert daw_state.resolve(str(repo))[0] == "none"
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: another thing", "--write")
+    assert r.returncode == 0, r.stderr
+    assert (repo / ".daw-sessions" / "classify.json").is_file()
+    assert state(repo)["phase"] == "IDLE"          # the legacy file is left as it closed

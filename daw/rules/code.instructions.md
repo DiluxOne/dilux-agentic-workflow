@@ -1,13 +1,13 @@
 ---
 applyTo: '**'
-version: 2.5.0
+version: 2.6.0
 ---
 
 # Phase 3: CODE (Implementation)
 
 **Goal:** implement the solution per the approved spec/fix-plan.
 
-Read `.daw-state.json.tier` to determine your behavior.
+Read the state's `tier` to determine your behavior.
 
 ---
 

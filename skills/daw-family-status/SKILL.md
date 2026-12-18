@@ -23,7 +23,7 @@ It writes NOTHING, in this repo or any other. When the verdict is a row update, 
 ## Protocol
 
 1. **Resolve the initiative's ticket.** The user's argument wins. Without one: the standing
-   repo's `.daw-state.json` ticket, or the parent named in its PRD's family row. Two candidates
+   repo's `daw/tickets/<ID>/state.json` ticket, or the parent named in its PRD's family row. Two candidates
    → ask, one line.
 
 2. **Ask the conductor** (script, not memory):
@@ -58,7 +58,7 @@ It writes NOTHING, in this repo or any other. When the verdict is a row update, 
 - N/A — this skill is informational; it has no verdict of its own. The conductor's exit code 2
   means "could not answer", never "the initiative is stuck".
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - NONE. This skill is strictly read-only.
 
 ## Language

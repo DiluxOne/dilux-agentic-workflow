@@ -7,7 +7,7 @@ version: 2.15.0
 
 **Goal:** make sure the requirements are documented before planning.
 
-Read `.daw-state.json.tier` to determine your behavior.
+Read the state's `tier` to determine your behavior.
 
 ---
 
@@ -531,7 +531,7 @@ Then rename the branch to `feat/{TICKET}a-short-name` (or create it and discard 
 > ticket: its history entries are stamped with the parent, and a header naming the sub-ticket
 > makes every one of them unattributable. The pre-write hook refuses it and names this path.
 >
-> It used to say "update `.daw-state.json`: `ticket` → `{TICKET}a`", and that instruction is what
+> It used to say "update `daw/tickets/<ID>/state.json`: `ticket` → `{TICKET}a`", and that instruction is what
 > produced the worst failure this method has had. The write was accepted at the time and condemned
 > a moment later by the post-write net, on every subsequent tool call, with no legal way back — the
 > header could not return without a history entry, and the entry it needed was not an edge in the
@@ -625,7 +625,7 @@ Wait for the user's explicit confirmation.
 1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the PRD, and the RCA if the
    tier is FIX. Documentation commit — `📝 docs`, never source code. Thinking that is not committed
    is thinking that gets lost the day the ticket is abandoned or the branch is deleted.
-2. Update `.daw-state.json`:
+2. Update `daw/tickets/<ID>/state.json`:
    - `phase` → `"PLAN"`
    - Add `"define": true` to `gates`
    - Add an entry to `history`: transition DEFINE → PLAN, **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`)

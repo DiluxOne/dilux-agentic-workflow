@@ -13,7 +13,7 @@ Creates a commit following Gitmoji + Conventional Commits, with mandatory AI att
 
 ## Inputs
 - The staged changes in git.
-- `.daw-state.json` for the ticket and tier.
+- `daw/tickets/<ID>/state.json` for the ticket and tier.
 - `.daw/rules/commits.instructions.md` for the format and the gitmoji reference table.
 
 ## Execution Protocol
@@ -55,7 +55,7 @@ AI-assisted: yes
      security, 🔥 delete, ⚡ perf). The full palette is available in any tier — the tier only
      provides the default when nothing fits better.
    - Include the tracker ticket in parentheses at the end of the first line if
-     `.daw-state.json.tracker` is not null.
+     the state's `tracker` is not null.
 
 7. Write that exact message to `.daw-work/commit-message.txt` and **present it — in full.**
    Under `assisted`, **end your turn**: the file is the message, it is what will be committed, so
@@ -77,8 +77,8 @@ restated here** — a rule written twice is a rule that will be changed once.
 
 The two worth repeating, because they are about *this* skill's behaviour:
 
-- **Never `git add .daw-state.json`.** It is the pipeline's runtime, it is gitignored, and a
-  committed state file makes someone else's checkout claim your phase.
+- **Never edit `daw/tickets/`.** DAW writes the ticket's folder and commits it on the branch; your
+  commit may carry it as DAW left it, and never a copy you changed.
 - **Never push automatically.** Ask.
 
 - **Step 7 is enforced, not promised.** While `autonomy` is `assisted`, the commit gate reads
@@ -89,7 +89,7 @@ The two worth repeating, because they are about *this* skill's behaviour:
   write tools, so the one act the pipeline never checked was the one that writes history. Presenting
   the message is still yours: the gate can hold the commit, it cannot show them the reasoning.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.commit` → `true` **when this commit is the one a closeout edge depends on — that is, in CLOSEOUT for any tier, and at the DISCOVERY closeout. Anywhere else, do not touch `gates`.** The closeout checks it
   before resetting to IDLE.
 - **In any other phase, do not touch `gates`.** DEFINE, PLAN, CODE and DISCOVERY commit their own

@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=733
+EXPECT_CHECKS=734
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
@@ -40,7 +40,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1025
+EXPECT_MUTATIONS=1039
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -1015,7 +1015,12 @@ else:
 PY
 }
 ILLEGAL='{"phase":"CLOSEOUT","tier":"FEATURE","gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLOSEOUT"}]}'
-LEGAL='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
+# A legal step is judged on an open legacy ticket (#102): a NEW ticket is
+# started by `transition.py --write` alone, so a Write of the legacy file out
+# of IDLE is not a transition any more. The step is a legacy CLASSIFY walking
+# away to IDLE, through the same Write the legacy ticket keeps until it closes.
+OPEN_LEGACY='{"phase":"CLASSIFY","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"}]}'
+LEGAL='{"phase":"IDLE","tier":null,"gates":{},"history":[{"timestamp":"2026-07-27T10:00:00Z","from":"IDLE","to":"CLASSIFY","action":"classify"},{"timestamp":"2026-07-27T10:00:01Z","from":"CLASSIFY","to":"IDLE","action":"abandon: nothing to build"}]}'
 IDLE_STATE='{"phase":"IDLE","tier":null,"gates":{},"history":[]}'
 # The one rule the pipeline is built to guarantee. The FSM only ever guarded the
 # state file, so PLAN forbidding source was a line in a prompt and nothing
@@ -1034,6 +1039,7 @@ check_adapter() {  # $1 = label, $2 = hook dir, $3 = envelope style, $4 = hook f
   else
     ok "$label refuses an illegal transition (exit 2)"
   fi
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   daw_event "$style" "$LEGAL"
   if (cd "$ALL" && CLAUDE_PROJECT_DIR="$ALL" bash "$dir/$hook" < "$EVENT") >/dev/null 2>&1; then
     ok "$label lets a legal transition through"
@@ -1970,11 +1976,14 @@ PYCHANGED
 SBA="$WORK/autonomy-boot"; mkdir -p "$SBA"; git -C "$SBA" init -q .
 mkdir -p "$SBA/.daw"; : > "$SBA/.daw/orchestrator.md"
 python3 "$SELF/daw/scripts/session-boot.py" --repo "$SBA" --session-id a1 >/dev/null 2>&1
-python3 - "$SBA" <<'PYSB' && ok "a freshly materialised state carries `autonomy`, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
+python3 - "$SBA" "$SELF" <<'PYSB' && ok "a fresh checkout is IDLE with no state file (#102), and the state's schema carries autonomy, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
 import json, os, sys
-st = json.load(open(os.path.join(sys.argv[1], ".daw-state.json"), encoding="utf-8"))
-assert "autonomy" in st, "the materialised state has no `autonomy` key"
-assert st["autonomy"] is None, f"a fresh state opts into a mode: {st['autonomy']!r}"
+assert not os.listdir(os.path.join(sys.argv[1], ".daw-sessions")) or \
+    not os.path.exists(os.path.join(sys.argv[1], ".daw-sessions", "classify.json")), \
+    "the session boot wrote a state at IDLE"
+schema = json.load(open(os.path.join(sys.argv[2], "daw", "state.schema.json"), encoding="utf-8"))
+assert "autonomy" in schema["properties"], "the state's schema has no `autonomy` key"
+assert None in schema["properties"]["autonomy"]["enum"], "a fresh state cannot leave the mode unset"
 PYSB
 
 # `ticket` was the only header field with no shape check. A ticket of the wrong
@@ -2471,7 +2480,7 @@ assert "one in-phase entry" in same.lower() and "--claim" in same, \
 apart = refusal(st("DEFINE", H), st("CODE", H + [{"timestamp": "2026-01-01T00:02:00Z",
                                                   "from": "PLAN", "to": "CODE", "action": "c",
                                                   "tier": "FEATURE", "ticket": "T-1"}]))
-assert "re-read" in apart.lower() and ".daw-state.json" in apart, \
+assert "re-read" in apart.lower() and "state file" in apart, \
     "the mismatch names the two phases and no way back: " + apart[:200]
 PYSAYSHOW
 
@@ -5108,9 +5117,9 @@ graph = os.path.join(src, "daw/rules/transition-graph.json")
 r = run(sys.executable, helper, "--to", "CLASSIFY", "--action", "start", "--graph", graph,
         "--write", cwd=sibling)
 assert r.returncode == 0, "the helper could not resolve a root inside a worktree: " + (r.stdout + r.stderr)[:200]
-assert os.path.exists(os.path.join(sibling, ".daw-state.json")), \
+assert os.path.exists(os.path.join(sibling, ".daw-sessions", "classify.json")), \
     "the worktree's own root was skipped"
-assert not os.path.exists(os.path.join(main, ".daw-state.json")), \
+assert not os.path.exists(os.path.join(main, ".daw-sessions", "classify.json")), \
     "the state landed in the main checkout, not in the worktree the work is in"
 PYWORKTREE
 
@@ -5523,9 +5532,9 @@ esac
 DI="$WORK/dropin-writes"; mkdir -p "$DI"; git -C "$DI" init -q .
 bash "$SELF/install.sh" "$DI" --target claude >/dev/null 2>&1
 python3 "$DI/.daw/scripts/session-boot.py" --repo "$DI" --session-id di1 >/dev/null 2>&1
-[ -f "$DI/.daw-state.json" ] \
-  && ok "while a drop-in still materialises the state, as it always did" \
-  || bad "the drop-in stopped creating its state file — every existing install regressed"
+[ -f "$DI/.gitignore" ] && grep -qF ".daw-sessions/" "$DI/.gitignore" && [ ! -e "$DI/.daw-state.json" ] \
+  && ok "while a drop-in still keeps its runtime out of git, and writes no state at IDLE (#102)" \
+  || bad "the drop-in stopped finishing its install — every existing install regressed"
 
 # ── A plugin manifest is only as good as the paths in it ─────────────────────
 #
@@ -9057,7 +9066,7 @@ CN="$WORK/compact-nudge"; mkdir -p "$CN"; git -C "$CN" init -q .
 CNOUT="$(python3 "$SELF/daw/scripts/session-boot.py" --repo "$CN" --method "$SELF/daw" \
           --compact --format text 2>&1)"
 CN_MISS=""
-for NEEDLE in "orchestrator.md" ".daw-state.json" "Router: Phase" "status line" "Do NOT answer"; do
+for NEEDLE in "orchestrator.md" "state.json" "Router: Phase" "status line" "Do NOT answer"; do
   case "$CNOUT" in *"$NEEDLE"*) ;; *) CN_MISS="$CN_MISS '$NEEDLE'" ;; esac
 done
 [ -z "$CN_MISS" ] \
@@ -10166,9 +10175,9 @@ OUT="$( (cd "$SB2" && CLAUDE_PROJECT_DIR="$SB2" bash "$SB2/.claude/hooks/session
 printf '%s' "$OUT" | grep -q "orchestrator" \
   && ok "Claude's session boot puts the orchestrator in front of the model" \
   || bad "the session boot emitted nothing — the pipeline never starts and nothing reports it"
-[ -f "$SB2/.daw-state.json" ] \
-  && ok "and it materialises the state file" \
-  || bad "the session boot did not create the state, so the first write has nothing to judge"
+[ ! -e "$SB2/.daw-state.json" ] && [ ! -e "$SB2/.daw-sessions/classify.json" ] \
+  && ok "and it writes no state at IDLE: no state file is IDLE (#102)" \
+  || bad "the session boot wrote a state at IDLE, which the resolver would read as a ticket"
 
 # ── Each dialect's verdict, in that dialect ───────────────────────────────────
 # Only Copilot's JSON was ever asserted. The other three read a different field,
@@ -10390,6 +10399,9 @@ elif os.path.exists(live):
     os.remove(live)
 os.makedirs(live, exist_ok=True)
 state = os.path.join(repo, ".daw-state.json")
+if not os.path.exists(state):
+    # No state file is IDLE now (#102): plant one, so a climb has something to hit.
+    open(state, "w", encoding="utf-8").write('{"phase": "IDLE"}\n')
 before = open(state, "rb").read() if os.path.exists(state) else None
 assert before is not None, "this repository has no state file, so the case cannot be planted"
 run("../../.daw-state.json")
@@ -12173,7 +12185,7 @@ CLAIMS = {
     "daw-init":              ["daw_init.py", "openspec init", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],
     "daw-self-check":        ["INCONSISTENCY", "```bash"],
-    "daw-status":            [".daw-state.json"],
+    "daw-status":            ["daw/tickets/<ID>/state.json"],
     "daw-test":              ["validate_tests.py", "docs/daw/reports/tests-"],
     "daw-threat-modeling":   ["validate_threat.py", "docs/daw/security/threat-"],
     "daw-validate-arch":     ["architecture", "AGENTS.md"],
@@ -13285,9 +13297,11 @@ PROBE
   node "$WORK/opencode-probe.mjs" "$ILLEGAL" >/dev/null 2>&1 \
     && bad "OpenCode: an illegal transition was ALLOWED through the plugin" \
     || ok "OpenCode refuses an illegal transition (the plugin throws)"
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   node "$WORK/opencode-probe.mjs" "$LEGAL" >/dev/null 2>&1 \
     && ok "OpenCode lets a legal transition through" \
     || bad "OpenCode blocks a LEGAL transition"
+  printf '%s' "$IDLE_STATE" > "$ALL/.daw-state.json"
 
   cat > "$WORK/opencode-src-probe.mjs" <<PROBE
 import { DawPlugin } from "$ALL/.opencode/plugins/daw.js"
@@ -13455,9 +13469,12 @@ PROBE
     || bad "OpenCode V2: an illegal transition was ALLOWED — the V2 gate is not registered or does not refuse"
   V2_STATE_CASES=$(python3 -c 'import json,sys; print(json.dumps([["write", {"path": sys.argv[1], "content": sys.argv[2]}]]))' \
                      "$ALL/.daw-state.json" "$LEGAL")
+  _v2_before=$(cat "$ALL/.daw-state.json" 2>/dev/null || true)
+  printf '%s' "$OPEN_LEGACY" > "$ALL/.daw-state.json"
   [ "$(v2pre "$V2_STATE_CASES")" = "[false]" ] \
     && ok "OpenCode V2 lets a legal transition through" \
     || bad "OpenCode V2 blocks a LEGAL transition"
+  printf '%s' "$_v2_before" > "$ALL/.daw-state.json"
   # Product source in PLAN, through each V2 write tool and its own argument
   # names. `patch` carries its path only inside `patchText`: without reading it
   # from there the gate has no path and the write sails through unjudged.
@@ -14037,6 +14054,11 @@ runtime = set(ast.literal_eval(m.group(1)))
 start = sh.index("'# BEGIN DAW")
 end = sh.index("'# END DAW", start)
 shipped = set(re.findall(r"^\s*'(\.[^']+)'\s*\\?$", sh[start:end], re.M))
+# The legacy state file is written through its variable, the one line that
+# names it (#102, docs/LEGACY-STATE.md).
+legacy = re.search(r'^LEGACY_STATE_FILE="([^"]+)"', sh, re.M)
+if legacy and re.search(r'^\s*"\$LEGACY_STATE_FILE"\s*\\?$', sh[start:end], re.M):
+    shipped.add(legacy.group(1))
 assert shipped, "the installer's .gitignore block has no entries to compare"
 assert shipped == runtime, (
     "the installer ignores %s and the runtime ignores %s; the difference is %s"

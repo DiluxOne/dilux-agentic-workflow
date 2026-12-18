@@ -63,7 +63,8 @@ def _inside(repo, path):
 
 def _phase(repo):
     """The pipeline's phase, IDLE when nothing has started, None when unreadable."""
-    path = os.path.join(repo, ".daw-state.json")
+    import daw_state
+    path = daw_state.state_path(repo)
     if not os.path.exists(path):
         return "IDLE"
     try:

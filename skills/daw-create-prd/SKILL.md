@@ -42,14 +42,14 @@ another language? If yes it is a requirement. If no it is design.
 - The user's request (a description of the feature or change)
 - Existing changes in `openspec/changes/` and specs in `openspec/specs/` (to detect duplicates or
   to update)
-- `.daw-state.json` (ticket, tier)
+- `daw/tickets/<ID>/state.json` (ticket, tier)
 - The project's stack: the "Stack" section of `AGENTS.md`
 
 ## Execution Protocol
 
 ### Branch: tier = QUICK-FIX
 
-If `.daw-state.json` has `tier == "QUICK-FIX"`, do NOT produce a change. Produce a **4-line
+If `daw/tickets/<ID>/state.json` has `tier == "QUICK-FIX"`, do NOT produce a change. Produce a **4-line
 fix-brief** and mark the `define` gate:
 
 - **Path:** `docs/daw/prd/fix-{ticket}.md` (the convention is defined in
@@ -224,7 +224,7 @@ THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
 └─────────────────────────────────────────────────────────┘
 ```
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.define` → `true` once the user approves the change. The path is derived from the ticket:
   `openspec/changes/{ticket-lowercase}-*`.
 - `gates.define` → `true` for tier QUICK-FIX, once the 4-section fix-brief is produced and

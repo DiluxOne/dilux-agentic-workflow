@@ -331,7 +331,9 @@ def write_members(root, local, ws_slug, push=False):
                        else "master" if "master" in branches else head)
         mid_ticket = False
         try:
-            st = json.load(open(os.path.join(clone, ".daw-state.json"), encoding="utf-8"))
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import daw_state
+            st = json.load(open(daw_state.state_path(clone), encoding="utf-8"))
             mid_ticket = (st or {}).get("phase", "IDLE") != "IDLE"
         except (OSError, ValueError):
             pass
