@@ -717,6 +717,14 @@ def _evidence_for_edge(root, old_state, new_state):
     return [n for n in dict.fromkeys(names) if os.path.isfile(os.path.join(work, n))]
 
 
+def _digest_of_file(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return daw_receipt.digest_of(fh.read())
+    except (OSError, UnicodeDecodeError):
+        return "unreadable"
+
+
 def _record_proof(root, dest, vt, old_state, new_state):
     """Journal the step, render `history.md` and copy the edge's evidence into
     the ticket's folder. Returns the undo for a refused commit."""
@@ -726,10 +734,12 @@ def _record_proof(root, dest, vt, old_state, new_state):
     old_h = len(old_state.get("history") or [])
     if len(new_state.get("history") or []) > old_h:
         names = _evidence_for_edge(root, old_state, new_state)
+    names_and_receipts = names + ["impact-validated-%s" % _digest_of_file(
+        os.path.join(root, ".daw-work", n)) for n in names if n.startswith("impact-")]
     saved = _snapshot([daw_state.ticket_journal_path(root, ticket),
                        daw_state.journal_path(root),
                        daw_state.history_path(root, ticket)]
-                      + [os.path.join(evidence, n) for n in names])
+                      + [os.path.join(evidence, n) for n in names_and_receipts])
     copied = []
     for name in names:
         src = os.path.join(root, ".daw-work", name)
@@ -743,6 +753,13 @@ def _record_proof(root, dest, vt, old_state, new_state):
             continue
         copied.append({"record": "evidence", "name": name, "ticket": ticket,
                        "digest": hashlib.sha256(data).hexdigest()[:12]})
+        if name.startswith("impact-"):
+            # …and the receipt its validation earned, written in CLASSIFY,
+            # where nothing had a folder yet: DAW puts it beside the verdict.
+            receipt = "impact-validated-%s" % _digest_of_file(src)
+            held = os.path.join(daw_state.receipts_dir(root, None), receipt)
+            if os.path.isfile(held):
+                shutil.copyfile(held, os.path.join(evidence, receipt))
     vt.record_journal(dest)
     if copied:
         vt._journal_append(dest, copied)

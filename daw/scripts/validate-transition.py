@@ -3688,6 +3688,17 @@ def goback_gate(root, old_state, new_state, graph):
         "question stays on disk, in a file the audit reads." % lane)
 
 
+def _evidence_path(root, ticket, name):
+    """Where a gate reads the evidence `name`: the agent's draft in
+    `.daw-work/` while it is there, else the copy DAW took into the ticket's
+    `evidence/` when the edge accepted it (#103, B1), which a clone has."""
+    draft = os.path.join(root, ".daw-work", name)
+    proof = daw_state.proof_ticket_for(root, ticket)
+    if proof and not os.path.exists(draft):
+        return os.path.join(daw_state.evidence_dir(root, proof), name)
+    return draft
+
+
 def context_check_missing(root, old_state, new_state):
     """The classify edge carries proof the repo's own config was compared to
     what the context file tells DAW — or it does not leave CLASSIFY.
@@ -3723,7 +3734,7 @@ def context_check_missing(root, old_state, new_state):
     names = ["context-check-%s.md" % ticket] if ticket else []
     names.append("context-check.md")
     for name in names:
-        path = os.path.join(root, ".daw-work", name)
+        path = _evidence_path(root, ticket, name)
         try:
             with open(path, encoding="utf-8") as fh:
                 if fh.read().strip():
@@ -3772,7 +3783,7 @@ def impact_receipt_missing(root, old_state, new_state):
         return None                     # no family — the single-repo flow owns this edge
     ticket = new_state.get("ticket") or entry.get("ticket")
     name = "impact-%s.md" % ticket if ticket else "impact.md"
-    path = os.path.join(root, ".daw-work", name)
+    path = _evidence_path(root, ticket, name)
     try:
         content = open(path, encoding="utf-8").read()
     except OSError:
@@ -3787,8 +3798,10 @@ def impact_receipt_missing(root, old_state, new_state):
     if not content.strip():
         return "no impact verdict is on disk: " + ask
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
-    receipt = os.path.join(root, ".daw-sessions", "impact-validated-%s" % digest)
-    if not os.path.exists(receipt):
+    receipt = "impact-validated-%s" % digest
+    if not any(os.path.exists(os.path.join(where, receipt)) for where in (
+            _receipts_dir(root, ticket),
+            daw_state.evidence_dir(root, daw_state.proof_ticket_for(root, ticket)))):
         return (
             "the impact verdict at .daw-work/%s has no receipt for its CURRENT "
             "content — it was never validated, or it was edited after. " % name) + ask
@@ -3897,7 +3910,7 @@ def block_review_missing(root, old_block, new_block):
         finished = old_block.split("/", 1)[1]     # "K/M" -> the last block, M
     else:
         finished = new_block.split("/", 1)[0]     # "N/M" -> the block being declared done
-    path = os.path.join(root, ".daw-work", "review-block-%s.md" % finished)
+    path = _evidence_path(root, daw_state.proof_ticket(root), "review-block-%s.md" % finished)
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()

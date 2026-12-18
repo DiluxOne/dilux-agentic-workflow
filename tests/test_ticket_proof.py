@@ -443,3 +443,77 @@ def test_c7_yesterdays_sast_receipt_is_refused_and_last_weeks_spec_opens(tmp_pat
         assert "at: %s\n" % last_week in fh.read()
     assert gate(other, "spec") == "OPEN"
     assert spec_gate(other).returncode == 0
+
+
+# ── C9: the other checks that moved, each with a fault the suite catches ─────
+
+@pytest.mark.parametrize("where", ["first", "clone"])
+def test_c9_a_spent_record_in_the_folders_journal_applies(tmp_path, env, where):
+    """The corrective loop's `spent` record, in the ticket's journal, refuses a
+    receipt written before it, on the first machine and in a clone."""
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+    with open(folder(repo) / "journal.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "spent", "gates": ["spec"], "ticket": TICKET,
+                             "phase": "PLAN", "at": "2026-01-01T00:00:00Z"},
+                            sort_keys=True) + "\n")
+    git(repo, "add", "--", "daw/tickets/")
+    git(repo, "commit", "-q", "-m", "the loop", "--", "daw/tickets/")
+    target = clone(repo, tmp_path) if where == "clone" else repo
+    r = spec_gate(target)
+    assert r.returncode == 2, r.stderr
+    assert "cleared by a corrective loop" in r.stderr, r.stderr
+
+
+def test_c9_a_folder_deleted_whole_is_refused_on_this_machine(tmp_path, env):
+    """The root journal's mirror lines still name the ticket, so deleting its
+    folder (state, journal and all) is an erased history, not an IDLE."""
+    import shutil
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    shutil.rmtree(folder(repo))
+    r = hook(repo, "pre")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "is gone" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_c9_a_clone_reads_the_evidence_the_edge_accepted(tmp_path, env):
+    """The context check DAW copied into `evidence/` when the ticket left
+    CLASSIFY is what a clone, with no `.daw-work/`, reads."""
+    repo = make_repo(tmp_path)
+    to_define(repo)
+    copy = folder(repo) / "evidence" / ("context-check-%s.md" % TICKET)
+    assert copy.read_text() == "Nothing to report.\n"
+    assert any(e.get("record") == "evidence" and e.get("name") == copy.name
+               for e in journal(repo))
+    other = clone(repo, tmp_path)
+    probe = """
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("vt", sys.argv[1] + "/validate-transition.py")
+vt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vt)
+state = json.load(open(sys.argv[2], encoding="utf-8"))
+edge = next(e for e in state["history"] if e["from"] == "CLASSIFY")
+old = {"phase": "CLASSIFY", "history": state["history"][:state["history"].index(edge)]}
+print(vt.context_check_missing(".", old, state) or "OPEN")
+"""
+    r = run(other, "-c", probe, SCRIPTS, str(folder(other) / "state.json"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "OPEN", r.stdout
+
+
+def test_c9_every_test_here_is_local_with_a_second_clone_and_no_forge():
+    import re
+    with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+        src = fh.read()
+    assert '"clone", "-q", "--branch"' in src
+    assert str(tmp_dir_marker()) in src
+    # No forge CLI, no model CLI, no key: everything runs on git and python.
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src)
+    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "AZURE" + "_DEVOPS")), src)
+
+
+def tmp_dir_marker():
+    """Every repository here is made under pytest's `tmp_path`."""
+    return "make_repo(tmp_path)"

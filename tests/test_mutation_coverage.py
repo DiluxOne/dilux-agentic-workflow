@@ -63,6 +63,53 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "refusals of #100 with no fault in scripts/mutate.py: %s" % missing
 
 
+# #103: every check that moved into a ticket's folder has its fault (C9).
+REFUSALS_103 = (
+    "a validator writes its receipt to .daw-sessions/ on a ticket's branch",
+    "a ticket's receipt carries no moment",
+    "a gate reads a ticket's receipts from .daw-sessions/",
+    "a ticket's receipts are witnessed by the root journal",
+    "a ticket's journal removed whole reads as unknown, not removed",
+    "the spent records of a ticket are not read from its folder",
+    "a ticket's transitions are journalled at the root, not in its folder",
+    "the root journal keeps no mirror of a ticket's transitions",
+    "history.md is not regenerated at a transition",
+    "a hand-edited history.md is not refused",
+    "a rewritten prefix of a ticket's journal is not refused",
+    "the pre hook never asks the ticket's proof",
+    "the post hook never asks the ticket's proof",
+    "a write to a ticket's receipts, journal or history gets no reason of its own",
+    "the shell guard gives no reason of its own for a ticket's proof",
+    "a ticket's recorded config is written to .daw-sessions/",
+    "the recorded config's witness goes to the root journal",
+    "the recorded config's witness is read from the root journal",
+    "the evidence an edge accepted is not copied into the ticket's folder",
+    "a gate reads evidence only from .daw-work/",
+    "a refused edge out of CLASSIFY leaves its config in an unborn folder",
+)
+
+
+def test_103_every_check_that_moved_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in REFUSALS_103 if r not in listed]
+    assert not missing, "checks of #103 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_103_every_fault_still_applies_where_it_was_written():
+    """A fault whose anchor is gone injects nothing and is reported caught."""
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
+                        "--check-anchors"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_103_the_ticket_proof_tests_reach_no_forge_and_no_model():
+    src = _source("test_ticket_proof.py")
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src)
+    assert '"clone", "-q", "--branch"' in src, "the clone is what C2-C7 are about"
+
+
 def _source(name):
     path = os.path.join(ROOT, "tests", name)
     assert os.path.isfile(path), "tests/%s is missing" % name
