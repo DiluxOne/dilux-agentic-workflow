@@ -107,6 +107,12 @@ def journal(repo):
         return [json.loads(line) for line in fh if line.strip()]
 
 
+def commit_docs(repo, message):
+    """The agent's own commit of its documents (DAW commits only its folder)."""
+    git(repo, "add", "--", "docs")
+    git(repo, "commit", "-q", "-m", message, "--", "docs")
+
+
 def to_plan(repo):
     """A FEATURE walked from IDLE to PLAN with its define gate earned."""
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
@@ -116,6 +122,7 @@ def to_plan(repo):
                   "--action", "classified: a feature", "--write"))
     write(repo, PRD, PRD_TEXT)
     ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), PRD, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the PRD")
     ok(transition(repo, "--claim", "define", "--write"))
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
 
@@ -124,6 +131,7 @@ def earn_spec(repo):
     """The spec validated and its gate claimed: the claim's commit carries the receipt."""
     write(repo, SPEC, SPEC_TEXT)
     ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the spec")
     ok(transition(repo, "--claim", "spec", "--write"))
 
 
@@ -159,3 +167,35 @@ def test_c1_the_spec_receipt_is_in_the_folder_and_its_record_in_the_journal(tmp_
     committed = git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", "daw/tickets/FEAT-001/")
     assert "daw/tickets/FEAT-001/receipts/" + specs[0] in committed.splitlines(), committed
     assert "daw/tickets/FEAT-001/journal.jsonl" in committed.splitlines(), committed
+
+
+# ── C2: a fresh clone of the branch opens the gate on what was committed ─────
+
+def clone(repo, tmp_path, name="second"):
+    """The ticket's branch, pushed and cloned on "another machine": nothing of
+    the first checkout's `.daw-sessions/`, `.daw-work/` or root journal."""
+    git(repo, "push", "-q", "origin", BRANCH)
+    other = tmp_path / name
+    git(tmp_path, "clone", "-q", "--branch", BRANCH, str(tmp_path / "origin.git"), str(other))
+    assert not (other / ".daw-sessions").exists() and not (other / ".daw-journal.jsonl").exists()
+    return other
+
+
+def spec_gate(repo):
+    """The spec gate, asked as the model asks it: a claim, previewed."""
+    return transition(repo, "--claim", "spec")
+
+
+def test_c2_a_fresh_clone_opens_the_spec_gate_on_the_committed_receipt(tmp_path, env):
+    repo = make_repo(tmp_path)
+    to_plan(repo)
+    earn_spec(repo)
+    assert spec_gate(repo).returncode == 0
+
+    other = clone(repo, tmp_path)
+    r = spec_gate(other)
+    assert r.returncode == 0, r.stderr
+    assert "PREVIEW" in r.stderr
+    # The same receipt and the same journal the first machine wrote.
+    assert receipt_names(other) == receipt_names(repo)
+    assert journal(other) == journal(repo)
