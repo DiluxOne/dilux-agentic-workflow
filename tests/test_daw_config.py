@@ -109,7 +109,7 @@ def test_init_never_replaces_a_config_without_force(repo):
     assert out.returncode == 1 and "--force" in out.stderr
     assert daw_config.forge(str(repo)) == "azure"
     assert init(repo, "--force").returncode == 0
-    assert daw_config.load(str(repo)) == {"version": 1}
+    assert daw_config.load(str(repo)) == {"version": 1, "tickets": {"id-source": "counter"}}
 
 
 def test_init_refuses_while_a_ticket_is_running(repo):
@@ -185,7 +185,8 @@ def test_the_forge_key_validates(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
     assert _forge(str(repo)) == value
-    assert daw_config.load(str(repo)) == {"version": 1, "forge": value}
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": value,
+                                          "tickets": {"id-source": "counter"}}
 
 
 def test_no_forge_key_lets_the_remote_decide(repo):

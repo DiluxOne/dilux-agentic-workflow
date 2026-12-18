@@ -463,7 +463,7 @@ def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):
 def test_a_user_file_alone_applies(repo, home):
     write(home, "version: 1\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
-    assert daw_config.load(str(repo)) == {"version": 1}
+    assert daw_config.load(str(repo)) == {"version": 1, "tickets": {"id-source": "counter"}}
 
 
 # ── C7: `daw config show` says what is in force and who set it ────────────────
@@ -497,7 +497,9 @@ def test_config_show_reads_the_repository_level_against_the_organization(tmp_pat
     write(repo, "version: 1\nforge: github\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "repository"}}
+    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "repository"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
     write(home, "version: 1\nforge: azure\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 2 and "`forge`" in out.stderr, out.stderr
