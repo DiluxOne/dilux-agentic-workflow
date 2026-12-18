@@ -172,12 +172,12 @@ def test_c1_the_spec_receipt_is_in_the_folder_and_its_record_in_the_journal(tmp_
 
 # ── C2: a fresh clone of the branch opens the gate on what was committed ─────
 
-def clone(repo, tmp_path, name="second"):
+def clone(repo, tmp_path, name="second", branch=BRANCH):
     """The ticket's branch, pushed and cloned on "another machine": nothing of
     the first checkout's `.daw-sessions/`, `.daw-work/` or root journal."""
-    git(repo, "push", "-q", "origin", BRANCH)
+    git(repo, "push", "-q", "origin", branch)
     other = tmp_path / name
-    git(tmp_path, "clone", "-q", "--branch", BRANCH, str(tmp_path / "origin.git"), str(other))
+    git(tmp_path, "clone", "-q", "--branch", branch, str(tmp_path / "origin.git"), str(other))
     assert not (other / ".daw-sessions").exists() and not (other / ".daw-journal.jsonl").exists()
     return other
 
@@ -502,6 +502,93 @@ print(vt.context_check_missing(".", old, state) or "OPEN")
     r = run(other, "-c", probe, SCRIPTS, str(folder(other) / "state.json"))
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "OPEN", r.stdout
+
+
+def to_code(repo, impact=None):
+    """A QUICK-FIX walked from IDLE into CODE; `impact`, when given, is the
+    impact verdict the agent left in `.daw-work/` before leaving CLASSIFY."""
+    ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: a typo", "--write"))
+    write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
+    if impact is not None:
+        write(repo, ".daw-work/impact-%s.md" % TICKET, impact)
+    ok(transition(repo, "--to", "DEFINE", "--tier", "QUICK-FIX", "--ticket", TICKET,
+                  "--title", "a typo", "--branch-name", "log-typo",
+                  "--action", "classified: a quick fix", "--write"))
+    rel = "docs/daw/prd/fix-%s.md" % TICKET
+    write(repo, rel, "# Fix\n\nThe typo.\n")
+    sys.path.insert(0, SCRIPTS)
+    import daw_receipt
+    daw_receipt.write(str(repo / rel), "prd", (repo / rel).read_text(), tier="QUICK-FIX",
+                      root=str(repo))
+    commit_docs(repo, "docs: the fix")
+    ok(transition(repo, "--claim", "define", "--write"))
+    ok(transition(repo, "--to", "CODE", "--action", "brief approved", "--write"))
+
+
+def evidence_records(repo, name):
+    return [e for e in journal(repo) if e.get("record") == "evidence" and e.get("name") == name]
+
+
+VT_PROBE = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("vt", sys.argv[1] + "/validate-transition.py")
+vt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vt)
+print(vt.block_review_missing(".", None, "1/2") or "OPEN")
+"""
+
+
+def test_c9_a_block_review_is_copied_by_the_block_update_and_read_in_a_clone(tmp_path, env):
+    """`--block 1/2` (an in-phase update, no history entry) spends block 1's
+    reviews: DAW copies `review-block-1.md`, named by the block number alone,
+    into `evidence/` in the commit of that update, and a clone reads it."""
+    repo = make_repo(tmp_path)
+    to_code(repo)
+    body = "verifier: PASS, spec met\narch: PASS, conventions kept\n"
+    write(repo, ".daw-work/review-block-1.md", body)
+    ok(transition(repo, "--block", "1/2", "--write"))
+    copy = folder(repo) / "evidence" / "review-block-1.md"
+    assert copy.read_text() == body
+    assert not (folder(repo) / "evidence" / "review-block-1").exists()
+    assert len(evidence_records(repo, "review-block-1.md")) == 1
+    committed = git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "daw/tickets/%s/evidence/review-block-1.md" % TICKET in committed, committed
+    assert hook(repo, "pre").returncode == 0
+
+    other = clone(repo, tmp_path, branch="fix/%s-log-typo" % TICKET)
+    assert not (other / ".daw-work").exists()
+    r = run(other, "-c", VT_PROBE, SCRIPTS)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "OPEN", r.stdout
+
+
+def test_c9_the_impact_verdict_is_copied_only_on_the_edge_that_reads_it(tmp_path, env):
+    """The impact verdict is read on CLASSIFY -> DEFINE alone: copied there,
+    and a draft left in `.daw-work/` is not copied again by later steps."""
+    repo = make_repo(tmp_path)
+    to_code(repo, impact="Sin impacto: one repo.\n")
+    name = "impact-%s.md" % TICKET
+    write(repo, ".daw-work/" + name, "edited after the edge\n")
+    write(repo, ".daw-work/review-block-1.md", "verifier: PASS\narch: PASS\n")
+    ok(transition(repo, "--block", "1/2", "--write"))
+    assert (folder(repo) / "evidence" / name).read_text() == "Sin impacto: one repo.\n"
+    assert len(evidence_records(repo, name)) == 1
+
+
+def test_c9_a_go_back_proposal_is_not_copied(tmp_path, env):
+    """The go-back gate reads this session's proposal and seal, never a copy,
+    so DAW keeps none: nothing a gate does not read sits in `evidence/`."""
+    repo = make_repo(tmp_path)
+    to_code(repo)
+    write(repo, ".daw-work/goback-proposal.txt", "correction: CODE -> DEFINE, the brief named "
+          "the wrong file\n")
+    write(repo, ".daw-sessions/goback-seen", "0" * 64 + "\n")
+    ok(transition(repo, "--to", "DEFINE", "--action", "back: the brief named the wrong file",
+                  "--write"))
+    names = os.listdir(folder(repo) / "evidence")
+    assert not [n for n in names if n.startswith("goback")], names
+    assert not [e for e in journal(repo) if e.get("record") == "evidence"
+                and str(e.get("name", "")).startswith("goback")]
 
 
 def test_c9_every_test_here_is_local_with_a_second_clone_and_no_forge():

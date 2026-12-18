@@ -84,6 +84,10 @@ REFUSALS_103 = (
     "the recorded config's witness goes to the root journal",
     "the recorded config's witness is read from the root journal",
     "the evidence an edge accepted is not copied into the ticket's folder",
+    "a block review is copied under the whole N/M marker",
+    "a block review is copied only on a move that adds a history entry",
+    "the impact verdict is copied on every transition",
+    "a go-back proposal no gate reads is copied into the ticket's folder",
     "a gate reads evidence only from .daw-work/",
     "a refused edge out of CLASSIFY leaves its config in an unborn folder",
 )

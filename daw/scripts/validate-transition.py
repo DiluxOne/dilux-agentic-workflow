@@ -3884,6 +3884,20 @@ def _claim_event_ok(entry, key, blessed, state_path, new_state):
                 "laundering it exists to prevent." % (", ".join(names), reason))
 
 
+def finished_block(old_block, new_block):
+    """The number of the block a move of the marker declares finished, or None
+    when the move finishes none. Its review is `review-block-<that>.md`, read
+    by `block_review_missing` and copied into the ticket's `evidence/` by
+    `transition.py` (#103) from this one answer, so the two name one file."""
+    if new_block == old_block:
+        return None                     # rewriting the same value decides nothing
+    if new_block is None:
+        if not old_block:
+            return None                 # clearing a marker that was never set
+        return old_block.split("/", 1)[1]         # "K/M" -> the last block, M
+    return new_block.split("/", 1)[0]             # "N/M" -> the block being declared done
+
+
 def block_review_missing(root, old_block, new_block):
     """Advancing the block marker spends that block's two reviews — on disk.
 
@@ -3905,14 +3919,9 @@ def block_review_missing(root, old_block, new_block):
     phase — the misreading every live run makes — is refused with the
     semantics spelled out.
     """
-    if new_block == old_block:
-        return None                     # rewriting the same value decides nothing
-    if new_block is None:
-        if not old_block:
-            return None                 # clearing a marker that was never set
-        finished = old_block.split("/", 1)[1]     # "K/M" -> the last block, M
-    else:
-        finished = new_block.split("/", 1)[0]     # "N/M" -> the block being declared done
+    finished = finished_block(old_block, new_block)
+    if finished is None:
+        return None
     path = _evidence_path(root, daw_state.proof_ticket(root), "review-block-%s.md" % finished)
     try:
         with open(path, encoding="utf-8") as fh:
