@@ -2129,12 +2129,17 @@ def test_a_record_whose_texts_were_edited_is_refused_as_tampered(tmp_path, monke
     sp = os.path.join(repo, ".daw-state.json")
     with open(_record(repo)) as fh:
         rec = json.load(fh)
-    rec["organization"]["text"] = "version: 1\nspec-format: daw\n"
-    rec["effective"]["spec-format"] = "daw"
+    # An edit that still resolves to the recorded effective and origin, so
+    # only the digest of the texts can tell it was edited. (`spec-format`
+    # retired in #101: an edit setting it no longer resolves at all, and
+    # would be refused for that, never asking the digest.)
+    text = rec["organization"]["text"] or "version: 1\n"
+    rec["organization"]["text"] = text + "# edited after it was recorded\n"
     with open(_record(repo), "w") as fh:
         json.dump(rec, fh)
     why = refusal(st, _next_edge(st), state_path=sp)
     assert why and "tampered" in why
+    assert "edited after it was written" in why and "no longer resolves" not in why, why
 
 
 def test_a_record_the_journal_does_not_witness_is_refused(tmp_path, monkeypatch):

@@ -181,6 +181,23 @@ def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
     assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
 
 
+def test_c3_a_config_that_does_not_resolve_holds_the_ticket_at_classify(
+        tmp_path, home, fakes):
+    # The relaxation above is asked of `record`; this asks the helper, end to
+    # end, that a config which does not resolve keeps the ticket at CLASSIFY.
+    need()
+    fakes.add("gh", gh_workspace("version: 1\nforge: azure\n"))
+    alpha = repo(tmp_path, own="version: 1\nforge: nowhere\n")
+    classify(alpha)
+    r = leave_classify(alpha)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "does not resolve" in r.stderr and "forge" in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    with open(alpha / ".daw-state.json") as fh:
+        state = json.load(fh)
+    assert state["phase"] == "CLASSIFY" and not state.get("config")
+
+
 # ── C4: an unreachable workspace refuses, with the remedies ──────────────────
 
 def test_c4_an_unreachable_workspace_refuses_and_records_nothing(tmp_path, home, fakes):
