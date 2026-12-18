@@ -2575,10 +2575,17 @@ MUTATIONS = [
      edit(".github/workflows/verify.yml",
           "      - name: The prose agrees with the machine\n        run: python3 scripts/lint_method.py",
           "      - name: The prose agrees with the machine\n        run: python3 scripts/lint_method.py || true")),
+    # The last install is the shard job's, the one that runs the suite: the
+    # prose job installs it too, and a fault there leaves the suite's own
+    # machine as it was (#137).
     ("CI stops installing the CLI the manifest checks need, so they skip",
      edit(".github/workflows/verify.yml",
           "          npm install -g @anthropic-ai/claude-code",
-          "          true")),
+          "          true", last=True)),
+    ("a shard job runs the whole suite again, on one runner, into the time limit",
+     edit(".github/workflows/verify.yml",
+          "bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }}",
+          "bash scripts/verify_install.sh")),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
           '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
