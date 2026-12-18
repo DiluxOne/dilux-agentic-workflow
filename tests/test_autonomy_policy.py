@@ -144,3 +144,24 @@ def test_c2_without_the_file_the_lanes_medium_holds_it_for_a_person():
     autonomy = engine("autonomy")
     ok, why = decide(merged_policy(autonomy, {}))
     assert ok is False and "risk high is above the lane's medium" in why, why
+
+
+# C3 -------------------------------------------------------------------------
+
+def test_c3_an_issue_marked_critical_is_still_a_persons_merge():
+    policy = merged_policy(engine("autonomy"), repo_file())
+    ok, why = decide(policy, text=body("Critical"))
+    assert ok is False and "marked Critical" in why, why
+
+
+@pytest.mark.parametrize("path", [".github/workflows/x.yml", ".github/autonomy.yml"])
+def test_c3_a_protected_path_is_still_a_persons_merge(path):
+    policy = merged_policy(engine("autonomy"), repo_file())
+    ok, why = decide(policy, files=("daw/scripts/greeting.py", path))
+    assert ok is False and "a person merges it" in why and path in why, why
+
+
+def test_c3_a_security_issue_is_still_a_persons_merge():
+    policy = merged_policy(engine("autonomy"), repo_file())
+    ok, why = decide(policy, labels=("security",))
+    assert ok is False and "labelled security" in why, why
