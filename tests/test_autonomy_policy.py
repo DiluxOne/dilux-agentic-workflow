@@ -76,3 +76,71 @@ def test_c1_merged_with_the_organisations_policy_the_two_lanes_merge_high(capsys
         want = dict(lane)
         want.setdefault("enabled", True)
         assert merged["lanes"][name] == want, f"lane {name} changed"
+
+
+# C2 -------------------------------------------------------------------------
+
+TEST = "tests/test_greeting.py"
+CHECK = "verify / pytest"
+DECL = {"tests": [{"paths": ["tests/**"], "check": CHECK}]}
+
+
+def body(criticality="Normal"):
+    return f"""### Problem
+
+The hook greets wrongly.
+
+### Scope
+
+- The hook's greeting.
+
+### Out of scope
+
+- Nothing else.
+
+### Acceptance criteria
+
+- C1: Given the hook, when it runs, then it greets.
+
+### Criticality
+
+{criticality}
+
+### Spec: approach
+
+Say hello in the hook.
+
+### Spec: files
+
+- `daw/scripts/greeting.py`
+
+### Spec: tests
+
+- C1 → {TEST}
+"""
+
+
+def merged_policy(autonomy, repo):
+    org = org_policy(autonomy)
+    return autonomy.merge(org, repo, REPOSITORY)
+
+
+def decide(policy, text=None, files=("daw/scripts/greeting.py",), labels=()):
+    autopilot = engine("autopilot")
+    changed = list(files) + [TEST]
+    return autopilot.decide(policy, text or body(), "high", "high", "false", "true", changed, changed, "",
+                            lane_name="human-issue", issue_type="Task", criteria_verdict={"C1": True},
+                            issue_labels=list(labels), sensitive=[], widening=[],
+                            head_checks={CHECK: "success"}, required_checks=[CHECK], decl=DECL, pr_type="feat")
+
+
+def test_c2_a_high_risk_high_complexity_accepted_issue_merges_on_its_own():
+    autonomy = engine("autonomy")
+    ok, why = decide(merged_policy(autonomy, repo_file()))
+    assert ok is True, why
+
+
+def test_c2_without_the_file_the_lanes_medium_holds_it_for_a_person():
+    autonomy = engine("autonomy")
+    ok, why = decide(merged_policy(autonomy, {}))
+    assert ok is False and "risk high is above the lane's medium" in why, why
