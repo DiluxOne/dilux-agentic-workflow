@@ -383,9 +383,11 @@ is named without its count (`can the suite fail? (shard 17)`), so its name would
 disappear as the count moves; the required checks are instead the two gates that read every shard:
 `did every fault get injected?` (`coverage`) and `does the ledger still describe the suite?`
 (`kill-map-ledger`). Both run with `if: always()` and go red unless every job they need succeeded,
-because a required check that was skipped reads as passed. When the workflow that introduced this
-was applied, the required contexts were updated once, by the maintainer, with the call that sets
-them (what it already required, without a single per-shard name, and with both gates):
+because a required check that was skipped reads as passed. Until the required contexts are
+updated, branch protection still lists the old per-shard names, which no run reports any more, so
+the pull request that introduces this and the merge queue stay blocked. A maintainer updates them
+once, with the call that sets them (what it already required, without a single per-shard name,
+and with both gates):
 
 ```bash
 gh api -X PATCH repos/<owner>/<repo>/branches/main/protection/required_status_checks \
