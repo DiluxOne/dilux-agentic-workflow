@@ -37,7 +37,7 @@ step-by-step flow with its commands is in
    you work for may, and never add or remove a flow label
    (`autopilot:continue`, `needs-human`, `autopilot:*`) to move the flow:
    the bot moves it from the answer. Never finish the autopilot's pull
-   request by hand.
+   request by hand. Its branch is the autopilot's alone (rule 13).
 2. **The pull request's type fits the issue's Type**: `feat` (or any `!`)
    closes a Feature, `fix` a Bug; other types close any accepted issue.
 3. **Branch** `<type>/<number>-<short-kebab>`; **commit and title** as a
@@ -105,6 +105,17 @@ step-by-step flow with its commands is in
    Releases under the tag `dev`) is tried on DiluxOne's own sites first,
    and nothing is published without the maintainer's OK: how, in
    [DiluxOne/.github, `docs/plugin-releases.md`](https://github.com/DiluxOne/.github/blob/main/docs/plugin-releases.md#development-builds-and-how-diluxones-own-sites-use-them).
+13. **Nobody touches the autopilot's branch while it works.** While the
+   autopilot works on an issue (a run in progress, or its pull request
+   labelled `autopilot` and not claimed), nobody pushes to its branch,
+   merges `main` into it, rebases it, resolves its conflicts or adds commits
+   to it, whatever it shows: behind `main`, conflicting, a red check,
+   `needs-human`. The engine brings the branch in step with `main` and
+   resolves its conflicts itself, and a push under a run loses the run's
+   work. Instead: do nothing while the engine works; when it asks, answer
+   in words on the pull request; when it stalls, open one issue in
+   DiluxOne/.github with the full URL of the stalled item (rule 11). Only a
+   claim (`/claim` on the issue) hands the work to a person.
 <!-- dx:org:end -->
 
 ## This repository
