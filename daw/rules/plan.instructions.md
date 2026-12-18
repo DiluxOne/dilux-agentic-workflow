@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.16.0
+version: 1.17.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
