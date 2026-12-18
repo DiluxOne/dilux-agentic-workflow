@@ -242,6 +242,22 @@ def test_c1_a_fix_rca_still_wins_over_a_stray_change_with_what_openspec(repo):
         "a stray change took over a FIX ticket's sealed RCA"
 
 
+def test_c1_what_of_reads_no_prd_for_a_what_openspec_ticket_with_no_change(tmp_path):
+    # The define gate refuses such a ticket before anything reads its what;
+    # the accessor still must not hand a PRD no gate sealed to a reader.
+    r = tmp_path / "prdonly"
+    (r / "docs" / "daw" / "prd").mkdir(parents=True)
+    (r / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)).write_text(
+        "- FR-01: x\n- AC-01 (FR-01): WHEN x, THE system SHALL y.\n")
+    daw_change = _load("change_whatof_retire", os.path.join(SCRIPTS, "daw_change.py"))
+    what, source = daw_change.what_of(str(r), TICKET)
+    assert source and source.endswith("prd-%s.md" % TICKET), \
+        "a legacy ticket (no `what`) no longer reads its PRD"
+    write_state(r, what="openspec")
+    assert daw_change.what_of(str(r), TICKET) == (None, None), \
+        "what_of read a PRD for a `what: openspec` ticket"
+
+
 def test_c1_the_spec_of_a_new_feature_is_held_to_the_openspec_bridge(repo):
     write_state(repo, what="openspec", phase="PLAN")
     out = validate_spec(repo, OSD.SPEC_FEAT)
@@ -563,6 +579,10 @@ REMOVED_BRANCHES = {
         "daw/scripts/daw_init.py",
     "#101: the PRD template is back in an installed skill":
         "skills/daw-create-prd/SKILL.md",
+    "#101: a config record written before spec-format retired is refused as tampered":
+        "daw/scripts/daw_config.py",
+    "#101: what_of reads a PRD for a `what: openspec` ticket with no change":
+        "daw/scripts/daw_change.py",
 }
 
 

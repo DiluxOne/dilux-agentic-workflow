@@ -286,7 +286,8 @@ def what_of(root, ticket, prd_path=None):
     whoever passed it chose it. Otherwise `docs/daw/prd/prd-<ticket>.md`
     when it is on disk (the define gate's rule, `define_change`), else the
     ticket's change, else nothing — tickets classified before
-    DEFINE wrote changes keep their PRD. Returns `(what, source)` with source
+    DEFINE wrote changes keep their PRD; a `what: openspec` ticket with no
+    change reads nothing, never a PRD. Returns `(what, source)` with source
     the repo-relative path read, or `(None, None)` when there is nothing to
     read. ChangeError is raised for two changes for one ticket, and for a
     change whose files cannot be read: unknown is never empty.
@@ -304,6 +305,10 @@ def what_of(root, ticket, prd_path=None):
         except (OSError, UnicodeDecodeError) as exc:
             raise ChangeError("%s cannot be read (%s: %s), so its requirements are unknown, "
                               "never empty" % (change, type(exc).__name__, exc))
+    import daw_receipt  # same directory, as in `define_change`
+    if daw_receipt.ticket_what(root) == daw_receipt.WHAT_OPENSPEC:
+        # Its change is its only what: a PRD beside it was sealed by no gate.
+        return None, None
     prd = os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)
     try:
         with open(prd, encoding="utf-8") as fh:

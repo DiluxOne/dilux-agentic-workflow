@@ -81,6 +81,14 @@ def _drop_retired(data, path):
     return data
 
 
+def _without_retired(recorded):
+    """A recorded `effective` or `origin` without the retired keys, which a
+    record written before they retired still holds."""
+    if not isinstance(recorded, dict):
+        return recorded
+    return {k: v for k, v in recorded.items() if k not in RETIRED}
+
+
 def _scalar(raw, lineno):
     """One value: a quoted string, an integer, true or false, or a bare word."""
     raw = raw.strip()
@@ -871,7 +879,11 @@ def verify_record(repo, ticket, expected):
     except Invalid as why:
         raise Tampered("%s no longer resolves (%s): it was edited after it was written"
                        % (where, why))
-    if _jsonable(effective) != rec.get("effective") or origin != rec.get("origin"):
+    # A record written before a key retired still carries it in `effective`
+    # and `origin` (the schema's default, or a file's value): it does nothing
+    # now, so it is no edit, and a ticket in flight at the update moves on.
+    if _without_retired(rec.get("effective")) != _jsonable(effective) \
+            or _without_retired(rec.get("origin")) != origin:
         raise Tampered("%s: its `effective` is not what its files resolve to: it was edited "
                        "after it was written" % where)
     return effective

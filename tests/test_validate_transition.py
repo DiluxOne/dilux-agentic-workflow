@@ -2113,7 +2113,9 @@ def test_an_edited_record_is_refused_as_tampered(tmp_path, monkeypatch):
     sp = os.path.join(repo, ".daw-state.json")
     with open(_record(repo)) as fh:
         rec = json.load(fh)
-    rec["effective"]["spec-format"] = "daw"
+    # A key the schema still has (`spec-format` retired in #101, and a
+    # retired key is ignored when the record is compared).
+    rec["effective"]["forge"] = "an-edited-forge"
     with open(_record(repo), "w") as fh:
         json.dump(rec, fh)
     why = refusal(st, _next_edge(st), state_path=sp)
@@ -2122,6 +2124,27 @@ def test_an_edited_record_is_refused_as_tampered(tmp_path, monkeypatch):
     import daw_config
     with pytest.raises(daw_config.Tampered):
         daw_config.load(repo)
+
+
+def test_a_record_written_before_spec_format_retired_still_holds(tmp_path, monkeypatch):
+    # A ticket that left CLASSIFY before #101 recorded `spec-format` in its
+    # `effective` and `origin` (the schema's default, or its file's value).
+    # Updating DAW must not turn that record into a tampered one: the hook
+    # lets the ticket's next edge through, and the config still loads.
+    repo, st = _recorded_repo(tmp_path, monkeypatch)
+    sp = os.path.join(repo, ".daw-state.json")
+    with open(_record(repo)) as fh:
+        rec = json.load(fh)
+    assert "spec-format" not in rec["effective"], rec
+    for value, origin in (("daw", "default"), ("openspec", "repository")):
+        rec["effective"]["spec-format"] = value
+        rec["origin"]["spec-format"] = origin
+        with open(_record(repo), "w") as fh:
+            json.dump(rec, fh)
+        assert refusal(st, _next_edge(st), state_path=sp) is None, (value, origin)
+        sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+        import daw_config
+        assert "spec-format" not in daw_config.load(repo), (value, origin)
 
 
 def test_a_record_whose_texts_were_edited_is_refused_as_tampered(tmp_path, monkeypatch):
