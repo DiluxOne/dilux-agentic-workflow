@@ -384,3 +384,40 @@ def test_the_gate_adds_up_this_systems_reports_and_fails_with_the_cover():
     assert steps.index(results_step(gate)) < steps.index(covers[0])
     # The step is the command, so its exit is the cover's.
     assert str(covers[0]["run"]).strip().startswith("python3 scripts/suite_shards.py --cover")
+
+
+# ── What the first review found (#138) ──────────────────────────────────────
+
+def test_every_action_the_workflow_uses_is_pinned_to_a_full_commit():
+    """A tag can be moved to other code; a commit cannot. The shard job installs
+    packages on two systems and decides the required check, so every `uses:` in
+    `verify.yml` names a full commit SHA."""
+    loose = [(name, s["uses"]) for name, job in workflow()["jobs"].items()
+             for s in job.get("steps") or [] if "uses" in s
+             and not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", str(s["uses"]))]
+    assert not loose, "verify.yml uses actions not pinned to a commit: %r" % loose
+
+
+def test_a_shard_rerun_overwrites_its_own_report():
+    """A re-run of a failed shard uploads the same artifact name in the same run;
+    without `overwrite` that upload fails, and the shard cannot go green."""
+    jobs = workflow()["jobs"]
+    for name in {job for job, _run in suite_steps(jobs)}:
+        uploads = [s for s in jobs[name]["steps"] if "upload-artifact" in str(s.get("uses", ""))]
+        assert uploads, name
+        for up in uploads:
+            assert (up.get("with") or {}).get("overwrite") is True, (name, up)
+
+
+def test_a_plan_that_fails_fails_its_step(tmp_path):
+    """The plan is piped into `tee`: the step has to fail with the plan, not
+    with `tee`, or the shards read an empty plan from a green job."""
+    plan = [s for s in workflow()["jobs"]["plan"]["steps"] if "suite_shards.py --plan" in str(s.get("run", ""))]
+    assert plan, "the plan job never runs suite_shards.py --plan"
+    run = str(plan[0]["run"]).replace("python3 scripts/suite_shards.py --plan", "false")
+    # GitHub runs `run:` with `bash -e {0}` when no shell is named: no pipefail.
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"] if plan[0].get("shell") == "bash" \
+        else ["bash", "-e", "-c"]
+    out = subprocess.run(shell + [run], env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "out")),
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode != 0, "a failed plan leaves its step green"

@@ -2611,6 +2611,18 @@ MUTATIONS = [
     ("the required suite check is skipped, not red, when a shard fails",
      edit(".github/workflows/verify.yml",
           "    needs: [plan, shard, prose]\n    if: always()\n", "    needs: [plan, shard, prose]\n")),
+    # What the first review of #138 found: a tag that can move, a re-run that
+    # cannot upload, a plan whose failure the pipe hid.
+    ("the plan job runs an action a moved tag can swap under it",
+     edit(".github/workflows/verify.yml",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
+          "actions/setup-python@v7")),
+    ("a re-run of a failed shard cannot upload its report, and stays red",
+     edit(".github/workflows/verify.yml", "          overwrite: true\n", "")),
+    ("the plan fails and its step stays green, the pipe's exit being tee's",
+     edit(".github/workflows/verify.yml",
+          "          set -o pipefail\n          python3 scripts/suite_shards.py --plan",
+          "          python3 scripts/suite_shards.py --plan")),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
           '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
