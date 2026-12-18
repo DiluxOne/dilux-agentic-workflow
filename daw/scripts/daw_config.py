@@ -448,7 +448,7 @@ def _file_text(path):
 
 def read(path):
     """The validated settings in the file at `path`, as written (no defaults)."""
-    return read_text(_file_text(path))
+    return read_text(_file_text(path), path)
 
 
 def read_text(text, label="the file"):
@@ -458,7 +458,7 @@ def read_text(text, label="the file"):
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise Invalid("%s is over %d bytes" % (label, MAX_BYTES))
     data, lines = _parse(text)
-    _drop_retired(data, path)
+    _drop_retired(data, label)
     if _same(data.get("version"), 1):
         _flat(data, lines)
     schema = load_schema()

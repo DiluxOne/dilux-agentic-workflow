@@ -1308,7 +1308,7 @@ MUTATIONS = [
           '    old_what = old_state.get("what")\n    if True:\n        return\n')),
     ("#101: a config that still sets spec-format is refused instead of warned about",
      edit("daw/scripts/daw_config.py",
-          "    _drop_retired(data, path)\n", "")),
+          "    _drop_retired(data, label)\n", "")),
     ("#101: the PRD template is back in an installed skill",
      edit("skills/daw-create-prd/SKILL.md",
           "## OpenSpec Change Templates\n",

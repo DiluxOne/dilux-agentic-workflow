@@ -346,6 +346,16 @@ def test_c3_a_user_level_spec_format_is_warned_about_not_refused(tmp_path, monke
     assert "spec-format" in err and "config.yml" in err, err
 
 
+def test_c3_a_workspace_file_read_from_the_forge_warns_too(capsys):
+    # The workspace's file (#100) is read from the forge as text, through
+    # `read_text`: it is dropped and warned about under its label, as a file is.
+    data = config_module().read_text("version: 1\nspec-format: openspec\n",
+                                     "acme/ws@%s:.daw/config.yml" % ("a" * 40))
+    assert data == {"version": 1}, data
+    err = capsys.readouterr().err
+    assert "spec-format" in err and "acme/ws@" in err, err
+
+
 def test_c3_the_schema_no_longer_has_the_key_and_other_unknown_keys_stay_invalid(tmp_path,
                                                                                monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
