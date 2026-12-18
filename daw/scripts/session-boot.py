@@ -39,20 +39,6 @@ STALE_SECONDS = 2 * 60 * 60          # a marker not refreshed in 2h is a dead se
 GITIGNORE_ENTRIES = (".daw-state.json", ".daw-paused/", ".daw-sessions/",  # daw:legacy-state
                      ".daw-work/", ".daw-journal.jsonl", ".daw/**/__pycache__/")
 
-IDLE_STATE = {
-    "tier": None,
-    "phase": "IDLE",
-    "ticket": None,
-    "title": None,
-    "tracker": None,
-    "gates": {},
-    "block": None,
-    "autonomy": None,
-    "discovery": None,
-    "history": [],
-}
-
-
 def safe_id(session_id):
     """A session id arrives from the harness and is used as a FILENAME.
 

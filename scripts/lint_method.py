@@ -318,7 +318,14 @@ def check_history_stamp(root):
             # and CLASSIFY says "Append a `history` entry", so it slipped
             # through and shipped entries with no ticket. A check written
             # against your own wording agrees with your own wording.
-            if not re.search(r"(add|append)\b[^.]{0,40}`history`|`history`[^.]{0,40}\bentry",
+            # "an entry in `history`" too: the orchestrator's rule 3 says it
+            # that way since #102, and with only the two phrasings above the
+            # file the router loads every turn could drop the declared shape
+            # and the check never looked. Not any "entry in `history`": "an
+            # `abandon:` entry in `history`" names what the helper writes, it
+            # does not ask the model to compose one.
+            if not re.search(r"(add|append)\b[^.]{0,40}`history`|`history`[^.]{0,40}\bentry"
+                             r"|\ban entry in `history`",
                              line, re.I):
                 continue
             # A window, not the line. Prose wraps: CLASSIFY says "Append a

@@ -1958,7 +1958,7 @@ PYCHANGED
 SBA="$WORK/autonomy-boot"; mkdir -p "$SBA"; git -C "$SBA" init -q .
 mkdir -p "$SBA/.daw"; : > "$SBA/.daw/orchestrator.md"
 python3 "$SELF/daw/scripts/session-boot.py" --repo "$SBA" --session-id a1 >/dev/null 2>&1
-python3 - "$SBA" "$SELF" <<'PYSB' && ok "a fresh checkout is IDLE with no state file (#102), and the state's schema carries `autonomy`, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
+python3 - "$SBA" "$SELF" <<'PYSB' && ok "a fresh checkout is IDLE with no state file (#102), and the state's schema carries autonomy, so the mode has somewhere to live" || bad "the state template dropped the field the whole mode is carried in"
 import json, os, sys
 assert not os.listdir(os.path.join(sys.argv[1], ".daw-sessions")) or \
     not os.path.exists(os.path.join(sys.argv[1], ".daw-sessions", "classify.json")), \

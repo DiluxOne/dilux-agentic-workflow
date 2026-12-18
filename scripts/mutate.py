@@ -2026,9 +2026,14 @@ MUTATIONS = [
           '"pr": _pr_evidence_missing}',
           '}')),
     # The field itself: absent has to read as assisted, or every repo that
-    # upgrades is reported broken by its own self-check.
+    # upgrades is reported broken by its own self-check. The schema is where the
+    # field lives since #102: no session materialises an IDLE template any more,
+    # so the fault that deleted it from one edited a dict nothing read.
     ("the state schema forgets the autonomy field",
-     edit("daw/scripts/session-boot.py", '    "autonomy": None,\n', "")),
+     edit("daw/state.schema.json",
+          '    "autonomy": {"description": "assisted, minimal, or null (assisted).",\n'
+          '                 "type": ["string", "null"], "enum": ["assisted", "minimal", null]},\n',
+          "")),
 
     # ── What the user actually reads ─────────────────────────────────────────
     # Three defects found by installing it and using it, not by any of the above.
