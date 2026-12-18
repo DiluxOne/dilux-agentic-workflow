@@ -155,3 +155,54 @@ def test_c1_free_takes_no_id_and_a_bad_title_is_refused(tmp_path, env):
     r = daw_new(repo, "--tier", "FEATURE", "--title", "two\nlines")
     assert r.returncode != 0
     assert records(origin) == []
+
+
+# ── C2: two clones at the same time get two IDs ──────────────────────────────
+
+def race_hook(repo, script, times=1):
+    """A `pre-push` hook in `repo` that runs `script` (shell) on its first
+    `times` pushes: the remote's tip moves between the advertisement and the
+    push, deterministically."""
+    hook = repo / ".git" / "hooks" / "pre-push"
+    count = repo / ".git" / "race-count"
+    hook.write_text("#!/bin/sh\nn=$(cat %s 2>/dev/null || echo 0)\n"
+                    "if [ \"$n\" -lt %d ]; then echo $((n+1)) > %s\n%s\nfi\nexit 0\n"
+                    % (count, times, count, script))
+    hook.chmod(0o755)
+    return count
+
+
+def test_c2_two_clones_racing_get_two_ids(tmp_path, env):
+    origin = make_origin(tmp_path)
+    a = clone(tmp_path, origin, "a", id_source="counter")
+    b = tmp_path / "b"
+    git(tmp_path, "clone", "-q", str(origin), str(b))
+    assert daw_new(b, "--tier", "FEATURE", "--title", "first").returncode == 0
+    race_hook(a, "%s %s new --repo %s --tier FEATURE --title 'from b' >/dev/null 2>&1"
+              % (sys.executable, DAW, b))
+
+    r = daw_new(a, "--tier", "FEATURE", "--title", "from a")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-003"
+    assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md",
+                               "daw/tickets/FEAT-003.md"]
+    assert record_text(origin, "FEAT-002").splitlines()[0] == "# FEAT-002: from b"
+    assert record_text(origin, "FEAT-003").splitlines()[0] == "# FEAT-003: from a"
+    # Never forced: every record commit sits on the one before it.
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert log[:3] == ["daw: FEAT-003 from a", "daw: FEAT-002 from b", "daw: FEAT-001 first"]
+
+
+def test_c2_a_refusal_that_is_not_a_race_fails_at_once(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert daw_new(repo, "--tier", "FEATURE", "--title", "first").returncode == 0
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'no records today' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    calls = race_hook(repo, "true", times=100)
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "second")
+    assert r.returncode == 2
+    assert "refused" in r.stderr and "no ID was allocated" in r.stderr
+    assert calls.read_text().strip() == "1"           # one attempt: a retry changes nothing
+    assert records(origin) == ["daw/tickets/FEAT-001.md"]
