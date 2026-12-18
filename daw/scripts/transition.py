@@ -712,6 +712,22 @@ def _resume_checkout(args):
     args.state = path
 
 
+def _pre_pause_header(root, ticket):
+    """The ticket's state as its branch last committed it outside IDLE: what the
+    pause set aside. {} when git has no such version."""
+    rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.STATE_FILE)
+    code, out, _ = _git(root, "log", "--format=%H", "--", rel)
+    for sha in (out.splitlines() if code == 0 else []):
+        code, text, _ = _git(root, "show", "%s:%s" % (sha, rel))
+        try:
+            data = json.loads(text) if code == 0 else None
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("phase", "IDLE") != "IDLE":
+            return data
+    return {}
+
+
 def _drop_classify(path):
     try:
         os.unlink(path)
@@ -1015,6 +1031,14 @@ def main():
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker)
+
+    # A resume takes back what the ticket held when it was paused: the header
+    # its branch committed last in the phase it was paused in (C6).
+    if args.resume is not None:
+        _held = _pre_pause_header(daw_state.root_of(args.state), args.resume)
+        for _key in ("gates", "block", "autonomy", "title", "tracker", "discovery"):
+            if _key in _held:
+                new_state[_key] = _held[_key]
 
     # The config this ticket will use, read once, when it leaves CLASSIFY
     # (#100): the workspace's file from the forge or a sibling clone, recorded

@@ -156,3 +156,63 @@ def test_c5_two_worktrees_each_commit_only_their_own_folder(tmp_path, env):
     # Each worktree resolves its own: both closed, so both are IDLE now.
     assert daw_state.resolve(str(first))[0] == "none"
     assert daw_state.resolve(str(second))[0] == "none"
+
+
+# ── C6: a pause leaves the state on its branch, a resume takes it back ───────
+
+def _receipt(repo, rel, tier):
+    """A receipt as a validator writes it: the file, and the journal's line."""
+    import hashlib
+    text = (repo / rel).read_text()
+    name = "prd-validated-%s" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    (repo / ".daw-sessions").mkdir(exist_ok=True)
+    (repo / ".daw-sessions" / name).write_text("%s\ntier: %s\n" % (os.path.basename(rel), tier))
+    with open(repo / ".daw-journal.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "receipt", "name": name, "file": os.path.basename(rel),
+                             "tier": tier}, sort_keys=True) + "\n")
+
+
+def _to_code(repo, ticket="FIX-002"):
+    r = open_ticket(repo, ticket=ticket, short="typo-log-message", tier="QUICK-FIX")
+    assert r.returncode == 0, r.stderr
+    brief = repo / "docs" / "daw" / "prd" / ("fix-%s.md" % ticket)
+    brief.parent.mkdir(parents=True)
+    brief.write_text("# Fix %s\n\nThe log message has a typo.\n" % ticket)
+    _receipt(repo, "docs/daw/prd/fix-%s.md" % ticket, "QUICK-FIX")
+    r = transition(repo, "--claim", "define", "--write")
+    assert r.returncode == 0, r.stderr
+    r = transition(repo, "--to", "CODE", "--action", "brief approved", "--write")
+    assert r.returncode == 0, r.stderr
+    assert state_of(repo, ticket)["phase"] == "CODE"
+
+
+def test_c6_a_ticket_paused_in_code_resumes_from_the_state_on_its_branch(tmp_path, env):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    repo = make_repo(tmp_path)
+    _to_code(repo)
+    branch = "fix/FIX-002-typo-log-message"
+
+    r = transition(repo, "--to", "IDLE", "--action", "pause: the user needs the machine",
+                   "--write")
+    assert r.returncode == 0, r.stderr
+    subject, files = git(repo, "log", "-1", "--format=%s", branch), None
+    assert subject == "\U0001f527 chore(daw): CODE → IDLE (FIX-002)"
+    paused = json.loads(git(repo, "show", "%s:daw/tickets/FIX-002/state.json" % branch))
+    assert paused["phase"] == "IDLE"
+    # The checkout went back to the default branch, which names no ticket.
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == "main"
+    assert daw_state.resolve(str(repo))[0] == "none"
+
+    r = transition(repo, "--resume", "FIX-002", "--write")
+    assert r.returncode == 0, r.stderr
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == branch
+    state = state_of(repo, "FIX-002")
+    assert state["phase"] == "CODE" and state["ticket"] == "FIX-002"
+    # The state it resumed is the one committed on the branch, plus the resume.
+    assert state["history"][:-1] == paused["history"]
+    assert state["history"][-1]["action"].startswith("resume:")
+    assert state["gates"].get("define") is True
+    committed = json.loads(git(repo, "show", "HEAD:daw/tickets/FIX-002/state.json"))
+    assert committed == state
+    assert not (repo / ".daw-paused").exists()
