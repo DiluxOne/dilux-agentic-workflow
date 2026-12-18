@@ -776,7 +776,11 @@ def record_path(repo, ticket):
     if not isinstance(ticket, str) or not _TICKET.match(ticket):
         raise Invalid("the ticket %r cannot name a recorded config (letters, digits, `.`, "
                       "`_` and `-` only)" % (ticket,))
-    return os.path.join(repo, SESSIONS, "config-%s.json" % ticket)
+    # The ticket's folder (`daw/tickets/<ID>/config.json`, #103), committed
+    # with it; `.daw-sessions/` for a legacy ticket. One resolver says which.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_state
+    return daw_state.config_path(repo, ticket)
 
 
 def record_name(ticket):
@@ -859,7 +863,7 @@ def verify_record(repo, ticket, expected):
     record is missing, its digest differs from the state's or from its own
     texts, or its texts no longer resolve to its `effective`."""
     path = record_path(repo, ticket)
-    where = "%s/%s" % (SESSIONS, record_name(ticket))
+    where = os.path.relpath(path, repo).replace(os.sep, "/")
     if not isinstance(expected, dict) or not isinstance(expected.get("digest"), str):
         raise Tampered("the state's `config` is not `{workspace_sha, digest}`")
     try:

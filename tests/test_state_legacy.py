@@ -151,3 +151,54 @@ def test_c7_once_the_legacy_ticket_is_closed_a_new_ticket_starts_in_the_classify
     assert r.returncode == 0, r.stderr
     assert (repo / ".daw-sessions" / "classify.json").is_file()
     assert state(repo)["phase"] == "IDLE"          # the legacy file is left as it closed
+
+
+def written_receipt(repo, rel, prefix, tier="QUICK-FIX"):
+    """A receipt written by the validators' own writer, `daw_receipt.write`."""
+    sys.path.insert(0, SCRIPTS)
+    import daw_receipt
+    text = (repo / rel).read_text()
+    return daw_receipt.write(str(repo / rel), prefix, text, tier=tier, root=str(repo))
+
+
+def test_103_c8_a_legacy_tickets_receipts_and_journal_stay_where_they_are(repo):
+    """#103 C8: worked to CLOSEOUT, a legacy ticket's receipts stay in
+    `.daw-sessions/`, its journal in `.daw-journal.jsonl` and its config
+    record in `.daw-sessions/config-<ticket>.json`; no ticket folder appears."""
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    legacy_ticket_in_define(repo)
+    where = daw_state.proof_location(str(repo))
+    assert where == {"ticket": None, "receipts": str(repo / ".daw-sessions"),
+                     "journal": str(repo / ".daw-journal.jsonl"),
+                     "evidence": str(repo / ".daw-work")}, where
+    assert daw_state.config_path(str(repo), TICKET) == str(
+        repo / ".daw-sessions" / ("config-%s.json" % TICKET))
+    assert (repo / ".daw-sessions" / ("config-%s.json" % TICKET)).is_file()
+
+    names = []
+    doc(repo, "docs/daw/prd/fix-%s.md" % TICKET, "# Fix\n\nThe typo.\n")
+    names.append(written_receipt(repo, "docs/daw/prd/fix-%s.md" % TICKET, "prd"))
+    for args in (("--claim", "define"), ("--to", "CODE", "--action", "brief approved")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    doc(repo, "docs/daw/reports/tests-%s.md" % TICKET, "# Tests\n\nAll green.\n")
+    names.append(written_receipt(repo, "docs/daw/reports/tests-%s.md" % TICKET, "tests"))
+    doc(repo, "docs/daw/security/sast-%s.md" % TICKET, "# SAST\n\nNothing found.\n")
+    names.append(written_receipt(repo, "docs/daw/security/sast-%s.md" % TICKET, "sast"))
+    doc(repo, "docs/daw/specs/decisions-%s.md" % TICKET,
+        "No decisions were approved outside the spec during this ticket.\n")
+    for args in (("--claim", "tests", "--claim", "sast"),
+                 ("--to", "CLOSEOUT", "--action", "implemented")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    assert state(repo)["phase"] == "CLOSEOUT"
+
+    for name in names:
+        receipt_file = repo / ".daw-sessions" / name
+        assert receipt_file.is_file(), name
+        assert not any(ln.startswith("at: ") for ln in receipt_file.read_text().splitlines())
+    with open(repo / ".daw-journal.jsonl", encoding="utf-8") as fh:
+        recorded = {json.loads(ln).get("name") for ln in fh if ln.strip()}
+    assert set(names) <= recorded
+    assert not (repo / "daw").exists()

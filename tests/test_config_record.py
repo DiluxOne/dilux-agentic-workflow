@@ -3,7 +3,7 @@
 A member repository's organization level is its workspace's `.daw/config.yml`,
 read at the workspace's default branch through the forge (a fake `gh` here) or
 a sibling clone. When a ticket leaves CLASSIFY, the effective config is
-written to `.daw-sessions/config-<ticket>.json` with the workspace commit SHA
+written to `daw/tickets/<ticket>/config.json` (#103) with the workspace commit SHA
 and a digest that goes into the state; every reader of the config, for the
 rest of that ticket, reads that record. No real forge is asked: `gh`, `az` and
 `git fetch` are fakes on PATH (`tests/fakecli.py`).
@@ -93,7 +93,9 @@ def gh_workspace(text, sha=SHA, slug="acme/ws"):
 
 
 def recorded(root, ticket="T-1"):
-    with open(os.path.join(str(root), ".daw-sessions", "config-%s.json" % ticket)) as fh:
+    # Where `transition.py` writes it: the ticket's folder, or `.daw-sessions/`
+    # while a legacy ticket is open (#103).
+    with open(daw_config.record_path(str(root), ticket)) as fh:
         return json.load(fh)
 
 
@@ -127,6 +129,7 @@ def test_c2_the_recorded_config_holds_for_the_ticket_and_the_next_gets_the_new(
     need()
     fakes.add("gh", gh_workspace("version: 1\nforge: azure\n"))
     alpha = repo(tmp_path)
+    write_state(alpha, "CLASSIFY", "T-1", None)
     config = daw_config.record(str(alpha), "T-1")
     # The workspace changes after T-1 left CLASSIFY.
     fakes.add("gh", gh_workspace("version: 1\nforge: github\n", sha=SHA2))
@@ -178,7 +181,7 @@ def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
     assert "acme/ws@%s:.daw/config.yml" % SHA in why
     assert os.path.join(str(alpha), ".daw", "config.yml") in why
     assert '"openspec"' in why and '"daw"' in why
-    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    assert not os.path.exists(daw_config.record_path(str(alpha), "T-1"))
 
 
 def test_c3_a_config_that_does_not_resolve_holds_the_ticket_at_classify(
@@ -192,7 +195,7 @@ def test_c3_a_config_that_does_not_resolve_holds_the_ticket_at_classify(
     r = leave_classify(alpha)
     assert r.returncode == 2, r.stdout + r.stderr
     assert "does not resolve" in r.stderr and "forge" in r.stderr, r.stderr
-    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    assert not os.path.exists(daw_config.record_path(str(alpha), "T-1"))
     with open(alpha / ".daw-state.json") as fh:
         state = json.load(fh)
     assert state["phase"] == "CLASSIFY" and not state.get("config")
@@ -211,7 +214,7 @@ def test_c4_an_unreachable_workspace_refuses_and_records_nothing(tmp_path, home,
     assert "gh auth login" in r.stderr
     assert "git fetch" in r.stderr
     assert "clone the workspace acme/ws next to this repository" in r.stderr
-    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    assert not os.path.exists(daw_config.record_path(str(alpha), "T-1"))
     with open(alpha / ".daw-state.json") as fh:
         state = json.load(fh)
     assert state["phase"] == "CLASSIFY" and not state.get("config")
@@ -233,7 +236,7 @@ def test_c4_a_sibling_clone_that_cannot_be_fetched_refuses_too(tmp_path, home, f
         del os.environ["FAKE_GIT_FETCH_RC"]
     assert "could not be fetched" in str(exc.value)
     assert str(ws) in str(exc.value)
-    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+    assert not os.path.exists(daw_config.record_path(str(alpha), "T-1"))
 
 
 def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
@@ -314,3 +317,4 @@ def test_a_ticket_that_cannot_name_a_file_records_nothing(tmp_path, home, ticket
     with pytest.raises(daw_config.Invalid):
         daw_config.record(str(alpha), ticket)
     assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions"))
+    assert not os.path.exists(os.path.join(str(alpha), "daw"))
