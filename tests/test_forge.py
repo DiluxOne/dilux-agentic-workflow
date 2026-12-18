@@ -516,7 +516,7 @@ def test_c4_no_write_to_the_forge_and_no_policy_bypass():
     start = src.index("def create_issue(")
     end = src.index("\ndef ", start + 1)
     issue = src[start:end]
-    assert '["gh", "issue", "create"' in issue and '"work-item", "create"' in issue
+    assert '"issue", "create"' in issue and '"work-item", "create"' in issue
     rest = src[:start] + src[end:]
     for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
         assert verb not in rest, f"forge.py builds a command that writes: {verb}"

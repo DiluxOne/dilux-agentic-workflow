@@ -11,6 +11,9 @@ import sys
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
@@ -51,6 +54,7 @@ def make_repo(tmp_path, name="project"):
     git(repo, "remote", "add", "origin", str(origin))
     git(repo, "push", "-q", "origin", "main")
     git(repo, "fetch", "-q", "origin")
+    seed(repo, "FEAT-007", "FEAT-009", "FIX-002", "DISC-001", "DISC-002")
     return repo
 
 
