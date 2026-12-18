@@ -251,7 +251,7 @@ never copies a requirement, a scenario or a line of the proposal (`F-SPEC-OS-02`
 with `daw-create-spec`, whose template names the change. The spec covers every
 `FR-NN`, `NFR-NN` and `AC-NN` of the change, read from its `### Requirement:` and `#### Scenario:`
 headings (F-SPEC-01, 02, 03, 12, 13, and F-VER-01 in VERIFY). If PLAN shows the what is wrong, go
-back to DEFINE and change it there, through `daw-create-prd`. A ticket whose `.daw-state.json` has
+back to DEFINE and change it there, through `daw-create-prd`. A ticket whose state has
 no `what` was classified before 0.58.0 and keeps its PRD: its spec covers the PRD, from the PRD
 variant of the template in `.daw/LEGACY-PRD.md`.
 

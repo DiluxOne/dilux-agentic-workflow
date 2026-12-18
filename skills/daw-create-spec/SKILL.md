@@ -53,7 +53,7 @@ what the implementation is judged against.
    its ID.
 6. Every block carries: files to create/modify, logic, required tests, completion criterion.
 
-A ticket whose `.daw-state.json` has no `what` was classified before 0.58.0 and keeps its PRD: its
+A ticket whose state has no `what` was classified before 0.58.0 and keeps its PRD: its
 spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LEGACY-PRD.md`.
 
 ### Creation mode — FIX (lightweight fix-plan)

@@ -64,7 +64,7 @@ class Invalid(ValueError):
 # now. Each is dropped with a warning, at every level, before the schema is
 # checked; any other unknown key is still `Invalid`.
 RETIRED = {
-    "spec-format": "the method version is the ticket's now (`what` in .daw-state.json, "
+    "spec-format": "the method version is the ticket's now (`what` in its state, "
                    "written when it leaves CLASSIFY): a new ticket's what is an OpenSpec change",
 }
 

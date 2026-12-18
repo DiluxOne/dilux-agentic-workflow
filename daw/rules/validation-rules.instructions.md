@@ -71,7 +71,7 @@ test + a clean SAST remain mandatory.
 Valuable, Estimable, Small, Testable), EARS (Easy Approach to Requirements Syntax).
 
 A new FEATURE's what is an OpenSpec change, and these rules judge it with their IDs (the table under
-"On an OpenSpec change" below). As written, on a PRD, they apply to a ticket whose `.daw-state.json`
+"On an OpenSpec change" below). As written, on a PRD, they apply to a ticket whose state
 has no `what`: one classified before 0.58.0, which keeps its PRD until its CLOSEOUT (its format is
 in `.daw/LEGACY-PRD.md`), and to the split and multirepo index files.
 
@@ -209,7 +209,7 @@ completeness principle (every design decision must be documented).
 ### 2.6 The OpenSpec bridge
 
 Like `F-SPEC-LOOP`, these sit outside the numbered rules and the summary below. They hold every
-FEATURE spec of a ticket whose `.daw-state.json` records `what: openspec`. A FIX fix-plan answers to
+FEATURE spec of a ticket whose state records `what: openspec`. A FIX fix-plan answers to
 an RCA, not to a change, and a ticket with no `what` (classified before 0.58.0) to its PRD: each is
 held to them only when its spec names a change itself. A state that cannot be read fails
 `F-SPEC-OS-01`; it is never read as the legacy path.

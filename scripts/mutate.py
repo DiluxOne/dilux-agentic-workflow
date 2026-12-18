@@ -1331,6 +1331,10 @@ MUTATIONS = [
           "    if daw_receipt.ticket_what(root) == daw_receipt.WHAT_OPENSPEC:\n"
           "        # Its change is its only what",
           "    if False:\n        # Its change is its only what")),
+    ("#101: the ticket's `what` is read from the legacy file, not where its state is",
+     edit("daw/scripts/daw_receipt.py",
+          "        path = daw_state.state_path(repo)\n",
+          "        path = daw_state.legacy_path(repo)\n")),
     ("#101: the PRD template is back in an installed skill",
      edit("skills/daw-create-prd/SKILL.md",
           "## OpenSpec Change Templates\n",

@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 
 JOURNAL = ".daw-journal.jsonl"
@@ -183,7 +184,6 @@ def digest_of(text):
 # keeps the PRD path until its CLOSEOUT. This is the one place a script reads it
 # from, so the validators and the gate cannot disagree about which path a ticket
 # is on.
-STATE = ".daw-state.json"
 WHAT_OPENSPEC = "openspec"
 WHAT_UNKNOWN = "unknown"
 
@@ -200,13 +200,22 @@ def what_of_state(state):
 
 
 def ticket_what(repo):
-    """The method version of the ticket in `repo`'s `.daw-state.json`.
+    """The method version of the ticket in `repo`'s state, wherever
+    `daw_state.state_path` says it is (the ticket's folder on its branch, the
+    CLASSIFY file, or a legacy ticket's file).
 
     No state file is no ticket, which reads as None like a legacy ticket. A
     state that cannot be read is `unknown`, never None: a reader that cannot
     tell must not quietly pick the legacy path.
     """
-    path = os.path.join(repo, STATE)
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_state  # same directory; the one answer to "where is the state"
+    try:
+        path = daw_state.state_path(repo)
+    except (OSError, ValueError):
+        return WHAT_UNKNOWN
     if not os.path.lexists(path):
         return None
     try:

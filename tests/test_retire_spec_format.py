@@ -303,6 +303,30 @@ def test_c2_a_state_with_no_what_reads_as_a_legacy_ticket(legacy):
     assert receipt_mod.what_of_state(state("PLAN", what="daw")) == "unknown"
 
 
+def _ticket_on_its_branch(tmp_path, body):
+    """A repository on `feat/FEAT-001-x` whose ticket's state is `body`, in
+    `daw/tickets/FEAT-001/state.json` (#102), and no legacy state file."""
+    r = tmp_path / "onbranch"
+    r.mkdir(parents=True)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", "-b", "feat/FEAT-001-x", str(r)], check=True, env=env)
+    folder = r / "daw" / "tickets" / TICKET
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text(body, encoding="utf-8")
+    return r
+
+
+def test_c1_the_what_is_read_from_the_tickets_state_on_its_branch(tmp_path, monkeypatch):
+    """The one reader asks the resolver where the state is: a ticket whose
+    state lives in its folder is read there, never taken for "no ticket"
+    because the legacy file is absent."""
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    r = _ticket_on_its_branch(tmp_path, json.dumps(state("PLAN", what="openspec")))
+    assert receipt_mod.ticket_what(str(r)) == "openspec"
+    r2 = _ticket_on_its_branch(tmp_path / "b", "{not json")
+    assert receipt_mod.ticket_what(str(r2)) == "unknown"
+
+
 def test_c2_the_legacy_spec_is_validated_against_its_prd_as_before(legacy):
     out = validate_spec(legacy, SEAL.SPEC)
     assert out.returncode == 0, out.stdout[-2500:] + out.stderr

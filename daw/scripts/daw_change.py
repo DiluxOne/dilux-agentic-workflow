@@ -97,8 +97,10 @@ def define_change(root, ticket):
     import daw_receipt  # same directory; imported here so this module stays light
     what = daw_receipt.ticket_what(root)
     if what == daw_receipt.WHAT_UNKNOWN:
-        raise ChangeError(".daw-state.json cannot be read, so which method ticket %s was "
-                          "classified under is unknown; repair the state" % ticket)
+        import daw_state  # same directory; names the file the resolver read
+        raise ChangeError("the state of ticket %s (%s) cannot be read, so which method it was "
+                          "classified under is unknown; repair the state"
+                          % (ticket, daw_state.display(daw_state.state_path(root))))
     # A FIX's RCA wins whatever `what` says: it is the ticket's what, and the
     # define gate seals it, not a change folder beside it.
     stems = ("fix",) if what == daw_receipt.WHAT_OPENSPEC else ("prd", "fix")

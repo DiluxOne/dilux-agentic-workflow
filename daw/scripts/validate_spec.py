@@ -582,7 +582,9 @@ def main():
     # RCA, not to a change, and a legacy ticket (no `what`) to its PRD, so each
     # is held to the bridge only when its spec names a change itself.
     if what_version == daw_receipt.WHAT_UNKNOWN:
-        fail("F-SPEC-OS-01", "the ticket's method version cannot be read: .daw-state.json is "
+        import daw_state  # same directory; names the file the resolver read
+        fail("F-SPEC-OS-01", "the ticket's method version cannot be read: its state (%s) is "
+                             % daw_state.display(daw_state.state_path(repo)) +
                              "unreadable or its `what` is not one the helper writes. It is not "
                              "read as the legacy path: repair the state, then validate again")
     elif ((what_version == daw_receipt.WHAT_OPENSPEC and not is_fix)

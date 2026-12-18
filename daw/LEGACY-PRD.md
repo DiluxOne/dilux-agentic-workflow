@@ -4,7 +4,7 @@
 
 Until 0.58.0 a FEATURE's what could be a PRD, `docs/daw/prd/prd-{ticket}.md`, chosen per project by
 the `spec-format` setting of `.daw/config.yml`. Since 0.58.0 a new ticket records `what: openspec`
-in `.daw-state.json` when it leaves CLASSIFY, and its what is an OpenSpec change,
+in its state (`daw/tickets/<ID>/state.json`) when it leaves CLASSIFY, and its what is an OpenSpec change,
 `openspec/changes/{ticket-lowercase}-{short-name}/` (`skills/daw-create-prd/SKILL.md` has its
 templates). The setting is gone: a config that still has it loads with a warning, and nothing reads
 it.
