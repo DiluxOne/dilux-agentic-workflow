@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
 GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+LEVELS_SCHEMA = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 sys.path.insert(0, SCRIPTS)
 
 import daw_config  # noqa: E402
@@ -100,12 +101,12 @@ def recorded(root, ticket="T-1"):
 
 def test_c1_member_gets_the_workspace_rule_at_organization_level(tmp_path, home, fakes):
     need()
-    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
+    fakes.add("gh", gh_workspace("version: 1\nforge: azure\n"))
     alpha = repo(tmp_path)
     config = daw_config.record(str(alpha), "T-1")
     rec = recorded(alpha)
-    assert rec["effective"]["spec-format"] == "openspec"
-    assert rec["origin"]["spec-format"] == "organization"
+    assert rec["effective"]["forge"] == "azure"
+    assert rec["origin"]["forge"] == "organization"
     assert rec["workspace"]["slug"] == "acme/ws"
     assert rec["workspace"]["sha"] == SHA
     assert rec["workspace"]["how"] == "forge"
@@ -124,22 +125,21 @@ def write_state(root, phase, ticket, config):
 def test_c2_the_recorded_config_holds_for_the_ticket_and_the_next_gets_the_new(
         tmp_path, home, fakes):
     need()
-    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
+    fakes.add("gh", gh_workspace("version: 1\nforge: azure\n"))
     alpha = repo(tmp_path)
     config = daw_config.record(str(alpha), "T-1")
     # The workspace changes after T-1 left CLASSIFY.
-    fakes.add("gh", gh_workspace("version: 1\nspec-format: daw\n", sha=SHA2))
+    fakes.add("gh", gh_workspace("version: 1\nforge: github\n", sha=SHA2))
     for phase in ("DEFINE", "PLAN", "CODE"):
         write_state(alpha, phase, "T-1", config)
-        assert daw_config.load(str(alpha))["spec-format"] == "openspec", phase
-        assert daw_config.spec_format(str(alpha)) == "openspec", phase
+        assert daw_config.load(str(alpha))["forge"] == "azure", phase
     # A new ticket, classified after the change, gets the new one.
     write_state(alpha, "CLASSIFY", "T-2", None)
     second = daw_config.record(str(alpha), "T-2")
     assert second["workspace_sha"] == SHA2
-    assert recorded(alpha, "T-2")["effective"]["spec-format"] == "daw"
+    assert recorded(alpha, "T-2")["effective"]["forge"] == "github"
     write_state(alpha, "DEFINE", "T-2", second)
-    assert daw_config.spec_format(str(alpha)) == "daw"
+    assert daw_config.load(str(alpha))["forge"] == "github"
     # And T-1's record is still T-1's.
     assert recorded(alpha, "T-1")["workspace"]["sha"] == SHA
 
@@ -164,20 +164,38 @@ def leave_classify(root):
 # ── C3: a repository that relaxes the organization's rule is refused ─────────
 
 def test_c3_a_relaxation_is_refused_naming_the_key_both_files_and_values(
-        tmp_path, home, fakes):
+        tmp_path, home, fakes, monkeypatch):
     need()
-    fakes.add("gh", gh_workspace("version: 1\nspec-format: openspec\n"))
-    alpha = repo(tmp_path, own="version: 1\nspec-format: daw\n")
+    # No bundled key is organization-only since `spec-format` retired (#101),
+    # so the relaxation is asked against the fixture schema's `kind`, which is.
+    monkeypatch.setattr(daw_config, "SCHEMA", LEVELS_SCHEMA)
+    fakes.add("gh", gh_workspace("version: 1\nkind: openspec\n"))
+    alpha = repo(tmp_path, own="version: 1\nkind: daw\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.record(str(alpha), "T-1")
+    why = str(exc.value)
+    assert "`kind`" in why
+    assert "acme/ws@%s:.daw/config.yml" % SHA in why
+    assert os.path.join(str(alpha), ".daw", "config.yml") in why
+    assert '"openspec"' in why and '"daw"' in why
+    assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
+
+
+def test_c3_a_config_that_does_not_resolve_holds_the_ticket_at_classify(
+        tmp_path, home, fakes):
+    # The relaxation above is asked of `record`; this asks the helper, end to
+    # end, that a config which does not resolve keeps the ticket at CLASSIFY.
+    need()
+    fakes.add("gh", gh_workspace("version: 1\nforge: azure\n"))
+    alpha = repo(tmp_path, own="version: 1\nforge: nowhere\n")
     classify(alpha)
     r = leave_classify(alpha)
     assert r.returncode == 2, r.stdout + r.stderr
-    assert "spec-format" in r.stderr
-    assert "acme/ws@%s:.daw/config.yml" % SHA in r.stderr
-    assert os.path.join(str(alpha), ".daw", "config.yml") in r.stderr
-    assert '"openspec"' in r.stderr and '"daw"' in r.stderr
+    assert "does not resolve" in r.stderr and "forge" in r.stderr, r.stderr
     assert not os.path.exists(os.path.join(str(alpha), ".daw-sessions", "config-T-1.json"))
     with open(alpha / ".daw-state.json") as fh:
-        assert json.load(fh)["phase"] == "CLASSIFY"
+        state = json.load(fh)
+    assert state["phase"] == "CLASSIFY" and not state.get("config")
 
 
 # ── C4: an unreachable workspace refuses, with the remedies ──────────────────
@@ -204,7 +222,7 @@ def test_c4_a_sibling_clone_that_cannot_be_fetched_refuses_too(tmp_path, home, f
     need()
     fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
     alpha = repo(tmp_path)
-    ws = repo(tmp_path, name="ws", workspace=None, own="version: 1\nspec-format: openspec\n")
+    ws = repo(tmp_path, name="ws", workspace=None, own="version: 1\nforge: azure\n")
     fakes.git()
     import daw_workspace
     os.environ["FAKE_GIT_FETCH_RC"] = "1"
@@ -223,7 +241,7 @@ def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
     fakes.add("gh", {"api": {"err": "HTTP 401: Bad credentials\n", "rc": 1}})
     alpha = repo(tmp_path)
     upstream = repo(tmp_path, name="upstream", workspace=None,
-                    own="version: 1\nspec-format: openspec\n")
+                    own="version: 1\nforge: azure\n")
     subprocess.run(["git", "clone", "-q", str(upstream), str(tmp_path / "ws")], check=True)
     sha = subprocess.run(["git", "-C", str(upstream), "rev-parse", "HEAD"],
                          capture_output=True, text=True).stdout.strip()
@@ -232,7 +250,7 @@ def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
     rec = recorded(alpha)
     assert config["workspace_sha"] == sha
     assert rec["workspace"]["how"] == "clone at %s" % (tmp_path / "ws")
-    assert rec["effective"]["spec-format"] == "openspec"
+    assert rec["effective"]["forge"] == "azure"
     assert any("fetch" in c for c in fakes.calls("git"))
 
 
@@ -255,12 +273,12 @@ def _leaves_quietly(tmp_path, root, fakes):
 def test_c7_a_standalone_repository_is_its_own_organization_level(tmp_path, home, fakes):
     need()
     fakes.add("gh", {}).add("az", {}).git()
-    alpha = repo(tmp_path, workspace=None, own="version: 1\nspec-format: openspec\n")
+    alpha = repo(tmp_path, workspace=None, own="version: 1\nforge: azure\n")
     state = _leaves_quietly(tmp_path, alpha, fakes)
     rec = recorded(alpha)
     assert rec["workspace"] is None and rec["repository"] is None
     assert rec["organization"]["label"] == os.path.join(str(alpha), ".daw", "config.yml")
-    assert rec["origin"]["spec-format"] == "organization"
+    assert rec["origin"]["forge"] == "organization"
     assert state["config"] == {"workspace_sha": None, "digest": rec["digest"]}
 
 
@@ -268,7 +286,7 @@ def test_c7_the_workspace_itself_reads_only_its_own_file(tmp_path, home, fakes):
     need()
     fakes.add("gh", {}).add("az", {}).git()
     ws = repo(tmp_path, name="ws", workspace="acme/ws",
-              own="version: 1\nspec-format: openspec\n")
+              own="version: 1\nforge: azure\n")
     # The impact gate holds a family repository at CLASSIFY; what is asked
     # here is what the record reads, so it is asked of `record` itself.
     assert daw_config.record(str(ws), "T-1")["workspace_sha"] is None
@@ -276,7 +294,7 @@ def test_c7_the_workspace_itself_reads_only_its_own_file(tmp_path, home, fakes):
     assert not any("fetch" in c for c in fakes.calls("git"))
     rec = recorded(ws)
     assert rec["workspace"] is None
-    assert rec["effective"]["spec-format"] == "openspec"
+    assert rec["effective"]["forge"] == "azure"
 
 
 def test_c7_no_family_and_no_file_still_records_the_defaults(tmp_path, home, fakes):

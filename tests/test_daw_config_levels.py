@@ -60,34 +60,37 @@ def write(base, text):
 # ── C1: a version 1 file means what it meant ──────────────────────────────────
 
 def test_a_version_1_file_resolves_as_today(repo):
-    write(repo, "version: 1\nspec-format: openspec\n")
+    write(repo, "version: 1\nforge: azure\n")
     levels = daw_config.levels_for(str(repo))
     assert [lv for lv, _, _ in levels] == ["organization"]
     effective, origin = daw_config.resolve(levels)
-    assert effective["spec-format"] == "openspec"
-    assert origin["spec-format"] == "organization"
-    assert daw_config.spec_format(str(repo)) == "openspec"
-    assert daw_config.load(str(repo)) == {"version": 1, "spec-format": "openspec",
+    assert effective["forge"] == "azure"
+    assert origin["forge"] == "organization"
+    assert daw_config.forge(str(repo)) == "azure"
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": "azure",
                                           "tickets": {"id-source": "counter"}}
 
 
-def test_a_missing_value_comes_from_the_schema_default(repo):
+def test_a_missing_value_comes_from_the_schema_default(repo, monkeypatch):
+    # The bundled schema has no default left since `spec-format` retired
+    # (#101): the fixture's `kind` carries one, read through the real loader.
+    monkeypatch.setattr(daw_config, "SCHEMA", FIXTURE)
     write(repo, "version: 1\n")
     effective, origin = daw_config.resolve(daw_config.levels_for(str(repo)))
-    assert effective["spec-format"] == "daw" and origin["spec-format"] == "default"
+    assert effective["kind"] == "daw" and origin["kind"] == "default"
 
 
 def test_no_file_at_any_level_is_still_none(repo):
     assert daw_config.levels_for(str(repo)) == []
     assert daw_config.load(str(repo)) is None
-    assert daw_config.spec_format(str(repo)) == "daw"
+    assert daw_config.forge(str(repo)) is None
 
 
 def test_the_bundled_schema_declares_both_keywords(repo):
     props = daw_config.load_schema()["properties"]
     assert props["version"]["enum"] == [1, 2]
-    assert props["spec-format"]["x-daw-levels"] == ["organization"]
-    assert props["spec-format"]["x-daw-merge"] == "fixed"
+    assert props["forge"]["x-daw-levels"] == ["organization", "repository"]
+    assert props["forge"]["x-daw-merge"] == "own"
 
 
 # ── C2: version 2 reads nesting and lists, and still refuses the rest ─────────
@@ -223,18 +226,18 @@ def test_a_key_missing_a_daw_keyword_fails_to_load_naming_it(dotted, keyword):
 
 def test_the_test_schema_and_the_bundled_one_load():
     assert daw_config.check_schema(schema())["properties"]["limit"]["x-daw-merge"] == "lower"
-    assert daw_config.load_schema()["properties"]["spec-format"]["x-daw-merge"] == "fixed"
+    assert daw_config.load_schema()["properties"]["forge"]["x-daw-merge"] == "own"
 
 
 def test_the_bundled_schema_is_checked_when_it_loads(tmp_path, monkeypatch):
     bad = json.load(open(daw_config.SCHEMA))
-    del bad["properties"]["spec-format"]["x-daw-levels"]
+    del bad["properties"]["forge"]["x-daw-levels"]
     path = tmp_path / "config.schema.json"
     path.write_text(json.dumps(bad))
     monkeypatch.setattr(daw_config, "SCHEMA", str(path))
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.load_schema()
-    assert "`spec-format`" in str(exc.value)
+    assert "`forge`" in str(exc.value)
 
 
 def _with(dotted, **change):
@@ -413,8 +416,8 @@ def test_a_level_check_reaches_nested_keys_and_the_lower_levels():
         resolve(("organization", ORG, {"version": 2, "editor": "vim"}))
     assert "`editor`" in str(exc.value) and ORG in str(exc.value)
     with pytest.raises(daw_config.Invalid) as exc:
-        resolve(("repository", REPO, {"version": 2, "spec-format": "openspec"}))
-    assert "`spec-format`" in str(exc.value) and REPO in str(exc.value)
+        resolve(("repository", REPO, {"version": 2, "kind": "openspec"}))
+    assert "`kind`" in str(exc.value) and REPO in str(exc.value)
     effective, origin = resolve(("user", USER, {"version": 2, "editor": "vim",
                                                 "models": {"names": ["m"]}}))
     assert effective["models"]["names"] == ["m"] and origin["models.names"] == "user"
@@ -422,16 +425,16 @@ def test_a_level_check_reaches_nested_keys_and_the_lower_levels():
 
 
 def test_the_real_user_file_is_read_from_home(repo, home):
-    write(repo, "version: 1\nspec-format: openspec\n")
-    user = write(home, "version: 1\nspec-format: daw\n")
+    write(repo, "version: 1\nforge: azure\n")
+    user = write(home, "version: 1\nforge: github\n")
     with pytest.raises(daw_config.Invalid) as exc:
-        daw_config.spec_format(str(repo))
-    assert "`spec-format`" in str(exc.value) and user in str(exc.value)
+        daw_config.forge(str(repo))
+    assert "`forge`" in str(exc.value) and user in str(exc.value)
 
 
 def test_a_broken_user_file_is_named(repo, home):
     write(repo, "version: 1\n")
-    user = write(home, "version: 1\nspec-format: &x daw\n")
+    user = write(home, "version: 1\nforge: &x github\n")
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.load(str(repo))
     assert user in str(exc.value) and "line 2" in str(exc.value)
@@ -452,15 +455,15 @@ def test_a_symlinked_user_file_is_refused(repo, home, tmp_path):
 
 
 def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):
-    write(home, "version: 1\nspec-format: openspec\n")
+    write(home, "version: 1\nforge: azure\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(home))] == ["organization"]
-    assert daw_config.spec_format(str(home)) == "openspec"
+    assert daw_config.forge(str(home)) == "azure"
 
 
 def test_a_user_file_alone_applies(repo, home):
     write(home, "version: 1\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
-    assert daw_config.spec_format(str(repo)) == "daw"
+    assert daw_config.load(str(repo)) == {"version": 1}
 
 
 # ── C7: `daw config show` says what is in force and who set it ────────────────
@@ -475,12 +478,11 @@ def daw(home, *args):
 
 def test_config_show_json_prints_each_value_with_its_level(tmp_path, home):
     ws, repo = tmp_path / "ws", tmp_path / "ws" / "repo"
-    write(ws, "version: 1\nspec-format: openspec\n")
+    write(ws, "version: 1\nforge: azure\n")
     write(repo, "version: 2\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"spec-format": {"value": "openspec",
-                                                      "level": "organization"},
+    assert json.loads(out.stdout) == {"forge": {"value": "azure", "level": "organization"},
                                       "tickets.id-source": {"value": "counter",
                                                             "level": "default"}}
     levels = daw_config.levels_for(str(repo), workspace=str(ws))
@@ -489,29 +491,35 @@ def test_config_show_json_prints_each_value_with_its_level(tmp_path, home):
 
 def test_config_show_reads_the_repository_level_against_the_organization(tmp_path, home):
     ws, repo = tmp_path / "ws", tmp_path / "ws" / "repo"
-    write(ws, "version: 1\nspec-format: openspec\n")
-    write(repo, "version: 1\nspec-format: daw\n")
+    # No bundled key is `fixed` since `spec-format` retired (#101): `forge` is
+    # `own`, so the repository's value is the one in force, and show says so.
+    write(ws, "version: 1\nforge: azure\n")
+    write(repo, "version: 1\nforge: github\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
-    assert out.returncode == 2 and "`spec-format`" in out.stderr, out.stderr
-    assert str(repo / ".daw" / "config.yml") in out.stderr
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "repository"}}
+    write(home, "version: 1\nforge: azure\n")
+    out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
+    assert out.returncode == 2 and "`forge`" in out.stderr, out.stderr
+    assert str(home / ".daw" / "config.yml") in out.stderr
 
 
 def test_config_show_prints_lines_and_defaults(repo, home):
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0 and "none" in out.stdout, out.stdout + out.stderr
-    write(repo, "version: 1\n")
+    write(repo, "version: 1\nforge: github\n")
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == ("spec-format: daw  (default)\n"
+    assert out.stdout.strip() == ("forge: github  (organization)\n"
                                   "tickets.id-source: counter  (default)")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))
-    assert json.loads(out.stdout) == {"spec-format": {"value": "daw", "level": "default"},
+    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "organization"},
                                       "tickets.id-source": {"value": "counter",
                                                             "level": "default"}}
 
 
 def test_config_show_exits_2_on_a_config_it_cannot_read(repo, home):
-    write(repo, "version: 1\nspec-format: markdown\n")
+    write(repo, "version: 1\nforge: markdown\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo))
     assert out.returncode == 2 and "markdown" in out.stderr and out.stdout == ""
 
@@ -555,9 +563,9 @@ def test_a_type_the_validator_does_not_know_is_refused():
 
 def test_two_organization_files_cannot_both_set_a_fixed_key():
     with pytest.raises(daw_config.Invalid) as exc:
-        resolve(("organization", ORG, {"version": 2, "spec-format": "openspec"}),
-                ("organization", REPO, {"version": 2, "spec-format": "daw"}))
-    assert "`fixed`" in str(exc.value) and "`spec-format`" in str(exc.value)
+        resolve(("organization", ORG, {"version": 2, "kind": "openspec"}),
+                ("organization", REPO, {"version": 2, "kind": "daw"}))
+    assert "`fixed`" in str(exc.value) and "`kind`" in str(exc.value)
 
 
 def test_resolve_refuses_an_unknown_level_and_an_invalid_file():
@@ -628,7 +636,7 @@ REFUSALS = [
 
 
 def test_read_alone_refuses_a_file_that_breaks_the_schema(repo):
-    path = write(repo, "version: 1\nspec-format: markdown\n")
+    path = write(repo, "version: 1\nforge: markdown\n")
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.read(path)
     assert "markdown" in str(exc.value)

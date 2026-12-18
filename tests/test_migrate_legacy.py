@@ -68,6 +68,11 @@ def pipeline(repo):
     out = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
                      "--title", "a ticket", "--action", "classified", "--write")
     assert out.returncode == 0, out.stderr
+    # A ticket from before #101 has no `what` in its state, and keeps the PRD
+    # path that this migration is about; the helper writes `what` today.
+    state = json.loads(read(repo, ".daw-state.json"))
+    state.pop("what", None)
+    write(repo, ".daw-state.json", json.dumps(state, indent=2) + "\n")
     prd = "docs/daw/prd/prd-%s.md" % TICKET
     write(repo, prd, "# PRD %s\n\nWhat it is for.\n" % TICKET)
     receipt(repo, prd, "prd", read(repo, prd))

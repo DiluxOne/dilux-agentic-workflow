@@ -5,8 +5,7 @@ The skill (`skills/daw-init/SKILL.md`) talks to the person; this does the work,
 deterministically, and is what the tests call — the same split as
 `daw-family-impact` and `family_impact.py`.
 
-    daw_init.py --repo . --detect                          # prints the proposal
-    daw_init.py --repo . --spec-format daw|openspec [--force]
+    daw_init.py --repo . [--force]
     daw_init.py --repo . --family alone|family [--workspace <slug>] [--owners <@team>] [--force]
     daw_init.py --repo . --registry
 
@@ -26,13 +25,16 @@ organization level of every member: a CODEOWNERS line on GitHub
 forge's protection is the person's step. `--family alone` records nothing: the
 repository's own file is its organization level.
 
-`--detect` proposes `openspec` when the repository already has an `openspec/`
-folder, and `daw` otherwise. It is a proposal: the person answers.
+There is no format to choose: a new ticket's what is an OpenSpec change (#101),
+recorded in the ticket's state, so the file holds `version: 1` and the
+settings the project sets by hand later.
 
-Choosing `openspec` in a repository with no `openspec/` creates OpenSpec's
-layout — `openspec/project.md`, `openspec/specs/`, `openspec/changes/` — so the
-first change has somewhere to go. Offline and deterministic: no `npx`, no
-network. An `openspec/` that exists, in any shape, is never touched.
+In a repository with no `openspec/` it creates OpenSpec's layout —
+`openspec/project.md`, `openspec/specs/`, `openspec/changes/` — so the first
+change has somewhere to go, and suggests `openspec init` for OpenSpec's own
+agent files, which stays the user's step. Offline and deterministic: it starts
+no other program and reaches no network. An `openspec/` that exists, in any
+shape, is never touched.
 
 It writes only inside the repository: `.daw/config.yml`, and `openspec/` when
 it creates one. What it wrote
@@ -53,7 +55,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_config  # noqa: E402 — same directory, resolved above
 
-FORMATS = ("daw", "openspec")
 HEADER = ("# DAW's settings for this project, validated against daw/config.schema.json.\n"
           "# Written by /daw-init; edit it between tickets, never during one.\n")
 
@@ -80,11 +81,6 @@ def _phase(repo):
         return (data.get("phase") or "IDLE") if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
-
-
-def detect(repo):
-    """The format to propose: `openspec` where an `openspec/` folder exists."""
-    return "openspec" if os.path.isdir(os.path.join(repo, "openspec")) else "daw"
 
 
 PROJECT_MD = """# Project context
@@ -123,14 +119,12 @@ def scaffold_openspec(repo):
     return made
 
 
-def render(spec_format):
-    return HEADER + "version: 1\nspec-format: %s\n" % spec_format
+def render():
+    return HEADER + "version: 1\n"
 
 
-def write_config(repo, spec_format, force=False):
+def write_config(repo, force=False):
     """Write `.daw/config.yml` and read it back. Returns its path."""
-    if spec_format not in FORMATS:
-        raise Refused("spec-format must be one of %s" % ", ".join(FORMATS))
     if not os.path.isdir(repo):
         raise Refused("%s is not a directory" % repo)
     phase = _phase(repo)
@@ -154,7 +148,7 @@ def write_config(repo, spec_format, force=False):
         os.remove(tmp)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(render(spec_format))
+        fh.write(render())
     os.replace(tmp, path)
     return path
 
@@ -308,10 +302,7 @@ def family_main(repo, choice, slug, owners, force):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=".")
-    what = ap.add_mutually_exclusive_group(required=True)
-    what.add_argument("--detect", action="store_true",
-                      help="print the spec format to propose, and write nothing")
-    what.add_argument("--spec-format", choices=FORMATS)
+    what = ap.add_mutually_exclusive_group()
     what.add_argument("--family", choices=("alone", "family"),
                       help="does this repository work alone, or in a family")
     what.add_argument("--registry", action="store_true",
@@ -329,11 +320,8 @@ def main():
         return registry_main(repo)
     if args.family:
         return family_main(repo, args.family, args.workspace, args.owners, args.force)
-    if args.detect:
-        print(detect(repo))
-        return 0
     try:
-        write_config(repo, args.spec_format, args.force)
+        write_config(repo, args.force)
     except (Refused, OSError) as why:
         print("daw_init: nothing written: %s" % why, file=sys.stderr)
         return 1
@@ -343,17 +331,18 @@ def main():
         print("daw_init: wrote %s and it does not validate: %s" % (daw_config.CONFIG, why),
               file=sys.stderr)
         return 2
-    print("Wrote %s: spec-format: %s" % (daw_config.CONFIG, data["spec-format"]))
-    if data["spec-format"] == "openspec":
-        try:
-            made = scaffold_openspec(repo)
-        except OSError as why:
-            print("daw_init: could not create openspec/: %s" % why, file=sys.stderr)
-            return 1
-        if made:
-            print("Created OpenSpec's layout, ready for a first change: %s" % ", ".join(made))
-        else:
-            print("openspec/ is already here: left as it is.")
+    print("Wrote %s: version: %s" % (daw_config.CONFIG, data["version"]))
+    try:
+        made = scaffold_openspec(repo)
+    except OSError as why:
+        print("daw_init: could not create openspec/: %s" % why, file=sys.stderr)
+        return 1
+    if made:
+        print("Created OpenSpec's layout, ready for a first change: %s" % ", ".join(made))
+        print("Next, if you use the OpenSpec CLI: run `openspec init` for its own agent files. "
+              "It is yours to run; DAW does not run it.")
+    else:
+        print("openspec/ is already here: left as it is.")
     return 0
 
 
