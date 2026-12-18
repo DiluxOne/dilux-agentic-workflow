@@ -12,6 +12,7 @@ criterion says so, clones the branch into a second directory and evaluates
 the gate there. No model and no forge: `forge.py` stays unconfigured.
 """
 import datetime
+import importlib.util
 import json
 import os
 import subprocess
@@ -26,20 +27,36 @@ GATE = os.path.join(SCRIPTS, "hook-gate.py")
 GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
 TICKET = "FEAT-001"
 BRANCH = "feat/FEAT-001-product-catalog"
-PRD = "docs/daw/prd/prd-FEAT-001.md"
 SPEC = "docs/daw/specs/spec-FEAT-001.md"
 
 
 def _fixture(marker, tag):
-    """The healthy PRD and spec the suite already carries, read rather than copied."""
+    """The healthy spec the suite already carries, read rather than copied."""
     with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
         suite = fh.read()
     at = suite.index(marker)
     return suite[suite.index("\n", at) + 1:suite.index("\n" + tag, at)]
 
 
-PRD_TEXT = _fixture('cat > "$VP/docs/daw/prd/prd-FEAT-001.md" <<\'PRDEOF\'', "PRDEOF")
-SPEC_TEXT = _fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF")
+def _openspec_define():
+    """The OpenSpec change the define suite already carries (#101), read rather than copied."""
+    spec = importlib.util.spec_from_file_location(
+        "openspec_define_fixture", os.path.join(ROOT, "tests", "test_openspec_define.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# A FEATURE classified since #101 (`what: openspec`) defines an OpenSpec change,
+# and its spec links that change and covers every FR and AC of it.
+_OS = _openspec_define()
+CHANGE = _OS.CHANGE
+SPEC_TEXT = _OS.linked(_fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF").replace(
+    "| PRD | docs/daw/prd/prd-FEAT-001.md |\n", "").replace(
+    "| FR-01 | Block 1 |", "| FR-01 | Block 1 |\n| FR-02 | Block 1 |").replace(
+    "- [ ] test_form_visible — validates AC-01",
+    "- [ ] test_form_visible — validates AC-01\n- [ ] test_columnas — validates AC-03\n"
+    "- [ ] test_export_grande — validates AC-04"))
 
 
 def git(cwd, *args, check=True):
@@ -109,8 +126,9 @@ def journal(repo):
 
 def commit_docs(repo, message):
     """The agent's own commit of its documents (DAW commits only its folder)."""
-    git(repo, "add", "--", "docs")
-    git(repo, "commit", "-q", "-m", message, "--", "docs")
+    paths = [p for p in ("docs", "openspec") if (repo / p).exists()]
+    git(repo, "add", "--", *paths)
+    git(repo, "commit", "-q", "-m", message, "--", *paths)
 
 
 def to_plan(repo):
@@ -120,9 +138,9 @@ def to_plan(repo):
     ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
                   "--title", "the catalog", "--branch-name", "product-catalog",
                   "--action", "classified: a feature", "--write"))
-    write(repo, PRD, PRD_TEXT)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), PRD, "--tier", "FEATURE"))
-    commit_docs(repo, "docs: the PRD")
+    _OS.write_change(repo)
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    commit_docs(repo, "docs: the OpenSpec change")
     ok(transition(repo, "--claim", "define", "--write"))
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
 
