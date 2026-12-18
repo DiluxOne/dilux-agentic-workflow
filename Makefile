@@ -8,8 +8,8 @@ include dx.mk
 # Left to CI, and said here so nobody reads them as forgotten: the mutation
 # slice of the change (`--changed`: one full run of the suite per fault, over
 # two hours on one machine for a change to the validators, which no
-# autopilot run fits; mutations.yml runs it in 96 shards, required before a
-# merge, #78) and the kill map (472 complete runs of the suite, about 2.5
+# autopilot run fits; mutations.yml runs it in as many shards as
+# `mutate.py --plan-shards` computes, required before a merge, #78, #130) and the kill map (472 complete runs of the suite, about 2.5
 # hours on one machine; mutations.yml says why). Here, the anchors and the
 # cover, which take seconds.
 SHELL := bash
@@ -32,9 +32,14 @@ verify:
 	python3 scripts/lint_kill_map.py --repo .
 	bash scripts/verify_install.sh
 
+# The shard list the plan computes, which the coverage job is handed by the
+# plan job in CI: here the same list, checked the same way.
+PLANNED = $(shell python3 scripts/mutate.py --plan-shards | sed -n 's/^mutations-shards=//p')
+
 mutations:
 	python3 scripts/mutate.py --check-anchors
-	python3 scripts/mutate.py --cover .github/workflows/mutations.yml
+	python3 scripts/mutate.py --plan-shards
+	python3 scripts/mutate.py --cover .github/workflows/mutations.yml --shards '$(PLANNED)'
 
 # The layer that needs a model (behavioral.yml, run on demand there). Without
 # a key or the CLI it measures nothing, so it says so and is not counted.

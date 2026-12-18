@@ -20,6 +20,7 @@ Running the whole suite once per fault takes hours in one process, and a CI job
 that cannot finish inside its timeout is a measurement nobody ever reads. So the
 run splits:
 
+    python3 scripts/mutate.py --plan-shards          # how many slices the list needs
     python3 scripts/mutate.py --shard 3/10           # one slice, in its own job
     python3 scripts/mutate.py --cover <workflow.yml> # do the slices cover it all?
     python3 scripts/mutate.py --check-anchors        # do they all still apply?
@@ -2633,6 +2634,33 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           "    twice = sorted(i for i, c in counted.items() if c > 1)", "    twice = []",
           last=True)),
+    # The shard count is computed (#130), and the two ways back to a count that
+    # does not cover the list are faults of their own: a plan whose list is one
+    # shard short of the count each shard is told, and a workflow that writes
+    # its count again, which every pull request adding faults has to edit.
+    ("the plan names one shard fewer than the list needs",
+     edit("scripts/mutate.py",
+          'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
+          'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
+    ("`--shard` goes back to a written count",
+     edit(".github/workflows/mutations.yml",
+          "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
+          "--shard ${{ matrix.shard }}/92")),
+    # The coverage check proves the list that RAN only if it reads it, and the
+    # two gates branch protection requires stand for every shard only if a
+    # failed shard makes them red instead of skipped (#130).
+    ("the coverage check ignores the shard list that ran and checks the plan's",
+     edit("scripts/mutate.py",
+          "        ran = list(range(1, n + 1)) if planned is None else list(planned)",
+          "        ran = list(range(1, n + 1))", last=True)),
+    ("the required coverage gate is skipped, so passes, when a shard fails",
+     edit(".github/workflows/mutations.yml",
+          "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n",
+          "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")),
+    ("the required ledger gate is skipped, so passes, when a kill-map shard fails",
+     edit(".github/workflows/mutations.yml",
+          "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n",
+          "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")),
 
     ("the helper cannot claim a gate in the phase that owns it",
      edit("daw/scripts/transition.py", "    if args.claim:", "    if False:")),
@@ -3891,9 +3919,10 @@ MUTATIONS = [
           "        if False:\n            # The plugin root:")),
     ("a tier can be added to the graph and explained nowhere",
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
-    # The kill map's timeout, the last 75 in the file: at 96 shards a mutations
-    # shard runs about ten faults, which 30 minutes holds, so lowering ITS
-    # timeout is no longer a fault (#78); the kill map's 30 shards still need 75.
+    # The kill map's timeout, the last 75 in the file: a mutations shard is
+    # planned at about twenty-four minutes, which 30 holds, so lowering ITS
+    # timeout is no longer a fault (#78); a kill-map shard is planned at about
+    # sixty-six, which still needs 75.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -4037,16 +4066,16 @@ MUTATIONS = [
           '  echo "  DAW: $TARGET"')),
     ("the kill map goes back to running only when somebody asks for it",
      edit(".github/workflows/mutations.yml",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/30)\n"
-          "    needs: anchors",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }}/30)\n"
+          "    name: which checks can never fail? (shard ${{ matrix.shard }})\n"
+          "    needs: [anchors, plan]",
+          "    name: which checks can never fail? (shard ${{ matrix.shard }})\n"
           "    if: github.event_name == 'workflow_dispatch'\n"
-          "    needs: anchors")),
+          "    needs: [anchors, plan]")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # At 1021 faults (#102), 28 meant 38 runs, about 76 minutes; 30 bring it to 36.\n"
+          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
           "    timeout-minutes: 75",
-          "    # At 1021 faults (#102), 28 meant 38 runs, about 76 minutes; 30 bring it to 36.\n"
+          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
           "    timeout-minutes: 45")),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",
@@ -4819,6 +4848,50 @@ def slice_of(spec, count):
     return [k for k in range(1, count + 1) if (k - 1) % n == i - 1]
 
 
+# How many shards the list needs is arithmetic, and it is written once, here.
+# It sat in three places: the workflow's matrix, the workflow's comments and
+# `verify_install.sh`, and the count was edited by hand in a workflow, the one
+# file the autopilot cannot push, by every pull request that added enough faults
+# (#130). One full run of the suite is about two minutes on a GitHub runner
+# (ninety seconds measured, with room), and every shard also pays for one
+# unmutated baseline before its first fault.
+SUITE_RUN_MINUTES = 2
+# What a shard of each job should take. `mutations` asks tests/ first and stops
+# at the first failure; `kill-map` pays the whole suite for every fault
+# (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
+SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
+# GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
+# red with the reason, instead of a workflow that never starts.
+MAX_SHARDS = 256
+
+
+def shard_plan(count):
+    """How many shards each sharded job needs for a list of `count` faults.
+
+    Always asked of the whole list, never of a `--changed` subset, so a pull
+    request runs in the same shards as main and every shard knows its N.
+    """
+    plan = {}
+    for job, target in SHARD_TARGET_MINUTES.items():
+        per_shard = target // SUITE_RUN_MINUTES - 1
+        n = max(1, -(-count // per_shard))
+        if n > MAX_SHARDS:
+            raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "
+                             "most %d jobs in a matrix. Raise the job's target time per shard "
+                             "(SHARD_TARGET_MINUTES) or split the job."
+                             % (job, count, per_shard, n, MAX_SHARDS))
+        plan[job] = n
+    return plan
+
+
+def plan_shards(count):
+    """`--plan-shards`: the plan, in the `name=value` lines `$GITHUB_OUTPUT` reads."""
+    for job, n in shard_plan(count).items():
+        print("%s-shards=%s" % (job, json.dumps(list(range(1, n + 1)), separators=(",", ":"))))
+        print("%s-count=%d" % (job, n))
+    return 0
+
+
 def changed_mutations(base):
     """The mutations whose file this diff touches, as a set of 1-based indexes.
 
@@ -4958,34 +5031,50 @@ def check_anchors():
     return 0
 
 
-def cover(path, count):
+def cover(path, count, planned=None):
     """Do the shards in this workflow add up to every mutation, or only look it?
 
     A matrix entry deleted, or an N that stopped matching the list it is paired
     with, leaves faults that no job injects — and every job that did run is
     green, so the workflow reports success for a measurement it never took. This
     reads the file GitHub reads and adds the slices back up.
+
+    The count is not the workflow's to write (#130): the matrix has to be the
+    `fromJSON` of a job that runs `mutate.py --plan-shards`, and `--shard` has to
+    read its N from that same job, so adding faults never means editing a
+    workflow. A literal list or a literal `/N` is refused. The slices are added
+    up with `shard_plan`, the arithmetic the plan job printed, over `planned`
+    when it is given: the shard list that actually ran (`--shards`), which is how
+    the coverage job checks the real run and not only the file.
     """
     import yaml
     wf = yaml.safe_load(open(path, encoding="utf-8"))
     jobs = wf.get("jobs", {})
     steps = [(name, s) for name, job in jobs.items() for s in job.get("steps", [])]
+    plan = shard_plan(count)
     # `--kill-map` is ANOTHER measurement, sharded the same way and on demand:
     # it does not answer "was every fault injected?" but "which check catches
     # each one?". It is excluded here and only here, so that the rule below —
     # a job with `if:` covers nothing — keeps holding in full for the job that
     # IS the coverage.
-    found = [(name, m) for name, s in steps
-             if "--kill-map" not in str(s.get("run", ""))
-             for m in [re.search(r"--shard\s+\$\{\{\s*matrix\.(\w+)\s*\}\}/(\d+)",
-                                 str(s.get("run", "")))] if m]
+    # Every `--shard` of a step, because one step can carry several: the pull
+    # request's, the merge queue's and main's branches of one `if`. They are
+    # alternatives, so the step counts once, and each one is held to the same
+    # rules: a literal count in the branch main runs is still a literal count.
+    found = []
+    for name, s in steps:
+        run = str(s.get("run", ""))
+        if "--kill-map" in run:
+            continue
+        ms = list(re.finditer(r"--shard\s+(\$\{\{.*?\}\}|[^\s/]+)/(\$\{\{.*?\}\}|\S+)", run))
+        if ms:
+            found.append((name, ms))
     if not found:
         print(f"cover: no step in {path} runs a sharded mutation job — nothing to check")
         return 1
 
     counted, problems = {}, []
-    for job_name, m in found:
-        key, n = m.group(1), int(m.group(2))
+    for job_name, ms in found:
         job = jobs[job_name]
         # A job that does not run covers nothing, and a job whose failure is
         # swallowed measures nothing. Both were counted as full coverage: the
@@ -5000,17 +5089,80 @@ def cover(path, count):
                                               [(job_name, st) for st in job.get("steps", [])])):
             if obj.get("continue-on-error"):
                 problems.append(f"{label}: continue-on-error, so a surviving mutation is green")
+        spellings = sorted({m.group(0) for m in ms})
+        literal = [m.group(0) for m in ms if re.fullmatch(r"\d+", m.group(2))]
+        if literal:
+            problems.append(f"{job_name}: `{literal[0]}` tells the shard a literal count. The count "
+                            "is the plan's to compute: read it from "
+                            "`needs.<plan>.outputs.<job>-count`, so adding faults never means "
+                            "editing the workflow")
+            continue
+        if len(spellings) > 1:
+            problems.append(f"{job_name}: the branches of one step shard differently "
+                            f"({', '.join(spellings)}), so which faults run depends on the event")
+            continue
+        index, told = ms[0].group(1), ms[0].group(2)
+        km = re.fullmatch(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", index)
+        if not km:
+            problems.append(f"{job_name}: --shard {index}/… is not read from the matrix")
+            continue
+        key = km.group(1)
+        cm = re.fullmatch(r"\$\{\{\s*needs\.([\w-]+)\.outputs\.([\w-]+)-count\s*\}\}", told)
+        if not cm:
+            problems.append(f"{job_name}: --shard reads its count from {told}, which is not "
+                            "a plan job's `<job>-count` output")
+            continue
         entries = job.get("strategy", {}).get("matrix", {}).get(key)
-        if not entries:
+        if entries is None:
             problems.append(f"{job_name}: --shard reads matrix.{key}, and the matrix has no {key}")
             continue
-        if sorted(entries) != list(range(1, n + 1)):
-            problems.append(f"{job_name}: shards run are {sorted(entries)}, "
-                            f"but each one is told it is 1 of {n}")
+        if isinstance(entries, list):
+            problems.append(f"{job_name}: matrix.{key} is a literal list of {len(entries)} "
+                            "shards. It has to be `fromJSON(needs.<plan>.outputs.<job>-shards)`, "
+                            "so the count follows the list without editing the workflow")
             continue
-        for i in entries:
-            for idx in slice_of(f"{i}/{n}", count):
-                counted[idx] = counted.get(idx, 0) + 1
+        mm = re.fullmatch(r"\$\{\{\s*fromJSON\(\s*needs\.([\w-]+)\.outputs\.([\w-]+)-shards"
+                          r"\s*\)\s*\}\}", str(entries))
+        if not mm:
+            problems.append(f"{job_name}: matrix.{key} is {entries}, which is not the "
+                            "`fromJSON` of a plan job's `<job>-shards` output")
+            continue
+        if mm.groups() != cm.groups():
+            problems.append(f"{job_name}: the matrix reads {mm.group(1)}'s {mm.group(2)} plan and "
+                            f"--shard reads {cm.group(1)}'s {cm.group(2)} count, so the shards run "
+                            "are not the shards they are told about")
+            continue
+        src, which = mm.groups()
+        needs = job.get("needs", [])
+        if src not in ([needs] if isinstance(needs, str) else needs):
+            problems.append(f"{job_name}: reads needs.{src}, and the job does not need {src}")
+            continue
+        planner = jobs.get(src) or {}
+        if not any(re.search(r"scripts/mutate\.py\s+--plan-shards\b", str(st.get("run", "")))
+                   for st in planner.get("steps", [])):
+            problems.append(f"{job_name}: its shards come from `{src}`, a job that does not run "
+                            "`scripts/mutate.py --plan-shards`")
+            continue
+        outputs = planner.get("outputs") or {}
+        absent = [o for o in (f"{which}-shards", f"{which}-count") if o not in outputs]
+        if absent:
+            problems.append(f"{job_name}: `{src}` has no output {', '.join(absent)}")
+            continue
+        if which not in plan:
+            problems.append(f"{job_name}: there is no `{which}` in the plan "
+                            f"({', '.join(sorted(plan))})")
+            continue
+        n = plan[which]
+        ran = list(range(1, n + 1)) if planned is None else list(planned)
+        print(f"cover: {job_name} runs {len(ran)} shard(s) of {n} planned for {count} mutations: "
+              f"{ran}")
+        outside = sorted(i for i in ran if not 1 <= i <= n)
+        if outside:
+            problems.append(f"{job_name}: shards {outside} are past the {n} each one is told of")
+        for i in ran:
+            if 1 <= i <= n:
+                for idx in slice_of(f"{i}/{n}", count):
+                    counted[idx] = counted.get(idx, 0) + 1
 
     missing = sorted(set(range(1, count + 1)) - set(counted))
     if missing:
@@ -5043,6 +5195,12 @@ def main():
                     help="run slice I of N; the slices together are the whole list")
     ap.add_argument("--cover", metavar="WORKFLOW",
                     help="check that workflow's shards cover every mutation, then exit")
+    ap.add_argument("--shards", metavar="JSON",
+                    help="with --cover: the shard list that actually ran (the plan job's "
+                         "<job>-shards output), checked instead of the one the plan computes")
+    ap.add_argument("--plan-shards", action="store_true",
+                    help="print how many shards each sharded job needs, as the lines "
+                         "$GITHUB_OUTPUT reads, then exit")
     ap.add_argument("--check-anchors", action="store_true",
                     help="check every mutation still finds what it breaks, then exit")
     ap.add_argument("--jobs", type=int, default=None,
@@ -5073,8 +5231,26 @@ def main():
     if args.check_anchors:
         return check_anchors()
 
+    if args.shards is not None and not args.cover:
+        raise SystemExit("--shards is the list a --cover run checks; give it with --cover")
+
     if args.cover:
-        return cover(args.cover, len(MUTATIONS))
+        planned = None
+        if args.shards is not None:
+            # The list the plan job handed the matrix, as JSON: what actually
+            # ran, and the only thing that proves the run and not just the file.
+            try:
+                planned = json.loads(args.shards)
+            except ValueError:
+                planned = None
+            if not (isinstance(planned, list) and planned
+                    and all(type(i) is int for i in planned)):
+                raise SystemExit("--shards %r: expected the plan's JSON list of shard numbers, "
+                                 "as in [1,2,3]" % args.shards)
+        return cover(args.cover, len(MUTATIONS), planned)
+
+    if args.plan_shards:
+        return plan_shards(len(MUTATIONS))
 
     if args.flake_check:
         return flake_check(args.flake_check,
