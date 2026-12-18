@@ -256,3 +256,48 @@ def test_a_table_that_does_not_add_up_does_not_start(tmp_path):
     assert out.returncode == 2, out.stdout + out.stderr
     assert "add up to 5 and EXPECT_CHECKS is 6" in out.stderr
     assert "ok alpha-0" not in out.stdout
+
+
+# ── C3: each job finishes in under two thirds of its time limit ─────────────
+
+def shard_job_limit():
+    jobs = workflow()["jobs"]
+    limits = {job.get("timeout-minutes") for _job, _run in suite_steps(jobs)
+              for job in [jobs[_job]]}
+    assert len(limits) == 1 and None not in limits, "the shard jobs carry no single time limit: %r" % limits
+    return limits.pop()
+
+
+def test_every_planned_shard_fits_two_thirds_of_its_limit():
+    ss = load_shards()
+    table = ss.units()
+    limit = shard_job_limit()
+    n = ss.plan(table)
+    for i, load in enumerate(ss.loads(table, n), 1):
+        minutes = ss.estimate(load)
+        assert minutes < limit * 2 / 3, (
+            "shard %d/%d: %d checks, about %.1f minutes with its preflight, against a %d-minute "
+            "limit" % (i, n, load, minutes, limit))
+        assert minutes <= ss.SHARD_TARGET_MINUTES
+
+
+def test_the_plan_is_the_fewest_shards_that_fit():
+    ss = load_shards()
+    table = ss.units()
+    n = ss.plan(table)
+    assert n == 1 or ss.estimate(max(ss.loads(table, n - 1))) > ss.SHARD_TARGET_MINUTES, (
+        "a plan one shard shorter already fits: the plan is not asked of the suite")
+
+
+def test_checks_added_grow_the_number_of_shards_not_their_time():
+    ss = load_shards()
+    table = ss.units()
+    limit = shard_job_limit()
+    last = ss.plan(table)
+    for extra in (100, 400, 1600, 6400):
+        grown = table + [("added-%d" % k, 20) for k in range(extra // 20)]
+        m = ss.plan(grown)
+        assert m >= last, "%d checks more and fewer shards: %d, then %d" % (extra, last, m)
+        assert max(ss.estimate(x) for x in ss.loads(grown, m)) <= ss.SHARD_TARGET_MINUTES < limit * 2 / 3
+        last = m
+    assert last > ss.plan(table), "6400 checks more and the same shards: the time grew instead"
