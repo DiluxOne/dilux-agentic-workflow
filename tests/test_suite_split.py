@@ -301,3 +301,83 @@ def test_checks_added_grow_the_number_of_shards_not_their_time():
         assert max(ss.estimate(x) for x in ss.loads(grown, m)) <= ss.SHARD_TARGET_MINUTES < limit * 2 / 3
         last = m
     assert last > ss.plan(table), "6400 checks more and the same shards: the time grew instead"
+
+
+# ── C4: the required checks keep their names and follow the suite ───────────
+
+REQUIRED = "suite (${{ matrix.os }}, python ${{ matrix.python }})"
+
+
+def gate_jobs():
+    jobs = workflow()["jobs"]
+    gates = {k: j for k, j in jobs.items() if j.get("name") == REQUIRED}
+    assert len(gates) == 1, "verify.yml has %d jobs named %r" % (len(gates), REQUIRED)
+    return jobs, next(iter(gates.items()))
+
+
+def test_the_required_checks_exist_over_the_same_matrix_and_never_name_n():
+    jobs, (_key, gate) = gate_jobs()
+    matrix = gate["strategy"]["matrix"]
+    assert set(matrix) == {"os", "python"}, "the gate's matrix is not os × python: %r" % matrix
+    for name in {job for job, _run in suite_steps(jobs)}:
+        shard = jobs[name]["strategy"]["matrix"]
+        assert matrix["os"] == shard["os"] and matrix["python"] == shard["python"], (
+            "the gate and the shards run over different systems or Pythons")
+    assert matrix["os"] == ["ubuntu-latest", "macos-latest"] and matrix["python"] == ["3.11", "3.12"]
+    assert "shard" not in REQUIRED and "needs." not in str(gate.get("strategy"))
+
+
+def test_the_gate_runs_always_and_needs_the_shards_and_the_prose():
+    jobs, (_key, gate) = gate_jobs()
+    assert str(gate.get("if", "")).replace(" ", "") == "always()", (
+        "without always() a failed shard makes the required check SKIPPED, which reads as passed")
+    needs = needs_of(gate)
+    shard_jobs = {job for job, _run in suite_steps(jobs)}
+    assert shard_jobs and shard_jobs <= set(needs), "the gate does not wait for the shards"
+    assert "prose" in needs and "plan" in needs, needs
+    for step in gate["steps"]:
+        assert not step.get("continue-on-error"), step
+        assert "|| true" not in str(step.get("run", "")), step
+
+
+def results_step(gate):
+    for step in gate["steps"]:
+        env = step.get("env") or {}
+        if any("needs." in str(v) and ".result" in str(v) for v in env.values()):
+            return step
+    raise AssertionError("the gate never reads the results of the jobs it needs")
+
+
+@pytest.mark.parametrize("failed", [None, "plan", "shard", "prose"])
+@pytest.mark.parametrize("how", ["failure", "cancelled", "skipped"])
+def test_the_gate_is_red_unless_every_needed_job_succeeded(failed, how):
+    _jobs, (_key, gate) = gate_jobs()
+    step = results_step(gate)
+    env = {}
+    for var, expr in step["env"].items():
+        job = re.search(r"needs\.([\w-]+)\.result", expr).group(1)
+        env[var] = how if job == failed else "success"
+    assert {re.search(r"needs\.([\w-]+)\.result", e).group(1) for e in step["env"].values()} >= set(
+        needs_of(gate)), "the gate reads the result of only some of the jobs it needs"
+    out = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=dict(os.environ, **env),
+                         capture_output=True, text=True, timeout=30)
+    assert (out.returncode == 0) == (failed is None), (failed, how, out.stdout)
+
+
+def test_the_gate_adds_up_this_systems_reports_and_fails_with_the_cover():
+    _jobs, (_key, gate) = gate_jobs()
+    steps = gate["steps"]
+    downloads = [s for s in steps if "download-artifact" in str(s.get("uses", ""))]
+    assert downloads, "the gate never downloads the shards' reports"
+    pattern = downloads[0]["with"]["pattern"]
+    assert "${{ matrix.os }}" in pattern and "${{ matrix.python }}" in pattern, pattern
+    import fnmatch
+    for name in {job for job, _run in suite_steps(_jobs)}:
+        uploads = [s["with"]["name"] for s in _jobs[name]["steps"]
+                   if "upload-artifact" in str(s.get("uses", ""))]
+        assert uploads and all(fnmatch.fnmatch(u, pattern) for u in uploads), (uploads, pattern)
+    covers = [s for s in steps if "scripts/suite_shards.py --cover" in str(s.get("run", ""))]
+    assert covers, "the gate never runs suite_shards.py --cover"
+    assert steps.index(results_step(gate)) < steps.index(covers[0])
+    # The step is the command, so its exit is the cover's.
+    assert str(covers[0]["run"]).strip().startswith("python3 scripts/suite_shards.py --cover")

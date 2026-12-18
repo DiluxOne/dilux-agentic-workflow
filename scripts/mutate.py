@@ -2608,6 +2608,9 @@ MUTATIONS = [
      edit("scripts/suite_shards.py", "        if uid not in seen:\n", "        if False:\n")),
     ("the suite's plan comes out one shard short, and every shard runs past its target",
      edit("scripts/suite_shards.py", "            return n\n", "            return max(1, n - 1)\n")),
+    ("the required suite check is skipped, not red, when a shard fails",
+     edit(".github/workflows/verify.yml",
+          "    needs: [plan, shard, prose]\n    if: always()\n", "    needs: [plan, shard, prose]\n")),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
           '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
