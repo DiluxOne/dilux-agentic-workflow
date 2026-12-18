@@ -94,9 +94,11 @@ clone of the branch judges every gate on the files the first machine wrote: `rec
 per receipt, written by `daw_receipt.write` with an `at:` line), `journal.jsonl` (the ticket's
 records, append-only; the hooks refuse a journal that no longer starts with the copy committed at
 `HEAD`), `history.md` (rendered from the journal at every transition, one line per transition; the
-hooks refuse any difference), `evidence/` (the context check, impact verdict and its receipt, block
-reviews and go-back proposals with their approval, copied byte for byte from `.daw-work/` and
-`.daw-sessions/` when the edge that reads them is taken) and `config.json` (the config recorded on
+hooks refuse any difference), `evidence/` (the context check on the edge out of CLASSIFY, the impact
+verdict and its receipt on CLASSIFY → DEFINE, and `review-block-<N>.md` on the `--block` update that
+finishes block N, copied byte for byte from `.daw-work/` by the move whose gate reads them; the
+gates read the copy where `.daw-work/` has no draft, and a go-back proposal, whose gate reads only
+this session's proposal and seal, is not copied) and `config.json` (the config recorded on
 leaving CLASSIFY). `daw_state` resolves every one of those paths (`proof_location`,
 `receipts_dir`, `ticket_journal_path`, `evidence_dir`, `history_path`, `config_path`). The root
 `.daw-journal.jsonl` keeps the records with no ticket yet and one local mirror line per ticket
