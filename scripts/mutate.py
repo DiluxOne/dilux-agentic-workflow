@@ -2632,6 +2632,18 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           "    twice = sorted(i for i, c in counted.items() if c > 1)", "    twice = []",
           last=True)),
+    # The shard count is computed (#130), and the two ways back to a count that
+    # does not cover the list are faults of their own: a plan whose list is one
+    # shard short of the count each shard is told, and a workflow that writes
+    # its count again, which every pull request adding faults has to edit.
+    ("the plan names one shard fewer than the list needs",
+     edit("scripts/mutate.py",
+          'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
+          'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
+    ("`--shard` goes back to a written count",
+     edit(".github/workflows/mutations.yml",
+          "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
+          "--shard ${{ matrix.shard }}/92")),
 
     ("the helper cannot claim a gate in the phase that owns it",
      edit("daw/scripts/transition.py", "    if args.claim:", "    if False:")),

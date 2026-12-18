@@ -112,3 +112,71 @@ def mutate_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+# ── C2: the count follows the list, and every fault runs in exactly one shard ─
+
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+
+
+def test_the_plan_grows_with_the_list():
+    mod = mutate_module()
+    previous = None
+    for n in GROWING:
+        plan = mod.shard_plan(n)
+        assert set(plan) == set(SHARDED), plan
+        for job, count in plan.items():
+            assert 1 <= count <= n, (n, plan)
+            if previous is not None:
+                assert count >= previous[job], "%s shrank from %d to %d at %d faults" % (
+                    job, previous[job], count, n)
+        previous = plan
+    small, large = mod.shard_plan(100), mod.shard_plan(2000)
+    assert all(large[j] > small[j] for j in SHARDED), (small, large)
+
+
+def test_a_shard_stays_under_its_target_time():
+    mod = mutate_module()
+    for n in GROWING:
+        for job, count in mod.shard_plan(n).items():
+            per_shard = -(-n // count) + 1
+            assert per_shard * mod.SUITE_RUN_MINUTES <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+
+
+def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
+    mod = mutate_module()
+    for n in GROWING:
+        for job, count in mod.shard_plan(n).items():
+            seen = []
+            for i in range(1, count + 1):
+                seen.extend(mod.slice_of("%d/%d" % (i, count), n))
+            assert sorted(seen) == list(range(1, n + 1)), (job, n, count)
+
+
+def test_a_plan_past_the_matrix_limit_is_refused():
+    mod = mutate_module()
+    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES - 1
+    with pytest.raises(SystemExit) as exc:
+        mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
+    assert "256" in str(exc.value)
+
+
+def test_plan_shards_prints_what_github_output_reads():
+    mod = mutate_module()
+    r = mutate("--plan-shards")
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = r.stdout.splitlines()
+    assert all(re.fullmatch(r"[a-z-]+=\S+", ln) for ln in lines), lines
+    out = dict(ln.split("=", 1) for ln in lines)
+    plan = mod.shard_plan(len(mod.MUTATIONS))
+    assert set(out) == {"%s-%s" % (j, k) for j in SHARDED for k in ("shards", "count")}, out
+    for job in SHARDED:
+        assert int(out[job + "-count"]) == plan[job], (job, out, plan)
+        assert json.loads(out[job + "-shards"]) == list(range(1, plan[job] + 1)), (job, out)
+
+
+def test_both_ways_back_to_a_written_count_are_faults_in_the_list():
+    labels = [label for label, _ in mutate_module().MUTATIONS]
+    for fault in ("the plan names one shard fewer than the list needs",
+                  "`--shard` goes back to a written count"):
+        assert fault in labels, "the fault is gone from mutate.py: %s" % fault
