@@ -8,6 +8,14 @@ deterministically, and is what the tests call — the same split as
     daw_init.py --repo . --detect                          # prints the proposal
     daw_init.py --repo . --spec-format daw|openspec [--force]
     daw_init.py --repo . --family alone|family [--workspace <slug>] [--owners <@team>] [--force]
+    daw_init.py --repo . --registry
+
+`--registry` creates the ticket registry (#106), the branch `daw/tickets` on
+the registry's remote (this repository's origin, or the workspace's in a
+family), when it is missing: an orphan commit holding `daw/tickets/README.md`,
+pushed without force, by the same function `daw new` uses. It then prints the
+protection to apply on the forge (no force push, no deletion, no pull request
+required), and changes none of it: that is the person's step.
 
 `--family family --workspace <slug>` records the workspace in the `## Repo
 family` section of AGENTS.md (the Field/Value table, Family and Workspace) and
@@ -221,6 +229,49 @@ def protection(ws, owners=None):
                owners or "<reviewers>"))
 
 
+def registry_protection(provider):
+    """How to protect the registry branch `daw/tickets` on `provider`'s forge."""
+    github = ("On GitHub: Settings > Rules > Rulesets > New branch ruleset. Target the "
+              "branch `daw/tickets`; turn on \"Block force pushes\" and \"Restrict "
+              "deletions\"; leave \"Require a pull request before merging\" off, because "
+              "`daw new` pushes each record straight to it. Bypass list: empty.")
+    azure = ("On Azure DevOps: Project settings > Repositories > the repository > Security "
+             "> the branch `daw/tickets`: set \"Force push (rewrite history and delete "
+             "branches)\" to Deny for Contributors; add no branch policy (no required "
+             "reviewer) on it, because `daw new` pushes each record straight to it.")
+    if provider == "github":
+        return github
+    if provider == "azure":
+        return azure
+    return github + "\n\n" + azure
+
+
+def registry_main(repo):
+    import daw_tickets
+    import forge
+    try:
+        remote, ref = daw_tickets.registry(repo)
+        existed = daw_tickets.fetch(repo, remote, ref) is not None
+        if not existed:
+            daw_tickets.ensure(repo, remote, ref)
+    except daw_tickets.Failed as why:
+        print("daw_init: the ticket registry was not created: %s" % why, file=sys.stderr)
+        return 1
+    if existed:
+        print("The ticket registry, the branch `%s` on `%s`, is already there: left as it is."
+              % (daw_tickets.BRANCH, remote))
+    else:
+        print("Created the ticket registry: the branch `%s` on `%s`, holding %s. It is never "
+              "merged into anything." % (daw_tickets.BRANCH, remote, daw_tickets.README))
+    print("")
+    print("Protect it:")
+    print("")
+    print(registry_protection(forge.resolve(repo)))
+    print("")
+    print("This is a proposal: nothing was changed on the forge's settings.")
+    return 0
+
+
 def family_main(repo, choice, slug, owners, force):
     if choice == "alone":
         print("Alone: no `## Repo family` recorded. This repository's own .daw/config.yml "
@@ -257,6 +308,9 @@ def main():
     what.add_argument("--spec-format", choices=FORMATS)
     what.add_argument("--family", choices=("alone", "family"),
                       help="does this repository work alone, or in a family")
+    what.add_argument("--registry", action="store_true",
+                      help="create the ticket registry branch daw/tickets when it is missing, "
+                           "and print its protection")
     ap.add_argument("--workspace", default=None,
                     help="with --family family: the workspace, owner/repo or org/project/repo")
     ap.add_argument("--owners", default=None,
@@ -265,6 +319,8 @@ def main():
                     help="replace an existing .daw/config.yml, or `## Repo family` section")
     args = ap.parse_args()
     repo = os.path.abspath(args.repo)
+    if args.registry:
+        return registry_main(repo)
     if args.family:
         return family_main(repo, args.family, args.workspace, args.owners, args.force)
     if args.detect:

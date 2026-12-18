@@ -193,6 +193,36 @@ def test_c2_two_clones_racing_get_two_ids(tmp_path, env):
     assert log[:3] == ["daw: FEAT-003 from a", "daw: FEAT-002 from b", "daw: FEAT-001 first"]
 
 
+def test_c2_a_tip_that_moved_after_the_fetch_is_never_overwritten(tmp_path, env):
+    """Another clone pushes between `daw new`'s fetch and its push: the push
+    is refused ("fetch first") and rebuilt on the new tip. A forced push would
+    land, and take the other clone's commit with it."""
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", "--orphan", "daw/tickets")
+    git(other, "rm", "-rq", "--cached", ".")
+    git(other, "commit", "-q", "--allow-empty", "-m", "registry")
+    git(other, "push", "-q", "origin", "daw/tickets")
+    count = repo / ".git" / "moved-count"
+    hook = repo / ".git" / "hooks" / "reference-transaction"
+    hook.write_text(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\n"
+        "grep -q refs/remotes/origin/daw/tickets || exit 0\n"
+        "[ -f %s ] && exit 0\necho 1 > %s\n"
+        "unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_QUARANTINE_PATH\n"
+        "git -C %s commit -q --allow-empty -m 'moved under it' && "
+        "git -C %s push -q origin daw/tickets\nexit 0\n" % (count, count, other, other))
+    hook.chmod(0o755)
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 0, r.stderr
+    assert count.is_file()
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert log == ["daw: FEAT-001 x", "moved under it", "registry"]
+
+
 def test_c2_a_refusal_that_is_not_a_race_fails_at_once(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
@@ -237,7 +267,7 @@ def issue_repo(tmp_path, monkeypatch, url):
     return origin, repo
 
 
-@pytest.mark.parametrize("provider", ["gh", "az"])
+@pytest.mark.parametrize("provider", ("gh", "az"))
 def test_c3_issue_source_takes_the_forges_number_and_link(tmp_path, env, monkeypatch, provider):
     fake = FakeCLI(tmp_path, monkeypatch)
     if provider == "gh":
@@ -301,7 +331,7 @@ def test_c4_an_unreachable_origin_allocates_nothing(tmp_path, env, monkeypatch, 
     assert "FEAT-" not in r.stdout
 
 
-@pytest.mark.parametrize("provider", ["gh", "az"])
+@pytest.mark.parametrize("provider", ("gh", "az"))
 def test_c4_an_unreachable_forge_allocates_nothing(tmp_path, env, monkeypatch, provider):
     fake = FakeCLI(tmp_path, monkeypatch)
     url = GH_URL if provider == "gh" else AZ_URL
@@ -479,3 +509,100 @@ def test_c9_a_family_member_writes_to_its_workspace(tmp_path, env, monkeypatch):
     assert records(ws_origin) == ["daw/tickets/FEAT-001.md"]
     assert git(origin, "for-each-ref", "refs/heads/daw") == ""
     assert "| project | - | active |" in record_text(ws_origin, "FEAT-001").splitlines()
+
+
+# ── C10: no model, no real forge: fakes on PATH, local bare remotes ──────────
+
+def _tools(tmp_path):
+    """A directory holding only git, its transport helpers, sh and python3."""
+    import shutil
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    exec_path = subprocess.run(["git", "--exec-path"], capture_output=True,
+                               text=True).stdout.strip()
+    for name, src in (("git", shutil.which("git")), ("sh", shutil.which("sh")),
+                      ("python3", sys.executable),
+                      ("git-upload-pack", os.path.join(exec_path, "git-upload-pack")),
+                      ("git-receive-pack", os.path.join(exec_path, "git-receive-pack"))):
+        assert src and os.path.exists(src), name
+        os.symlink(src, str(tools / name))
+    return tools
+
+
+@pytest.mark.parametrize("provider", ("gh", "az"))
+def test_c10_daw_new_reaches_no_model_and_no_real_forge(tmp_path, env, monkeypatch, provider):
+    import shutil
+    for key in list(os.environ):
+        if key.startswith(("ANTHROPIC", "CLAUDE", "OPENAI", "OPENCODE")):
+            monkeypatch.delenv(key)
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {"issue create": {"out": "https://github.com/o/project/issues/123\n"}})
+    fake.add("az", {"boards work-item create": {"out": json.dumps(AZ_ITEM)}})
+    tools = _tools(tmp_path)
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL if provider == "gh" else AZ_URL)
+    path = fake.bin + os.pathsep + str(tools)
+    monkeypatch.setenv("PATH", path)
+    # The only gh and az are the fakes; there is no model CLI at all.
+    assert shutil.which("gh", path=path) == os.path.join(fake.bin, "gh")
+    assert shutil.which("az", path=path) == os.path.join(fake.bin, "az")
+    for cli in ("claude", "opencode", "codex", "gemini", "curl", "ssh"):
+        assert shutil.which(cli, path=path) is None, cli
+    # The remote is a local bare repository, reached through the fake ssh.
+    assert (origin / "HEAD").is_file() and git(origin, "rev-parse", "--is-bare-repository") \
+        == "true"
+
+    r = subprocess.run([sys.executable, DAW, "new", "--tier", "FEATURE", "--title", "x"],
+                       capture_output=True, text=True, cwd=str(repo),
+                       env=dict(os.environ, PATH=path))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "FEAT-123"
+    assert records(origin) == ["daw/tickets/FEAT-123.md"]
+    assert len(fake.calls(provider)) == 1
+    other = "az" if provider == "gh" else "gh"
+    assert fake.calls(other) == []
+
+
+# ── The setup: /daw-init creates the registry and prints its protection ──────
+
+INIT = os.path.join(SCRIPTS, "daw_init.py")
+
+
+def test_daw_init_creates_the_registry_once_and_prints_its_protection(tmp_path, env,
+                                                                      monkeypatch):
+    origin, repo = forge_origin(tmp_path, monkeypatch, GH_URL), None
+    repo = clone(tmp_path, origin, "project")
+    git(repo, "remote", "set-url", "origin", GH_URL)
+    r = subprocess.run([sys.executable, INIT, "--repo", str(repo), "--registry"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "Created the ticket registry" in r.stdout
+    assert "Block force pushes" in r.stdout and "Restrict deletions" in r.stdout
+    assert "Force push (rewrite history" not in r.stdout          # GitHub's, not Azure's
+    readme = git(origin, "show", "%s:daw/tickets/README.md" % BRANCH)
+    assert "never merged" in readme
+    assert git(origin, "rev-list", "--count", BRANCH) == "1"     # an orphan commit
+    assert git(origin, "merge-base", "main", BRANCH, check=False) == ""
+    r = subprocess.run([sys.executable, INIT, "--repo", str(repo), "--registry"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "already there" in r.stdout
+    assert git(origin, "rev-list", "--count", BRANCH) == "1"
+
+
+def test_daw_init_prints_azures_protection(tmp_path, env, monkeypatch):
+    origin = forge_origin(tmp_path, monkeypatch, AZ_URL)
+    repo = clone(tmp_path, origin, "project")
+    git(repo, "remote", "set-url", "origin", AZ_URL)
+    r = subprocess.run([sys.executable, INIT, "--repo", str(repo), "--registry"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "Force push (rewrite history and delete branches)" in r.stdout
+    assert "Deny" in r.stdout and "Block force pushes" not in r.stdout
+
+
+def test_daw_init_says_why_when_origin_is_down(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    r = subprocess.run([sys.executable, INIT, "--repo", str(repo), "--registry"],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and "cannot be reached" in r.stderr

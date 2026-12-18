@@ -171,3 +171,42 @@ def test_c6_the_gate_asks_only_the_edge_out_of_classify(tmp_path, env):
     classify = str(repo / ".daw-sessions" / "classify.json")
     assert vt._check_ticket_registered(str(repo), *_edge("FEAT-007"),
                                        state_path=classify) is not None
+
+
+def test_c6_the_hook_refuses_a_write_that_leaves_classify_unregistered(tmp_path, env):
+    """The same rule through `decide_pre`, the Write tool's path: the state the
+    helper would write, written by hand, with the registry's ref gone."""
+    import json
+    vt = _vt()
+    repo = make_repo(tmp_path)
+    seed(repo, "FEAT-007")
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / "context-check-FEAT-007.md").write_text("Nothing to report.\n")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-007",
+                   "--title", "the ticket", "--branch-name", "product-catalog",
+                   "--action", "classified: a feature")             # a preview: nothing written
+    assert r.returncode == 0, r.stderr
+    new = r.stdout[r.stdout.index("{"):r.stdout.rindex("}") + 1]
+    json.loads(new)
+    sp = str(repo / ".daw-sessions" / "classify.json")
+    # The helper stamps the ticket onto CLASSIFY's entries as it leaves; the
+    # state on disk carries them stamped, so the Write appends one entry.
+    with open(sp, encoding="utf-8") as fh:
+        held = json.load(fh)
+    held["history"] = json.loads(new)["history"][:-1]
+    with open(sp, "w", encoding="utf-8") as fh:
+        json.dump(held, fh)
+
+    def pre():
+        try:
+            return vt.decide_pre(sp, GRAPH, "Write", {"file_path": sp, "content": new}, [sp],
+                                 repo=str(repo))
+        except vt.Block as exc:
+            return str(exc)
+
+    assert pre() is None
+    git(repo, "update-ref", "-d", "refs/remotes/origin/daw/tickets")
+    why = pre()
+    assert why and "FEAT-007" in why and "no ticket record" in why, why

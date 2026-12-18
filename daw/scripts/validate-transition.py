@@ -2366,8 +2366,6 @@ def ticket_folder_write_denied(target, root):
     if _outside_repo(target, root):
         return None
     rel = os.path.relpath(target, root).replace(os.sep, "/")
-    if not _in_ticket_folder(rel):
-        return None
     if _is_ticket_record(rel):
         return (
             f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
@@ -2376,6 +2374,8 @@ def ticket_folder_write_denied(target, root):
             "the record to the registry branch `daw/tickets`; an existing ticket is named by "
             "its ID."
         )
+    if not _in_ticket_folder(rel):
+        return None
     return (
         f"`{rel}` is the ticket's state, and DAW writes it: the agent never edits it, as it "
         "never edited the state file before. Move the ticket with "
