@@ -1,0 +1,125 @@
+# Ticket records: where a ticket is born
+
+A ticket's ID is allocated in one place, the **ticket registry**, and nowhere else: not by the
+model, not by a local counter. The registry is the branch **`daw/tickets`**, and each ticket has
+one **ticket record** on it, `daw/tickets/<ID>.md`. (The store's pages,
+`docs/daw/store/fichas/<repo>.md`, are "fichas"; a ticket's file is a "record", so the two words
+never name the same thing.)
+
+## `daw new`
+
+```bash
+python3 .daw/scripts/daw.py new --tier FEATURE --title "Product catalog"
+python3 .daw/scripts/daw.py new --tier FIX --title "Login loop" --issue 123
+```
+
+It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. What it does:
+
+1. Asks the registry's remote whether `daw/tickets` exists (`git ls-remote`). When the remote
+   cannot be reached, it fails with git's reason: an ID is never allocated locally. When the
+   branch is missing, it creates it, as `/daw-init` does.
+2. Fetches the branch and takes the ID:
+   - **`counter`** (the default): the highest number with the tier's prefix on the branch, plus
+     one, written with at least three digits (`FEAT-001`, …, `FEAT-1000`);
+   - **`issue`**: opens an issue on GitHub (`gh issue create`) or a Task work item on Azure Boards
+     (`az boards work-item create`) with the title and tier, and the ID carries its number
+     (`FEAT-123`); the issue's link goes in the record. `--issue <n>` names an issue already
+     opened instead (read with `gh issue view` / `az boards work-item show`), and is refused when
+     that ID already has a record.
+3. Writes the record's commit with git's plumbing, in a temporary index: the checkout, its branch
+   and its index are never touched. The commit is the person's own git identity, signed when
+   `commit.gpgsign` says so.
+4. Pushes it, never with `--force`. A push refused because the branch moved (another clone won the
+   race) is fetched, rebuilt and retried, up to five attempts: under `counter` with the next
+   number, under `issue` with the same issue's ID. Any other refusal fails at once with git's
+   reason.
+
+When an issue was opened and its record could not be pushed, the error names the issue and the
+command that writes its record without opening another: `daw new … --issue <n>`.
+
+The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX, `DISC` for DISCOVERY. FREE takes no
+ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
+
+## The record
+
+```markdown
+# FEAT-001: Product catalog
+
+- Tier: FEATURE
+- Created by: Ana Pérez <ana@example.com>
+- Created: 2026-12-18T09:00:00Z
+- Issue: https://github.com/acme/shop/issues/123
+
+| Repo | Depends on | Status |
+|------|------------|--------|
+| shop | - | active |
+```
+
+- The header is checked against [`daw/ticket-record.schema.json`](../daw/ticket-record.schema.json);
+  `Issue` is there only under `tickets.id-source: issue`.
+- The table has one row per repository the ticket touches. **Status** is `pending`, `active`,
+  `done` or `dropped: <why>`, the vocabulary of the multirepo index; **Depends on** is `-` or a
+  comma list of other rows' repositories. `daw new` writes one row, the current repository's, as
+  `active`.
+- `daw/scripts/daw_tickets.py` is its one reader (`parse`) and its one writer (`render`), and both
+  check it: a record that breaks the schema is refused naming the file and the line.
+
+## Where the registry is
+
+- **A standalone repository or a monorepo:** the branch is in the repository itself, on its
+  `origin`.
+- **A family:** the branch is on the workspace's origin (`tickets.id-source` is an organization
+  key, and the workspace is where the organization lives), named through the workspace's clone
+  next to the repository, the same clone the config falls back to.
+
+## Leaving CLASSIFY
+
+`transition.py` fetches the registry on the edge out of CLASSIFY and refuses an ID with no record,
+naming the ID and `daw new`. The gate in the hooks asks the same of the fetched remote-tracking ref
+(`refs/remotes/origin/daw/tickets`, or `refs/remotes/daw-workspace/daw/tickets` in a family),
+offline. Only that edge is checked: a ticket already past CLASSIFY (a legacy ticket, a paused or
+resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it goes in `tracker`.
+
+## Who writes it
+
+`daw new`, and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
+the shell commands that write the branch directly: a push to it, a checkout, switch or worktree of
+it, a forced move or deletion of it, and `git update-ref` or a fetch into it or into its
+remote-tracking ref.
+
+## It is never merged
+
+`daw/tickets` shares no history with the default branch and is never merged into it, nor into
+anything else. It is the one branch DAW pushes to directly, never through a pull request: every
+other write DAW makes to a repository goes through a pull request a person approves
+(`family_index_pr.py`), and no script ever pushes to a default branch. That promise still holds.
+
+## Setting it up and protecting it
+
+```bash
+python3 .daw/scripts/daw_init.py --repo . --registry
+```
+
+`/daw-init` creates the branch when it is missing (an orphan commit holding
+`daw/tickets/README.md`) and prints the protection to apply. It changes no forge setting: that is
+the person's step.
+
+- **GitHub:** a branch ruleset on `daw/tickets` with **Block force pushes** and **Restrict
+  deletions** on, and **Require a pull request** off, because `daw new` pushes each record to it.
+- **Azure DevOps:** in the repository's security, for the branch `daw/tickets`, **Force push
+  (rewrite history and delete branches)** set to Deny; no required-reviewer policy on it.
+
+The protection is the backstop for what the hooks cannot see: a script of the agent's own that
+pushes. `daw new` never forces, and the numbers come from the remote's tip, never from a local
+counter, so a number is never reused.
+
+## Settings
+
+```yaml
+version: 2
+tickets:
+  id-source: counter   # or issue
+```
+
+`tickets.id-source` is set by the organization only (`x-daw-merge: fixed`). Changing it on an
+organization that already has tickets is not supported.

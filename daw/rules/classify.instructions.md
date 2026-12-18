@@ -383,15 +383,26 @@ run: "is there a ticket?", then "do you want me to propose one?", then "shall we
 were three separate interruptions before the box asked a fourth, and every answer after the first
 was derivable from it.
 
-1. Generate the next sequential internal ID (`FIX-NNN`, `FEAT-NNN` or `DISC-NNN`) and a title
-   yourself, and put them in the Step 4 box as the proposal.
-2. The box carries the alternative in the same stop: **if the user answers with a tracker ID**
-   (e.g. `PROJ-123`), then `ticket` = that ID, `title` = the tracker ticket's title, `tracker` =
-   the same value, and every artifact, path and status line uses it.
-3. If they confirm the proposal as it stands → `tracker` = `null` and the internal ID is the
-   ticket. A ticket text they can file in their own tracker is
+**You never make up a ticket ID.** A ticket is born in the registry (#106): its ID and its
+**ticket record**, `daw/tickets/<ID>.md` on the branch `daw/tickets`, come from `daw new`, which
+takes the next number (or the issue it opens, under `tickets.id-source: issue`) and pushes the
+record. Leaving CLASSIFY with an ID that has no record is refused, by the helper and by the hook
+(`docs/TICKET-RECORDS.md`).
+
+1. Propose the tier and a title yourself, in the Step 4 box. The ID is not proposed: it is the
+   one `daw new` prints once the user confirms, **or** the ID of an existing record the user
+   names (a ticket opened earlier with `daw new`, by them or a teammate).
+2. On confirmation, unless the user named an existing record, run
+   `python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>"` and take the ID from the
+   first line it prints. If it fails (origin or the forge cannot be reached), say why and stop:
+   an ID is never allocated by hand. If it says an issue was opened and its record could not be
+   pushed, run the `daw new … --issue <n>` it names, which writes that record without opening
+   another issue.
+3. A tracker's own ID (e.g. `PROJ-123`) is not a ticket: it goes in `tracker` (`--tracker`) and
+   the ticket is still a record's ID. A ticket text they can file in their own tracker is
    `.daw/rules/tracker.instructions.md`'s format — hand it over at CLOSEOUT's tracker update or
-   whenever they ask; it is never a second question here.
+   whenever they ask; it is never a second question here. FREE takes no record: it is the one
+   tier `daw new` refuses.
 
 ---
 
@@ -405,17 +416,17 @@ was derivable from it.
 │  Classification: [TIER]                                  │
 │  Reason: [one line explaining why]                       │
 │  Mode: [full pipeline / short lane / free ideation]      │
-│  Ticket: [PROJ-XXX with a tracker / FIX-NNN without]     │
-│  Source: [tracker / internal]                            │
+│  Ticket: [new: `daw new` gives the ID / an existing ID]  │
+│  Tracker: [PROJ-XXX, or none]                            │
 │  Title: [tracker ticket title, or generated]             │
 │  Stack: [reference to AGENTS.md ("Stack" section)]       │
 │  Depends on: [sub-tickets only — each dependency and its │
 │    verified state, e.g. "FEAT-001a — merged"; omit the   │
 │    line when there are none]                             │
 │                                                          │
-│  Do you confirm this classification? If this work has a  │
-│  ticket in your tracker, answer with its ID and I will   │
-│  use that instead of [internal ID].                      │
+│  Do you confirm this classification? On yes I run        │
+│  `daw new`; if this work already has a ticket record,    │
+│  answer with its ID and I will use that one.             │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -502,10 +513,11 @@ anyone to watch it.
      - For `QUICK-FIX`, `FIX`, `FEATURE` → `"DEFINE"`
      - For `DISCOVERY` → `"DISCOVERY"`
      - For `FREE` → `"FREE"`
-   - `ticket` → the tracker ID if there is one (e.g. `"PROJ-123"`), or a sequential internal ID
-     (e.g. `"FIX-001"`, `"DISC-001"`)
+   - `ticket` → the ID `daw new` printed, or the existing record's ID the user named (e.g.
+     `"FIX-001"`, `"DISC-001"`, `"FEAT-123"`): one with a record on `daw/tickets`, which the
+     helper fetches and checks
    - `title` → the tracker ticket's title if there is one, or the generated title
-   - `tracker` → the tracker ID, or `null` when the ID is internal
+   - `tracker` → the tracker ID, or `null` when there is none
    - Append a `history` entry for the transition CLASSIFY → DEFINE (or → DISCOVERY, or → FREE), **stamped
      with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`). This is the first entry
      that can carry a ticket — the one before it left IDLE, where there was none yet.

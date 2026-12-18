@@ -89,6 +89,11 @@ only prints a preview. The pre hook refuses any `Write`, `Edit` or shell write i
 `daw/tickets/`. Only a legacy ticket is still written by the model, copying the helper's output
 into a `Write` of the legacy file ([`LEGACY-STATE.md`](LEGACY-STATE.md)).
 
+A ticket's ID comes from `daw new` (`daw/scripts/daw_tickets.py`), which pushes its ticket record,
+`daw/tickets/<ID>.md`, to the registry branch `daw/tickets`, never merged and never forced; the
+edge out of CLASSIFY is refused for an ID with no record. The record, the branch and its protection
+are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
+
 ## Hooks
 
 Wired in `.claude/settings.json` with `${CLAUDE_PROJECT_DIR}/.claude/hooks/...` paths.
