@@ -301,3 +301,40 @@ def test_c4_daws_folder_is_not_product_source_in_a_no_source_phase(ticket_repo):
     vt = _validator()
     _daw_writes(ticket_repo)
     assert vt.source_changed_in_no_source_phase(str(ticket_repo), "DEFINE") is None
+
+
+# ── C10: a state.json that breaks the schema is corrupt state ────────────────
+
+def _break_schema(repo):
+    path = repo / "daw" / "tickets" / TICKET / "state.json"
+    state = json.loads(path.read_text())
+    state["phase"] = "SHIPPING"              # not a phase
+    state["history"] = "rewritten"           # not a list
+    path.write_text(json.dumps(state, indent=2) + "\n")
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_c10_every_pre_hook_reports_a_schema_violation_as_corrupt_state(adapter, ticket_repo):
+    _break_schema(ticket_repo)
+    code, out = run_hook(adapter, ticket_repo, write_event("docs/notes.md", "# notes\n"))
+    assert code != 0, out
+    assert "state.schema.json" in out and "corrupt state" in out, out
+
+
+def test_c10_the_post_hook_and_the_writer_stop_on_it_too(ticket_repo):
+    _break_schema(ticket_repo)
+    r = subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/validate-state-postwrite.sh")],
+                       input="{}", capture_output=True, text=True, cwd=str(ticket_repo),
+                       env=_hook_env(ticket_repo))
+    assert r.returncode == 2 and "state.schema.json" in r.stderr, r.stderr
+    r = transition(ticket_repo, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 2 and "state.schema.json" in r.stderr, r.stderr
+
+
+def test_c10_the_schema_accepts_what_the_writer_writes(ticket_repo):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    state = json.loads((ticket_repo / "daw" / "tickets" / TICKET / "state.json").read_text())
+    assert daw_state.validate_schema(state) == []
+    assert any("phase" in e for e in daw_state.validate_schema(dict(state, phase="SHIPPING")))
+    assert any("history" in e for e in daw_state.validate_schema(dict(state, history={})))
