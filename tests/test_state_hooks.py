@@ -169,3 +169,53 @@ def test_c2_a_branch_that_names_a_longer_id_is_not_this_ticket(ticket_repo):
     import daw_state
     git(ticket_repo, "checkout", "-q", "-b", "feat/FEAT-0071-x")
     assert daw_state.resolve(str(ticket_repo))[0] == "none"
+
+
+# ── C3: the agent never writes the ticket's folder ───────────────────────────
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_c3_a_write_of_the_tickets_state_is_refused_by_every_pre_hook(adapter, ticket_repo):
+    rel = "daw/tickets/%s/state.json" % TICKET
+    current = (ticket_repo / rel).read_text()
+    # Even the bytes that are already there: the folder is DAW's to write.
+    code, out = run_hook(adapter, ticket_repo, write_event(rel, current))
+    assert code != 0, out
+    assert rel in out, out
+    assert (ticket_repo / rel).read_text() == current
+
+
+def test_c3_an_edit_anywhere_in_the_folder_is_refused(ticket_repo):
+    for rel, tool_input in (
+            ("daw/tickets/%s/state.json" % TICKET,
+             {"old_string": '"DEFINE"', "new_string": '"CODE"'}),
+            ("daw/tickets/%s/notes.md" % TICKET, {"content": "x\n"})):
+        event = json.dumps({"tool_name": "Edit" if "old_string" in tool_input else "Write",
+                            "tool_input": dict(tool_input, file_path=rel)})
+        code, out = run_hook("claude", ticket_repo, event)
+        assert code == 2 and rel in out, out
+
+
+@pytest.mark.parametrize("command", [
+    "echo '{}' > daw/tickets/FEAT-007/state.json",
+    "sed -i 's/DEFINE/CODE/' daw/tickets/FEAT-007/state.json",
+    "rm -rf daw/tickets/FEAT-007",
+])
+def test_c3_a_shell_write_into_the_folder_is_refused(command, ticket_repo):
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    r = subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/confirm-commit.sh")],
+                       input=event, capture_output=True, text=True, cwd=str(ticket_repo),
+                       env=_hook_env(ticket_repo))
+    assert r.returncode == 2 and "daw/tickets/" in r.stderr, r.stderr
+    code, out = run_hook("copilot", ticket_repo, json.dumps(
+        {"toolName": "bash", "toolArgs": json.dumps({"command": command})}))
+    assert code == 2 and "daw/tickets/" in out, out
+
+
+def test_c3_reading_and_committing_the_folder_stay_allowed(ticket_repo):
+    for command in ("cat daw/tickets/FEAT-007/state.json", "git add daw/tickets/FEAT-007/",
+                    "git log -- daw/tickets"):
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        r = subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/confirm-commit.sh")],
+                           input=event, capture_output=True, text=True, cwd=str(ticket_repo),
+                           env=_hook_env(ticket_repo))
+        assert r.returncode == 0, (command, r.stderr)

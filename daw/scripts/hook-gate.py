@@ -243,6 +243,20 @@ POST_CANNOT_BLOCK = {"copilot"}
 # under-matches on purpose: an extra prompt costs a keystroke, a missed one is
 # the whole defect this gate exists for. `--dry-run` writes nothing, so it is
 # the one spelling that is let through.
+# A shell write whose target is inside DAW's tickets folder: a redirect onto it,
+# or a command that writes the files it names (#102). Git is not here: the
+# agent's commits may carry the folder as DAW left it.
+_TICKET_FOLDER_WRITE = re.compile(
+    r"(?:>>?|\btee\b|\bsed\s+-\S*i|\bperl\s+-\S*i|\b(?:rm|mv|cp|truncate|dd|install|ln|"
+    r"touch|chmod|python3?\s+-c|jq\b[^|;&]*--in-place)\b)[^|;&]*?(?:^|[\s'\"=/>])(?:\./)?"
+    r"daw/tickets(?:/|\b)")
+
+
+def shell_writes_ticket_folder(command):
+    """Does this shell command write inside `daw/tickets/`?"""
+    return bool(_TICKET_FOLDER_WRITE.search(command or ""))
+
+
 _IS_COMMIT = re.compile(r"\bgit\b(?![^|&;]*--dry-run)[^|&;]*\bcommit\b")
 
 # `gh … pr … merge`, same matching bargain. The merge is the ONE act in the
@@ -931,6 +945,18 @@ def main():
     _touch_marker(args.repo, event.get("session_id") or event.get("sessionId"))
 
     tool_name, tool_input, paths, typed_but_wrong, raw_name = normalize(event, args.dialect)
+
+    # A shell command that writes inside DAW's tickets folder (#102). The
+    # write tools are judged by decide_pre on their path; a shell has no path
+    # field, so the spellings that write a named file are read off the command.
+    # Partial, like every reading of shell, and said to be: post mode still
+    # replays the state that lands.
+    if args.mode in ("pre", "commit"):
+        _shell = tool_input.get("command")
+        if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
+            deny(args.dialect, "DAW blocked this command: it writes inside `daw/tickets/`, the "
+                 "ticket's state, which DAW writes and the agent never edits. Move the ticket "
+                 "with `.daw/scripts/transition.py --write`.")
 
     if args.mode == "commit":
         # Anything that is not a commit or a merge is not this gate's business.
