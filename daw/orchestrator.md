@@ -611,7 +611,11 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
    gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
    updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any
-   `Write`, `Edit` or `Bash/jq/sed/echo` write inside `daw/tickets/`. A legacy ticket only
+   `Write`, `Edit` or `Bash/jq/sed/echo` write inside `daw/tickets/`. The folder also holds the
+   ticket's proof, committed with it so a clone of the branch judges the gates on the same files:
+   `receipts/` (written by the validators), `journal.jsonl`, `history.md` (the journal, readable;
+   a hook refuses any difference), `evidence/` (DAW's copy of the drafts a gate accepted) and
+   `config.json`. Keep writing your drafts to `.daw-work/`; only DAW writes the folder. A legacy ticket only
    (`docs/LEGACY-STATE.md`) keeps the old path: copy the helper's stdout into a full-file `Write` of
    the legacy file, never an `Edit` for a phase change.
    (The `validate-state-transition.sh` hook rejects prepends, truncation and phase changes without

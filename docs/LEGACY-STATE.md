@@ -16,6 +16,9 @@ page is the one place in the documentation that names that file.
   does: it pauses by committing its folder and leaving its branch.
 - **No new ticket starts beside it.** `IDLE → CLASSIFY` is refused in a checkout whose legacy
   ticket is open. Close it (or pause it) first.
+- **Its proof stays where it is** (#103): receipts in `.daw-sessions/`, its journal in
+  `.daw-journal.jsonl`, the recorded config in `.daw-sessions/config-<ticket>.json` and the
+  evidence in `.daw-work/`. A ticket on its branch keeps all of them in `daw/tickets/<ID>/`.
 - **Nothing is migrated.** Once the legacy ticket reaches `IDLE`, the file is left where it is; a
   legacy file at `IDLE`, or an empty one, is ignored by the resolver, and the next ticket starts on
   its own branch.

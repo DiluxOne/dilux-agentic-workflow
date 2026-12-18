@@ -65,10 +65,21 @@ def _is_transition(rec):
     return isinstance(rec, dict) and "from" in rec and "to" in rec
 
 
-def _read_journal(repo):
+def _read_journal(repo, ticket=None):
+    """The root journal's records, then the ticket's own `journal.jsonl` (#103),
+    where its transitions, receipts and turns are written on its branch. A
+    transition the two share (the root keeps a mirror line) is counted once
+    by `build`."""
+    out = _read_journal_file(os.path.join(repo, JOURNAL))
+    if ticket and _daw_state().ticket_id_ok(ticket):
+        out += _read_journal_file(_daw_state().ticket_journal_path(repo, ticket))
+    return out
+
+
+def _read_journal_file(path):
     out = []
     try:
-        with open(os.path.join(repo, JOURNAL), "rb") as fh:
+        with open(path, "rb") as fh:
             raw = fh.read()
     except OSError:
         return out
@@ -138,7 +149,7 @@ def _overlap(a0, a1, b0, b1):
 
 def build(repo, ticket):
     """Everything the report says about `ticket`, as one dict (the --json form)."""
-    journal = _read_journal(repo)
+    journal = _read_journal(repo, ticket)
     seen, transitions = set(), []
     for rec in _read_history(repo, ticket) + [r for r in journal if _is_transition(r)]:
         if rec.get("ticket") != ticket or _secs(rec.get("timestamp")) is None:

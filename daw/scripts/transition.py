@@ -736,6 +736,8 @@ def _record_proof(root, dest, vt, old_state, new_state):
         names = _evidence_for_edge(root, old_state, new_state)
     names_and_receipts = names + ["impact-validated-%s" % _digest_of_file(
         os.path.join(root, ".daw-work", n)) for n in names if n.startswith("impact-")]
+    if "goback-proposal.txt" in names:
+        names_and_receipts.append("goback-approval.txt")
     saved = _snapshot([daw_state.ticket_journal_path(root, ticket),
                        daw_state.journal_path(root),
                        daw_state.history_path(root, ticket)]
@@ -760,6 +762,12 @@ def _record_proof(root, dest, vt, old_state, new_state):
             held = os.path.join(daw_state.receipts_dir(root, None), receipt)
             if os.path.isfile(held):
                 shutil.copyfile(held, os.path.join(evidence, receipt))
+        if name == "goback-proposal.txt":
+            # …and the person's approval of it, sealed by their turn in this
+            # session: the record of who approved the step back goes with it.
+            seen = os.path.join(daw_state.receipts_dir(root, None), "goback-seen")
+            if os.path.isfile(seen):
+                shutil.copyfile(seen, os.path.join(evidence, "goback-approval.txt"))
     vt.record_journal(dest)
     if copied:
         vt._journal_append(dest, copied)
