@@ -44,12 +44,12 @@ def test_the_list_holds_the_shipped_files():
     assert "install.sh" in files and "daw/scripts/daw_state.py" in files
 
 
-def strays(files):
+def strays(files, root=ROOT):
     found = []
     for rel in files:
         if rel in ALLOWED:
             continue
-        path = os.path.join(ROOT, rel)
+        path = os.path.join(root, rel)
         try:
             with open(path, encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
@@ -72,13 +72,13 @@ def test_the_legacy_documentation_exists():
 
 
 def test_the_check_sees_a_stray(tmp_path):
-    """The check is not vacuous: an unmarked literal in a shipped file is found."""
-    probe = os.path.join("docs", "PROBE-LITERAL.md")
-    full = os.path.join(ROOT, probe)
-    with open(full, "w", encoding="utf-8") as fh:
-        fh.write("reads %s\n" % LITERAL)
-    try:
-        assert strays([probe]) == ["%s:1: reads %s" % (probe, LITERAL)]
-    finally:
-        os.remove(full)
-    assert strays(["daw/scripts/daw_state.py"]) == []
+    """The check is not vacuous: an unmarked literal in a shipped file is found,
+    a marked one and the resolver are not. Written in a scratch tree, never in
+    this checkout (which may be read-only)."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "daw" / "scripts").mkdir(parents=True)
+    (tmp_path / "docs" / "PROBE.md").write_text("reads %s\n" % LITERAL)
+    (tmp_path / "install.sh").write_text("X=%s  # %s\n" % (LITERAL, MARK))
+    (tmp_path / "daw" / "scripts" / "daw_state.py").write_text("L = %r\n" % LITERAL)
+    files = ["docs/PROBE.md", "install.sh", "daw/scripts/daw_state.py"]
+    assert strays(files, str(tmp_path)) == ["docs/PROBE.md:1: reads %s" % LITERAL]
