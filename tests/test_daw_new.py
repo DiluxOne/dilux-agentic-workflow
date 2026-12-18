@@ -437,3 +437,45 @@ def test_c8_render_refuses_what_parse_would_refuse():
                        "| project | - | active |\n| web | project | pending |")
     parts = daw_tickets.parse(two, "r.md")["parts"]
     assert parts[1] == {"repo": "web", "depends": ["project"], "status": "pending"}
+
+
+# ── C9: a standalone repository keeps its registry in itself ─────────────────
+
+def test_c9_a_standalone_repository_holds_its_own_registry(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {})
+    # A workspace clone sits next to it, and is none of its business.
+    ws_origin = make_origin(tmp_path, "ws")
+    clone(tmp_path, ws_origin, "ws")
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    (repo / "AGENTS.md").write_text("# project\n\nNo family here.\n")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-q", "-m", "agents")
+
+    r = daw_new(repo, "--tier", "FIX", "--title", "a bug")
+    assert r.returncode == 0, r.stderr
+    assert records(origin) == ["daw/tickets/FIX-001.md"]
+    assert git(ws_origin, "for-each-ref", "refs/heads/daw") == ""
+    assert git(repo, "rev-parse", "refs/remotes/origin/daw/tickets") == \
+        git(origin, "rev-parse", BRANCH)
+    assert fake.calls("gh") == []
+
+
+def test_c9_a_family_member_writes_to_its_workspace(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {})                       # the forge does not answer: the clone does
+    ws_origin = make_origin(tmp_path, "ws")
+    clone(tmp_path, ws_origin, "ws")
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    (repo / "AGENTS.md").write_text("# project\n\n## Repo family\n\n| Field | Value |\n"
+                                    "|---|---|\n| Workspace | o/ws |\n")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-q", "-m", "agents")
+
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "across repos")
+    assert r.returncode == 0, r.stderr
+    assert records(ws_origin) == ["daw/tickets/FEAT-001.md"]
+    assert git(origin, "for-each-ref", "refs/heads/daw") == ""
+    assert "| project | - | active |" in record_text(ws_origin, "FEAT-001").splitlines()
