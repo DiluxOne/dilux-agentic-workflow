@@ -211,6 +211,43 @@ def test_c3_a_shell_write_into_the_folder_is_refused(command, ticket_repo):
     assert code == 2 and "daw/tickets/" in out, out
 
 
+def _post_hook(repo):
+    r = subprocess.run(["bash", os.path.join(ROOT, "adapters/claude/hooks/validate-state-postwrite.sh")],
+                       input="{}", capture_output=True, text=True, cwd=str(repo),
+                       env=_hook_env(repo))
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_deleted_ticket_file_runs_the_erase_check_not_idle(adapter, ticket_repo):
+    # The Spec's threat model: deleting the ticket's file is caught by the
+    # per-ticket journal comparison, so it never reads as a fresh IDLE. The
+    # post hook that follows the writer's command journals the transition.
+    _post_hook(ticket_repo)
+    assert TICKET in (ticket_repo / ".daw-journal.jsonl").read_text()
+    shutil.rmtree(str(ticket_repo / "daw" / "tickets" / TICKET))
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    kind, path, ticket = daw_state.resolve(str(ticket_repo))
+    assert (kind, ticket) == ("ticket", TICKET)
+    assert path == str(ticket_repo / "daw" / "tickets" / TICKET / "state.json")
+    code, out = run_hook(adapter, ticket_repo, write_event("docs/notes.md", "# notes\n"))
+    assert code != 0, out
+    assert "is gone" in out and TICKET in out, out
+
+
+def test_a_deleted_file_of_a_closed_ticket_is_idle(ticket_repo):
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    _post_hook(ticket_repo)
+    journal = ticket_repo / ".daw-journal.jsonl"
+    with open(str(journal), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ticket": TICKET, "from": "CLOSEOUT", "to": "IDLE",
+                             "action": "closed"}) + "\n")
+    shutil.rmtree(str(ticket_repo / "daw" / "tickets" / TICKET))
+    assert daw_state.resolve(str(ticket_repo)) == ("none", None, None)
+
+
 def test_c3_reading_and_committing_the_folder_stay_allowed(ticket_repo):
     for command in ("cat daw/tickets/FEAT-007/state.json", "git add daw/tickets/FEAT-007/",
                     "git log -- daw/tickets"):

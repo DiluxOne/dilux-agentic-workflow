@@ -165,6 +165,43 @@ def branch_ticket(root, branch=None):
     return None
 
 
+def journal_tickets(root):
+    """The tickets this checkout's journal recorded a transition for."""
+    try:
+        with open(journal_path(root), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return set()
+    out = set()
+    for line in raw.split(b"\n"):
+        try:
+            e = json.loads(line.decode("utf-8")) if line.strip() else None
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(e, dict) and "from" in e and "to" in e and ticket_id_ok(e.get("ticket")):
+            out.add(e["ticket"])
+    return out
+
+
+def erased_ticket(root, branch=None):
+    """The open ticket the current branch names whose file is gone, or None.
+
+    The journal outlives the file: a ticket it recorded and did not close, on
+    the branch that names it, with no `state.json`, was deleted, not finished.
+    It resolves to its own (missing) path so the erase check runs on it, as
+    the Spec's threat model says, instead of reading as a fresh IDLE.
+    """
+    branch = branch if branch is not None else current_branch(root)
+    if not branch or "/" not in branch:
+        return None
+    for name in sorted(journal_tickets(root), key=len, reverse=True):
+        if (daw_branch.ticket_names_branch(name, branch)
+                and not os.path.isfile(ticket_path(root, name))
+                and not closed_in_journal(root, name)):
+            return name
+    return None
+
+
 def closed_in_journal(root, ticket):
     """Did this checkout's journal record the ticket's closing (to IDLE, not a pause)?"""
     try:
@@ -204,7 +241,8 @@ def resolve(root):
 
     1. an open legacy ticket (`legacy`), which keeps today's paths and rules;
     2. the ticket the current branch names, with its folder (`ticket`), unless
-       the journal here recorded its closing;
+       the journal here recorded its closing; also when its file is gone and
+       the journal holds it open, so the erase check runs (`erased_ticket`);
     3. the CLASSIFY file (`classify`);
     4. nothing: IDLE (`none`, path None).
     """
@@ -218,6 +256,10 @@ def resolve(root):
         paused = (_read_json(ticket_path(root, ticket)) or {}).get("phase") == IDLE
         if not (paused and os.path.isfile(classify_path(root))):
             return "ticket", ticket_path(root, ticket), ticket
+    if not ticket:
+        erased = erased_ticket(root)
+        if erased:
+            return "ticket", ticket_path(root, erased), erased
     if os.path.isfile(classify_path(root)):
         return "classify", classify_path(root), None
     return "none", None, None

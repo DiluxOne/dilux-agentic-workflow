@@ -52,7 +52,7 @@ def repo(tmp_path, monkeypatch):
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
     git(d, "config", "commit.gpgsign", "true")
     git(d, "config", "gpg.program", str(stub))
-    git(d, "config", "user.signingkey", "ABCDEF0123456789")
+    git(d, "config", "user.signingkey", "test-signer@example.invalid")
     return d
 
 

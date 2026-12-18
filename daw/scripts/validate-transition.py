@@ -2965,11 +2965,15 @@ def _check_state_not_erased(state_path):
     if not recorded:
         return
     if not os.path.exists(state_path):
+        _kind, _ticket = daw_state.kind_of(state_path)
+        how = (f"a person restores it from its branch (`git checkout HEAD -- daw/tickets/{_ticket}/`)"
+               if _kind == "ticket" else
+               "a backup, or rebuild it from .daw-journal.jsonl; `git checkout` cannot restore a "
+               "gitignored file")
         raise Block(
             f"{daw_state.display(state_path)} is gone, but {len(recorded)} transition(s) were recorded for this "
             "repo. Deleting the state does not start a clean run, it destroys the history of the "
-            "one in progress — restore it (a backup, or rebuild it from .daw-journal.jsonl; "
-            "`git checkout` cannot restore a gitignored file) and tell the user what happened."
+            f"one in progress — restore it ({how}) and tell the user what happened."
         )
     try:
         with open(state_path, encoding="utf-8") as fh:
