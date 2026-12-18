@@ -111,6 +111,7 @@ def mutate_module():
     spec = importlib.util.spec_from_file_location("daw_mutate_shard_plan", MUTATE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    assert hasattr(mod, "shard_plan"), "mutate.py computes no shard plan: the count is written by hand"
     return mod
 
 
