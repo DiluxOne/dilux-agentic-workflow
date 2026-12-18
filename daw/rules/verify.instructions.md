@@ -1,13 +1,13 @@
 ---
 applyTo: '**'
-version: 2.0.1
+version: 2.1.0
 ---
 
 # Phase 4: VERIFY
 
 **Goal:** verify that the complete implementation does what the spec said it would.
 
-Read `.daw-state.json.tier` to determine your behavior.
+Read the state's `tier` to determine your behavior.
 
 ---
 
@@ -34,7 +34,7 @@ Read `.daw-state.json.tier` to determine your behavior.
    - Fragile tests: order dependencies, global state, hardcoded values (W-VER-03 — WARNING).
 2. If it FAILS:
    - Show the report with the failing items.
-   - **Go back to the CODE phase:** update `.daw-state.json` with `phase` → `"CODE"`. Clear the
+   - **Go back to the CODE phase:** update `daw/tickets/<ID>/state.json` with `phase` → `"CODE"`. Clear the
      invalidated gates with
      `.daw/scripts/transition.py --to CODE --action "corrective loop: <reason>" --clear-gate tests
      --clear-gate sast --clear-gate verify` — the fix has to re-earn them. Tell the user:
@@ -115,7 +115,7 @@ Only after the user approves:
 1. **Commit this phase's artifact** with `Skill(skill="daw-commit")`: the verification report.
    Documentation commit — `📝 docs`, no source code. What was verified goes on the record before
    the closeout, not as part of it.
-2. Update `.daw-state.json`:
+2. Update `daw/tickets/<ID>/state.json`:
    - `phase` → `"CLOSEOUT"`
    - Add an entry to `history`: transition VERIFY → CLOSEOUT, **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`)
 

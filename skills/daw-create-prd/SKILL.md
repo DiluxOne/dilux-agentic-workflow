@@ -39,14 +39,14 @@ another language? If yes it is a requirement. If no it is design.
 ## Inputs
 - The user's request (a description of the feature or change)
 - Existing PRDs in `docs/daw/prd/` (to detect duplicates or to update)
-- `.daw-state.json` (ticket, tier)
+- `daw/tickets/<ID>/state.json` (ticket, tier)
 - The project's stack: the "Stack" section of `AGENTS.md`
 
 ## Execution Protocol
 
 ### Branch: tier = QUICK-FIX
 
-If `.daw-state.json` has `tier == "QUICK-FIX"`, do NOT produce a full PRD. Produce a **4-line
+If `daw/tickets/<ID>/state.json` has `tier == "QUICK-FIX"`, do NOT produce a full PRD. Produce a **4-line
 fix-brief** and mark the `define` gate:
 
 - **Path:** `docs/daw/prd/fix-{ticket}.md` (the same folder as the PRDs; the convention is defined in
@@ -281,7 +281,7 @@ THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
 Under `spec-format: openspec`, `File:` names the change's folder,
 `openspec/changes/{ticket-lowercase}-{short-name}/`, and `PRD loops` reads `Define loops`.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.define` → `true` once the user approves the PRD. The path is derived from the ticket:
   `docs/daw/prd/prd-{ticket}.md` — or, under `spec-format: openspec`, the ticket's change,
   `openspec/changes/{ticket-lowercase}-*`.

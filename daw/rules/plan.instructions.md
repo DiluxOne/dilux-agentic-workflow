@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.15.0
+version: 1.16.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -10,7 +10,7 @@ version: 1.15.0
 **Do NOT use Claude's Plan Mode (EnterPlanMode) in this phase.** Design here is conversational:
 read, analyze, present to the user, iterate, and write the spec/fix-plan to disk once they approve.
 
-Read `.daw-state.json.tier` to determine your behavior.
+Read the state's `tier` to determine your behavior.
 
 ---
 
@@ -71,7 +71,7 @@ because:
    decision nobody wrote down, and it stops the run in either autonomy mode.
 
 2. **Taking the loop:**
-   - Update `.daw-state.json`:
+   - Update `daw/tickets/<ID>/state.json`:
      - `phase` → `"DEFINE"`
      - Remove `define` from `gates` (it will be re-validated)
      - Add an entry to `history`: corrective loop PLAN → DEFINE (reason in `action`), **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`)
@@ -446,7 +446,7 @@ Wait for the user's explicit confirmation.
 1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the spec/fix-plan, the threat
    model, and the ADR if one was written. Documentation commit — `📝 docs`, no source code. The
    design is on the record before a single line gets written against it.
-2. Update `.daw-state.json`:
+2. Update `daw/tickets/<ID>/state.json`:
 - `phase` → `"CODE"`
 - Add `"spec": true` and `"threat": true` to `gates`
 - `block` → `"1/{total}"` (for FEATURE with blocks, indicating the current block) or `null` (for

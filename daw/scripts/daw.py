@@ -16,7 +16,7 @@ recorded (docs/MEASURING.md). The later roadmap commands (`verify`, `list`,
 `run`, `worker`) are subparsers of this same entry point, on the shape
 `ticket_worktree.py` uses.
 
-**The report only reads.** It opens `.daw-state.json` and `.daw-journal.jsonl`,
+**The report only reads.** It opens the ticket's state and `.daw-journal.jsonl`,
 never writes either, and the ticket id is matched as a string against records,
 never used as a path.
 
@@ -37,7 +37,6 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _GRAPH = os.path.join(os.path.dirname(_HERE), "rules", "transition-graph.json")
 
-STATE = ".daw-state.json"
 JOURNAL = ".daw-journal.jsonl"
 NOT_MEASURED = "not measured"
 MEASURES = ("human_wait", "subagents", "model")
@@ -83,9 +82,28 @@ def _read_journal(repo):
     return out
 
 
-def _read_history(repo):
+def _daw_state():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_state
+    return daw_state
+
+
+def _state_file(repo, ticket=None):
+    """The ticket's own file when this checkout has it, else what the resolver
+    finds (the open ticket's, or a legacy file's)."""
+    ds = _daw_state()
+    cands = []
+    if ticket and ds.ticket_id_ok(ticket):
+        cands.append(ds.ticket_path(repo, ticket))
+    cands += [ds.state_path(repo), ds.legacy_path(repo)]
+    return next((c for c in cands if os.path.isfile(c)), cands[0])
+
+
+def _read_history(repo, ticket=None):
     try:
-        with open(os.path.join(repo, STATE), encoding="utf-8") as fh:
+        with open(_state_file(repo, ticket), encoding="utf-8") as fh:
             state = json.load(fh) or {}
         hist = state.get("history") or []
     except (OSError, ValueError, AttributeError):
@@ -122,7 +140,7 @@ def build(repo, ticket):
     """Everything the report says about `ticket`, as one dict (the --json form)."""
     journal = _read_journal(repo)
     seen, transitions = set(), []
-    for rec in _read_history(repo) + [r for r in journal if _is_transition(r)]:
+    for rec in _read_history(repo, ticket) + [r for r in journal if _is_transition(r)]:
         if rec.get("ticket") != ticket or _secs(rec.get("timestamp")) is None:
             continue
         key = (rec.get("timestamp"), rec.get("from"), rec.get("to"), rec.get("action"))
@@ -322,7 +340,7 @@ def report(repo, ticket, as_json):
     try:
         rep = build(repo, ticket)
     except NoTicket:
-        print("daw report: no ticket %s in %s" % (ticket, os.path.join(repo, STATE)),
+        print("daw report: no ticket %s in %s" % (ticket, _state_file(repo, ticket)),
               file=sys.stderr)
         return 2
     print(json.dumps(rep, indent=2) if as_json else render(rep))

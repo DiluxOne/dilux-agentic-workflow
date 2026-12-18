@@ -281,7 +281,7 @@ Does not apply: that tier has no PLAN phase, so threat modeling never runs for i
 its only security validation, and the shared gate's scope guard keeps the diff away from
 sensitive paths in the first place.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.threat` → `true` when PASSED. The report is saved to `docs/daw/security/threat-{ticket}.md`
   (derived from the ticket).
 

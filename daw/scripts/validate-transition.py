@@ -4,7 +4,7 @@
 Two modes (same graph, same `validate()`):
 
 - `--mode pre` (PreToolUse, default): reads the event from stdin; if the target
-  is .daw-state.json, validates disk→new (reconstructed from tool_input) BEFORE
+  is the state file, validates disk→new (reconstructed from tool_input) BEFORE
   the write lands. Covers Edit|Write|NotebookEdit (the hook's matcher).
 - `--mode post` (PostToolUse): ignores the event; revalidates the state ON DISK
   as a complete chain from IDLE (the `history` IS the chain, no external
@@ -40,6 +40,11 @@ if _branch is None:
     _branch = _ilu.module_from_spec(_bspec)
     _bspec.loader.exec_module(_branch)
     sys.modules["daw_branch"] = _branch
+
+# Where the state is (#102): the one resolver every script and hook asks.
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import daw_state  # noqa: E402
 
 # Verbs that mean a tool is writing. Matched as substrings because every tool
 # spells it differently — `Write`, `write_file`, `create_file`, `apply_patch`,
@@ -776,7 +781,7 @@ def _config_witness(root, name):
     if witnessed is None:
         return None
     found = ""
-    for e in _journal_lines(os.path.join(root, ".daw-state.json")):
+    for e in _journal_lines(daw_state.legacy_path(root)):
         if isinstance(e, dict) and e.get("record") == "receipt" and e.get("name") == name:
             found = str(e.get("digest") or "")
     return found
@@ -850,7 +855,7 @@ def _check_config_record(old_state, new_state, appended, state_path, replaying=F
         )
     if state_path is None or cfg is None or not (appended or cfg != old_cfg):
         return                          # no repository to read a record from, or no record
-    root = os.path.dirname(os.path.abspath(state_path))
+    root = daw_state.root_of(state_path)
     ticket = new_state.get("ticket")
     dc = _config_module()
     try:
@@ -1173,7 +1178,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
         raise Block(
             f"the first transition starts at {first_from} but the previous state "
             f"is at {old_phase}. History is appended to what is ON DISK: re-read "
-            ".daw-state.json and append from the phase it actually holds. If the run really "
+            "the state file and append from the phase it actually holds. If the run really "
             f"is at {first_from}, the edge that got there has to be written and validated "
             "first — one write, one transition."
         )
@@ -1544,7 +1549,7 @@ def _outside_repo(target, root):
 #   .daw-sessions/    the receipts six of the eight gates read
 #   .daw-journal.jsonl the append-only record the erase check compares against
 #
-# `.daw-state.json` and `.daw-paused/` are deliberately NOT here: writing the
+# The state file and `.daw-paused/` are deliberately NOT here: writing the
 # state is how the pipeline advances, and that write is what every other rule in
 # this file judges.
 PROTECTED_PREFIXES = (".daw/", ".daw-sessions/")
@@ -1924,14 +1929,14 @@ def _receipt_witnesses(state_path_root):
     refusal says so; that is a minute of work, and the alternative is a hatch
     that stays open forever because somebody might once have needed it.
     """
-    if not os.path.exists(journal_path(os.path.join(state_path_root, ".daw-state.json"))):
+    if not os.path.exists(daw_state.journal_path(state_path_root)):
         try:
-            with open(os.path.join(state_path_root, ".daw-state.json"), encoding="utf-8") as fh:
+            with open(daw_state.state_path(state_path_root), encoding="utf-8") as fh:
                 started = bool((json.load(fh) or {}).get("history"))
         except (OSError, ValueError, AttributeError):
             return None
         return set() if started else None
-    entries = _journal_lines(os.path.join(state_path_root, ".daw-state.json"))
+    entries = _journal_lines(daw_state.legacy_path(state_path_root))
     names = {e.get("name") for e in entries
              if isinstance(e, dict) and e.get("record") == "receipt"}
     names.discard(None)
@@ -1974,7 +1979,7 @@ def _receipt_spent(root, gate, marker_name, ticket=None):
     Returns None when there is no journal to read — the same "unknown, never
     empty" rule the witness check uses, for the same reason.
     """
-    entries = _journal_lines(os.path.join(root, ".daw-state.json"))
+    entries = _journal_lines(daw_state.legacy_path(root))
     if not entries:
         return None
     spent_at = written_at = None
@@ -2282,6 +2287,11 @@ def _commit_evidence_missing(root, state):
     nobody can satisfy honestly — which is the one thing worse than no gate.
     """
     dirty = _git(root, "status", "--porcelain", "--untracked-files=no")
+    # DAW's own folder is not the agent's work (#102): once the pull request is
+    # open, transition.py stops committing it, and what it writes after that
+    # stays in the working tree on purpose.
+    dirty = "\n".join(ln for ln in (dirty or "").splitlines()
+                      if not _in_ticket_folder(ln[2:].strip().strip('"')))
     if not dirty:
         return None                # clean, or git could not answer: never raise here
     # `XY PATH`, and _git already stripped the leading space off the first line —
@@ -2292,6 +2302,34 @@ def _commit_evidence_missing(root, state):
     return ("the commit gate says this work is committed, and git reports tracked changes "
             "still in the working tree: %s%s. Commit them, or this ticket closes over work that "
             "only exists on your disk." % (", ".join(names), more))
+
+
+def _in_ticket_folder(rel):
+    """Is this repo-relative path inside DAW's tickets folder (`daw/tickets/`)?"""
+    rel = (rel or "").replace(os.sep, "/").lstrip("./") if rel else ""
+    if " -> " in rel:
+        rel = rel.split(" -> ", 1)[1]
+    return rel == daw_state.TICKETS or rel.startswith(daw_state.TICKETS + "/")
+
+
+def ticket_folder_write_denied(target, root):
+    """A write by the agent inside `daw/tickets/` (#102). Refused in every phase.
+
+    The folder is DAW's to write — `transition.py --write` is its one writer —
+    and the agent's to commit. An edit there is an edit of the state the gates
+    read, which no tool call may make.
+    """
+    if _outside_repo(target, root):
+        return None
+    rel = os.path.relpath(target, root).replace(os.sep, "/")
+    if not _in_ticket_folder(rel):
+        return None
+    return (
+        f"`{rel}` is the ticket's state, and DAW writes it: the agent never edits it, as it "
+        "never edited the state file before. Move the ticket with "
+        "`.daw/scripts/transition.py --write` (`--to`, `--claim` or `--block`), which validates "
+        "the step and commits the folder."
+    )
 
 
 def _tests_receipt_missing(root, state):
@@ -2516,18 +2554,38 @@ def journal_path(state_path):
     next write starts from a blank IDLE and every rule that compares old to new
     has nothing to compare. That is not hypothetical — it is how a model, told
     to repair a state it could not legally repair, got out: `rm -f
-    .daw-state.json`, then a fresh history of its own. The run's real history
+    <the state file>`, then a fresh history of its own. The run's real history
     was gone, and no check anywhere noticed.
 
     Written by the hook, never by the model, and only ever appended to.
     """
-    return os.path.join(os.path.dirname(os.path.abspath(state_path)), ".daw-journal.jsonl")
+    return daw_state.journal_path(daw_state.root_of(state_path))
+
+
+def _journal_scope(state_path, lines):
+    """The journal lines that belong to the state at `state_path` (#102).
+
+    A legacy state reads the whole journal, as it always did. A ticket file
+    reads the lines that carry its own ticket: its history is its own, and two
+    tickets of one checkout share the journal. The CLASSIFY file is local and
+    short-lived, and is journalled once it becomes the ticket's file.
+    """
+    kind, ticket = daw_state.kind_of(state_path)
+    if kind == "legacy":
+        return lines
+    if kind == "classify":
+        return []
+    return [e for e in lines if isinstance(e, dict) and e.get("ticket") == ticket]
 
 
 def _journal_lines(state_path):
     """Every well-formed object in the journal, transitions and gate snapshots
     alike. The two are told apart by shape and never by position.
     """
+    return _journal_scope(state_path, _journal_lines_all(state_path))
+
+
+def _journal_lines_all(state_path):
     out = []
     if _not_a_regular_file(journal_path(state_path)):
         return out              # named by _check_state_not_erased, which refuses
@@ -2540,7 +2598,7 @@ def _journal_lines(state_path):
     # raises `UnicodeDecodeError` from the ITERATION, not from `json.loads`, so
     # it escaped both handlers here — one stray byte anywhere in the journal came
     # out of the hook as a traceback, and every write in the repository was
-    # refused for it, permanently, with the refusal naming `.daw-state.json`: a
+    # refused for it, permanently, with the refusal naming the state file: a
     # file with nothing wrong in it. `_journal_undecodable` is what turns that
     # into something a person can act on.
     for line in raw.split(b"\n"):
@@ -2791,7 +2849,7 @@ def record_journal(state_path):
     IS rather than what was about to be.
     """
     try:
-        if not os.path.exists(state_path):
+        if not os.path.exists(state_path) or daw_state.kind_of(state_path)[0] == "classify":
             return
         with open(state_path, encoding="utf-8") as fh:
             state = json.load(fh) or {}
@@ -2822,6 +2880,7 @@ def record_journal(state_path):
                         recorded.append(json.loads(line))
                     except ValueError:
                         continue
+            recorded = _journal_scope(state_path, recorded)
             known = len([e for e in recorded
                          if isinstance(e, dict) and "from" in e and "to" in e])
             snaps = [e.get("gates") for e in recorded
@@ -2898,7 +2957,7 @@ def _check_state_not_erased(state_path):
             f"{damaged} line(s) of `.daw-journal.jsonl` cannot be read as text. That file is the "
             "record the history is checked against, so a line nobody can read is a transition "
             "nobody can rule out — and this refusal is about the JOURNAL, not about "
-            "`.daw-state.json`, which may be perfectly fine. Restore the journal from a backup, "
+            f"`{daw_state.display(state_path)}`, which may be perfectly fine. Restore the journal from a backup, "
             "or if you accept losing the tamper-evidence for this run, remove the unreadable "
             "lines yourself and tell the user you did."
         )
@@ -2906,11 +2965,15 @@ def _check_state_not_erased(state_path):
     if not recorded:
         return
     if not os.path.exists(state_path):
+        _kind, _ticket = daw_state.kind_of(state_path)
+        how = (f"a person restores it from its branch (`git checkout HEAD -- daw/tickets/{_ticket}/`)"
+               if _kind == "ticket" else
+               "a backup, or rebuild it from .daw-journal.jsonl; `git checkout` cannot restore a "
+               "gitignored file")
         raise Block(
-            f".daw-state.json is gone, but {len(recorded)} transition(s) were recorded for this "
+            f"{daw_state.display(state_path)} is gone, but {len(recorded)} transition(s) were recorded for this "
             "repo. Deleting the state does not start a clean run, it destroys the history of the "
-            "one in progress — restore it (a backup, or rebuild it from .daw-journal.jsonl; "
-            "`git checkout` cannot restore a gitignored file) and tell the user what happened."
+            f"one in progress — restore it ({how}) and tell the user what happened."
         )
     try:
         with open(state_path, encoding="utf-8") as fh:
@@ -2922,7 +2985,7 @@ def _check_state_not_erased(state_path):
         # the two: this check bailed to "unreadable is the other check's
         # business", and that check reads a blank file as a fresh IDLE, because
         # a fresh install genuinely leaves an empty state file behind. So
-        # truncating the state — `: > .daw-state.json`, or any editor saving an
+        # truncating the state — `: > <the state file>`, or any editor saving an
         # empty buffer — produced a repository at IDLE with no ticket and no
         # history, and a write to product source that DEFINE had just refused
         # went through.
@@ -2947,7 +3010,7 @@ def _check_state_not_erased(state_path):
     seen = recorded
     if len(history) < len(seen):
         raise Block(
-            f".daw-state.json holds {len(history)} history entries but {len(seen)} distinct "
+            f"{daw_state.display(state_path)} holds {len(history)} history entries but {len(seen)} distinct "
             "transitions were recorded for this repo. History is append-only: a shorter one "
             "means entries were dropped, not that the run got simpler. Restore the state and "
             "tell the user."
@@ -2972,9 +3035,20 @@ def _read_state_or_refuse(state_path):
             raise ValueError("the state is not a JSON object")
     except (OSError, ValueError) as exc:
         raise Block(
-            f".daw-state.json exists but cannot be read ({exc}). Restore it from the last "
-            "good version and redo the transition with the write tool."
+            f"{daw_state.display(state_path)} exists but cannot be read ({exc}). Restore it from "
+            "the last good version and redo the transition with the write tool."
         )
+    # A ticket's file is checked against daw/state.schema.json before any rule
+    # below reads it (#102): a file that breaks it is corrupt state, the same
+    # stop as a file that does not parse.
+    if text.strip() and daw_state.kind_of(state_path)[0] != "legacy":
+        try:
+            daw_state.load(state_path)
+        except daw_state.Corrupt as exc:
+            raise Block(
+                f"{exc}. That is corrupt state: restore it from the last good version (`git "
+                "checkout` of the ticket's folder, or the last commit DAW made of it)."
+            )
     return text, parsed
 
 
@@ -3038,7 +3112,7 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
     carrying a harmless `file_path` next to the real `path` bought a free write
     while the gate looked at the decoy.
     """
-    root = os.path.realpath(repo) if repo else os.path.dirname(os.path.realpath(state_path))
+    root = os.path.realpath(repo) if repo else os.path.realpath(daw_state.root_of(state_path))
     state_real = os.path.realpath(state_path)
 
     named = [pth for pth in paths if isinstance(pth, str) and pth]
@@ -3123,6 +3197,11 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
     _, disk = _read_state_or_refuse(state_path)
     phase = disk.get("phase", IDLE)
     for target, lexical in zip(targets, lexicals):
+        if writing:
+            reason = (ticket_folder_write_denied(target, root)
+                      or ticket_folder_write_denied(lexical, root))
+            if reason:
+                return reason
         if target == state_real:
             continue
         if not writing:
@@ -3557,7 +3636,7 @@ def _claim_event_ok(entry, key, blessed, state_path, new_state):
             + (f"unknown gate(s) {', '.join(unknown)}" if unknown else "no gate")
             + ". Known: " + ", ".join(sorted(GATE_EVIDENCE)))
     if not blessed and state_path:
-        reason = gate_evidence_missing(os.path.dirname(os.path.abspath(state_path)),
+        reason = gate_evidence_missing(daw_state.root_of(state_path),
                                        new_state, names)
         if reason:
             raise Block(
@@ -3912,7 +3991,7 @@ _NOT_PRODUCT = frozenset({".daw", ".daw-installed.json", ".git",
                           # DAW's own runtime. The journal is written BY the post hook,
                           # so leaving it out made the net report its own bookkeeping as
                           # unapproved source on every single transition.
-                          ".daw-state.json", ".daw-journal.jsonl", ".daw-sessions",
+                          daw_state.LEGACY_STATE, ".daw-journal.jsonl", ".daw-sessions",
                           ".daw-paused"})
 
 
@@ -3959,6 +4038,8 @@ def source_changed_in_no_source_phase(repo, phase):
         path = path.strip().strip('"')
         if not path or path.rstrip("/").split("/", 1)[0] in _NOT_PRODUCT:
             continue
+        if _in_ticket_folder(path):
+            continue                     # DAW's own folder, written by transition.py
         # git reports an untracked DIRECTORY as `docs/`, with the slash. Resolved
         # to a path it becomes `docs`, which does not start with `docs/` — so the
         # allowlist missed it and every artifact directory read as product source.
@@ -4114,7 +4195,7 @@ def decide_post(state_path, graph_path):
     if snapshot is not None:
         owed.extend(_gates_newly_claimed({"gates": snapshot}, disk_state))
     if owed:
-        reason = gate_evidence_missing(os.path.dirname(os.path.abspath(state_path)),
+        reason = gate_evidence_missing(daw_state.root_of(state_path),
                                        disk_state, sorted(set(owed)))
         if reason:
             raise Block(reason)
@@ -4139,7 +4220,7 @@ def _ensure_runtime_ignored(state_path):
         spec = importlib.util.spec_from_file_location("daw_session_boot", boot_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        mod.ensure_gitignore(os.path.dirname(os.path.abspath(state_path)))
+        mod.ensure_gitignore(daw_state.root_of(state_path))
     except Exception:
         pass                     # a missing convenience net must not block the verdict
 
@@ -4251,7 +4332,7 @@ def _run_post(args):
         if renamed:
             old_name, new_name = renamed
             print(
-                f"DAW: this .daw-state.json was written by an older DAW — it names the `{old_name}` "
+                f"DAW: this state file was written by an older DAW — it names the `{old_name}` "
                 f"phase, which is now `{new_name}`. Nothing is wrong with your work and nothing was "
                 "forged: the phase was renamed because it never released anything (it commits, "
                 "opens the pull request and closes the ticket out).\n"
@@ -4261,7 +4342,7 @@ def _run_post(args):
             )
             sys.exit(2)
         print(
-            "DAW FSM found an ILLEGAL .daw-state.json on disk: "
+            f"DAW FSM found an ILLEGAL state file ({daw_state.display(args.state)}) on disk: "
             f"{exc}. You probably wrote it with Bash/jq/sed (which bypass the "
             "PreToolUse hook). Fix the state and redo the transition with the Write "
             "tool (whole file: header + history), NEVER with Bash.",
@@ -4276,12 +4357,15 @@ def _run_post(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--state", default=None,
+                    help="the state file; omitted, the resolver finds it from --repo (#102)")
     ap.add_argument("--graph", required=True)
     ap.add_argument("--mode", choices=("pre", "post"), default="pre")
     ap.add_argument("--repo", default=None,
                     help="repo root; relative paths in the event resolve against it")
     args = ap.parse_args()
+    if args.state is None:
+        args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
 
     # Fail CLOSED on anything unexpected. An uncaught exception exits 1, and 1 is
     # not a refusal — every harness reads it as "the hook errored" and lets the

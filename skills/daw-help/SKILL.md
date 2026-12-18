@@ -99,7 +99,8 @@ git worktree add ../myapp-FEAT-002 -b feat/FEAT-002
 ## 4. Uninstall
 
 DAW touches none of your code: everything lives in `.daw/`, the `BEGIN DAW` block of the context
-file, your tool's hooks, and `.daw-state.json` (gitignored). Remove those pieces and it is gone.
+file, your tool's hooks, the runtime it keeps out of git (`.daw-sessions/`, `.daw-work/`, the journal), and the
+`daw/tickets/<ID>/` folders it committed on ticket branches. Remove those pieces and it is gone.
 
 ## More information
 

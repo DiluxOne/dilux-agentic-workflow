@@ -17,7 +17,7 @@ question for every FAIL.
 - The path to the spec/fix-plan (an argument, or derived from the ticket:
   `docs/daw/specs/spec-{ticket}.md` / `docs/daw/specs/fix-{ticket}.md`)
 - The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEATURE)
-- The `tier` from `.daw-state.json`
+- The `tier` from `daw/tickets/<ID>/state.json`
 - `.daw/rules/validation-rules.instructions.md` (the rule catalog)
 
 ## The rules live in the catalog, not here
@@ -128,7 +128,7 @@ checklist instead of asking for it again.
   re-validate.
 - A spec in the FAILED state cannot be approved.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - Does not modify flags directly (the user's approval is what sets `gates.spec`).
 
 ## Language

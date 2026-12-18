@@ -59,7 +59,7 @@ assertion that broke is a fact.
   that is a report, not something you resolve on your own.
 - **Never commit.** Not `git commit`, not `git push`, not branches. Closing out is another phase's
   job.
-- **Never touch `.daw-state.json`.** The pipeline's state belongs to the orchestrator.
+- **Never touch `daw/tickets/`.** The ticket's state belongs to the orchestrator, and DAW writes it.
 - **Do not decide what the spec left open.** If something is genuinely ambiguous, implement the
   reading you consider most reasonable, **and flag it in your report as an assumption**. The person
   reviewing needs to know you decided it — that is the difference between a documented decision and

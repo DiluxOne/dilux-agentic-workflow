@@ -436,9 +436,9 @@ if [ "$MODE" = "plugin" ]; then
   echo "  The method is not copied into your repo — it lives in the tool's own"
   echo "  plugin store, installed to YOUR profile: every repo you open gets the"
   echo "  method, and each decides its own behavior from its own context files."
-  echo "  Nothing lands in the repo until a ticket starts (.daw-state.json,"
-  echo "  gitignored). To switch DAW off for one repo: claude plugin disable daw"
-  echo "  standing in it."
+  echo "  Nothing lands in the repo until a ticket starts (its state is then"
+  echo "  committed on the ticket's branch). To switch DAW off for one repo:"
+  echo "  claude plugin disable daw, standing in it."
   echo
   PLUGIN_FAILED=""
   CATALOG="diluxone-plugins-ai"
@@ -510,7 +510,7 @@ if [ -n "$INSTALLED" ]; then
     the tool's wiring    skills, agents, hooks, settings
 
   What it leaves exactly as it is
-    Your code, your documents, and your phase: `.daw-state.json` is never
+    Your code, your documents, and your phase: a ticket's state is never
     touched, so a ticket in flight stays where it is. Any file of yours
     whose name DAW also uses is reported and left alone.
 
@@ -736,6 +736,8 @@ done
 # ── 4. .gitignore ─────────────────────────────────────────────────────────────
 echo
 GITIGNORE="$TARGET/.gitignore"
+# Ignored for tickets opened before #102 (docs/LEGACY-STATE.md); daw/tickets/ never is.
+LEGACY_STATE_FILE=".daw-state.json"  # daw:legacy-state
 # An existing block is REPLACED, not left alone. "Already has the DAW block" was
 # true and useless: the day the pipeline started writing a new runtime file, an
 # updated repo kept a block that did not mention it, and the first `git add -A`
@@ -770,13 +772,13 @@ else
   { [ -s "$GITIGNORE" ] && printf '\n'
     printf '%s\n' \
       '# BEGIN DAW — pipeline runtime, NOT committed (managed by DAW)' \
-      '#   .daw-state.json  = which phase you are in; yours, not the repo'"'"'s' \
+      "#   $LEGACY_STATE_FILE  = the phase of a ticket opened before #102 (legacy)" \
       '#   .daw-paused/     = paused tickets' \
       '#   .daw-sessions/   = live session markers' \
       '#   .daw-work/       = scratch the pipeline writes and re-reads (the commit message)' \
       '#   .daw-journal.jsonl = transitions that landed; outlives the state file' \
       '#   .daw/**/__pycache__/ = bytecode from running the method'"'"'s own scripts' \
-      '.daw-state.json' \
+      "$LEGACY_STATE_FILE" \
       '.daw-paused/' \
       '.daw-sessions/' \
       '.daw-work/' \

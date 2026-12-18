@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.2.0
+version: 2.3.0
 ---
 
 # Branch Conventions
@@ -18,8 +18,10 @@ written on `main`.
 
 ### Sequence:
 1. The user confirms the classification in CLASSIFY.
-2. Create the branch immediately, following the naming convention.
-3. Update the state and transition to DEFINE (already on the branch).
+2. Take the edge out of CLASSIFY with `transition.py --write --branch-name <short-name>`: **the helper
+   creates the branch** from the fetched `origin/<default>` (or checks it out if it exists), writes
+   `daw/tickets/<ID>/state.json` on it and commits that folder. Nobody creates it by hand.
+3. The ticket is now in DEFINE, on the branch.
 4. All artifacts (PRD, spec, code, tests) are written on this branch.
 5. The branch is pushed and the PR is opened in the CLOSEOUT phase.
 
@@ -46,6 +48,7 @@ written on `main`.
 | QUICK-FIX | `fix/` | Sub-10-LOC fixes with no attack surface | `fix/FIX-002-typo-log-message` |
 | FIX | `fix/` | Bug fixes | `fix/PROJ-42-cors-header` |
 | DISCOVERY | `discovery/` | Ideation and product definition | `discovery/DISC-001-marketplace` |
+| FREE | `free/` | Work outside the pipeline, on the record | `free/FREE-001-quick-look` |
 
 **What does the `/` in the prefix do?** In git, `/` creates visual grouping. In GitHub, GitLab and
 most GUIs, branches are displayed organized by folder: all the `feat/` ones together, all the `fix/`

@@ -30,6 +30,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import daw_receipt  # noqa: E402  (the one clock every record is stamped with)
+import daw_state  # noqa: E402  (where the state is, #102)
 
 
 def _touch_marker(repo, session_id):
@@ -242,6 +243,40 @@ POST_CANNOT_BLOCK = {"copilot"}
 # under-matches on purpose: an extra prompt costs a keystroke, a missed one is
 # the whole defect this gate exists for. `--dry-run` writes nothing, so it is
 # the one spelling that is let through.
+# A shell write whose target is inside DAW's tickets folder: a redirect onto it,
+# or a command that writes the files it names (#102). Git is not here: the
+# agent's commits may carry the folder as DAW left it.
+_TICKET_FOLDER_WRITE = re.compile(
+    r"(?:>>?|\btee\b|\bsed\s+-\S*i|\bperl\s+-\S*i|\b(?:rm|mv|cp|truncate|dd|install|ln|"
+    r"touch|chmod|python3?\s+-c|jq\b[^|;&]*--in-place)\b)[^|;&]*?(?:^|[\s'\"=/>])(?:\./)?"
+    r"daw/tickets(?:/|\b)")
+
+
+def staged_ticket_folder_altered(repo):
+    """The refusal when the index holds a copy of `daw/tickets/` that is not
+    what DAW wrote (the working tree, which only DAW writes), or None."""
+    def names(*extra):
+        try:
+            r = subprocess.run(["git", "-C", repo or ".", "diff", "--name-only", *extra, "--",
+                                daw_state.TICKETS + "/"],
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        return set(r.stdout.split()) if r.returncode == 0 else set()
+    altered = sorted(names("--cached") & names())
+    if not altered:
+        return None
+    return ("DAW: the commit stages %s with content DAW did not write: the copy in the index "
+            "differs from the one DAW left in the working tree. The ticket's folder may ride "
+            "along with your commit only as DAW wrote it. Run `git add -- %s/` (or `git restore "
+            "--staged` it) and commit again." % (", ".join(altered), daw_state.TICKETS))
+
+
+def shell_writes_ticket_folder(command):
+    """Does this shell command write inside `daw/tickets/`?"""
+    return bool(_TICKET_FOLDER_WRITE.search(command or ""))
+
+
 _IS_COMMIT = re.compile(r"\bgit\b(?![^|&;]*--dry-run)[^|&;]*\bcommit\b")
 
 # `gh … pr … merge`, same matching bargain. The merge is the ONE act in the
@@ -265,7 +300,7 @@ _IS_PR_MERGE = re.compile(r"\bgh\b[^|&;]*\bpr\b[^|&;]*\bmerge\b")
 # order to repair cannot be carried out: restoring the header without a history
 # entry is refused for missing the entry, and adding the entry is refused because
 # that edge is not in the graph. Told to fix it, a model tried eight times and
-# then found the one thing that does work — `rm .daw-state.json` — which is
+# then found the one thing that does work — `rm <the state file>` — which is
 # precisely the outcome this net exists to prevent.
 STOP_AND_REPORT = (
     "\n\nSTOP. Do not continue the pipeline, do not repair the state, and do not delete it. "
@@ -285,7 +320,7 @@ STOP_AND_REPORT = (
 
 def corrupt_state_reason(exc):
     """One sentence of finding, one instruction, on every dialect."""
-    return ("DAW FSM found an ILLEGAL .daw-state.json on disk: "
+    return ("DAW FSM found an ILLEGAL state file on disk: "
             f"{str(exc).rstrip('.')}. This can come from a Bash/jq/sed write, which bypasses "
             "the pre-write hook, or from a write that was legal when it was made and is not "
             "legal now." + STOP_AND_REPORT)
@@ -307,7 +342,7 @@ def already_reported(state_path, reason):
     try:
         with open(state_path, "rb") as fh:
             key = hashlib.sha256(fh.read() + reason.encode()).hexdigest()
-        marker = os.path.join(os.path.dirname(os.path.abspath(state_path)),
+        marker = os.path.join(daw_state.root_of(state_path),
                               ".daw-sessions", "corrupt-reported")
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         if os.path.exists(marker):
@@ -625,7 +660,7 @@ def consume_spent_goback(repo):
     except OSError:
         return
     try:
-        with open(os.path.join(repo or ".", ".daw-state.json"), encoding="utf-8") as fh:
+        with open(daw_state.state_path(repo or "."), encoding="utf-8") as fh:
             history = (json.load(fh) or {}).get("history") or []
     except (OSError, ValueError, AttributeError):
         return
@@ -690,10 +725,13 @@ def _pipeline_started(repo, state=None):
     install. The same test as `started` in session-boot.py. A plugin's hooks
     load in every repository the person opens, and DAW stays read-only in one
     with no pipeline, so the timing bookkeeping writes nothing there."""
-    root = repo or (os.path.dirname(os.path.abspath(state)) if state else ".")
+    root = repo or (daw_state.root_of(state) if state else ".")
     if not state:
-        state = os.path.join(root, ".daw-state.json")
-    return os.path.exists(state) or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md"))
+        state = daw_state.state_path(root)
+    return (os.path.exists(state) or daw_state.resolve(root)[0] != "none"
+            or os.path.exists(daw_state.legacy_path(root))
+            or os.path.isdir(os.path.join(root, *daw_state.TICKETS.split("/")))
+            or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md")))
 
 
 def mark_activity(repo, idle_from):
@@ -791,7 +829,8 @@ def main():
                     default="pre")
     ap.add_argument("--event", choices=("start", "end"), default="start",
                     help="--mode subagent: the call is starting or has ended")
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--state", default=None,
+                    help="the state file; omitted, daw_state.resolve finds it from --repo (#102)")
     ap.add_argument("--graph", required=True)
     ap.add_argument("--repo", default=None,
                     help="repo root; relative paths in the event resolve against it")
@@ -805,6 +844,11 @@ def main():
     ap.add_argument("--method", default=None,
                     help="the method root (.daw, or the plugin's copy); no phase writes inside it")
     args = ap.parse_args()
+    if args.state is None:
+        # Every adapter passes the repository root and lets the resolver say
+        # where the state is: the ticket's file on its branch, the CLASSIFY
+        # file, an open legacy ticket's, or none (IDLE).
+        args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
 
     if args.mode == "subagent":
         # Timing, separate from the write gate: it records and always allows.
@@ -870,7 +914,7 @@ def main():
         def refuse(dialect, reason):
             """Still refuses every time; says the whole finding only the first."""
             if already_reported(args.state, reason):
-                reason = ("DAW: .daw-state.json is still the corrupt one reported above. "
+                reason = ("DAW: the state file is still the corrupt one reported above. "
                           "STOP and wait for the user — nothing here is yours to repair.")
             _refuse(dialect, reason)
 
@@ -922,6 +966,18 @@ def main():
 
     tool_name, tool_input, paths, typed_but_wrong, raw_name = normalize(event, args.dialect)
 
+    # A shell command that writes inside DAW's tickets folder (#102). The
+    # write tools are judged by decide_pre on their path; a shell has no path
+    # field, so the spellings that write a named file are read off the command.
+    # Partial, like every reading of shell, and said to be: post mode still
+    # replays the state that lands.
+    if args.mode in ("pre", "commit"):
+        _shell = tool_input.get("command")
+        if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
+            deny(args.dialect, "DAW blocked this command: it writes inside `daw/tickets/`, the "
+                 "ticket's state, which DAW writes and the agent never edits. Move the ticket "
+                 "with `.daw/scripts/transition.py --write`.")
+
     if args.mode == "commit":
         # Anything that is not a commit or a merge is not this gate's business.
         # The matcher fires on every shell call, so silence on the rest is the
@@ -939,6 +995,12 @@ def main():
             allow(args.dialect)
         if not _IS_COMMIT.search(command):
             allow(args.dialect)
+        # DAW's folder may ride along with the agent's commit, as DAW wrote it
+        # (#102) — and only so: a staged copy that differs from the one in the
+        # working tree is not DAW's. Held in both autonomy modes.
+        reason = staged_ticket_folder_altered(args.repo)
+        if reason:
+            deny(args.dialect, reason)
         # `minimal` was opted into with the cost stated out loud, and what it
         # removes is the asking, not the showing. A commit is local and
         # reversible, so it is not one of the acts that keep their confirmation

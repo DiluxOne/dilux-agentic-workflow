@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/state.schema.json",
+  "title": "A ticket's state: daw/tickets/<ID>/state.json on the ticket's branch",
+  "description": "Written by daw/scripts/transition.py --write, the one writer, and committed on the ticket's branch until its pull request opens for review. Read through daw/scripts/daw_state.py, which checks it against this schema with daw_config.validate before any rule of validate-transition.py runs: a file that breaks it is corrupt state. The history holds this ticket's entries only. daw/rules/state.instructions.md explains every field.",
+  "type": "object",
+  "required": ["phase", "history"],
+  "properties": {
+    "tier": {"description": "The tier the ticket runs under; null at IDLE.",
+             "type": ["string", "null"],
+             "enum": ["QUICK-FIX", "FIX", "FEATURE", "DISCOVERY", "FREE", null]},
+    "phase": {"description": "Where the ticket stands in the state machine.",
+              "type": "string",
+              "enum": ["IDLE", "CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT",
+                       "DISCOVERY", "FREE"]},
+    "ticket": {"description": "The ticket's ID, the same as the folder's and the branch's; null at IDLE.",
+               "type": ["string", "null"]},
+    "title": {"description": "The ticket's one-line name.", "type": ["string", "null"]},
+    "tracker": {"description": "The tracker's ID, when the ticket comes from one.",
+                "type": ["string", "null"]},
+    "autonomy": {"description": "assisted, minimal, or null (assisted).",
+                 "type": ["string", "null"], "enum": ["assisted", "minimal", null]},
+    "gates": {"description": "The gates earned, by name.", "type": "object", "properties": {}},
+    "block": {"description": "CODE progress, N/M.", "type": ["string", "null"]},
+    "discovery": {"description": "DISCOVERY's working notes.", "type": ["object", "null"],
+                  "properties": {}},
+    "config": {"description": "The config this ticket recorded when it left CLASSIFY.",
+               "type": ["object", "null"], "properties": {}},
+    "history": {
+      "description": "Append-only: one entry per transition or claim of this ticket.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["timestamp", "from", "to", "action"],
+        "properties": {
+          "timestamp": {"type": "string"},
+          "from": {"type": "string"},
+          "to": {"type": "string"},
+          "action": {"type": "string"},
+          "ticket": {"type": ["string", "null"]},
+          "tier": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

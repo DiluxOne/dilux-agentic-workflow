@@ -3,8 +3,8 @@
 
 Three things, none of them tool-specific:
 
-  1. Materialize `.daw-state.json` if the repo does not have one yet, and keep
-     the runtime files out of git.
+  1. Read the phase (`daw_state.resolve`: no state file is IDLE, and nothing
+     is written for it), and keep the runtime files out of git.
   2. Warn when another session is already working in this same directory —
      there is ONE state file per directory, so two sessions clobber each other
      whatever tool they run under. The markers are shared across tools on
@@ -35,28 +35,15 @@ STALE_SECONDS = 2 * 60 * 60          # a marker not refreshed in 2h is a dead se
 # writer — and `.daw-work/` was missing from it. That directory holds the commit
 # message, the merge proposal and the PR body the model drafts, so the runtime
 # that never saw an installer offered them all to the next `git add -A`.
-GITIGNORE_ENTRIES = (".daw-state.json", ".daw-paused/", ".daw-sessions/",
+# `daw/tickets/` is never in it: a ticket's state is committed on its branch.
+GITIGNORE_ENTRIES = (".daw-state.json", ".daw-paused/", ".daw-sessions/",  # daw:legacy-state
                      ".daw-work/", ".daw-journal.jsonl", ".daw/**/__pycache__/")
-
-IDLE_STATE = {
-    "tier": None,
-    "phase": "IDLE",
-    "ticket": None,
-    "title": None,
-    "tracker": None,
-    "gates": {},
-    "block": None,
-    "autonomy": None,
-    "discovery": None,
-    "history": [],
-}
-
 
 def safe_id(session_id):
     """A session id arrives from the harness and is used as a FILENAME.
 
     Written straight through, an id shaped like a path escapes the sessions
-    directory: `--session-id ../.daw-state.json` would replace the pipeline
+    directory: `--session-id ../<the state file>` would replace the pipeline
     state with a timestamp and report success. Whatever the harness calls a
     session, on disk it is one flat name.
     """
@@ -65,36 +52,32 @@ def safe_id(session_id):
 
 
 def ensure_state(repo):
-    """Create the state file if absent. Returns the current phase.
+    """The current phase. Writes nothing (#102).
 
-    Everything here fails OPEN except where that would be a lie. A read-only
-    checkout is not worth failing over — but a state file that exists and cannot
-    be read is not IDLE, it is unknown, and saying "IDLE" clears the agent to
-    start fresh work on top of a ticket that may be mid-flight.
+    A checkout with no state file is IDLE: the resolver finds the ticket's file
+    on its branch, the CLASSIFY file, or an open legacy ticket's, and nothing
+    else. A state file that exists and cannot be read (or breaks the schema) is
+    not IDLE, it is unknown, and saying "IDLE" clears the agent to start fresh
+    work on top of a ticket that may be mid-flight.
     """
-    path = os.path.join(repo, ".daw-state.json")
+    path = _state_module().state_path(repo)
     if not os.path.exists(path):
-        try:
-            # Written whole and moved into place: a truncated create leaves a
-            # zero-byte file that every later read calls IDLE, forever.
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(IDLE_STATE, fh, indent=2)
-                fh.write("\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, path)
-        except OSError:
-            return "IDLE"
         return "IDLE"
     try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = _state_module().load(path)
         if not isinstance(data, dict):
             raise ValueError("not an object")
         return data.get("phase", "IDLE")
     except (OSError, ValueError):
         return "UNREADABLE"
+
+
+def _state_module():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_state
+    return daw_state
 
 
 def ensure_gitignore(repo):
@@ -401,7 +384,11 @@ def pending_subtickets(repo):
         return []
 
     try:
-        with open(os.path.join(repo, ".daw-state.json"), encoding="utf-8") as fh:
+        ds = _state_module()
+        path = ds.state_path(repo)
+        if not os.path.exists(path):
+            path = ds.legacy_path(repo)     # the closeouts a legacy history records
+        with open(path, encoding="utf-8") as fh:
             state = json.load(fh)
     except (OSError, ValueError):
         return []
@@ -554,7 +541,8 @@ def compaction_nudge(orchestrator):
         "DAW POST-COMPACTION: the summary you are now working from is not the pipeline. "
         "RE-RUN the orchestrator's boot sequence before answering the user:\n"
         f"\n1. Read `{orchestrator}` (global agent rules + phase router)."
-        "\n2. Read the repo's `.daw-state.json` (phase, tier, ticket, title, gates, autonomy —"
+        "\n2. Read the ticket's state, `daw/tickets/<ID>/state.json` on its branch (phase, tier,"
+        "\n   ticket, title, gates, autonomy —"
         "\n   absent or null means assisted; this is what a compaction used to lose)."
         f"\n3. In `{orchestrator}`, find the \"Router: Phase `{{phase}}`\" section and load ONLY "
         "the files it lists."
@@ -668,9 +656,9 @@ def main():
     # pipeline, it is litter.
     #
     # So under a plugin DAW stays read-only until a ticket exists. The first
-    # transition writes `.daw-state.json` through the ordinary path, and from
-    # then on this repo has a pipeline and is treated like any other.
-    started = dropped_in or os.path.exists(os.path.join(repo, ".daw-state.json"))
+    # transition writes the state through the ordinary path, and from then on
+    # this repo has a pipeline and is treated like any other.
+    started = dropped_in or _state_module().resolve(repo)[0] != "none"
     if started:
         phase = ensure_state(repo)
         ensure_gitignore(repo)
@@ -706,7 +694,7 @@ def main():
     if others:
         lines += [
             f"⚠️ DAW: {others} other session(s) are working in THIS SAME directory.",
-            "   They share one .daw-state.json and will clobber each other — one changes phase and",
+            "   They share one checkout's state and will clobber each other — one changes phase and",
             "   the other finds out when a hook stops it. To work in parallel, give each one its own",
             "   worktree: git worktree add ../<repo>-<TICKET> -b feat/<TICKET>",
         ]
@@ -764,8 +752,9 @@ def main():
             "DAW comes from a plugin here. Do NOT install DAW into this repo — no install.sh, no "
             f"copying .daw/ — resolve the method's `.daw/...` references under {method}. The "
             "context file (AGENTS.md) is the PROJECT's: never put DAW content in it — no DAW "
-            "blocks, no template boilerplate, no phase references. Only .daw-state.json, its "
-            ".gitignore entry and the phase artifacts (docs/) belong in the repo.\n"
+            "blocks, no template boilerplate, no phase references. Only the ticket's folder "
+            "(daw/tickets/<ID>/, which DAW writes and commits), the .gitignore entries and the "
+            "phase artifacts (docs/) belong in the repo.\n"
             "Work that changes this repo starts by CLASSIFYING it into a ticket and walking the "
             "phases — NEVER by writing code first. IDLE does not mean free to code; it means no "
             "ticket has been started yet. A hand-written state file that skips the transitions is "
@@ -775,7 +764,7 @@ def main():
         f"DAW is active (phase {phase}). If the DAW orchestrator is not already in your context, "
         f"read {orch} now and run its Boot Sequence, silently, before answering."
         if phase != "UNREADABLE" else
-        "⚠️ DAW: .daw-state.json exists but cannot be read. This is NOT an idle pipeline — a "
+        "⚠️ DAW: the state file exists but cannot be read. This is NOT an idle pipeline — a "
         "ticket may be mid-flight. Do not start new work: restore the file from the last good "
         "version, or reset it to an idle state, and say so before continuing."
     )
@@ -798,6 +787,6 @@ if __name__ == "__main__":
         raise
     except BaseException as exc:                  # noqa: BLE001 — breadth is the point
         print("⚠️ DAW: the session boot could not run (%s: %s). This is NOT an idle "
-              "pipeline — a ticket may be mid-flight. Read .daw-state.json yourself before "
+              "pipeline — a ticket may be mid-flight. Read the ticket's state yourself before "
               "starting anything, and tell the user." % (type(exc).__name__, exc))
         sys.exit(0)

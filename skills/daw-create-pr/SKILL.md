@@ -15,7 +15,7 @@ PR, records why — so the closeout is never blocked by something outside the us
 ## Inputs
 - The current branch and the base branch.
 - The branch's commits.
-- `.daw-state.json` for ticket, tier and gates.
+- `daw/tickets/<ID>/state.json` for ticket, tier and gates.
 - `.daw/rules/commits.instructions.md` for the format.
 
 ## Step 0: Can this repo host a PR? (check FIRST)
@@ -139,7 +139,7 @@ Body:
 └─────────────────────────────────────────────────────────┘
 ```
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - `gates.pr` → `true` once the PR is created, or once the user chooses option 1 or 2 above. The
   CLOSEOUT closeout requires this gate before it will reset to IDLE.
 

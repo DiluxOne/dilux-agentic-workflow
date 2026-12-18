@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.2.0
+version: 2.3.0
 ---
 
 # Commit and PR Conventions
@@ -111,11 +111,12 @@ noise, and the gate does not ask for a commit — it asks for the work to be on 
 - Description in the imperative, lowercase, no trailing period.
 - First line at most 72 characters (including gitmoji, type and ticket).
 - Scope = the module or area affected. *(Define the valid scopes for the project.)*
-- ALWAYS include `Refs:` with the `ticket` from `.daw-state.json`.
+- ALWAYS include `Refs:` with the `ticket` from `daw/tickets/<ID>/state.json`.
 - Keep commits as small as possible. Each commit must be atomic and coherent.
 - Do not commit files containing secrets (.env, credentials, API keys).
-- NEVER include `.daw-state.json` in `git add`. That file is local, it is in `.gitignore`, and it
-  must not be committed.
+- NEVER edit anything in `daw/tickets/`: DAW writes the ticket's folder and commits it itself
+  (`🔧 chore(daw): <from> → <to> (<ID>)`). Your own commit may carry the folder as DAW left it — a
+  `git add -A` is fine — and the commit gate refuses a staged copy that differs from it.
 - Do not commit while there are unresolved blocking gates.
 
 ## AI Attribution — Mandatory Trailer
@@ -135,7 +136,7 @@ reviewed this particular change (they interrupted, read it, said so). "The human
 instructions at CLASSIFY" does not make a commit reviewed — an instruction is not a review, and
 a trailer that stretches it that far says nothing at all. The two rows used to contradict each
 other for exactly this case, and a live run switched trailers mid-ticket when the model re-read
-the table and resolved the tie the other way. Read `autonomy` from `.daw-state.json` and be
+the table and resolved the tie the other way. Read `autonomy` from `daw/tickets/<ID>/state.json` and be
 consistent for as long as the mode is.
 
 **The trailer goes as the last line of the commit message**, separated from the body by a blank

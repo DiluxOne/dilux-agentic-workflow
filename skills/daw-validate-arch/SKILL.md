@@ -117,7 +117,7 @@ Produce a question when:
 - Max 3 correction attempts before escalating to the user.
 - The answers guide the automatic correction, or justify the pattern.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 - Does not modify flags directly. The result determines whether work can advance.
 
 ## Language

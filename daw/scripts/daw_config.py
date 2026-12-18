@@ -324,14 +324,19 @@ RULE_KEYWORDS = {"description", "const", "enum", "type", "default", "properties"
                  "additionalProperties", "items", "minimum", "maximum",
                  "x-daw-levels", "x-daw-merge", "x-daw-allowed-in"}
 ITEM_KEYWORDS = {"description", "const", "enum", "type", "minimum", "maximum"}
-TYPES = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
+TYPES = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict,
+         "null": type(None)}
+# What a list item of the ticket state's schema (daw/state.schema.json) may
+# carry: its history entries are objects. The config's schema keeps the
+# narrower ITEM_KEYWORDS, so `check_schema` refuses an object item there.
+OBJECT_ITEM_KEYWORDS = ITEM_KEYWORDS | {"properties", "required", "additionalProperties"}
 
 
 def _show(values):
     return ", ".join(str(v) for v in values)
 
 
-def _check(value, rule, name, known):
+def _check(value, rule, name, known, item_known=ITEM_KEYWORDS):
     """The ways one value breaks its rule; `name` is its dotted key."""
     bad = set(rule) - known
     if bad:
@@ -342,8 +347,21 @@ def _check(value, rule, name, known):
         errors.append("`%s` must be %s, not %r" % (name, json.dumps(rule["const"]), value))
     if "enum" in rule and not any(_same(value, v) for v in rule["enum"]):
         errors.append("`%s` must be one of %s, not %r" % (name, _show(rule["enum"]), value))
-    kind = TYPES.get(rule.get("type"))
-    if rule.get("type") is not None and kind is None:
+    if isinstance(rule.get("type"), list):
+        # One of several types, `["string", "null"]`: the state's nullable fields.
+        kinds = [TYPES.get(t) if isinstance(t, str) else None for t in rule["type"]]
+        if not kinds or None in kinds:
+            raise Invalid("the schema's `%s` has type %r, which this reader does not check"
+                          % (name, rule["type"]))
+        if not any(type(value) is k for k in kinds):
+            errors.append("`%s` must be one of the types %s" % (name, _show(rule["type"])))
+            return errors
+        if value is None:
+            return errors               # null, where the schema allows it
+        kind = None
+    else:
+        kind = TYPES.get(rule.get("type"))
+    if rule.get("type") is not None and not isinstance(rule.get("type"), list) and kind is None:
         raise Invalid("the schema's `%s` has type %r, which this reader does not check"
                       % (name, rule["type"]))
     if kind and type(value) is not kind:
@@ -357,18 +375,18 @@ def _check(value, rule, name, known):
             errors.append("`%s` must be at most %s, not %s" % (name, rule["maximum"], value))
     if isinstance(value, list) and "items" in rule:
         for i, item in enumerate(value):
-            errors += _check(item, rule["items"], "%s[%d]" % (name, i), ITEM_KEYWORDS)
+            errors += _check(item, rule["items"], "%s[%d]" % (name, i), item_known, item_known)
     if isinstance(value, dict):
         if "properties" not in rule:
             errors.append("`%s` must be a single value, not a mapping" % name)
         else:
-            errors += _mapping(value, rule, name + ".")
+            errors += _mapping(value, rule, name + ".", item_known)
     elif "properties" in rule:
         errors.append("`%s` must be a mapping" % name)
     return errors
 
 
-def _mapping(data, rule, prefix):
+def _mapping(data, rule, prefix, item_known=ITEM_KEYWORDS):
     props = rule.get("properties", {})
     errors = ["`%s%s` is required" % (prefix, k) for k in rule.get("required", [])
               if k not in data]
@@ -378,11 +396,11 @@ def _mapping(data, rule, prefix):
                 errors.append("`%s%s` is not a setting (known: %s)"
                               % (prefix, key, ", ".join(sorted(props))))
             continue
-        errors += _check(data[key], props[key], prefix + key, RULE_KEYWORDS)
+        errors += _check(data[key], props[key], prefix + key, RULE_KEYWORDS, item_known)
     return errors
 
 
-def validate(data, schema=None):
+def validate(data, schema=None, item_known=ITEM_KEYWORDS):
     """The ways `data` breaks the schema, as sentences; empty when it does not.
 
     The subset of JSON Schema the file's schema uses — object, properties at
@@ -397,7 +415,7 @@ def validate(data, schema=None):
         raise Invalid("the schema uses %s, which this reader does not check" % ", ".join(unknown))
     if not isinstance(data, dict):
         return ["the file is not a mapping of settings"]
-    return _mapping(data, schema, "")
+    return _mapping(data, schema, "", item_known)
 
 
 def _defaults(rule, prefix, out):
@@ -709,7 +727,6 @@ def _effective(levels):
 # The hooks never call the network: only `record` reads the workspace.
 
 SESSIONS = ".daw-sessions"
-STATE = ".daw-state.json"
 _TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # The phases where the live files are read: no ticket, or the ticket is being
 # classified and has recorded nothing yet.
@@ -853,7 +870,11 @@ def verify_record(repo, ticket, expected):
 def _ticket_config(repo):
     """`(ticket, config)` when the state is past CLASSIFY and holds `config`."""
     try:
-        with open(os.path.join(repo, STATE), encoding="utf-8") as fh:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import daw_state
+        with open(daw_state.state_path(repo), encoding="utf-8") as fh:
             state = json.load(fh)
     except (OSError, ValueError, UnicodeDecodeError):
         return None

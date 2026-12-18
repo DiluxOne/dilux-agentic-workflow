@@ -95,7 +95,7 @@ once it does not.
 
 - N/A. This is an action, not a validation.
 
-## Updating .daw-state.json
+## Updating the ticket's state
 
 - NONE. Where the method is read from is not part of the pipeline's state — it is resolved on every
   hook, from the filesystem.

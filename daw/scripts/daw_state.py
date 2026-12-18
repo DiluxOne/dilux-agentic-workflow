@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""DAW — where a checkout's state is, and the one reader of it (#102).
+
+A ticket's state lives on its branch, in `daw/tickets/<ID>/state.json`, written
+and committed by `transition.py`. Before the ticket has an ID or a branch, the
+CLASSIFY phase keeps it in `.daw-sessions/classify.json`, local and ignored. A
+checkout with neither is IDLE: there is no state file at all.
+
+Tickets opened before this change keep their state in the legacy file at the
+repository root until they close, judged by the rules they started under. This
+module is the one place outside the legacy handling that names that file, so
+every hook, script and adapter asks `resolve(root)` instead of joining a path.
+
+Standard library only, like every script the hooks run.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import daw_branch  # noqa: E402  (the one answer to "does this branch name this ticket")
+
+# The legacy state file: open tickets started before #102 keep it (docs/LEGACY-STATE.md).
+LEGACY_STATE = ".daw-state.json"
+TICKETS = "daw/tickets"
+STATE_FILE = "state.json"
+CLASSIFY_FILE = os.path.join(".daw-sessions", "classify.json")
+JOURNAL = ".daw-journal.jsonl"
+SCHEMA = os.path.join(os.path.dirname(_HERE), "state.schema.json")
+IDLE = "IDLE"
+
+# The branch prefix of each tier, as `daw/rules/branches.instructions.md` tables it.
+PREFIX = {"FEATURE": "feat", "FIX": "fix", "QUICK-FIX": "fix", "DISCOVERY": "discovery",
+          "FREE": "free"}
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SHORT = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+){1,3}$")
+
+
+class Corrupt(ValueError):
+    """A state file that cannot be read, or that breaks the schema."""
+
+
+def ticket_id_ok(ticket):
+    """Can this ID name a folder and a branch segment? (no `/`, no `..`)."""
+    return isinstance(ticket, str) and bool(_ID.match(ticket)) and ".." not in ticket
+
+
+def short_name_ok(short):
+    """The branch's short name: 2 to 4 kebab-case words (`branches.instructions.md`)."""
+    return isinstance(short, str) and bool(_SHORT.match(short))
+
+
+def branch_name(tier, ticket, short):
+    return "%s/%s-%s" % (PREFIX.get(tier or "", "feat"), ticket, short)
+
+
+def legacy_path(root):
+    return os.path.join(root, LEGACY_STATE)
+
+
+def classify_path(root):
+    return os.path.join(root, CLASSIFY_FILE)
+
+
+def ticket_dir(root, ticket):
+    return os.path.join(root, *TICKETS.split("/"), ticket)
+
+
+def ticket_path(root, ticket):
+    return os.path.join(ticket_dir(root, ticket), STATE_FILE)
+
+
+def journal_path(root):
+    """The journal stays at the worktree's root, where it is today."""
+    return os.path.join(root, JOURNAL)
+
+
+def kind_of(path):
+    """What a state path is: ("ticket", ID), ("classify", None) or ("legacy", None).
+
+    Any other name is read as the legacy kind, which is what every caller that
+    passed an explicit `--state` before #102 meant.
+    """
+    parts = os.path.abspath(path).replace(os.sep, "/").split("/")
+    if (len(parts) >= 4 and parts[-1] == STATE_FILE and parts[-3] == "tickets"
+            and parts[-4] == "daw" and ticket_id_ok(parts[-2])):
+        return "ticket", parts[-2]
+    if len(parts) >= 2 and parts[-1] == "classify.json" and parts[-2] == ".daw-sessions":
+        return "classify", None
+    return "legacy", None
+
+
+def root_of(path):
+    """The worktree root a state path belongs to."""
+    p = os.path.abspath(path)
+    kind, _ = kind_of(p)
+    if kind == "ticket":
+        return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(p))))
+    if kind == "classify":
+        return os.path.dirname(os.path.dirname(p))
+    return os.path.dirname(p)
+
+
+def display(path):
+    """The state's name in a sentence: relative to its root."""
+    try:
+        return os.path.relpath(os.path.abspath(path), root_of(path)).replace(os.sep, "/")
+    except ValueError:
+        return os.path.basename(path)
+
+
+def current_branch(root):
+    try:
+        out = subprocess.run(["git", "-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    if not text.strip():
+        return None                     # an empty file is the install's IDLE, not a ticket
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {"phase": "?"}           # unreadable is open: the reader reports it
+    return data if isinstance(data, dict) else {"phase": "?"}
+
+
+def _legacy_open(root):
+    data = _read_json(legacy_path(root))
+    return data is not None and data.get("phase", IDLE) != IDLE
+
+
+def branch_ticket(root, branch=None):
+    """The ticket the current branch names whose folder exists here, or None.
+
+    The ID is matched whole (`daw_branch.ticket_names_branch`, #120): a branch
+    `feat/FEAT-0071-x` does not name FEAT-007. When two folders match, the
+    longest ID wins, so `FEAT-007a` is not read as `FEAT-007`.
+    """
+    branch = branch if branch is not None else current_branch(root)
+    if not branch or "/" not in branch:
+        return None
+    base = os.path.join(root, *TICKETS.split("/"))
+    try:
+        names = sorted(os.listdir(base), key=len, reverse=True)
+    except OSError:
+        return None
+    for name in names:
+        if (ticket_id_ok(name) and daw_branch.ticket_names_branch(name, branch)
+                and os.path.isfile(ticket_path(root, name))):
+            return name
+    return None
+
+
+def journal_tickets(root):
+    """The tickets this checkout's journal recorded a transition for."""
+    try:
+        with open(journal_path(root), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return set()
+    out = set()
+    for line in raw.split(b"\n"):
+        try:
+            e = json.loads(line.decode("utf-8")) if line.strip() else None
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(e, dict) and "from" in e and "to" in e and ticket_id_ok(e.get("ticket")):
+            out.add(e["ticket"])
+    return out
+
+
+def erased_ticket(root, branch=None):
+    """The open ticket the current branch names whose file is gone, or None.
+
+    The journal outlives the file: a ticket it recorded and did not close, on
+    the branch that names it, with no `state.json`, was deleted, not finished.
+    It resolves to its own (missing) path so the erase check runs on it, as
+    the Spec's threat model says, instead of reading as a fresh IDLE.
+    """
+    branch = branch if branch is not None else current_branch(root)
+    if not branch or "/" not in branch:
+        return None
+    for name in sorted(journal_tickets(root), key=len, reverse=True):
+        if (daw_branch.ticket_names_branch(name, branch)
+                and not os.path.isfile(ticket_path(root, name))
+                and not closed_in_journal(root, name)):
+            return name
+    return None
+
+
+def closed_in_journal(root, ticket):
+    """Did this checkout's journal record the ticket's closing (to IDLE, not a pause)?"""
+    try:
+        with open(journal_path(root), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return False
+    closed = False
+    for line in raw.split(b"\n"):
+        try:
+            e = json.loads(line.decode("utf-8")) if line.strip() else None
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not (isinstance(e, dict) and e.get("ticket") == ticket and "from" in e and "to" in e):
+            continue
+        if e.get("to") == IDLE and e.get("from") != IDLE:
+            verb = str(e.get("action") or "").strip().lower().split(":", 1)[0].strip()
+            closed = verb not in ("pause", "paused")
+        elif e.get("from") == IDLE and e.get("to") != IDLE:
+            closed = False
+    return closed
+
+
+def closed_in_state(root, ticket):
+    """Is the ticket's own file at IDLE by an edge that is not a pause (closed)?"""
+    data = _read_json(ticket_path(root, ticket))
+    if not data or data.get("phase") != IDLE:
+        return False
+    history = data.get("history") or []
+    last = history[-1] if history and isinstance(history[-1], dict) else {}
+    verb = str(last.get("action") or "").strip().lower().split(":", 1)[0].strip()
+    return verb not in ("pause", "paused")
+
+
+def resolve(root):
+    """(kind, path, ticket) for the checkout at `root`.
+
+    1. an open legacy ticket (`legacy`), which keeps today's paths and rules;
+    2. the ticket the current branch names, with its folder (`ticket`), unless
+       the journal here recorded its closing; also when its file is gone and
+       the journal holds it open, so the erase check runs (`erased_ticket`);
+    3. the CLASSIFY file (`classify`);
+    4. nothing: IDLE (`none`, path None).
+    """
+    root = os.path.abspath(root)
+    if _legacy_open(root):
+        return "legacy", legacy_path(root), None
+    ticket = branch_ticket(root)
+    if ticket and not closed_in_journal(root, ticket) and not closed_in_state(root, ticket):
+        # A paused ticket (its file at IDLE) yields to a CLASSIFY started on
+        # its branch: the new request is the one in progress.
+        paused = (_read_json(ticket_path(root, ticket)) or {}).get("phase") == IDLE
+        if not (paused and os.path.isfile(classify_path(root))):
+            return "ticket", ticket_path(root, ticket), ticket
+    if not ticket:
+        erased = erased_ticket(root)
+        if erased:
+            return "ticket", ticket_path(root, erased), erased
+    if os.path.isfile(classify_path(root)):
+        return "classify", classify_path(root), None
+    return "none", None, None
+
+
+def state_path(root):
+    """The path the hooks read and judge: the resolved state, or — at IDLE — the
+    CLASSIFY file a new ticket would start in, which does not exist yet and so
+    reads as IDLE."""
+    _, path, _ = resolve(root)
+    return path or classify_path(root)
+
+
+def find_root(start=None):
+    """The worktree root above `start`: $CLAUDE_PROJECT_DIR, else the first
+    directory holding `.daw/` or `.git` (a file in a worktree)."""
+    base = os.environ.get("CLAUDE_PROJECT_DIR")
+    if base:
+        return base
+    cur = os.path.abspath(start or os.getcwd())
+    while True:
+        if os.path.isdir(os.path.join(cur, ".daw")) or os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None
+        cur = parent
+
+
+def load_schema():
+    with open(SCHEMA, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def validate_schema(state):
+    """The ways `state` breaks `daw/state.schema.json`; empty when it does not."""
+    import daw_config
+    return daw_config.validate(state, load_schema(), item_known=daw_config.OBJECT_ITEM_KEYWORDS)
+
+
+def load(path):
+    """The state at `path`, checked against the schema when it is a ticket file.
+
+    Raises `Corrupt` with the reason when the file cannot be read or breaks the
+    schema. A missing file is None.
+    """
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        state = json.loads(text)
+    except (OSError, ValueError) as exc:
+        raise Corrupt("%s cannot be read (%s)" % (display(path), exc))
+    if not isinstance(state, dict):
+        raise Corrupt("%s is not a JSON object" % display(path))
+    if kind_of(path)[0] != "legacy":
+        errors = validate_schema(state)
+        if errors:
+            raise Corrupt("%s breaks daw/state.schema.json: %s"
+                          % (display(path), "; ".join(errors[:5])))
+        kind, ticket = kind_of(path)
+        if kind == "ticket" and state.get("ticket") not in (None, ticket):
+            raise Corrupt("%s names ticket %r, and its folder is %s"
+                          % (display(path), state.get("ticket"), ticket))
+    return state
+
+
+if __name__ == "__main__":
+    kind, path, ticket = resolve(sys.argv[1] if len(sys.argv) > 1 else (find_root() or "."))
+    print(json.dumps({"kind": kind, "path": path, "ticket": ticket}))

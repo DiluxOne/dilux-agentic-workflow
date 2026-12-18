@@ -318,7 +318,14 @@ def check_history_stamp(root):
             # and CLASSIFY says "Append a `history` entry", so it slipped
             # through and shipped entries with no ticket. A check written
             # against your own wording agrees with your own wording.
-            if not re.search(r"(add|append)\b[^.]{0,40}`history`|`history`[^.]{0,40}\bentry",
+            # "an entry in `history`" too: the orchestrator's rule 3 says it
+            # that way since #102, and with only the two phrasings above the
+            # file the router loads every turn could drop the declared shape
+            # and the check never looked. Not any "entry in `history`": "an
+            # `abandon:` entry in `history`" names what the helper writes, it
+            # does not ask the model to compose one.
+            if not re.search(r"(add|append)\b[^.]{0,40}`history`|`history`[^.]{0,40}\bentry"
+                             r"|\ban entry in `history`",
                              line, re.I):
                 continue
             # A window, not the line. Prose wraps: CLASSIFY says "Append a
@@ -377,11 +384,12 @@ def check_boot_reads_every_state_field(root):
              "compared the boot against nothing")
         return
     text = read(orch)
-    m = re.search(r"^1\. Read `\.daw-state\.json`.*?(?=^\s*\d+\.\s)", text, re.M | re.S)
+    m = re.search(r"^1\. Read the state where `\.daw/scripts/daw_state\.py` finds it.*?(?=^\s*\d+\.\s)",
+                  text, re.M | re.S)
     boot = m.group(0) if m else ""
     if not boot:
         fail("daw/orchestrator.md",
-             "the Boot Sequence no longer starts by reading `.daw-state.json` — nothing says "
+             "the Boot Sequence no longer starts by reading the state — nothing says "
              "what a new turn recovers")
         return
     # `gates`, `history` and `discovery` are read by the hook itself, not by

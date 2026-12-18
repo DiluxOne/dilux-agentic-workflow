@@ -24,7 +24,6 @@ command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$DAW/scripts/hook-gate.py" ] || exit 0
 
 python3 "$DAW/scripts/hook-gate.py" --mode subagent --event "$EVENT" \
-  --state "${CLAUDE_PROJECT_DIR}/.daw-state.json" \
   --graph "$DAW/rules/transition-graph.json" \
   --repo "${CLAUDE_PROJECT_DIR}" <<<"$STDIN_JSON" >/dev/null 2>&1 || true
 exit 0

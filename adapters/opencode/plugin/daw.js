@@ -67,7 +67,17 @@ const wire = (directory) => {
     join(here, "..", "daw"),            // global install: ~/.config/opencode/plugins/ → ~/.config/opencode/daw
   ]
   const daw = candidates.find((c) => existsSync(join(c, "scripts", "hook-gate.py"))) ?? candidates[0]
-  const state = join(directory, ".daw-state.json")
+  // Where the state is, as the method's one resolver says (#102): the ticket's
+  // daw/tickets/<ID>/state.json on its branch, the CLASSIFY file, an open
+  // legacy ticket's, or none (IDLE). The gate resolves it itself from --repo.
+  const state = () => {
+    try {
+      const out = execFileSync("python3", [join(daw, "scripts", "daw_state.py"), directory], {
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString()
+      return JSON.parse(out).path
+    } catch { return null }
+  }
   // The skills travel next to the method (repo root of the package). The
   // drop-in does not need this — its skills are installed to .opencode/skills,
   // which OpenCode discovers natively — so an absent directory is skipped, not
@@ -136,9 +146,9 @@ const wire = (directory) => {
   const dropin = daw === join(directory, ".daw")
   const bootstrap = () => {
     if (!existsSync(join(daw, "orchestrator.md"))) return ""
-    let status = "There is no .daw-state.json: the pipeline is IDLE — no ticket has been started in this repo."
+    let status = "There is no ticket state here: the pipeline is IDLE — no ticket is open on this branch."
     try {
-      const s = JSON.parse(readFileSync(state, "utf8"))
+      const s = JSON.parse(readFileSync(state(), "utf8"))
       status = `Current state: phase ${s.phase}, tier ${s.tier ?? "?"}, ticket ${s.ticket ?? "?"}.`
     } catch {}
     const where = dropin
@@ -147,7 +157,7 @@ const wire = (directory) => {
         `The method lives at ${daw} — read ${join(daw, "orchestrator.md")} and follow its Boot Sequence before doing anything else.`,
         "The method STAYS with the plugin: do NOT install DAW into this repo — no install.sh, no copying .daw/ or .opencode/. " +
         "Where the method's documents say `.daw/...`, resolve them under the path above. " +
-        "Only .daw-state.json, the context file and the phase artifacts (docs/) belong in the repo.",
+        "Only the ticket's folder (daw/tickets/<ID>/, which DAW writes and commits), the context file and the phase artifacts (docs/) belong in the repo.",
         "The context file (AGENTS.md) is the PROJECT's, not DAW's: if it is missing, gather the stack and conventions " +
         "from the user and write it as a plain project file. Never put DAW content in it — no DAW blocks, no DAW " +
         "template boilerplate, no references to DAW or its phases. A reader without the plugin must see an ordinary repo.",
@@ -155,7 +165,7 @@ const wire = (directory) => {
     return [
       BOOT_MARK,
       "This repo is governed by DAW (Dilux Agentic Workflow), a strict state machine over",
-      "CLASSIFY → DEFINE → PLAN → CODE → VERIFY → CLOSEOUT, recorded in .daw-state.json at the repo root.",
+      "CLASSIFY → DEFINE → PLAN → CODE → VERIFY → CLOSEOUT, recorded in daw/tickets/<ID>/state.json on the ticket's branch.",
       ...where,
       status,
       "Work that changes this repo starts by CLASSIFYING it into a ticket (the daw-* skills exist for each phase) — never by writing code first.",
@@ -182,7 +192,7 @@ const wire = (directory) => {
 
   const runGate = (mode, payload) =>
     execFileSync("python3", [gate, "--dialect", "standard", "--mode", mode,
-                             "--state", state, "--graph", graph, "--repo", directory,
+                             "--graph", graph, "--repo", directory,
                              "--method", daw], {
       input: payload ?? "",
       stdio: ["pipe", "pipe", "pipe"],
@@ -209,7 +219,7 @@ const wire = (directory) => {
   const userTurn = () => {
     if (!installed()) return
     try {
-      execFileSync("python3", [gate, "--mode", "turn", "--state", state, "--graph", graph,
+      execFileSync("python3", [gate, "--mode", "turn", "--graph", graph,
                                "--repo", directory], { stdio: ["ignore", "ignore", "ignore"] })
     } catch {}
   }
@@ -228,7 +238,7 @@ const wire = (directory) => {
     }
     try {
       execFileSync("python3", [gate, "--dialect", "standard", "--mode", "subagent", "--event", event,
-                               "--state", state, "--graph", graph, "--repo", directory], {
+                               "--graph", graph, "--repo", directory], {
         input: envelope(tool, args ?? {}),
         stdio: ["pipe", "ignore", "ignore"],
       })

@@ -20,7 +20,6 @@ command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$DAW/scripts/hook-gate.py" ] || exit 0
 
 python3 "$DAW/scripts/hook-gate.py" --mode stop \
-  --state "${CLAUDE_PROJECT_DIR}/.daw-state.json" \
   --graph "$DAW/rules/transition-graph.json" \
   --repo "${CLAUDE_PROJECT_DIR}" >/dev/null 2>&1 </dev/null || true
 exit 0
