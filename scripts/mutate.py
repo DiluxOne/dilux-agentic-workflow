@@ -20,6 +20,7 @@ Running the whole suite once per fault takes hours in one process, and a CI job
 that cannot finish inside its timeout is a measurement nobody ever reads. So the
 run splits:
 
+    python3 scripts/mutate.py --plan-shards          # how many slices the list needs
     python3 scripts/mutate.py --shard 3/10           # one slice, in its own job
     python3 scripts/mutate.py --cover <workflow.yml> # do the slices cover it all?
     python3 scripts/mutate.py --check-anchors        # do they all still apply?
