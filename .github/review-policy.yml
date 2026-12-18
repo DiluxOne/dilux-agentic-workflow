@@ -8,7 +8,8 @@ kind: ai-agent-plugin
 
 # What a plugin installs and runs in someone else's repository: the hooks
 # it wires into every tool, the install and uninstall scripts, and the gates
-# that decide what the agent may do. Always high risk, always a human merge.
+# that decide what the agent may do. Always high risk; whether it merges on
+# its own is the lane's cap in .github/autonomy.yml.
 high-risk:
   - "install.sh"
   - "uninstall.sh"
