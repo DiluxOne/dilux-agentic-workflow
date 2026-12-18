@@ -529,9 +529,9 @@ def repo_name(root):
     return name
 
 
-def _record(root, ticket, tier, title, issue_url):
+def _record(root, ticket, tier, title, issue_url, author):
     import daw_receipt
-    rec = {"id": ticket, "title": title, "tier": tier, "created-by": _author(root),
+    rec = {"id": ticket, "title": title, "tier": tier, "created-by": author,
            "created": daw_receipt.now_iso(),
            "parts": [{"repo": repo_name(root), "depends": [], "status": "active"}]}
     if issue_url:
@@ -548,9 +548,13 @@ def issue_taken(names, number):
     return None
 
 
+class _NotPushed(Failed):
+    """The record's push was refused, or lost its race on every attempt."""
+
+
 def _opened_but(opened, why, tier, title):
     """The failure once an issue was opened: it names the issue and the remedy."""
-    return Failed("the issue #%s (%s) was opened, and its record could not be pushed to "
+    return Failed("the issue #%s (%s) was opened, and its record could not be written to "
                   "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
                   "record without opening another."
                   % (opened["number"], opened["url"], BRANCH, why, tier, title,
@@ -576,6 +580,7 @@ def new(root, tier, title, issue=None, out=None, err=None):
     prefix = PREFIX[tier]
     source = "issue" if issue is not None else id_source(root)
     remote, ref = registry(root)
+    author = _author(root)                   # a missing git identity fails before anything
     tip = ensure(root, remote, ref)          # reachable, or Failed: before any issue opens
     broken = []
     load_all(root, tip, broken)
@@ -598,24 +603,38 @@ def new(root, tier, title, issue=None, out=None, err=None):
                              % why)
             opened = got
         number, url = got["number"], got["url"]
+    else:
+        number, url = None, None
+    try:
+        return _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url,
+                            author)
+    except (Failed, Invalid) as why:         # any failure once the issue exists names it
+        if opened is not None:
+            raise _opened_but(opened, str(why), tier, title) from None
+        if isinstance(why, _NotPushed):
+            raise Failed("the record could not be pushed to `%s`, so no ID was allocated: %s"
+                         % (BRANCH, why)) from None
+        raise
+
+
+def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author):
+    """The retry loop of `new`: the record pushed, `{"id", "path", "issue"}`.
+    Raises `Failed` with the bare reason; `new` names the issue it opened."""
+    if source == "issue":
         ticket = "%s-%s" % (prefix, number)
         taken = issue_taken(names_at(root, tip), number)
         if taken:
-            why = "issue %s already has a record on `%s`, %s" % (number, BRANCH, taken)
-            raise _opened_but(opened, why, tier, title) if opened else Failed(why)
-    else:
-        url = None
+            raise Failed("issue %s already has a record on `%s`, %s" % (number, BRANCH, taken))
     last = None
     for attempt in range(1, ATTEMPTS + 1):
         names = names_at(root, tip)
         if source == "counter":
             ticket = next_id(prefix, names)
         elif issue_taken(names, number):
-            why = ("%s was given a record by someone else while this one was being pushed"
-                   % issue_taken(names, number)[:-3])
-            raise _opened_but(opened, why, tier, title) if opened else Failed(why)
+            raise Failed("%s was given a record by someone else while this one was being pushed"
+                         % issue_taken(names, number)[:-3])
         path = "%s/%s.md" % (FOLDER, ticket)
-        text = render(_record(root, ticket, tier, title, url), path)
+        text = render(_record(root, ticket, tier, title, url, author), path)
         sha = _commit(root, tip, {path: text}, "daw: %s %s" % (ticket, title))
         last = _push(root, remote, sha)
         if last is None:
@@ -627,12 +646,8 @@ def new(root, tier, title, issue=None, out=None, err=None):
         if last != "moved":
             break
         tip = fetch(root, remote, ref)
-    why = ("the remote's tip moved on each of %d attempts" % ATTEMPTS if last == "moved"
-           else "the push was refused: %s" % last)
-    if opened is not None:
-        raise _opened_but(opened, why, tier, title)
-    raise Failed("the record could not be pushed to `%s`, so no ID was allocated: %s"
-                 % (BRANCH, why))
+    raise _NotPushed("the remote's tip moved on each of %d attempts" % ATTEMPTS
+                     if last == "moved" else "the push was refused: %s" % last)
 
 
 def main_new(root, tier, title, issue=None, out=None, err=None):

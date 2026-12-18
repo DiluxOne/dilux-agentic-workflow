@@ -444,6 +444,53 @@ def test_c5_a_record_given_to_the_issue_during_the_retries_names_it_and_the_reme
     assert records(origin) == ["daw/tickets/FIX-123.md"]
 
 
+def test_c5_a_fetch_that_fails_on_the_retry_names_the_issue_and_the_remedy(
+        tmp_path, env, monkeypatch):
+    """The push loses a race, and the network drops before the fetch that
+    would rebuild it: the issue exists, so the error names it and --issue."""
+    fake = FakeCLI(tmp_path, monkeypatch)
+    issue = "https://github.com/o/project/issues/123"
+    fake.add("gh", {"issue create": {"out": issue + "\n"}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", "--orphan", "daw/tickets")
+    git(other, "rm", "-rq", "--cached", ".")
+    git(other, "commit", "-q", "--allow-empty", "-m", "registry")
+    git(other, "push", "-q", "origin", "daw/tickets")
+    ssh = tmp_path / "fake-ssh"
+    # The tip moves under the push, then every later connection fails.
+    race_hook(repo, "git -C %s commit -q --allow-empty -m moved && "
+                    "git -C %s push -q origin daw/tickets && "
+                    "printf '#!/bin/sh\\necho network down >&2\\nexit 255\\n' > %s"
+              % (other, other, ssh))
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert "network down" in ssh.read_text()
+    assert "#123" in r.stderr and issue in r.stderr and "--issue 123" in r.stderr
+    assert records(origin) == []
+    assert [c[:2] for c in fake.calls("gh")] == [["issue", "create"]]
+
+
+def test_c5_a_missing_git_identity_fails_before_any_issue_opens(tmp_path, env, monkeypatch):
+    fake = FakeCLI(tmp_path, monkeypatch)
+    fake.add("gh", {"issue create": {"out": "https://github.com/o/project/issues/123\n"}})
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    import daw_tickets as dt
+    dt.ensure(str(repo), *dt.registry(str(repo)))  # the registry exists: only the record is left
+    bare = tmp_path / "no-identity.gitconfig"
+    bare.write_text("[user]\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bare))
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                "GIT_COMMITTER_EMAIL", "EMAIL"):
+        monkeypatch.delenv(var, raising=False)
+    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    assert r.returncode == 2
+    assert "no identity" in r.stderr
+    assert fake.calls("gh") == []                  # no issue left behind without a record
+    assert records(origin) == []
+
+
 def test_c5_issue_takes_digits_only(tmp_path, env, monkeypatch):
     fake = FakeCLI(tmp_path, monkeypatch)
     fake.add("gh", {})

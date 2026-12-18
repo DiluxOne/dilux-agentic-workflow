@@ -35,8 +35,9 @@ It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. Wha
    reason.
 
 When an issue was opened and its record could not be pushed, the error names the issue and the
-command that writes its record without opening another: `daw new … --issue <n>`, whether the push
-was refused or the issue's number was found already recorded.
+command that writes its record without opening another: `daw new … --issue <n>`, whatever stopped
+it: a refused push, the issue's number found already recorded, or git or the network failing after
+the issue opened. A missing git identity (`user.name`, `user.email`) fails before any issue opens.
 
 A record on the branch that breaks its schema blocks nobody: `daw new` names it (file and line),
 skips it and allocates as usual, and its ID stays taken until someone repairs it.
