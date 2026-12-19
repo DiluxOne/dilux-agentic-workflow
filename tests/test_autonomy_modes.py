@@ -483,3 +483,101 @@ def test_c6_the_eval_scenario_carries_the_new_name():
     scenarios = os.listdir(os.path.join(ROOT, "evals", "scenarios"))
     assert "autopilot-stops-at-a-hole-nobody-decided.yaml" in scenarios
     assert "minimal-stops-at-a-hole-nobody-decided.yaml" not in scenarios
+
+
+# ── C7: each rule has its fault in the mutation list, and the suite kills it ─
+
+@pytest.mark.parametrize("old, mode", sorted(daw_state.LEGACY_MODES.items()))
+def test_c7_an_old_name_is_gated_as_its_mode(tmp_path, old, mode):
+    """A ticket under way that kept its old name gets its mode's gates: the
+    commit, the second arrow of a turn and an unreasoned backward edge."""
+    (tmp_path / "c").mkdir()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "g").mkdir()
+    held = mode == "step-by-step"
+    r = _bash(_in_define(tmp_path / "c", old), 'git commit -m "x"')
+    assert (r.returncode == 2) is held, r.stdout + r.stderr
+    repo = _in_define(tmp_path / "a", old)
+    _turn(repo)
+    vt._record_arrow(repo)
+    old_state = _state(repo)
+    reason = vt.second_arrow_in_one_turn(repo, old_state, dict(old_state, phase="PLAN"))
+    assert (reason is not None) is held, reason
+    assert (_goback(tmp_path / "g", old) is not None) is held
+
+
+# Each fault is an entry of `scripts/mutate.py`; beside it, the tests of this
+# file that it breaks. The test applies each to a copy of `daw/` and requires
+# those tests to go red there: the suite provably kills it, offline, with no
+# model, and the mutation run in CI says the same of the whole suite.
+FAULTS = {
+    "the translator reads the old name of autopilot as step-by-step": "c4_the_translator",
+    "the translator reads an unknown mode as autopilot": "c4_the_translator",
+    "the translator reads no mode as autopilot": "c4_the_translator",
+    "the commit gate compares the mode's text, so a ticket that kept the old name waits":
+        "c7_an_old_name",
+    "the one-arrow guard compares the mode's text, so the old name of autopilot waits":
+        "c7_an_old_name",
+    "a backward edge under autopilot waits for its reason like step-by-step": "backward_edge",
+    "--autonomy stores the old name it was given": "c3_an_old_name",
+    "the validator refuses a ticket under way that kept an old name": "c3_a_state",
+    "history.md marks every edge attended": "c5_the_history_marker",
+    "an edge of a ticket that kept the old name is stamped with the new one":
+        "c2_a_ticket_under_way",
+}
+# The rules of #161, and the faults that break each.
+RULES = {
+    "translator old→new": "the translator reads the old name of autopilot as step-by-step",
+    "unknown refused": "the translator reads an unknown mode as autopilot",
+    "null→step-by-step": "the translator reads no mode as autopilot",
+    "commit-gate exemption by mode":
+        "the commit gate compares the mode's text, so a ticket that kept the old name waits",
+    "arrow exemption by mode":
+        "the one-arrow guard compares the mode's text, so the old name of autopilot waits",
+    "backward-edge exemption by mode":
+        "a backward edge under autopilot waits for its reason like step-by-step",
+    "--autonomy legacy mapping": "--autonomy stores the old name it was given",
+    "old names stay valid": "the validator refuses a ticket under way that kept an old name",
+    "history marker": "history.md marks every edge attended",
+    "history stamp kept":
+        "an edge of a ticket that kept the old name is stamped with the new one",
+}
+
+
+def _mutations():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import mutate
+    finally:
+        sys.path.pop(0)
+    return dict(mutate.MUTATIONS)
+
+
+def test_c7_every_rule_has_a_named_fault_in_the_mutation_list():
+    listed = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
+                             "--list"], capture_output=True, text=True).stdout
+    labels = set(re.findall(r"^ *[0-9]+\. (.*)$", listed, re.M))
+    assert set(RULES.values()) <= set(FAULTS)
+    missing = [label for label in FAULTS if label not in labels]
+    assert not missing, "no fault in mutate.py --list for: %s" % missing
+    known = _mutations()
+    for label in FAULTS:
+        assert known[label].probe[1].startswith("daw/scripts/"), (label, known[label].probe)
+
+
+@pytest.mark.parametrize("label", sorted(FAULTS))
+def test_c7_each_fault_is_caught(tmp_path, label):
+    import shutil
+    copy = tmp_path / "copy"
+    shutil.copytree(os.path.join(ROOT, "daw"), copy / "daw",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (copy / "tests").mkdir()
+    for name in ("test_autonomy_modes.py", "registry_seed.py"):
+        shutil.copy(os.path.join(ROOT, "tests", name), copy / "tests" / name)
+    fault = _mutations()[label]
+    assert fault(str(copy)) is None, "the fault no longer applies"
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
+                        "-k", FAULTS[label], str(copy / "tests" / "test_autonomy_modes.py")],
+                       capture_output=True, text=True, cwd=str(copy), timeout=600)
+    assert r.returncode == 1, "the fault survived %s:\n%s" % (FAULTS[label], r.stdout[-1500:])
+    assert " passed" in r.stdout or " failed" in r.stdout, r.stdout[-1500:]

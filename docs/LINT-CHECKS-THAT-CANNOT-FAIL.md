@@ -52,7 +52,7 @@ here why there is not one.
       (the prose says the hook exempts `autopilot` and the guard refuses anyway)
       also needs to touch the `.py` the map skips. The behaviour is measured
       by `test_en_minimal_las_flechas_no_esperan`.
-- [ ] `check_minimal_exemption_reaches_the_phase_rules[0]`
+- [ ] `check_autopilot_exemption_reaches_the_phase_rules[0]`
       **Shape guard, and the shape is six routers at once.** It fires when
       NO orchestrator exit declares itself exempt under `autopilot`, which is
       six edits in one fault. The one that matters — a phase that IS exempt

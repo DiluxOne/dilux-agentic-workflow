@@ -1,0 +1,3 @@
+# #161: the two modes, step-by-step and autopilot, read through one translator.
+# The faults of each rule it holds (tests/test_autonomy_modes.py, FAULTS).
+mutations +10
