@@ -1,0 +1,79 @@
+# `daw verify`: a required pull request check
+
+A ticket's proof is committed with it, in `daw/tickets/<ID>/` on its branch: its receipts, its
+journal, `history.md`, the evidence its gates read and the config it recorded. `daw verify` reads
+that folder on the pull request's checkout and asks each file the question the hooks asked when it
+was written, with the same code. A pull request whose proof was produced by DAW and not edited
+passes; one whose artifact, receipt, journal or config was changed afterwards fails, naming what.
+
+```bash
+python3 .daw/scripts/daw.py verify --branch <the pull request's branch>   # tables, checks, PASSED
+python3 .daw/scripts/daw.py verify --branch <branch> --json               # the same, for machines
+```
+
+`--branch` defaults to the current branch. CI passes it, because a CI checkout is detached and
+names no branch of its own. Exit: 0 passed, 1 failed, 2 no verdict (or input it cannot use).
+
+## What it checks
+
+It prints every validator's table in full, then one line per check, `PASS`, `FAIL` or
+`NO VERDICT`, then `PASSED` or `FAILED (n)`. Each line carries its rule:
+
+| Rule | What it checks |
+|---|---|
+| `V0-no-ticket` | The branch names a ticket with a folder in `daw/tickets/`. A branch that names none fails, unless the organization sets `verify.allow-no-ticket: true`. |
+| `V1-receipt` | Every receipt in `receipts/` is the one its validator computes now. Each validator runs with `--check` on the committed artifact (the OpenSpec change, the spec, the threat model, the reports) under the state's tier, and the receipt it would write must have the same name (the digest), file, tier and OpenSpec seal. The moment (`at:`) is never compared, so a receipt earned last week passes. SAST runs against today, so a suppression past its review date fails here, named by the validator's own F-SAST-19. The `pr-` and `commit` caches of a session are not receipts CI has, and are skipped. |
+| `V2-gate` | Every receipt gate the state holds true (`define`, `spec`, `threat`, `tests`, `sast`, `verify`) has a receipt for its artifact's current content, asked through the gates' own `GATE_EVIDENCE`; and every receipt is witnessed by the ticket's journal and was not spent by a corrective loop. `commit` and `pr` are not checked: their evidence is the pull request CI runs on. |
+| `V3-journal` | The transitions in `journal.jsonl` are the state's history, entry by entry, from the ticket's first record on: a removed or added transition is named by its index and `from → to`. The run then replays through `validate()` as post mode replays it, and `history.md` must be what the journal renders. |
+| `V4-config` | `config.json` is the config the state recorded when the ticket left CLASSIFY (its digest, its texts and what they resolve to). When it names a workspace, the forge is asked for that commit: a commit the forge says it does not have fails naming the SHA, an organization file that differs there fails, and a forge that cannot be asked is `NO VERDICT`, which fails. The user level is not checked: it holds no key a gate reads. |
+| `V5-legacy` | A ticket whose state is outside its folder (`.daw-state.json`, opened before #102) is reported as not verifiable. It passes while `verify.allow-legacy` is true, the default until the legacy path is removed, and fails where the organization or the repository sets it to false. |
+
+It only reads. The validators run with `--check`, which runs the same rules and prints the same
+table and writes no receipt, no journal line and no report. It asks nothing beyond the forge's
+CLI (`gh`, or `az` on Azure DevOps) for the workspace commit, and runs no model and no tool CLI.
+Anything it cannot judge (a forge that does not answer, a validator that crashes, a file it cannot
+read) is `NO VERDICT` and the run fails: nothing defaults to pass.
+
+**What it proves, and what it does not.** It proves the ticket's folder is consistent: every
+receipt is earned by its artifact as committed, the journal and the state tell the same history,
+and the config is the one recorded. It does not prove who did the work. Someone who edits an
+artifact and then runs DAW again, honestly, produces a ticket that passes; signing and attestation
+are outside what this check does.
+
+## The settings
+
+Both live under `verify:` in `.daw/config.yml` (version 2, nested), read through `daw_config`:
+
+```yaml
+version: 2
+verify:
+  allow-no-ticket: false   # organization only (fixed)
+  allow-legacy: true       # organization or repository; a repository may only set false
+```
+
+## Making it required
+
+DAW ships the CI definitions and changes no forge setting: making the check required is a choice
+for whoever administers the repository.
+
+### GitHub
+
+1. Copy `.daw/ci/github-actions.yml` to `.github/workflows/daw-verify.yml` and commit it. It runs on
+   `pull_request`, checks the pull request out with its full history, and runs `daw verify` with the
+   workflow's own token, read-only (`contents: read`, `pull-requests: read`). No secret is needed.
+2. Require the check named `daw verify` on the default branch: a **ruleset** (Settings → Rules →
+   Rulesets → "Require status checks to pass") or **branch protection** (Settings → Branches →
+   "Require status checks to pass before merging").
+
+### Azure DevOps
+
+1. Create a pipeline from `.daw/ci/azure-pipelines.yml`. It checks the pull request out with its
+   full history and runs `daw verify` with the build's own token (`System.AccessToken`), which `az`
+   reads from `AZURE_DEVOPS_EXT_PAT`; the agent needs the Azure CLI with its `azure-devops`
+   extension when a ticket names a workspace.
+2. Require it with a **build validation** branch policy on the default branch (Repos → Branches →
+   the branch's policies → Build validation), or
+   `az repos policy build create --branch main --build-definition-id <id> --blocking true …`.
+
+In both, the branch name comes from the pull request and reaches the script through an environment
+variable, never interpolated into it.
