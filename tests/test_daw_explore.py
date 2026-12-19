@@ -282,3 +282,86 @@ def test_c3_define_reads_the_notes_first_and_they_are_never_the_approval():
     at = text.index("daw notes <ID>")
     said = text[at:at + 1200]
     assert "still open" in said and "never" in said and "approv" in said
+
+
+# ── C4: inside a ticket, explore only reads ──────────────────────────────────
+
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+
+
+def transition(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def ticket_in_code(tmp_path, ticket="FEAT-007"):
+    """`ticket` opened through the pipeline, on its branch, and in CODE, with a
+    receipt in its folder."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from registry_seed import seed
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    seed(repo, ticket)
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % ticket)).write_text("Nothing to report.\n")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", ticket,
+                   "--title", "the ticket", "--branch-name", "product-catalog",
+                   "--action", "classified: a feature", "--write")
+    assert r.returncode == 0, r.stderr
+    folder = repo / "daw" / "tickets" / ticket
+    st = json.loads((folder / "state.json").read_text())
+    st["phase"] = "CODE"
+    (folder / "state.json").write_text(json.dumps(st, indent=2))
+    (folder / "receipts").mkdir(exist_ok=True)
+    (folder / "receipts" / "tests-red-1").write_text("red\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the ticket in CODE")
+    return origin, repo
+
+
+def tree_bytes(repo):
+    """Every file of the checkout but `.git`, with its bytes."""
+    out = {}
+    for base, dirs, files in os.walk(str(repo)):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for f in files:
+            p = os.path.join(base, f)
+            with open(p, "rb") as fh:
+                out[os.path.relpath(p, str(repo))] = fh.read()
+    return out
+
+
+def test_c4_inside_a_ticket_in_code_explore_changes_nothing(tmp_path, env):
+    origin, repo = ticket_in_code(tmp_path)
+    before = (tree_bytes(repo), snapshot(repo),
+              git(origin, "for-each-ref", "--format=%(refname) %(objectname)"))
+
+    r = daw(repo, "explore")
+    assert r.returncode == 0, r.stderr
+    assert "FEAT-007" in r.stdout
+    r = propose(tmp_path, repo, [entry("an idea for later")])
+    assert r.returncode == 2 and "FEAT-007" in r.stderr and "CODE" in r.stderr, r.stderr
+    for ending in (("approve", "1"), ("approve",), ("end",)):
+        r = daw(repo, "explore", *ending)
+        assert r.returncode == 2 and "FEAT-007" in r.stderr, (ending, r.stdout, r.stderr)
+
+    after = (tree_bytes(repo), snapshot(repo),
+             git(origin, "for-each-ref", "--format=%(refname) %(objectname)"))
+    assert after == before
+
+
+def test_c4_inside_a_ticket_explore_prints_the_ticket_s_notes(tmp_path, env):
+    origin, repo = ticket_in_code(tmp_path)
+    import daw_tickets
+    root = str(repo)
+    remote, ref = daw_tickets.registry(root)
+    tip = daw_tickets.fetch(root, remote, ref)
+    sha = daw_tickets._commit(root, tip, {daw_tickets.notes_path("FEAT-007"): "# found\n- x\n"},
+                              "notes")
+    assert daw_tickets._push(root, remote, sha) is None
+    r = daw(repo, "explore")
+    assert r.returncode == 0, r.stderr
+    assert "# found" in r.stdout

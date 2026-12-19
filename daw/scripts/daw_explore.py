@@ -190,9 +190,42 @@ def notes_of(entry):
     return "\n".join(lines) + "\n"
 
 
+# ── Inside a ticket, explore only reads ──────────────────────────────────────
+
+def active_ticket(root):
+    """`(ticket, phase)` of the ticket this checkout is in, or None at IDLE.
+
+    A ticket's state (or an open legacy one) in any phase but IDLE is a ticket
+    in progress, and there `/daw-explore` writes nothing: no proposal, no
+    ticket. A state that cannot be read counts as in progress, so a broken
+    file never opens the door. CLASSIFY with no ticket yet is not a ticket:
+    there `/daw-explore` is what CLASSIFY offers instead of one."""
+    kind, path, ticket = daw_state.resolve(root)
+    if kind not in ("ticket", "legacy"):
+        return None
+    try:
+        st = daw_state.load(path) or {}
+    except daw_state.Corrupt:
+        return (ticket or "the open ticket", "a state that cannot be read")
+    phase = st.get("phase") or daw_state.IDLE
+    if phase == daw_state.IDLE:
+        return None
+    return (ticket or st.get("ticket") or "the open ticket", phase)
+
+
+def refuse_inside(root):
+    """`Refused` when this checkout is inside a ticket: nothing is written."""
+    inside = active_ticket(root)
+    if inside:
+        raise Refused("this checkout is inside %s, in %s, and `/daw-explore` only reads there: "
+                      "nothing was written. Show the proposed tickets in words, and create them "
+                      "once %s closes or pauses." % (inside[0], inside[1], inside[0]))
+
+
 # ── The commands ─────────────────────────────────────────────────────────────
 
 def propose(root, path):
+    refuse_inside(root)
     try:
         data = json.loads(read_text(path, "--file"))
     except ValueError as exc:
@@ -210,6 +243,7 @@ def propose(root, path):
 
 
 def end(root):
+    refuse_inside(root)
     had = os.path.exists(proposal_path(root))
     clear(root)
     return "daw explore: ended%s; no ticket was created." % (
@@ -220,6 +254,7 @@ def approve(root, numbers, out=None, err=None):
     """Create only the numbered entries, each with its notes, through
     `daw_tickets.new`; no number ends with nothing created. Every number is
     checked before anything is created."""
+    refuse_inside(root)
     if not numbers:
         return end(root)
     entries = load(root)
@@ -255,6 +290,19 @@ def approve(root, numbers, out=None, err=None):
 
 
 def current(root):
+    inside = active_ticket(root)
+    if inside:
+        ticket = inside[0]
+        text = None
+        if daw_tickets._ID.match(ticket):
+            try:
+                daw_tickets.fetch(root)
+            except daw_tickets.Failed:
+                pass                             # offline: the last copy fetched here
+            text = daw_tickets.load_notes(root, ticket)
+        return ("daw explore: inside %s, in %s: it only reads here, and writes nothing.\n%s"
+                % (ticket, inside[1], text or "%s has no notes from /daw-explore.\n" % ticket)
+                ).rstrip("\n")
     entries = load(root)
     if entries is None:
         return "daw explore: no proposal is kept; nothing to show."
