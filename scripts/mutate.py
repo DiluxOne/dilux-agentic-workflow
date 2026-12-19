@@ -5160,6 +5160,43 @@ MUTATIONS = [
      edit(".github/workflows/mutations.yml",
           "if: github.event_name == 'pull_request' && matrix.shard <= 10",
           "if: github.event_name == 'pull_request'")),
+    # #108: `daw list` only reads. One fault per rule, each killed by
+    # tests/test_daw_list.py (C6); the lease's tolerance is #104's fault above.
+    ("daw list matches a ticket's branch by a substring of its ID",
+     edit("daw/scripts/daw_lease.py",
+          '    return [n for n in names if "/" in n and daw_branch.ticket_names_branch(ticket, n)]\n',
+          '    return [n for n in names if "/" in n and ticket in n]\n')),
+    ("daw list takes a heartbeat it cannot read as orphaned",
+     edit("daw/scripts/daw_list.py",
+          "    if hb_sha is None:\n        row[\"unknown\"] = (",
+          "    if hb_sha is None:\n        row[\"orphaned\"] = True\n        return\n"
+          "        row[\"unknown\"] = (")),
+    ("daw list drops a part whose repository is missing",
+     edit("daw/scripts/daw_list.py",
+          "            listed.append(_part(repos, ticket, rec, part))\n",
+          "            row = _part(repos, ticket, rec, part)\n"
+          "            if repos.heads(part.get(\"repo\"))[0] is not None:\n"
+          "                listed.append(row)\n")),
+    ("daw list picks the first of several branches naming a ticket",
+     edit("daw/scripts/daw_list.py", "    if len(found) > 1:\n", "    if False:\n")),
+    ("daw list --owner matches a substring of a name",
+     edit("daw/scripts/daw_list.py",
+          '    return wanted in {name.lower(), email.lower(), email.split("@", 1)[0].lower()} - {""}\n',
+          "    return any(wanted in x for x in (name.lower(), email.lower()))\n")),
+    ("daw list drops a part with no branch",
+     edit("daw/scripts/daw_list.py",
+          "            listed.append(_part(repos, ticket, rec, part))\n",
+          "            row = _part(repos, ticket, rec, part)\n"
+          "            if row[\"phase\"] or row[\"unknown\"]:\n"
+          "                listed.append(row)\n")),
+    ("daw list drops a record that breaks its schema",
+     edit("daw/scripts/daw_list.py", "    return listed + out\n", "    return listed\n")),
+    ("daw list --repos stops at an entry with no clone",
+     edit("daw/scripts/daw_list.py",
+          "        listed.append(_unknown(_row(\"\", {}, entry, \"\"), why))\n",
+          "        raise Failed(why)\n")),
+    ("daw list --repos reads an entry's workspace registry, not its own",
+     edit("daw/scripts/daw_list.py", "        if own:\n", "        if False:\n")),
 ]
 
 

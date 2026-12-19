@@ -80,6 +80,52 @@ ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
   repository too, through that clone: issue numbers are per repository, and a member's issue #5
   and its sibling's #5 would both be `FEAT-5`.
 
+## `daw list`
+
+```bash
+python3 .daw/scripts/daw.py list
+python3 .daw/scripts/daw.py list --owner alice --json
+python3 .daw/scripts/daw.py list --repos api,../tools/cli
+```
+
+It prints every ticket of the workspace, one row per part of each record, and it only reads: it
+pushes, commits, checks out and creates nothing. The records come from the registry branch (where
+the section above says it is); each part's phase and owner come from
+`daw/tickets/<ID>/state.json` on that part's ticket branch at its repository's origin, found with
+one `git ls-remote --heads origin` per repository and fetched alone. The only refs it moves are
+the local tracking refs those fetches update, as `daw take` does. (`ticket_worktree.py list`
+still lists the local worktrees of one repository; `daw list` is the view across repositories.)
+
+- **Columns:** ID, title, tier, repository, phase, owner, the part's status, the parked reason
+  (empty until parking exists) and the reason a row is unknown. `--json` prints the same rows as
+  objects, with `owner` as `{who, expires_at}` or null, `orphaned` and `unknown`.
+- **A part's repository** is the current repository when the part names it, else the clone next
+  to it, `<parent>/<name>`: never a clone made for the list. A name that is not one path segment
+  is refused.
+- **The branch:** none at origin keeps the part's status with no phase and no owner (not started,
+  or merged); more than one naming the ID is unknown, naming them all, and none is picked.
+- **The owner** is `who` with the time its lease runs out: origin's last heartbeat (or `taken_at`
+  when there is none) plus `tickets.lease-minutes` plus `tickets.clock-tolerance-minutes`, the
+  same limit `daw take --orphan` uses. Past it, by this machine's clock, the column says
+  `orphaned`. A heartbeat that cannot be read makes the owner `unknown`, never `orphaned`.
+- **Unknown rows:** a part whose clone is missing, whose origin cannot be reached or whose state
+  cannot be read, and a record that breaks the schema, are rows marked `unknown` with the reason:
+  never left out, never shown with a phase.
+- **Filters:** `--phase`, `--status` and `--tier` match exactly, ignoring case. `--owner X`
+  matches the owner's whole name, whole email or the email's part before the `@`, ignoring case,
+  never a substring. `--mine` matches the owner's email against `git config user.email`, and exits
+  2 when there is none. Both read an identity nobody checked: they filter what is shown and grant
+  nothing.
+- **`--repos a,b,c`** gives the same view over several standalone repositories, each read from
+  its own origin's `daw/tickets`. An entry is a local clone: a path, or a bare name resolved to
+  the directory next to the current repository, as a part's repository is. A forge's `owner/repo`
+  is not accepted yet. An entry with no clone, or whose registry cannot be read, is one `unknown`
+  row that names it and how to fix it (clone it, or give its path), and the other entries still
+  list. Nothing is stored: no commit, no branch, no file, no list.
+
+Exit: 0 when the list is printed, unknown rows included; 2 when the registry cannot be read, or
+`--mine` finds no email.
+
 ## Leaving CLASSIFY
 
 `transition.py` fetches the registry on the edge out of CLASSIFY and refuses an ID with no record,

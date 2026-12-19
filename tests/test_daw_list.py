@@ -526,3 +526,44 @@ def test_c5_an_entry_whose_registry_cannot_be_read_is_one_unknown_row(standalone
     assert sorted(row["id"] for row in got if row["repo"] == "a") == ["FEAT-1", "FIX-2"]
     [row] = [row for row in got if row["repo"] == "b"]
     assert row["phase"] == "unknown" and row["unknown"]
+
+
+# ── C6: local bare repositories only, and every rule has a fault it catches ──
+
+RULES_108 = (
+    "daw list matches a ticket's branch by a substring of its ID",
+    "daw list takes a heartbeat it cannot read as orphaned",
+    "daw list drops a part whose repository is missing",
+    "daw list picks the first of several branches naming a ticket",
+    "daw list --owner matches a substring of a name",
+    "the lease ignores the clock tolerance",
+    "daw list drops a part with no branch",
+    "daw list drops a record that breaks its schema",
+    "daw list --repos stops at an entry with no clone",
+    "daw list --repos reads an entry's workspace registry, not its own",
+)
+
+
+def test_c6_every_rule_has_a_mutation_in_the_list():
+    import re
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_108 if r not in listed]
+    assert not missing, "rules of #108 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_c6_the_tests_use_local_bare_repositories_fakes_and_no_model_or_forge():
+    import re
+    with open(__file__, encoding="utf-8") as fh:
+        src = fh.read()
+    assert '"init", "-q", "--bare"' in src
+    assert "class Clock" in src and "class Procs" in src
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|curl)["']""", src)
+    assert not re.search(r"""(https?|ssh)://""", src.split("# ── C6")[0])
+    with open(os.path.join(SCRIPTS, "daw_list.py"), encoding="utf-8") as fh:
+        lst = fh.read()
+    # It only reads: no push, commit, checkout or branch of its own, no forge,
+    # and nothing in the environment fakes the clock.
+    assert not re.search(r"""["'](push|commit|checkout|switch|branch|update-ref)["']""", lst)
+    assert "import forge" not in lst and "os.environ" not in lst and "getenv(" not in lst
