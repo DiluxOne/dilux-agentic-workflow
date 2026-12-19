@@ -511,8 +511,16 @@ def test_c4_no_write_to_the_forge_and_no_policy_bypass():
     assert os.path.isfile(path), "daw/scripts/forge.py is missing"
     src = open(path, encoding="utf-8").read()
     assert "bypass" not in src, "forge.py names a policy bypass"
+    # The one write is #106's: `create_issue` opens the ticket's issue or work
+    # item for `daw new`. Nothing else in the module may build a write.
+    start = src.index("def create_issue(")
+    end = src.index("\ndef ", start + 1)
+    issue = src[start:end]
+    assert '"issue", "create"' in issue and '"work-item", "create"' in issue
+    rest = src[:start] + src[end:]
     for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
-        assert verb not in src, f"forge.py builds a command that writes: {verb}"
+        assert verb not in rest, f"forge.py builds a command that writes: {verb}"
+        assert verb == '"create"' or verb not in issue
 
 
 # ── C5: the slug is org/project/repo on Azure DevOps, owner/repo on GitHub ───

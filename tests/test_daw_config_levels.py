@@ -67,7 +67,8 @@ def test_a_version_1_file_resolves_as_today(repo):
     assert effective["forge"] == "azure"
     assert origin["forge"] == "organization"
     assert daw_config.forge(str(repo)) == "azure"
-    assert daw_config.load(str(repo)) == {"version": 1, "forge": "azure"}
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": "azure",
+                                          "tickets": {"id-source": "counter"}}
 
 
 def test_a_missing_value_comes_from_the_schema_default(repo, monkeypatch):
@@ -462,7 +463,7 @@ def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):
 def test_a_user_file_alone_applies(repo, home):
     write(home, "version: 1\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
-    assert daw_config.load(str(repo)) == {"version": 1}
+    assert daw_config.load(str(repo)) == {"version": 1, "tickets": {"id-source": "counter"}}
 
 
 # ── C7: `daw config show` says what is in force and who set it ────────────────
@@ -481,7 +482,9 @@ def test_config_show_json_prints_each_value_with_its_level(tmp_path, home):
     write(repo, "version: 2\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"forge": {"value": "azure", "level": "organization"}}
+    assert json.loads(out.stdout) == {"forge": {"value": "azure", "level": "organization"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
     levels = daw_config.levels_for(str(repo), workspace=str(ws))
     assert [lv for lv, _, _ in levels] == ["organization", "repository"]
 
@@ -494,7 +497,9 @@ def test_config_show_reads_the_repository_level_against_the_organization(tmp_pat
     write(repo, "version: 1\nforge: github\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "repository"}}
+    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "repository"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
     write(home, "version: 1\nforge: azure\n")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(ws))
     assert out.returncode == 2 and "`forge`" in out.stderr, out.stderr
@@ -507,9 +512,12 @@ def test_config_show_prints_lines_and_defaults(repo, home):
     write(repo, "version: 1\nforge: github\n")
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "forge: github  (organization)"
+    assert out.stdout.strip() == ("forge: github  (organization)\n"
+                                  "tickets.id-source: counter  (default)")
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))
-    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "organization"}}
+    assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "organization"},
+                                      "tickets.id-source": {"value": "counter",
+                                                            "level": "default"}}
 
 
 def test_config_show_exits_2_on_a_config_it_cannot_read(repo, home):

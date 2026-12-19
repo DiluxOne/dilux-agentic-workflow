@@ -21,6 +21,8 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
 GATE = os.path.join(SCRIPTS, "hook-gate.py")
@@ -106,6 +108,7 @@ def make_repo(tmp_path):
     git(repo, "remote", "add", "origin", str(origin))
     git(repo, "push", "-q", "origin", "main")
     git(repo, "fetch", "-q", "origin")
+    seed(repo, TICKET)
     return repo
 
 

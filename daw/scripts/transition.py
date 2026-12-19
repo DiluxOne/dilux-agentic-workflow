@@ -1206,6 +1206,27 @@ def main():
                   "so it needs --branch-name <short-name>: 2 to 4 kebab-case words, e.g. "
                   "--branch-name product-catalog." % _tid, file=sys.stderr)
             sys.exit(2)
+        # The ID is a ticket born in the registry (#106): `daw new` wrote its
+        # record on `daw/tickets`. Fetched here, once, so the hook's offline
+        # check reads what the remote holds; an unreachable remote leaves the
+        # last fetch to answer, and says so.
+        if args.to != "FREE" and (args.tier or old_state.get("tier")) != "FREE":
+            _root = daw_state.root_of(args.state)
+            import daw_tickets
+            _fetched = None
+            try:
+                daw_tickets.fetch(_root)
+            except daw_tickets.Failed as _why:
+                _fetched = str(_why)
+            _probe = dict(old_state, history=list(old_state.get("history") or []))
+            _leaving = dict(_probe, ticket=_tid, tier=args.tier or old_state.get("tier"),
+                            history=_probe["history"] + [{"from": "CLASSIFY", "to": args.to}])
+            _reason = vt._check_ticket_registered(_root, _probe, _leaving)
+            if _reason:
+                print("daw-transition: %s%s" % (
+                    _reason, (" The registry could not be fetched: %s." % _fetched)
+                    if _fetched else ""), file=sys.stderr)
+                sys.exit(2)
         old_state = json.loads(json.dumps(old_state))
         for _e in old_state.get("history") or []:
             if isinstance(_e, dict) and not _e.get("ticket"):

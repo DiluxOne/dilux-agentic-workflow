@@ -934,6 +934,42 @@ def what_missing(root, old_state, new_state):
             "with `transition.py`, which writes it.")
 
 
+def _check_ticket_registered(root, old_state, new_state, state_path=None):
+    """The edge out of CLASSIFY needs a ticket born in the registry (#106):
+    `daw/tickets/<ID>.md` on the branch `daw/tickets`, read at the local
+    remote-tracking ref (a hook never reads the network; `transition.py`
+    fetches it first). An edge gate, asked for the one fresh edge only, so a
+    ticket already past CLASSIFY (a legacy state, a paused or resumed ticket)
+    never meets it. FREE and IDLE take no ID, and a legacy state file is
+    exempt. The reason, or None."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]):
+        return None
+    if (new_state.get("tier") or old_state.get("tier")) == "FREE":
+        return None
+    if state_path is not None and daw_state.kind_of(state_path)[0] == "legacy":
+        return None
+    ticket = new_state.get("ticket")
+    if not ticket:
+        return None                     # no ticket names no record; earns no gate either
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_tickets
+    ref = daw_tickets.tracking_ref(root)
+    try:
+        rec = daw_tickets.load(root, ticket, ref)
+    except daw_tickets.Invalid as bad:
+        return ("leaving CLASSIFY with %s: its ticket record breaks its schema (%s). It is "
+                "written by `daw new` and nothing else." % (ticket, bad))
+    if rec is None:
+        return ("leaving CLASSIFY with %s: %s has no ticket record on the registry branch "
+                "`%s` (read at %s). A ticket's ID comes from `daw new --tier <TIER> --title "
+                "\"<title>\"`, which writes its record, or is the ID of a record that exists; "
+                "the model never makes one up, and a tracker's ID is not a ticket."
+                % (ticket, ticket, daw_tickets.BRANCH, ref or "no registry"))
+    return None
+
+
 def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
                          skip_edges=0):
     """The config a ticket left CLASSIFY with is recorded, and holds (#100).
@@ -2478,6 +2514,14 @@ def _in_ticket_folder(rel):
     return rel == daw_state.TICKETS or rel.startswith(daw_state.TICKETS + "/")
 
 
+def _is_ticket_record(rel):
+    """`daw/tickets/<ID>.md`: a ticket record's path (#106), not a ticket's
+    state folder (`daw/tickets/<ID>/`)."""
+    parts = (rel or "").replace(os.sep, "/").lstrip("./").split("/")
+    return (len(parts) == 3 and "/".join(parts[:2]) == daw_state.TICKETS
+            and parts[2].endswith(".md") and parts[2] != ".md")
+
+
 def ticket_folder_write_denied(target, root):
     """A write by the agent inside `daw/tickets/` (#102). Refused in every phase.
 
@@ -2488,6 +2532,14 @@ def ticket_folder_write_denied(target, root):
     if _outside_repo(target, root):
         return None
     rel = os.path.relpath(target, root).replace(os.sep, "/")
+    if _is_ticket_record(rel):
+        return (
+            f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
+            "writes one. A ticket's ID and its record come from "
+            "`python3 .daw/scripts/daw.py new --tier <TIER> --title \"<title>\"`, which pushes "
+            "the record to the registry branch `daw/tickets`; an existing ticket is named by "
+            "its ID."
+        )
     if not _in_ticket_folder(rel):
         return None
     # Its receipts, journal and history by name (#103): the proof a clone reads.
@@ -3654,6 +3706,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = what_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = _check_ticket_registered(root, old_state, new_state, state_path)
             if reason:
                 return reason
             _record_arrow(root)
