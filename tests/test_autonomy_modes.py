@@ -39,6 +39,14 @@ vt = _load("vt_autonomy_modes", "daw/scripts/validate-transition.py")
 MODES = ("step-by-step", "autopilot")
 
 
+def _translator():
+    """daw_state's translator, asserted present: a tree without it has no
+    single place that says what a stored mode means."""
+    assert hasattr(daw_state, "autonomy_mode") and hasattr(daw_state, "is_autopilot"), \
+        "daw_state has no autonomy_mode/is_autopilot: no one translator for the modes"
+    return daw_state
+
+
 # ── helpers: a legacy-file repository the hooks judge, as tests/test_validate_transition.py does
 
 def _repo(tmp_path, autonomy=None, phase="IDLE", **fields):
@@ -134,7 +142,7 @@ def test_c1_a_new_ticket_stores_the_new_name_when_it_leaves_classify(tmp_path, m
                   "--action", "define") is None
     state = _state(repo)
     assert state["phase"] == "DEFINE" and state["autonomy"] == mode, state
-    assert daw_state.autonomy_mode(state["autonomy"]) == mode
+    assert _translator().autonomy_mode(state["autonomy"]) == mode
 
 
 def test_c1_step_by_step_refuses_a_second_arrow_in_one_turn_and_autopilot_does_not(tmp_path):
@@ -266,7 +274,7 @@ def test_c2_a_ticket_under_way_with_minimal_goes_on_and_closes_as_autopilot(tmp_
     _open_with_minimal(repo)
     state = json.loads((_folder(repo) / "state.json").read_text(encoding="utf-8"))
     assert state["autonomy"] == "minimal", state
-    assert daw_state.autonomy_mode(state["autonomy"]) == "autopilot"
+    assert _translator().autonomy_mode(state["autonomy"]) == "autopilot"
     journal_before = _lines(_folder(repo) / "journal.jsonl")
     history_before = _lines(_folder(repo) / "history.md")
     assert any(b"\xc2\xb7 minimal" in ln for ln in history_before), history_before
@@ -353,15 +361,15 @@ def test_c3_a_state_written_with_an_unknown_name_is_refused_naming_the_two(tmp_p
 # ── C4: no value reads as step-by-step ──────────────────────────────────────
 
 def test_c4_the_translator_reads_null_as_step_by_step_and_unknown_as_none():
-    assert daw_state.autonomy_mode(None) == "step-by-step"
-    assert daw_state.autonomy_mode("step-by-step") == "step-by-step"
-    assert daw_state.autonomy_mode("autopilot") == "autopilot"
-    assert daw_state.autonomy_mode("assisted") == "step-by-step"
-    assert daw_state.autonomy_mode("minimal") == "autopilot"
+    assert _translator().autonomy_mode(None) == "step-by-step"
+    assert _translator().autonomy_mode("step-by-step") == "step-by-step"
+    assert _translator().autonomy_mode("autopilot") == "autopilot"
+    assert _translator().autonomy_mode("assisted") == "step-by-step"
+    assert _translator().autonomy_mode("minimal") == "autopilot"
     for unknown in ("banana", "", "Autopilot", "paso a paso", 1, ["minimal"], {"a": 1}):
-        assert daw_state.autonomy_mode(unknown) is None, unknown
-        assert daw_state.is_autopilot(unknown) is False, unknown
-    assert daw_state.is_autopilot(None) is False
+        assert _translator().autonomy_mode(unknown) is None, unknown
+        assert _translator().is_autopilot(unknown) is False, unknown
+    assert _translator().is_autopilot(None) is False
 
 
 @pytest.mark.parametrize("drop", [True, False], ids=["absent", "null"])
@@ -574,7 +582,9 @@ def test_c7_each_fault_is_caught(tmp_path, label):
     (copy / "tests").mkdir()
     for name in ("test_autonomy_modes.py", "registry_seed.py"):
         shutil.copy(os.path.join(ROOT, "tests", name), copy / "tests" / name)
-    fault = _mutations()[label]
+    known = _mutations()
+    assert label in known, "no fault in mutate.py for: %s" % label
+    fault = known[label]
     assert fault(str(copy)) is None, "the fault no longer applies"
     # The pytest this run imported, wherever it was installed: a sandbox that
     # puts it on its own path gives the interpreter no `pytest` module.
