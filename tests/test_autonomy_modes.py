@@ -301,3 +301,50 @@ def test_c2_a_ticket_under_way_with_minimal_goes_on_and_closes_as_autopilot(tmp_
     history = _lines(_folder(repo) / "history.md")
     assert history[:len(history_before)] == history_before
     assert history[-1].rstrip().endswith(b"\xc2\xb7 minimal"), history[-1]
+
+
+# ── C3: the old names are taken and stored new; an unknown one is refused ───
+
+@pytest.mark.parametrize("old, new", [("minimal", "autopilot"), ("assisted", "step-by-step")])
+def test_c3_an_old_name_stores_the_new_one_and_says_so(tmp_path, old, new):
+    repo = _repo(tmp_path)
+    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+                    "--title", "a test ticket", "--autonomy", old, "--action", "classify")
+    assert r.returncode == 0, r.stderr[-500:]
+    assert json.loads(r.stdout)["autonomy"] == new, r.stdout
+    said = 'autonomy: "%s" is now "%s" (stored as %s)' % (old, new, new)
+    assert said in r.stderr, r.stderr[-800:]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_c3_a_new_name_is_stored_as_it_is_with_no_notice(tmp_path, mode):
+    repo = _repo(tmp_path)
+    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+                    "--title", "a test ticket", "--autonomy", mode, "--action", "classify")
+    assert r.returncode == 0, r.stderr[-500:]
+    assert json.loads(r.stdout)["autonomy"] == mode
+    assert "is now" not in r.stderr
+
+
+def test_c3_an_unknown_name_is_refused_naming_the_two_modes(tmp_path):
+    repo = _repo(tmp_path)
+    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+                    "--title", "a test ticket", "--autonomy", "banana", "--action", "classify")
+    assert r.returncode != 0
+    assert '"step-by-step"' in r.stderr and '"autopilot"' in r.stderr, r.stderr
+    assert "assisted" not in r.stderr and "minimal" not in r.stderr, r.stderr
+    assert _state(repo)["phase"] == "IDLE"
+
+
+def test_c3_a_state_written_with_an_unknown_name_is_refused_naming_the_two(tmp_path):
+    old = {"phase": "IDLE", "tier": None, "ticket": None, "autonomy": None,
+           "gates": {}, "history": []}
+    new = dict(old, phase="CLASSIFY", tier="FEATURE", ticket="F-1", title="t",
+               autonomy="banana",
+               history=[{"timestamp": "2026-08-06T10:00:00Z", "from": "IDLE", "to": "CLASSIFY",
+                         "action": "c", "ticket": "F-1"}])
+    with pytest.raises(vt.Block) as exc:
+        vt._check_autonomy(old, new, new["history"])
+    assert '"step-by-step"' in str(exc.value) and '"autopilot"' in str(exc.value), exc.value
+    for name in MODES + ("assisted", "minimal"):
+        vt._check_autonomy(old, dict(new, autonomy=name), new["history"])

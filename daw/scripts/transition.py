@@ -1073,6 +1073,13 @@ def main():
         print("daw-transition: --autonomy takes %s, got %r."
               % (daw_state.modes_named(), args.autonomy), file=sys.stderr)
         sys.exit(2)
+    # A name before #161 is taken, and the new one is stored: said on stderr,
+    # because stdout is the state the caller pastes.
+    if args.autonomy is not None and daw_state.autonomy_mode(args.autonomy) != args.autonomy:
+        _mode = daw_state.autonomy_mode(args.autonomy)
+        print('daw-transition: autonomy: "%s" is now "%s" (stored as %s)'
+              % (args.autonomy, _mode, _mode), file=sys.stderr)
+        args.autonomy = _mode
     explicit_state = args.state is not None
     if args.resume is not None:
         _resume_checkout(args)
