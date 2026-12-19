@@ -262,6 +262,10 @@ def test_c4_a_bare_name_can_go_green(project):
 
 
 def _daw_tests():
+    """daw_tests, the module the rules share; its absence fails an assertion,
+    not the import, so the test says what is missing."""
+    assert os.path.isfile(os.path.join(SCRIPTS, "daw_tests.py")), \
+        "DAW has no daw_tests module to run the project's tests"
     if SCRIPTS not in sys.path:
         sys.path.insert(0, SCRIPTS)
     import daw_tests
@@ -377,6 +381,7 @@ def test_c3_the_rule_fails_open_only_on_an_unreadable_config(project, monkeypatc
     """An unreadable config is refused where it is read; any other fault of the
     rule is not a pass."""
     vt = _vt()
+    assert callable(getattr(vt, "red_receipt_missing", None)), "the pre hook has no red_receipt_missing rule"
     dt = _daw_tests()
     root = os.path.realpath(str(project))
     target = os.path.join(root, "src", "parser.py")
