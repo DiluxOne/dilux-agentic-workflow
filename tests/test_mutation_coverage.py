@@ -78,11 +78,34 @@ REGISTRY_RULES = (
     "/daw-init leaves a missing registry branch missing",
 )
 
-# The tests of #100 and #106, and the ones that reach a forge's CLI through the code.
+# The rules of #107 (the multirepo index becomes the ticket record): each has its fault.
+FAMILY_RULES_107 = (
+    "a split's rows may be names that are not slugs",
+    "a slug segment may start with `-`",
+    "a slug may have four segments",
+    "a dependency cycle is written into the record",
+    "daw split rewrites a record already split",
+    "daw part writes done with no merged pull request",
+    "daw part reads a forge that cannot be asked as a merge",
+    "daw part gives up on a push that lost a race",
+    "daw part sets a done part back to pending",
+    "daw part on a legacy initiative writes the record",
+    "Azure DevOps counts a completed pull request that did not merge",
+    "az's answer of the wrong shape reads as none merged",
+    "the split's pause takes a record with no split as its proof",
+    "the family walk reads a forge with no verdict as a merge",
+    "the family walk ignores the record and reads only the index",
+    "verify passes a done part with no merge",
+    "verify passes a done part when the forge cannot be asked",
+    "verify passes a registry that cannot be fetched",
+)
+
+# The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
-             "test_ticket_record_hook.py")
-FORGE_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_new.py")
+             "test_ticket_record_hook.py", "test_family_parts.py")
+FORGE_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_new.py",
+               "test_family_parts.py")
 
 
 def test_every_refusal_has_a_mutation_in_the_list():
@@ -93,6 +116,23 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "refusals of #100 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in REGISTRY_RULES if r not in listed]
     assert not missing, "rules of #106 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in FAMILY_RULES_107 if r not in listed]
+    assert not missing, "rules of #107 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():
+    """C8: #107's criteria run on fake `gh` and `az` (tests/fakecli.py) and
+    local bare repositories: no forge CLI is run by a test itself, no URL is
+    cloned, and no model is named."""
+    for name in ("test_family_parts.py", "test_family_next.py", "test_family_index_pr.py",
+                 "test_daw_verify.py", "test_forge.py"):
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src), name
+    parts = _source("test_family_parts.py")
+    assert "FakeCLI(tmp_path, monkeypatch)" in parts
+    assert '"init", "-q", "--bare"' in parts, "the registry is a local bare repository"
+    assert not re.search(r"(clone|remote\W+add|fetch)[^\n]*https?://", parts), \
+        "test_family_parts.py wires a remote it could reach"
 
 
 # #103: every check that moved into a ticket's folder has its fault (C9).

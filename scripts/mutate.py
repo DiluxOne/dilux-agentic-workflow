@@ -1700,6 +1700,100 @@ MUTATIONS = [
           "            # A failed question",
           "        if False:\n"
           "            # A failed question")),
+    # #107: the multirepo index becomes the ticket record's table of parts.
+    ("a split's rows may be names that are not slugs",
+     edit("daw/scripts/daw_tickets.py",
+          '        if split or "/" in part["repo"]:',
+          '        if "/" in part["repo"]:')),
+    ("a slug segment may start with `-`",
+     edit("daw/scripts/daw_tickets.py",
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")',
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")')),
+    ("a slug may have four segments",
+     edit("daw/scripts/daw_tickets.py",
+          "    if len(segs) not in (2, 3) or len(name) > 200:",
+          "    if len(segs) < 2 or len(name) > 200:")),
+    ("a dependency cycle is written into the record",
+     edit("daw/scripts/daw_tickets.py",
+          "    cycle = _cycle(parts)\n",
+          "    cycle = None\n")),
+    ("daw split rewrites a record already split",
+     edit("daw/scripts/daw_tickets.py",
+          "        if is_split(rec):\n"
+          '            raise Failed("%s is already split',
+          "        if False:\n"
+          '            raise Failed("%s is already split')),
+    ("daw part writes done with no merged pull request",
+     edit("daw/scripts/daw_tickets.py",
+          "    if pr is None:\n"
+          '        raise Failed("`done` is refused: no merged',
+          "    if False:\n"
+          '        raise Failed("`done` is refused: no merged')),
+    ("daw part reads a forge that cannot be asked as a merge",
+     edit("daw/scripts/daw_tickets.py",
+          "    if pr is forge.NO_VERDICT:\n"
+          '        raise Failed("`done` is refused, no verdict',
+          "    if False:\n"
+          '        raise Failed("`done` is refused, no verdict')),
+    ("daw part gives up on a push that lost a race",
+     edit("daw/scripts/daw_tickets.py",
+          '        if last != "moved":\n'
+          "            break\n"
+          '    raise Failed("the record could not be pushed',
+          "        break\n"
+          '    raise Failed("the record could not be pushed')),
+    ("daw part sets a done part back to pending",
+     edit("daw/scripts/daw_tickets.py",
+          '        if rows[0]["status"] == "done" and status in ("pending", "active"):',
+          "        if False:")),
+    ("daw part on a legacy initiative writes the record",
+     edit("daw/scripts/daw_tickets.py",
+          "        if not is_split(rec) and legacy_index(root, ticket):",
+          "        if False:")),
+    ("Azure DevOps counts a completed pull request that did not merge",
+     edit("daw/scripts/forge.py",
+          '        if norm["state"] == "MERGED" and _names(ticket, norm["head"]):',
+          '        if norm["state"] in ("MERGED", None) and _names(ticket, norm["head"]):')),
+    ("az's answer of the wrong shape reads as none merged",
+     edit("daw/scripts/forge.py",
+          "        if norm is None:\n"
+          '            return _say(why, "az answered a pull request of a shape it should not.")\n'
+          '        if norm["state"] == "MERGED"',
+          "        if norm is None:\n"
+          "            continue\n"
+          '        if norm["state"] == "MERGED"')),
+    ("the split's pause takes a record with no split as its proof",
+     edit("daw/scripts/validate-transition.py",
+          "    return daw_tickets.is_split(rec)",
+          "    return rec is not None")),
+    ("the family walk reads a forge with no verdict as a merge",
+     edit("daw/scripts/family_next.py",
+          "        if pr is forge.NO_VERDICT:\n"
+          '            # A failed question is not "not merged"',
+          "        if False:\n"
+          '            # A failed question is not "not merged"')),
+    ("the family walk ignores the record and reads only the index",
+     edit("daw/scripts/family_next.py",
+          "    if daw_tickets.is_split(rec):\n"
+          "        return walk_record(",
+          "    if False:\n"
+          "        return walk_record(")),
+    ("verify passes a done part with no merge",
+     edit("daw/scripts/daw_verify.py",
+          "        elif pr is None:\n"
+          '            run.add("V6-family", FAIL',
+          "        elif False:\n"
+          '            run.add("V6-family", FAIL')),
+    ("verify passes a done part when the forge cannot be asked",
+     edit("daw/scripts/daw_verify.py",
+          "        if pr is forge.NO_VERDICT:\n"
+          '            run.add("V6-family", NO_VERDICT',
+          "        if False:\n"
+          '            run.add("V6-family", NO_VERDICT')),
+    ("verify passes a registry that cannot be fetched",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V6-family", NO_VERDICT, ticket, str(why))',
+          '        run.add("V6-family", PASS, ticket, str(why))')),
     ("the forge question forgets the row's own ticket",
      edit("daw/scripts/family_index_pr.py",
           "        pr, forge_err = _merged_child_pr(child_slug, row_ticket)",
