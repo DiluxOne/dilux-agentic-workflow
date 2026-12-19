@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "daw/scripts/family_catalog.py")
 
@@ -807,3 +809,33 @@ def test_c4_a_zip_that_escapes_the_scratch_directory_fails_the_extraction(
     assert not (scratch / "escaped.txt").exists() and not (tmp_path / "escaped.txt").exists()
     assert os.listdir(scratch) == [], "the sweep left its scratch behind: %s" % os.listdir(
         scratch)
+
+
+def test_c5_an_azure_repo_the_forge_cannot_read_is_named_unreadable(tmp_path, monkeypatch):
+    ok = _make_zip(tmp_path, "alpha", {"README.md": "# alpha\n"})
+    routes = _az_project({"alpha": ("a" * 40, ok),
+                          "beta": ("b" * 40, {"err": "ERROR: TF400813: denied\n", "rc": 1}),
+                          "gamma": ("c" * 40, ok)})
+    routes["repos show --repository gamma --project Shop %s -o json" % _AZ_TAIL] = {
+        "err": "ERROR: TF401019: no such repository\n", "rc": 1}
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, routes)
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = {f["name"]: f for f in facts["repos"]}
+    assert sorted(got) == ["alpha", "beta", "gamma"], facts
+    assert got["alpha"]["unreadable"] is None, got["alpha"]
+    assert "TF400813" in got["beta"]["unreadable"] and got["beta"]["sha"] == "b" * 7
+    assert "TF401019" in got["gamma"]["unreadable"] and got["gamma"]["sha"] is None
+    assert "⚠ beta:" in r.stdout and "⚠ gamma:" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("listing", [
+    {"err": "ERROR: TF400813: not authorized\n", "rc": 1},
+    {"out": "{not json"},
+    {"out": json.dumps({"value": []})},
+    {"out": json.dumps([{"name": "alpha"}, {"id": "no-name"}])},
+], ids=["exits", "not-json", "not-a-list", "an-entry-with-no-name"])
+def test_c5_a_failed_azure_listing_exits_2_with_its_reason(tmp_path, monkeypatch, listing):
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, _az_project({}, listing=listing))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert facts is None, "a failed listing wrote facts: %s" % facts
+    assert "acme/Shop" in r.stderr and "az" in r.stderr, r.stderr

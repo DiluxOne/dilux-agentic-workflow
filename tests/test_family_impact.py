@@ -17,6 +17,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "daw/scripts/family_impact.py")
 
@@ -336,3 +338,48 @@ def test_c2_azure_reads_the_default_branch_the_forge_names(tmp_path, monkeypatch
     refs = [" ".join(c) for c in fakes.calls("az") if c[:3] == ["repos", "ref", "list"]]
     assert any("--repository beta" in c and "--filter heads/trunk" in c for c in refs), refs
     assert not any("heads/main" in c for c in refs), refs
+
+
+def _broken(forge_name, how):
+    """The family's routes, with beta's read broken in the way `how` names."""
+    beta_agents = {"AGENTS.md": "# beta\n\n" + _fam_section(
+        "acme/Shop/ws" if forge_name == "az" else "acme/ws")}
+    repos = {"ws": (SHA_WS, {"daw-family.md": MAP}), "beta": (SHA_BETA, beta_agents)}
+    if forge_name == "az":
+        routes = _az_family(repos)
+        show = "repos show --repository beta --project Shop %s" % _AZ_TAIL
+        if how == "exits":
+            routes[show] = {"err": "ERROR: TF400813: not authorized\n", "rc": 1}
+        elif how == "malformed":
+            routes[show] = {"out": "{not json"}
+        else:
+            routes[_az_invoke("beta", "AGENTS.md", SHA_BETA)] = {
+                "err": "ERROR: TF400813: not authorized\n", "rc": 1}
+        return routes
+    routes = _gh_family(repos)
+    if how == "exits":
+        routes["api repos/acme/beta"] = {"err": "gh: HTTP 401: Bad credentials\n", "rc": 1}
+    elif how == "malformed":
+        routes["api repos/acme/beta"] = {"out": "{not json"}
+    else:
+        routes["api repos/acme/beta/contents/AGENTS.md?ref=" + SHA_BETA] = {
+            "err": "gh: HTTP 500: boom\n", "rc": 1}
+    return routes
+
+
+@pytest.mark.parametrize("forge_name", ["az", "gh"])
+@pytest.mark.parametrize("how", ["exits", "malformed", "file-read-fails"])
+def test_c5_a_forge_that_cannot_be_asked_is_no_verdict_naming_the_repo(
+        tmp_path, monkeypatch, forge_name, how):
+    other = "gh" if forge_name == "az" else "az"
+    FakeCLI(tmp_path, monkeypatch).git().add(other, {}).add(
+        forge_name, _broken(forge_name, how))
+    r, data, siblings = _run_gather(
+        tmp_path, "acme/Shop/ws" if forge_name == "az" else "acme/ws")
+    assert r.returncode == 0, r.stdout + r.stderr
+    beta = [m for m in data["members"] if m["name"] == "beta"][0]
+    assert beta["state"] != "forge" and beta["state"].startswith("unreachable"), beta
+    assert beta["sha"] is None, "a failed read passed for a read: %s" % beta
+    assert any(p.startswith("beta: ") for p in data["problems"]), data["problems"]
+    assert "⚠ beta: unreachable" in r.stdout, r.stdout
+    assert not list(siblings.iterdir()), list(siblings.iterdir())
