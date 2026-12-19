@@ -2001,10 +2001,10 @@ def red_receipt_missing(target, root, state):
     ticket = (state.get("ticket") or "").strip()
     if not ticket or _outside_repo(target, root):
         return None
+    daw_tests = _daw_module("daw_tests")
     try:
-        daw_tests = _daw_module("daw_tests")
         local = daw_tests.settings(root)
-    except Exception:                                         # noqa: BLE001
+    except daw_tests.daw_config.Invalid:
         return None      # an unreadable config is refused where the config is read
     if local is None:
         return None

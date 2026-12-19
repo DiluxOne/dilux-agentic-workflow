@@ -388,8 +388,11 @@ with no shell and `tests.local.timeout-minutes` as its limit:
 - **`daw test red <N>`**, before Block N's code: every test the block's **Required tests** names
   (the bullet's first token in backticks, e.g. `` `tests/test_x.py::test_y` ``) must exist (its
   file matches `tests.local.paths`, is on disk and holds the test's name) and, run alone, must
-  fail. A missing test exits 2 naming it and writes no receipt; a test that already passes is
-  refused. The receipt `test-red-<N>.json` records the command, the selection, the exit code,
+  fail. A missing test exits 2 naming it and writes no receipt; a test that already passes, or
+  one that times out, is refused. A bare name (`` `test_y` ``) is looked for in the block's test
+  files and, when `select` hands `{tests}` over as positional arguments (pytest's `{tests}`, not
+  go's `-run {tests}`), is passed as `path::name` of the file that holds it, so the runner never
+  reads it as a path it cannot find. The receipt `test-red-<N>.json` records the command, the selection, the exit code,
   the duration and the failing tests.
 - **The pre hook**, in CODE: a write to a production file of the block in progress (a file the
   block lists that does not match `tests.local.paths`; the block after the last `block` record of

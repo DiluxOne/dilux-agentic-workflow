@@ -229,6 +229,67 @@ def test_c2_a_test_id_that_reads_as_an_option_is_refused(project):
     assert not (receipts(project) / "test-red-1.json").exists()
 
 
+def bare_name_spec(repo):
+    """Block 1's Required test written as a bare name, which decision 2 accepts."""
+    spec = SPEC.replace("`tests/test_parser.py::test_parses`", "`test_parses`")
+    write(repo, "docs/daw/specs/spec-%s.md" % TICKET, spec)
+
+
+def test_c2_a_bare_name_reaches_a_positional_runner_with_its_file(project):
+    """Under `select: "{tests}"` a runner reads each identifier as a path: a bare
+    `test_parses` is not found (pytest exits 4), which a red run took for a failure."""
+    bare_name_spec(project)
+    write(project, "tests/test_parser.py", "def test_parses():\n    assert True\n")
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "already pass" in r.stderr
+    assert not (receipts(project) / "test-red-1.json").exists()
+    failing_parser_test(project)
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = receipt(project, "test-red-1.json")
+    assert got["selection"] == ["tests/test_parser.py::test_parses"]
+    assert got["failing"] == ["tests/test_parser.py::test_parses"]
+
+
+def test_c4_a_bare_name_can_go_green(project):
+    bare_name_spec(project)
+    passing_block_one(project)
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = receipt(project, "test-green-1.json")
+    assert got["block_run"]["argv"][-1] == "tests/test_parser.py::test_parses"
+
+
+def _daw_tests():
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import daw_tests
+    return daw_tests
+
+
+def test_c2_a_name_under_an_option_stays_as_written(project):
+    """`-run {tests}` (go) selects by name: no file is put in front of it."""
+    dt = _daw_tests()
+    block = {"number": 1, "files": ["tests/test_parser.py"], "tests": ["test_parses"]}
+    write(project, "tests/test_parser.py", "def test_parses():\n    pass\n")
+    local = {"command": "go test ./...", "select": "-run {tests}", "paths": ["tests/**"]}
+    assert dt.selection(str(project), block, local) == ["test_parses"]
+    local["select"] = "{tests}"
+    assert dt.selection(str(project), block, local) == ["tests/test_parser.py::test_parses"]
+
+
+def test_c2_a_test_that_times_out_is_not_red(project, monkeypatch):
+    dt = _daw_tests()
+    failing_parser_test(project)
+    monkeypatch.setattr(dt, "run", lambda root, local, ids=None: {
+        "argv": ["x"], "exit_code": None, "duration_s": 60.0,
+        "output": "timed out after 1 minute(s)", "timeout": True})
+    with pytest.raises(dt.Refused, match="never finished"):
+        dt.red(str(project), 1)
+    assert not (receipts(project) / "test-red-1.json").exists()
+
+
 # ── C3: no red receipt, no write to the block's production files ─────────────
 
 def _vt():
@@ -310,6 +371,27 @@ def test_c3_outside_code_the_rule_does_not_apply(project):
     assert callable(rule), "the pre hook has no red_receipt_missing rule"
     assert rule(target, root, {"phase": "VERIFY", "ticket": TICKET}) is None
     assert rule(target, root, {"phase": "CODE", "ticket": TICKET})
+
+
+def test_c3_the_rule_fails_open_only_on_an_unreadable_config(project, monkeypatch):
+    """An unreadable config is refused where it is read; any other fault of the
+    rule is not a pass."""
+    vt = _vt()
+    dt = _daw_tests()
+    root = os.path.realpath(str(project))
+    target = os.path.join(root, "src", "parser.py")
+    state = {"phase": "CODE", "ticket": TICKET}
+
+    def invalid(_root):
+        raise dt.daw_config.Invalid("broken")
+    monkeypatch.setattr(dt, "settings", invalid)
+    assert vt.red_receipt_missing(target, root, state) is None
+
+    def broken(_root):
+        raise RuntimeError("a bug in the rule")
+    monkeypatch.setattr(dt, "settings", broken)
+    with pytest.raises(RuntimeError):
+        vt.red_receipt_missing(target, root, state)
 
 
 # ── C4: green runs the whole suite, and names the test that breaks it ────────
@@ -589,6 +671,12 @@ GUARDED = [
     # F-VER-07: the digests are compared (C6)
     ("daw/scripts/daw_tests.py", "stale = [rel for rel in sorted(now)"),
     ("daw/scripts/validate_verify.py", "daw_tests.verify_findings(_root, _tk, spec_text)"),
+    # a bare name carries its file to a positional runner (review of #143)
+    ("daw/scripts/daw_tests.py", "    if not _positional(local):\n        return ids\n"),
+    # a timeout is never red
+    ("daw/scripts/daw_tests.py", '        if got.get("timeout"):\n'),
+    # the hook fails open only on an unreadable config
+    ("daw/scripts/validate-transition.py", "    except daw_tests.daw_config.Invalid:\n"),
 ]
 
 

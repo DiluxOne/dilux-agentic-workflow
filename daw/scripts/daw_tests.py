@@ -309,7 +309,8 @@ def argv_for(local, ids=None):
 
 def run(root, local, ids=None):
     """One run: `{argv, exit_code, duration_s, output}` or, when the command
-    cannot start, `{argv, skipped: reason}`. A timeout is a failure."""
+    cannot start, `{argv, skipped: reason}`. A timeout is a failure, and
+    never a red one: `red` refuses it."""
     argv = argv_for(local, ids)
     limit = int(local.get("timeout-minutes") or 10) * 60
     start = time.monotonic()
@@ -396,6 +397,39 @@ def missing_tests(root, block, paths):
     return missing
 
 
+def _positional(local):
+    """Does `select` hand the identifiers over as positional arguments: `{tests}`
+    a token of its own, after no option (`{tests}` for pytest, not `-run {tests}`)?
+    A runner reads those as paths, so a bare name has to carry its file."""
+    toks = shlex.split(local.get("select") or "{tests}")
+    for i, tok in enumerate(toks):
+        if tok == "{tests}":
+            return i == 0 or not toks[i - 1].startswith("-")
+    return False
+
+
+def selection(root, block, local):
+    """The identifiers handed to the runner, one per Required test. Under a
+    positional `{tests}` a bare name becomes `path::name`, the block's test file
+    that holds it: pytest reads a bare `test_y` as a file, exits 4 (not found),
+    and that would pass for a red run and never for a green one. Under an option
+    (`-run {tests}`) the names stay as the spec writes them."""
+    ids = list(block["tests"])
+    if not _positional(local):
+        return ids
+    paths = local.get("paths") or []
+    test_files = [f for f in block["files"] if is_test_file(f, paths)]
+    out = []
+    for tid in ids:
+        if "::" not in tid:
+            for f in test_files:
+                if _test_exists(root, "%s::%s" % (f, tid), paths):
+                    tid = "%s::%s" % (f, tid)
+                    break
+        out.append(tid)
+    return out
+
+
 def _context(root, number):
     root = os.path.abspath(root)
     try:
@@ -434,11 +468,16 @@ def red(root, number):
                       "written." % (number, "s" if len(missing) > 1 else "",
                                     ", ".join(missing), "are" if len(missing) > 1 else "is",
                                     "them" if len(missing) > 1 else "it"))
+    ids = selection(root, block, local)
     runs, failing, passing, total = [], [], [], 0.0
-    for tid in block["tests"]:
+    for tid in ids:
         got = run(root, local, [tid])
         if "skipped" in got:
-            return _skip(root, ticket, "red", number, local, block["tests"], got["skipped"])
+            return _skip(root, ticket, "red", number, local, ids, got["skipped"])
+        if got.get("timeout"):
+            raise Refused("Block %s: %s %s; a test that never finished proves no failure, so "
+                          "no red receipt is written. Make it finish, or raise "
+                          "`tests.local.timeout-minutes`." % (number, tid, got["output"]))
         total += got["duration_s"] or 0
         runs.append({"test": tid, "exit_code": got["exit_code"],
                      "duration_s": got["duration_s"]})
@@ -447,7 +486,7 @@ def red(root, number):
         raise Refused("Block %s: %s already pass%s before the code exists. A red test fails "
                       "first: make it test what the block adds." % (
                           number, ", ".join(passing), "" if len(passing) > 1 else "es"))
-    body = {"block": number, "command": local["command"], "selection": block["tests"],
+    body = {"block": number, "command": local["command"], "selection": ids,
             "exit_code": runs[0]["exit_code"], "duration_s": round(total, 3),
             "failing": failing, "runs": runs, "at": daw_receipt.now_iso(), "result": "red"}
     where = write_receipt(root, ticket, receipt_name("red", number), body)
@@ -459,11 +498,12 @@ def red(root, number):
 def green(root, number):
     root, local, ticket, block = _context(root, number)
     paths = local.get("paths") or []
+    selected = selection(root, block, local)
     stages = []
-    for label, ids in (("the block's tests", block["tests"]), ("the whole suite", None)):
+    for label, ids in (("the block's tests", selected), ("the whole suite", None)):
         got = run(root, local, ids)
         if "skipped" in got:
-            return _skip(root, ticket, "green", number, local, block["tests"], got["skipped"])
+            return _skip(root, ticket, "green", number, local, selected, got["skipped"])
         if got["exit_code"] != 0:
             raise Refused("Block %s: %s failed (%s):\n%s" % (
                 number, label, "timed out" if got.get("timeout") else
@@ -474,7 +514,7 @@ def green(root, number):
     for b in read_blocks(root, ticket):
         for rel in production_files(b, paths):
             digests[rel] = file_digest(root, rel)
-    body = {"block": number, "command": local["command"], "selection": block["tests"],
+    body = {"block": number, "command": local["command"], "selection": selected,
             "block_run": stages[0], "full_run": stages[1], "production": digests,
             "at": daw_receipt.now_iso(), "result": "green"}
     where = write_receipt(root, ticket, receipt_name("green", number), body)

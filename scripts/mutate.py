@@ -5020,6 +5020,18 @@ MUTATIONS = [
      edit("daw/scripts/validate_verify.py",
           "        for level, msg in daw_tests.verify_findings(_root, _tk, spec_text):\n",
           "        for level, msg in []:\n")),
+    ("a bare-name Required test reaches a positional runner without its file",
+     edit("daw/scripts/daw_tests.py",
+          "    if not _positional(local):\n        return ids\n",
+          "    if True:\n        return ids\n")),
+    ("daw test red takes a test that timed out for a failing one",
+     edit("daw/scripts/daw_tests.py",
+          '        if got.get("timeout"):\n',
+          '        if False:\n')),
+    ("the red-receipt rule fails open on any fault, not only an unreadable config",
+     edit("daw/scripts/validate-transition.py",
+          "    except daw_tests.daw_config.Invalid:\n",
+          "    except Exception:\n")),
     # #105: `daw verify`, the pull request check. One fault per check (V0-V5),
     # per thing `--check` must not write, and per piece it leans on; each is
     # killed by tests/test_daw_verify.py, test_validators.py or test_ci_templates.py.
