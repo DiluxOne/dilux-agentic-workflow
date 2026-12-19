@@ -446,7 +446,10 @@ def measure(run, reports):
 def run_tests(spec, suite, record):
     """Run part I of P of `tests/` with pytest, its files as an argument list,
     and append what ran to `record`. 0 when no test failed or errored and every
-    file of the part ran at least one test."""
+    file of the part reported at least one test. A skipped test counts as
+    reported: a file that skips at module level where its tool is missing
+    (`tests/test_manifests_agree.py` without DiluxOne/.github) passes, as it
+    did in the one pytest run; a file pytest collected nothing from fails."""
     i, p = parse_shard(spec)
     root = os.path.dirname(os.path.dirname(os.path.abspath(suite)))
     files = parts_of("test", test_files(suite), p, read_costs(suite), [])[i - 1]
@@ -483,7 +486,8 @@ def run_tests(spec, suite, record):
             secs[name] += float(case.get("time") or 0)
             if case.find("failure") is not None or case.find("error") is not None:
                 bad += 1
-            elif case.find("skipped") is None:
+            else:
+                # Passed or skipped: pytest reported the file, so it ran.
                 ran[name] += 1
     if record:
         with open(record, "a", encoding="utf-8") as fh:
@@ -493,7 +497,10 @@ def run_tests(spec, suite, record):
     for f in empty:
         print("%s ran no test in part %s" % (f, spec))
     print("part %s of tests/ ran %d tests in %d files" % (spec, sum(ran.values()), len(files)))
-    return 0 if r.returncode == 0 and not bad and not empty else 1
+    # pytest exits 5 when it collected no test: a part whose files all skip at
+    # module level. Each of them reported its skip, so nothing went unrun.
+    passed = r.returncode == 0 or (r.returncode == 5 and cases)
+    return 0 if passed and not bad and not empty else 1
 
 
 def run_guards(spec, suite, record, argv, source):

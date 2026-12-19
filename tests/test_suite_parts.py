@@ -311,6 +311,40 @@ def test_c3_a_test_part_with_a_file_that_runs_no_test_fails(tmp_path):
     assert any("tests/test_a.py ran no test" in o.stdout for o in outs)
 
 
+MODULE_SKIP = ("import pytest\n"
+               "pytest.skip('no checkout of the tool', allow_module_level=True)\n\n\n"
+               "def test_never():\n    assert False\n")
+
+
+def test_c3_a_file_that_skips_at_module_level_passes_its_part(tmp_path):
+    """A file that skips at module level where its tool is missing
+    (tests/test_manifests_agree.py without DiluxOne/.github, as in CI's shards)
+    reported its skip: the part passes, as the one pytest run did."""
+    suite, script, _ = fixture_tree(tmp_path)
+    (tmp_path / "tests" / "test_a.py").write_text(MODULE_SKIP)
+    record = tmp_path / "rec.txt"
+    outs = [shards_cli("--suite", str(suite), "--run-tests", "%d/2" % i, "--record",
+                       str(record), script=str(script)) for i in (1, 2)]
+    for o in outs:
+        assert o.returncode == 0, o.stdout + o.stderr
+        assert "ran no test" not in o.stdout, o.stdout
+    ran = dict(i.split("=") for line in record.read_text().splitlines()
+               if line.startswith("tests ran: ") for i in line.split()[2:])
+    assert ran["tests/test_a.py"] == "1", ran
+
+
+def test_c3_a_part_whose_every_file_skips_at_module_level_passes(tmp_path):
+    """pytest exits 5 when it collected no test; a part whose files all
+    skipped at module level is no part that ran nothing."""
+    suite, script, _ = fixture_tree(tmp_path)
+    for rel in FIXTURE_TESTS:
+        (tmp_path / rel).write_text(MODULE_SKIP)
+    outs = [shards_cli("--suite", str(suite), "--run-tests", "%d/2" % i, script=str(script))
+            for i in (1, 2)]
+    for o in outs:
+        assert o.returncode == 0, o.stdout + o.stderr
+
+
 def test_c3_a_part_whose_junit_file_is_cut_short_fails_with_pytests_output(tmp_path):
     """A JUnit file cut short (a killed or crashed pytest) is no report of what
     ran: the part fails naming it, after printing what pytest said, never with
@@ -515,6 +549,8 @@ RULES_173 = [
     "a part of tests/ passes with a file that ran no test",
     "the slow-shard warning loses the shard's slowest unit",
     "a part of tests/ reads a JUnit file cut short as a report of nothing, and says not why",
+    "a part of tests/ fails on a file that skips at module level where its tool is missing",
+    "a part of tests/ whose every file skips at module level fails on pytest's exit 5",
 ]
 
 
