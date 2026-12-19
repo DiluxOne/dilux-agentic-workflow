@@ -452,21 +452,38 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   `bash scripts/verify_install.sh --shard I/N` with N the number of units runs one unit per shard.
 - **With no flag every unit runs, in order**, as before: `make pre-pr`, `mutate.py` and the kill
   map ask the whole suite.
-- **The plan is computed.** `scripts/suite_shards.py --plan` gives the number of shards from the
-  pins (about a minute and a half per hundred checks, the setup every shard pays, six minutes a
-  shard: `MINUTES_PER_CHECK`, `PREFLIGHT_MINUTES`, `SHARD_TARGET_MINUTES`), the fewest that keep
-  every shard under the target, and `--slice I/N` the units of shard I (heaviest first into the
-  lightest shard, so a pull request's shards are main's). Add checks, and the count follows; a
+- **The plan is computed, by measured time.** `scripts/suite_shards.py --plan` gives the number
+  of shards, the fewest that keep every shard under six minutes with the setup every shard pays
+  (`SHARD_TARGET_MINUTES`, `PREFLIGHT_MINUTES`), and `--slice I/N` the units of shard I (heaviest
+  first into the lightest shard, so a pull request's shards are main's). Each unit weighs the
+  minutes `scripts/suite_costs.txt` measured on macOS, the slowest system (#173); a unit with no
+  measured cost takes what its checks cost today (`MINUTES_PER_CHECK`, a minute and a half per
+  hundred), never less, and `--plan` names it on stderr. Add checks, and the count follows; a
   single unit too heavy for any shard is refused with the reason: split it.
+- **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
+  … `tests-4`: `suite_shards.py --tests I/4` computes each part's files from every file pytest
+  collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
+  exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
+  `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts
+  each guard, and `--guards I/3` runs the text before the first marker and then the guards of
+  part I. A new guard gets its own marker, unless it reads a variable of the guard above it.
+- **The costs are written from a run, never by hand.** The `suite` gate prints
+  `suite_shards.py --measure` over its reports, in the form of `suite_costs.txt` with the run it
+  came from; the macOS gate's output is the file. An item it has never measured takes the
+  largest measured cost of its kind (half a minute when there is none), and is named.
 - **Every shard settles its own account**: each of its units ran the checks pinned to it, or the
-  shard is red. `--report FILE` writes what ran (`units ran: id=count …`).
+  shard is red. `--report FILE` writes what ran (`units ran: id=count …`), what each unit took
+  (`unit seconds:`), what each part ran (`tests ran:`, `test seconds:`, `guards ran:`), and what
+  the job took since its first step (`job seconds:`).
 - **The required checks keep their names.** In `verify.yml`, `plan` feeds the `shard` matrix
   (os × python × `fromJSON(needs.plan.outputs.suite-shards)`), the steps that are not the suite
   run in a `prose` job of their own, and the four `suite (<os>, python <version>)` jobs are gates:
   `if: always()`, red unless the plan, every shard and the prose job succeeded, and then
   `suite_shards.py --cover` over that system's reports, which fails, naming the unit, when a unit
-  ran in no shard, in two, or with a count other than its pin. Branch protection lists the same
-  four names it always did, whatever N is.
+  ran in no shard, in two, or with a count other than its pin, or when a test file of `tests/` or
+  a guard ran in no part or in two. A shard that took more than two thirds of the job's 15
+  minutes is a `::warning::` naming it, its slowest unit and their times, and never a failure.
+  Branch protection lists the same four names it always did, whatever N is.
 
 ### Declaring a check or a mutation
 
