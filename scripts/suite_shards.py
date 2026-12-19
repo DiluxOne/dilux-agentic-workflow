@@ -499,7 +499,7 @@ def run_tests(spec, suite, record):
     print("part %s of tests/ ran %d tests in %d files" % (spec, sum(ran.values()), len(files)))
     # pytest exits 5 when it collected no test: a part whose files all skip at
     # module level. Each of them reported its skip, so nothing went unrun.
-    passed = r.returncode == 0 or (r.returncode == 5 and cases)
+    passed = r.returncode == 0 or (r.returncode == 5 and bool(cases))
     return 0 if passed and not bad and not empty else 1
 
 

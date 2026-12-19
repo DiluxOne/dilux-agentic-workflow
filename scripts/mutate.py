@@ -2778,7 +2778,7 @@ MUTATIONS = [
           "            elif case.find(\"skipped\") is None:\n                # Passed or skipped: pytest reported the file, so it ran.\n")),
     ("a part of tests/ whose every file skips at module level fails on pytest's exit 5",
      edit("scripts/suite_shards.py",
-          "    passed = r.returncode == 0 or (r.returncode == 5 and cases)\n",
+          "    passed = r.returncode == 0 or (r.returncode == 5 and bool(cases))\n",
           "    passed = r.returncode == 0\n")),
     ("a part of tests/ reads a JUnit file cut short as a report of nothing, and says not why",
      edit("scripts/suite_shards.py", "            cases, unreadable = [], err\n",
