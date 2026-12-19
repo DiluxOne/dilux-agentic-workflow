@@ -210,8 +210,11 @@ that does not know it is a re-approval is the same rubber stamp one document lat
 turn (nobody is there, or the run is headless), record it with
 `python3 .daw/scripts/daw.py park <ID> --go-back`: the proposal becomes the ticket's `parked:
 go-back` with its digest in the journal, and every forward transition waits. Whoever may approve
-it runs `daw.py unpark <ID> --approve`; the go-back gate then takes that exact proposal (an
-approval of one question never passes another), as it takes the turn's seal.
+it runs `daw.py unpark <ID> --approve` in their own terminal; the go-back gate then takes that
+exact proposal (an approval of one question never passes another), as it takes the turn's seal.
+**`daw unpark` is a person's command, never yours:** the hook refuses it in the agent's shell,
+because an approval the agent could give itself is no approval. Say what is parked, and end the
+turn.
 
 **`parked` is written by `daw park` and `daw unpark` alone.** A write of the state that clears,
 sets or changes it is refused, in-phase or not: the answer has to be journaled. A pause keeps it

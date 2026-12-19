@@ -301,6 +301,22 @@ def shell_writes_ticket_folder(command):
     return bool(_TICKET_FOLDER_WRITE.search(command or ""))
 
 
+# The agent's shell running `daw unpark` (#109): its CLI (`daw unpark`,
+# `daw.py unpark`) and the module's function (`daw_park.unpark(`, an import of
+# it). An unpark is a person's answer, and `--approve` stands in for the turn
+# seal of the go-back gate, so the agent that parked cannot be the one that
+# answers: a person runs it in their own terminal, or the engine between runs.
+# Over-matches on purpose, like the registry's check: a refused read costs a
+# rewording, an agent approving its own go-back is the defect.
+_UNPARK_RUN = re.compile(
+    r"\bdaw(?:\.py)?[\"']?\s+unpark\b|\bunpark\s*\(|\bimport\b[^\n|;&]*\bunpark\b")
+
+
+def shell_runs_unpark(command):
+    """Does this shell command run `daw unpark`?"""
+    return bool(_UNPARK_RUN.search(command or ""))
+
+
 _IS_COMMIT = re.compile(r"\bgit\b(?![^|&;]*--dry-run)[^|&;]*\bcommit\b")
 
 # `gh … pr … merge`, same matching bargain. The merge is the ONE act in the
@@ -1050,6 +1066,13 @@ def main():
                  "ticket's ID and its record come from `python3 .daw/scripts/daw.py new --tier "
                  "<TIER> --title \"<title>\"`; the branch is never checked out, moved, merged or "
                  "force-pushed.")
+        if isinstance(_shell, str) and shell_runs_unpark(_shell):
+            deny(args.dialect, "DAW blocked this command: `daw unpark` is a person's answer to "
+                 "a parked ticket, never the agent's. Its `--approve` stands in for the user "
+                 "having seen the go-back question, and its `--answer` lifts a limit, so the "
+                 "agent that parked the ticket cannot be the one that unparks it. Say what is "
+                 "parked and why, and END YOUR TURN: the person runs `daw unpark` in their own "
+                 "terminal (or answers here, and the go-back gate takes their turn's seal).")
         if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
             _proof = daw_state.daw_only_reason(_shell)
             if _proof:

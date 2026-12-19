@@ -266,6 +266,11 @@ REFUSALS_109 = (
     "validate() lets a pause clear parked",
     "a refused config falls back to the schema's limits",
     "a refused config takes a level's limits.gate-attempts over a lower one",
+    "the agent's shell may unpark its own ticket",
+    "an import of daw_park's unpark slips past the hook",
+    "a review left by an earlier ticket counts as this one's round",
+    "a shell write of parked passes the post hook's replay",
+    "the replay lets a pause clear parked",
 )
 # Each limit of `limits.*` named by at least one fault.
 LIMITS_109 = ("gate-attempts", "review-rounds", "ticket-minutes")

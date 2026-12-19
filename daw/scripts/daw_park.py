@@ -27,6 +27,7 @@ null, and records in its journal:
 
 Standard library only, like every script the hooks run.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -288,7 +289,9 @@ def remedy(ticket, parked):
         how = "daw unpark %s --approve" % ticket
     else:
         how = 'daw unpark %s --answer "…"' % ticket
-    return "Unpark it with `%s` (who may: %s)." % (how, parked.get("needs") or "owner")
+    return ("A person unparks it with `%s` in their own terminal (who may: %s); the agent's "
+            "shell is refused it, so say what is parked and wait."
+            % (how, parked.get("needs") or "owner"))
 
 
 # ── Writing the folder ───────────────────────────────────────────────────────
@@ -527,6 +530,20 @@ def review_failed(text):
     return None
 
 
+def _began(root, ticket):
+    """When the ticket began, in epoch seconds: its first history entry, or
+    None when that cannot be read (then every review file counts)."""
+    try:
+        st = daw_state.load(daw_state.ticket_path(root, ticket))
+        first = (st.get("history") or [{}])[0].get("timestamp")
+        when = datetime.datetime.fromisoformat(first.replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+        return when.timestamp()
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
 def record_reviews(root, ticket, err=None):
     """The post hook's count of block review rounds: one `review` attempt for
     each content of `.daw-work/review-block-N.md` not seen before (its
@@ -542,11 +559,16 @@ def record_reviews(root, ticket, err=None):
     files = [(n, _REVIEW_FILE.match(n).group(1)) for n in names if _REVIEW_FILE.match(n)]
     if not files:
         return None
+    # `.daw-work/` outlives a ticket: a review written before this ticket
+    # began is an earlier ticket's round, never this one's.
+    began = _began(root, ticket)
     recs = records(root, ticket)
     seen = {(r.get("key"), r.get("digest")) for r in _attempts(recs, "review")}
     parked = None
     for name, number in files:
         try:
+            if began is not None and os.path.getmtime(os.path.join(work, name)) < began:
+                continue
             with open(os.path.join(work, name), "rb") as fh:
                 raw = fh.read()
         except OSError:

@@ -749,3 +749,127 @@ def test_c8_f_spec_loop_stops_at_the_configured_round(tmp_path, env):
         out = validate(VALIDATE_SPEC, repo, path).stdout
         loop = next(l for l in out.splitlines() if "F-SPEC-LOOP" in l)
         assert mark in loop and " 2" in loop, loop
+
+
+# ── The agent cannot unpark its own ticket (#109, review of #149) ────────────
+
+def shell_hook(repo, command, mode="commit", dialect="standard"):
+    event = {"tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, HOOK, "--mode", mode, "--dialect", dialect,
+                           "--graph", GRAPH, "--repo", str(repo)], input=json.dumps(event),
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+@pytest.mark.parametrize("command", [
+    "python3 .daw/scripts/daw.py unpark FEAT-007 --approve",
+    "python3 .daw/scripts/daw.py park FEAT-007 --go-back && "
+    "python3 .daw/scripts/daw.py unpark FEAT-007 --approve",
+    "daw unpark FEAT-007 --answer \"go on\"",
+    "python3 -c 'import daw_park; daw_park.unpark(\".\", \"FEAT-007\", approve=True)'",
+    "cd .daw/scripts && python3 -c 'from daw_park import unpark'",
+])
+def test_the_agents_shell_cannot_unpark_and_its_approval_never_passes_the_gate(
+        tmp_path, env, command):
+    origin, repo = open_ticket(tmp_path)
+    text = "ask: PLAN -> DEFINE? the spec found a gap in the change: drop AC-03?"
+    (repo / ".daw-work" / "goback-proposal.txt").write_text(text + "\n")
+    assert daw(repo, "park", TICKET, "--go-back").returncode == 0
+    for mode, dialect in (("commit", "standard"), ("pre", "codex"), ("pre", "copilot")):
+        r = shell_hook(repo, command, mode, dialect)
+        assert r.returncode == 2, (mode, dialect, r.stdout + r.stderr)
+        assert "`daw unpark` is a person's answer" in r.stdout + r.stderr
+    # Refused, the command never ran: no approval is journaled, and the
+    # go-back gate still waits for the user's seal.
+    assert not [j for j in journal(repo) if j.get("record") == "answer"]
+    vt = _vt()
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    (repo / ".daw-sessions").mkdir(exist_ok=True)
+    (repo / ".daw-sessions" / "turn").write_text("1")
+    old = dict(state(repo), phase="PLAN")
+    new = _edge(old, "PLAN", "DEFINE", "back: AC-03")
+    assert "has not been in front of the user" in vt.goback_gate(str(repo), old, new, graph)
+
+
+@pytest.mark.parametrize("command", [
+    "python3 .daw/scripts/daw.py park FEAT-007 --question \"Which currency?\"",
+    "python3 .daw/scripts/daw.py report FEAT-007",
+    "git log --oneline",
+])
+def test_the_agents_shell_may_still_park_and_read(tmp_path, env, command):
+    origin, repo = open_ticket(tmp_path)
+    r = shell_hook(repo, command)
+    assert "`daw unpark` is a person's answer" not in r.stdout + r.stderr
+
+
+def test_a_refusal_of_a_parked_ticket_says_a_person_unparks_it():
+    said = daw_park.remedy(TICKET, PARKED)
+    assert "daw unpark FEAT-007" in said and "person" in said and "refused" in said, said
+
+
+# ── A review file left by an earlier ticket is not a round of this one ───────
+
+def test_a_review_written_before_the_ticket_began_is_not_counted(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, config="version: 2\nlimits:\n  review-rounds: 1\n")
+    review(repo, 3, "verifier: FAIL — an earlier ticket's block\narch: PASS\n")
+    old = 946684800                      # 2000-01-01: long before this ticket
+    os.utime(repo / ".daw-work" / "review-block-3.md", (old, old))
+    r = post_hook(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [j for j in journal(repo) if j.get("scope") == "review"]
+    assert state(repo).get("parked") is None
+    # Written again during this ticket, it is this ticket's round.
+    review(repo, 3, "verifier: FAIL — this ticket's block\narch: PASS\n")
+    post_hook(repo)
+    assert state(repo)["parked"]["reason"] == "review-limit"
+
+
+# ── A shell write of `parked` is caught by the post hook's replay ────────────
+
+def _write_state(repo, st):
+    (repo / STATE).write_text(json.dumps(st, indent=2) + "\n")
+
+
+def test_a_shell_write_that_clears_parked_is_reported_by_the_post_hook(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    assert daw(repo, "park", TICKET, "--question", "Which currency?").returncode == 0
+    r = post_hook(repo)
+    assert "written by hand" not in r.stdout + r.stderr and \
+        "cleared by hand" not in r.stdout + r.stderr, r.stdout + r.stderr
+    # `jq '.parked = null'`: the pre-write hook never sees the shell.
+    _write_state(repo, dict(state(repo), parked=None))
+    r = post_hook(repo)
+    assert "cleared by hand" in r.stdout + r.stderr, r.stdout + r.stderr
+    # `daw unpark` clears it with the answer journaled, and the replay agrees.
+    git(repo, "checkout", "--", STATE)
+    assert state(repo)["parked"]["reason"] == "question"
+    assert daw(repo, "unpark", TICKET, "--answer", "ARS").returncode == 0
+    r = post_hook(repo)
+    assert "by hand" not in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_a_shell_write_that_sets_parked_is_reported_by_the_post_hook(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    _write_state(repo, dict(state(repo), parked=PARKED))
+    r = post_hook(repo)
+    assert "written by hand" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_the_replay_lets_the_end_of_a_parked_ticket_clear_it():
+    vt = _vt()
+    ended = dict(_parked_define(), parked=None, phase="IDLE")
+    ended["history"] = ended["history"] + [
+        {"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "IDLE",
+         "action": "abandon: wrong idea", "ticket": TICKET, "tier": "FEATURE"}]
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        folder = os.path.join(d, "daw", "tickets", TICKET)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "journal.jsonl"), "w") as fh:
+            fh.write(json.dumps({"record": "park", "reason": "question",
+                                 "detail": "Which currency?"}) + "\n")
+        path = os.path.join(folder, "state.json")
+        vt._check_parked_journaled(ended, path)
+        paused = dict(ended, history=ended["history"][:-1] + [
+            dict(ended["history"][-1], action="pause: waiting")])
+        with pytest.raises(vt.Block):
+            vt._check_parked_journaled(paused, path)

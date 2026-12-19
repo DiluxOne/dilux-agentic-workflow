@@ -1260,6 +1260,46 @@ def _check_parked_unchanged(old_state, new_state, appended):
                 "a write of the state cannot park a ticket." % ticket)
 
 
+def _check_parked_journaled(state, state_path):
+    """Post mode's half of `parked` (#109): the state on disk agrees with the
+    journal `daw park` and `daw unpark` write beside it.
+
+    The replay cannot tell their write from a Bash/jq one, and the pre-write
+    hook never sees the shell, so what it reads is the journal: a `parked`
+    the journal's last park or answer does not account for was written by
+    hand. Cleared is accounted for by an answer, or by the end of the ticket
+    (the closeout and an abandon clear it with no answer); set, by a park of
+    the same reason and detail."""
+    ticket = state.get("ticket")
+    if not state_path or not daw_state.ticket_id_ok(ticket):
+        return
+    import daw_park
+    root = daw_state.root_of(state_path)
+    last = None
+    for rec in daw_park.records(root, ticket):
+        if rec.get("record") in ("park", "answer"):
+            last = rec
+    parked = state.get("parked")
+    if isinstance(parked, dict):
+        if (isinstance(last, dict) and last.get("record") == "park"
+                and last.get("reason") == parked.get("reason")
+                and last.get("detail") == parked.get("detail")):
+            return
+        raise Block("%s, and no `daw park` in its journal says so: `parked` was written by "
+                    "hand, likely through the shell. `daw park` and `daw unpark` alone write "
+                    "it." % daw_park.describe(ticket, parked))
+    if not (isinstance(last, dict) and last.get("record") == "park"):
+        return
+    hist = state.get("history") or []
+    end = hist[-1] if hist and isinstance(hist[-1], dict) else {}
+    if end.get("to") == IDLE and not _is_pause(end):
+        return
+    raise Block("%s was parked (%s) and its state no longer says so, with no `daw unpark` in "
+                "its journal: `parked` was cleared by hand, likely through the shell. A person "
+                "answers it with `daw unpark %s`, which journals why."
+                % (ticket, last.get("reason"), ticket))
+
+
 def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
              gates_scope="all", skip_edges=0, state_path=None):
     old_h, new_h = _check_append_only(old_state, new_state)
@@ -1290,6 +1330,8 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # `daw unpark` write it, and the replay sees what they wrote.
     if not _replaying:
         _check_parked_unchanged(old_state, new_state, appended)
+    else:
+        _check_parked_journaled(new_state, state_path)
     # Also before the early return: an in-phase write is exactly how a gate is
     # claimed, so the phase it is claimed from has to be judged here or nowhere.
     _check_gate_owner(old_state, new_state, graph, appended)

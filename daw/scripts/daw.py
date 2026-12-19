@@ -27,7 +27,8 @@ ticket's state and a journal record, commits only the ticket's folder and
 pushes it. While it is parked, every forward transition is refused naming the
 reason. `unpark` journals the answer (or the approval of the go-back), clears
 `parked`, commits and pushes; the next session reads the answer from the
-journal. The rules are `daw_park.py`'s. Exit: 0 = done · 2 = refused, with the
+journal. `unpark` is a person's command: the hook refuses it in the agent's
+shell. The rules are `daw_park.py`'s. Exit: 0 = done · 2 = refused, with the
 reason on stderr.
 
 `config show` prints the effective settings, one `key: value  (level)` line

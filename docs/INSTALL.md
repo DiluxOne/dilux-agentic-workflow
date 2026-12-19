@@ -515,7 +515,8 @@ tickets:
 
 A ticket that keeps failing, or runs too long, is **parked** (#109): `parked` in its state names the
 reason, every forward transition is refused naming it, and `daw.py unpark <ID> --answer "…"` (or
-`--approve` for a go-back) lets it go on, starting that limit's count again. Three settings, set by
+`--approve` for a go-back) lets it go on, starting that limit's count again. `unpark` is a trusted
+person's command: the hook refuses it in the agent's shell, so a stop always waits for someone. Three settings, set by
 the organization or the repository level of `.daw/config.yml` (a `version: 2` file), each of which
 a lower level may only lower:
 
