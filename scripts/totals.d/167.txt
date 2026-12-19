@@ -1,0 +1,2 @@
+# #167: transition.py checks a ticket's owner itself, with the session the command names, and the hooks bind that session to the event's. The faults of daw_lease.write_refusal, of its call in transition.py and of the hook's check of transition.py --session.
+mutations +5

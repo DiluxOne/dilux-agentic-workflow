@@ -3808,6 +3808,13 @@ def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
             return None
         ticket = next((w for w in words if daw_state.ticket_id_ok(w)), None)
     elif _TRANSITION_WRITE.search(command) and "--write" in command:
+        # The script checks its own `--session` against the owner (#167); under
+        # a hook that id is this session's, never one copied from the owner.
+        named = _lease_args(command.split())[1].get("--session")
+        if named is not None and daw_lease.safe_session(named) != session:
+            return ("`transition.py --session %s` names a session that is not this one (%s): "
+                    "a ticket is written by the session that works it, with the id the "
+                    "session start printed." % (daw_lease._clean(named), session))
         resume = _RESUME_FLAG.search(command)
         if resume:
             ticket = resume.group(1)

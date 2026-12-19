@@ -164,3 +164,48 @@ def test_c5_an_unowned_ticket_is_written_without_a_session(tmp_path, env, flags)
     assert origin_state(origin)["phase"] == "IDLE"
     assert git(origin, "rev-parse", "refs/heads/" + BRANCH) == \
         git(a, "rev-parse", "refs/heads/" + BRANCH)
+
+
+# ── C6: the hook binds --session to the event's session, and every rule has a
+#        fault the suite catches ──────────────────────────────────────────────
+
+GATE = os.path.join(ROOT, "daw", "scripts", "hook-gate.py")
+MOVE = "python3 .daw/scripts/transition.py --to PLAN --action 'prd approved' --write"
+
+
+def hook(repo, command, session):
+    event = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, GATE, "--mode", "pre", "--dialect", "standard",
+                           "--graph", GRAPH, "--repo", str(repo)], input=json.dumps(event),
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def test_c6_the_hook_refuses_a_transition_that_names_another_session(tmp_path, env):
+    _, a, _ = taken_by_a(tmp_path)
+    # Session B copies the owner's id into the flag: refused, in every spelling.
+    for flags in ("--session session-a", "--session=session-a", "--sess session-a"):
+        r = hook(a, "%s %s" % (MOVE, flags), "session-b")
+        assert r.returncode == 2 and "names a session that is not this one" in r.stderr, \
+            (flags, r.stderr)
+    # The owner naming itself passes the hook.
+    assert hook(a, MOVE + " --session session-a", "session-a").returncode == 0
+
+
+RULES_167 = (
+    "transition.py does not check the owner before a write",
+    "a write that names no session passes on an owned ticket",
+    "the owner of a write is read from HEAD instead of origin's branch",
+    "a write names another session's id and passes",
+    "the hooks let transition.py name another session",
+)
+
+
+def test_c6_every_rule_has_a_mutation_in_the_list():
+    import re
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_167 if r not in listed]
+    assert not missing, "rules of #167 with no fault in scripts/mutate.py: %s" % missing
+    with open(os.path.join(ROOT, "scripts", "totals.d", "167.txt"), encoding="utf-8") as fh:
+        assert "mutations +%d" % len(RULES_167) in fh.read()
