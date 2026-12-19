@@ -7,7 +7,8 @@
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE] [--repo .]
+    python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
     python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
@@ -32,7 +33,10 @@ the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
 number under `tickets.id-source: counter`, the issue it opens on the forge
 under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
-The work is `daw_tickets`'s, the one writer of a record.
+The work is `daw_tickets`'s, the one writer of a record. `--notes FILE` (a
+regular file, UTF-8) is written as `daw/tickets/notes/<ID>.md` in the record's
+own commit; `notes <TICKET>` fetches the registry and prints them (exit 1 when
+the ticket has none), so DEFINE starts from them on any clone (#160).
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
@@ -519,7 +523,14 @@ def main(argv=None):
     new.add_argument("--issue", default=None,
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
+    new.add_argument("--notes", default=None,
+                     help="a file of notes (from /daw-explore) written beside the record, in "
+                          "its own commit")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
+    notes = sub.add_parser("notes", help="print a ticket's notes from /daw-explore, fetched "
+                                         "from the registry (#160)")
+    notes.add_argument("ticket")
+    notes.add_argument("--repo", default=".", help="the repository (default: .)")
     park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")
     park.add_argument("ticket")
     why = park.add_mutually_exclusive_group(required=True)
@@ -565,7 +576,12 @@ def main(argv=None):
     if args.cmd == "new":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
-        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue,
+                                    notes_file=args.notes)
+    if args.cmd == "notes":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_notes(args.repo, args.ticket)
     sys.path.insert(0, _HERE)
     if args.cmd == "test":
         import daw_tests  # same directory

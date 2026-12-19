@@ -790,12 +790,19 @@ def set_parked(root, ticket, repo, reason):
                else "the push was refused: %s" % last))
 
 
-def main_new(root, tier, title, issue=None, out=None, err=None):
+def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None):
     """`daw new`: exit 0 with the ID, or 2 with the reason."""
     out = out or sys.stdout
     err = err or sys.stderr
     try:
-        got = new(root, tier, title, issue, err=err)
+        notes = None
+        if notes_file is not None:
+            import daw_explore
+            try:
+                notes = daw_explore.read_text(notes_file, "--notes")
+            except daw_explore.Refused as why:
+                raise Failed(str(why))
+        got = new(root, tier, title, issue, err=err, notes=notes)
     except (Failed, Invalid) as why:
         print("daw new: %s" % why, file=err)
         return 2
@@ -803,4 +810,33 @@ def main_new(root, tier, title, issue=None, out=None, err=None):
     out.write("daw new: %s is recorded at %s on `%s`%s.\n"
               % (got["id"], got["path"], BRANCH,
                  (", issue %s" % got["issue"]) if got["issue"] else ""))
+    return 0
+
+
+def main_notes(root, ticket, out=None, err=None):
+    """`daw notes <ID>`: the ticket's notes from `/daw-explore`, fetched from
+    the registry so any clone has them. Exit 0 printed · 1 the ticket has no
+    notes · 2 refused (the reason on stderr)."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    if not _ID.match(ticket or ""):
+        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+              % (ticket,), file=err)
+        return 2
+    root = os.path.abspath(root)
+    try:
+        remote, ref = registry(root)
+    except Failed as why:
+        print("daw notes: %s" % why, file=err)
+        return 2
+    try:
+        fetch(root, remote, ref)
+    except Failed as why:                    # offline: what this clone fetched last
+        print("daw notes: the registry could not be fetched (%s); reading the last copy "
+              "fetched here" % why, file=err)
+    text = load_notes(root, ticket, ref)
+    if text is None:
+        out.write("daw notes: %s has no notes on `%s`.\n" % (ticket, BRANCH))
+        return 1
+    out.write(text)
     return 0

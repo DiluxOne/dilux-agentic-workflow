@@ -202,3 +202,83 @@ def test_c2_notes_never_count_as_records_or_ids(tmp_path, env):
     names = git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
     assert notes_path("FEAT-001") in names and notes_path("FEAT-002") in names
     assert notes_path("FEAT-003") not in names
+
+
+# ── C3: another clone starts DEFINE from the notes; the gate is untouched ────
+
+def _vt():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vt_explore", os.path.join(SCRIPTS, "validate-transition.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_c3_another_clone_has_the_notes_and_the_define_gate_still_asks(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert propose(tmp_path, repo, [entry("export the report",
+                                          open=["which format the accountant reads"])]
+                   ).returncode == 0
+    r = daw(repo, "explore", "approve", "1")
+    assert r.returncode == 0, r.stderr
+
+    other = clone(tmp_path, origin, "elsewhere")     # never saw the proposal
+    assert not os.path.exists(os.path.join(str(other), ".daw-work"))
+    r = daw(other, "notes", "FEAT-001")
+    assert r.returncode == 0, r.stderr
+    assert "export the report" in r.stdout
+    assert "which format the accountant reads" in r.stdout
+    assert "never an approved PRD" in r.stdout
+    assert git(other, "status", "--porcelain") == "", "the notes landed in the checkout"
+
+    # The notes are never the change, its validation or the approval: the
+    # gate asks for the OpenSpec change, then for its validation.
+    vt = _vt()
+    root = os.path.realpath(str(other))
+    state = {"ticket": "FEAT-001", "tier": "FEATURE", "what": "openspec", "phase": "DEFINE"}
+    why = vt._prd_receipt_missing(root, state)
+    assert why and "openspec/changes/feat-001-" in why, why
+    change = os.path.join(root, "openspec", "changes", "feat-001-report-export")
+    os.makedirs(os.path.join(change, "specs", "report"))
+    with open(os.path.join(change, "proposal.md"), "w") as fh:
+        fh.write(r.stdout)                            # the notes, pasted in as the change
+    with open(os.path.join(change, "specs", "report", "spec.md"), "w") as fh:
+        fh.write("## ADDED Requirements\n")
+    why = vt._prd_receipt_missing(root, state)
+    assert why and "validate_prd.py" in why, why
+
+
+def test_c3_daw_notes_says_when_a_ticket_has_none(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert daw(repo, "new", "--tier", "FIX", "--title", "plain").returncode == 0
+    r = daw(repo, "notes", "FIX-001")
+    assert r.returncode == 1 and "no notes" in r.stdout
+    r = daw(repo, "notes", "../../etc/passwd")
+    assert r.returncode == 2
+
+
+def test_c3_daw_new_takes_notes_from_a_regular_file_only(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    notes = tmp_path / "notes.md"
+    notes.write_text("# what we found\n")
+    link = tmp_path / "link.md"
+    link.symlink_to(notes)
+    r = daw(repo, "new", "--tier", "FIX", "--title", "linked", "--notes", str(link))
+    assert r.returncode == 2 and "symlink" in r.stderr
+    assert records(origin) == []
+    r = daw(repo, "new", "--tier", "FIX", "--title", "noted", "--notes", str(notes))
+    assert r.returncode == 0, r.stderr
+    assert git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001"))) == "# what we found"
+
+
+def test_c3_define_reads_the_notes_first_and_they_are_never_the_approval():
+    with open(os.path.join(ROOT, "daw", "rules", "define.instructions.md")) as fh:
+        text = fh.read()
+    assert "daw notes <ID>" in text
+    at = text.index("daw notes <ID>")
+    said = text[at:at + 1200]
+    assert "still open" in said and "never" in said and "approv" in said
