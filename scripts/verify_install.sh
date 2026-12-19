@@ -87,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1102
+EXPECT_MUTATIONS=1129
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -5950,7 +5950,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "tickets.id-source": {"value": "counter", "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"

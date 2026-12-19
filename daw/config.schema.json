@@ -41,6 +41,22 @@
           "x-daw-merge": "stricter-enum"
         }
       }
+    },
+    "tickets": {
+      "description": "How tickets are born (#106): `daw new` allocates the ID and pushes the ticket record to the registry branch `daw/tickets` (docs/TICKET-RECORDS.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "own",
+      "properties": {
+        "id-source": {
+          "description": "Where a ticket's number comes from. `counter`: the highest number with the ID's prefix on the registry branch, plus one, at least three digits (`FEAT-001`). `issue`: `daw new` opens an issue (GitHub) or work item (Azure Boards) and the number is its own (`FEAT-123`), with its link in the record. Changing it on an organization that already has tickets is not supported.",
+          "enum": ["issue", "counter"],
+          "default": "counter",
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        }
+      }
     }
   }
 }

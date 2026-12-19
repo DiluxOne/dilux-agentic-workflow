@@ -405,7 +405,8 @@ def test_c3_the_effective_config_has_no_spec_format(tmp_path, monkeypatch, capsy
     mod = config_module()
     data = mod.load(str(repo))
     # The defaults #105 added (`verify.*`) are there too; `spec-format` is not.
-    assert {k: v for k, v in data.items() if k != "verify"} == {"version": 2, "forge": "azure"}, data
+    assert {k: v for k, v in data.items() if k != "verify"} == {"version": 2, "forge": "azure",
+                                                                     "tickets": {"id-source": "counter"}}, data
     assert "spec-format" in capsys.readouterr().err
     assert not hasattr(mod, "spec_format"), "daw_config.spec_format() is still there to read"
 
@@ -481,7 +482,8 @@ def test_c4_init_writes_only_the_version_and_lays_out_openspec(tmp_path):
     assert (repo / "openspec" / "specs").is_dir() and (repo / "openspec" / "changes").is_dir()
     assert "openspec init" in out.stdout, "init does not suggest `openspec init`: " + out.stdout
     assert {k: v for k, v in config_module().load(str(repo)).items()
-            if k != "verify"} == {"version": 1}
+            if k != "verify"} == {"version": 1,
+                                       "tickets": {"id-source": "counter"}}
 
 
 def test_c4_init_takes_no_format_flag_and_no_detect(tmp_path):

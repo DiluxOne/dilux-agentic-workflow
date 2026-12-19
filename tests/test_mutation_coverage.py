@@ -49,10 +49,40 @@ REFUSALS = (
     "/daw-init prints any --owners value into the proposal",
 )
 
-# The tests of #100, and the ones that reach a forge's CLI through the code.
+# The rules of #106 (tickets are born in the registry): each has its fault.
+REGISTRY_RULES = (
+    "daw new reuses the highest number instead of taking the next",
+    "daw new gives up on a push that lost a race instead of retrying",
+    "daw new retries a push the remote refused for good",
+    "daw new forces its push over another clone's record",
+    "daw new reads an unreachable origin as an empty registry",
+    "daw new opens the issue before it knows the record has somewhere to go",
+    "a failure after the issue opened, other than a refused push, does not name the issue",
+    "daw new opens the issue before it knows git can sign the record as someone",
+    "daw new --issue opens another issue instead of reading the one named",
+    "daw new writes a second record for an issue that has one",
+    "daw new --issue under another tier writes a second ticket for the issue",
+    "a title with a `|` or a newline reaches the record",
+    "a record's table is read without its rules",
+    "a record's header is read without its schema",
+    "one broken record blocks daw new for everyone",
+    "daw new skips a broken record without naming it",
+    "a record filed under another ID is read as that ID's",
+    "the gate lets an ID with no record leave CLASSIFY",
+    "the hook lets a Write leave CLASSIFY with an ID that has no record",
+    "transition.py judges the registry without fetching it",
+    "transition.py lets an ID with no record leave CLASSIFY",
+    "a Write of a ticket record is not sent to daw new",
+    "the agent may write the registry branch through the shell",
+    "a quoted ref slips past the hook's registry-write check",
+    "/daw-init leaves a missing registry branch missing",
+)
+
+# The tests of #100 and #106, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
-             "test_mutation_coverage.py")
-FORGE_TESTS = ("test_config_record.py", "test_daw_init.py")
+             "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
+             "test_ticket_record_hook.py")
+FORGE_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_new.py")
 
 
 def test_every_refusal_has_a_mutation_in_the_list():
@@ -61,6 +91,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
     missing = [r for r in REFUSALS if r not in listed]
     assert not missing, "refusals of #100 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in REGISTRY_RULES if r not in listed]
+    assert not missing, "rules of #106 with no fault in scripts/mutate.py: %s" % missing
 
 
 # #103: every check that moved into a ticket's folder has its fault (C9).

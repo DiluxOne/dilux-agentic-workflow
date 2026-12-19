@@ -64,6 +64,17 @@ file by hand from this skill: the script is what the schema holds to.
      policy on Azure DevOps. Show the proposal to the user: applying it is theirs, on the forge;
      this skill changes no forge setting.
 
+6. **Set up the ticket registry** (`docs/TICKET-RECORDS.md`), where `daw new` writes each
+   ticket's record:
+
+   ```bash
+   python3 .daw/scripts/daw_init.py --repo . --registry
+   ```
+
+   It creates the branch `daw/tickets` on the registry's remote when it is missing (an orphan
+   commit, pushed without force, never merged) and prints its protection on the forge: no force
+   push, no deletion, no pull request required. Show it to the user: applying it is theirs.
+
 ## If the user declines
 
 Skipping it changes nothing for the flow. Add `<!-- daw:declined init daw-init -->` to the
@@ -72,7 +83,8 @@ project's `AGENTS.md`, and the session boot stops offering it.
 ## What this skill does NOT do
 
 - It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one) and the
-  `## Repo family` section of `AGENTS.md`, and nothing outside the repository.
+  `## Repo family` section of `AGENTS.md`, and nothing outside the repository but the registry
+  branch `daw/tickets`, created on the registry's remote when it is missing.
 - It does not run `openspec init` or anything else that reaches the network.
 - It changes no forge setting: the protection of the workspace's config is printed as a proposal.
 - It does not change a ticket in flight: run it at IDLE.
