@@ -1,0 +1,4 @@
+# #111: the worker's own identity. The faults of daw_worker.py and of the identity, token and full-access checks it brings.
+mutations +22
+# The suite checks that every script compiles, one check each: daw/scripts/daw_worker.py is one more.
+checks source-integrity +1

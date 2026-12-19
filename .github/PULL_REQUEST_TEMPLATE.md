@@ -9,8 +9,9 @@ not ceremony: prose is most of this product, so a rule nothing checks is a rule
 that rots quietly — and `docs/RATIONALE.md` §10 explains why the mutation matters
 as much as the check.
 
-- [ ] A check in `scripts/verify_install.sh`, and `EXPECT_CHECKS` bumped on purpose
-- [ ] A mutation in `scripts/mutate.py` that this change kills — **and that survives without it**
+- [ ] A check in `scripts/verify_install.sh`, declared in `scripts/totals.d/<issue>.txt` (`checks <unit> +1`)
+- [ ] A mutation in `scripts/mutate.py` that this change kills — **and that survives without it** — declared there too (`mutations +1`)
+- [ ] A check or a mutation removed → declared with what and why (`checks <unit> -1 "<what it asserted>": <why>`, `mutations -1 "<its description>": <why>`)
 - [ ] `python3 scripts/mutate.py` is still 100%
 
 <!-- Which check, which mutation. If neither applies (docs, typo), say so. -->
