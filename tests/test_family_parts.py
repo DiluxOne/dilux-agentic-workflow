@@ -251,3 +251,52 @@ def test_c2_a_racing_push_is_fetched_and_the_change_reapplied(tmp_path, env, mon
     log = git(origin, "log", "--format=%s", BRANCH).splitlines()
     assert log[:2] == ["daw: %s owner/api -> done" % TICKET, "moved under it"]
     assert parts_on(origin)[0]["status"] == "done"
+
+
+# ── C4: no merge, or no answer, and `done` is refused ────────────────────────
+
+def test_c4_done_with_no_merged_pr_is_refused_and_nothing_written(tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    before = record_text(origin)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {
+        GH_SEARCH: {"out": gh_merged("feat/FEAT-0091-y")},
+        GH_ALL: {"out": gh_merged("feat/FEAT-0091-y", "chore/FEAT-009-row-api")}})
+
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "done")
+    assert r.returncode == 2
+    assert "no merged pull request names FEAT-009 in owner/api" in r.stderr
+    assert record_text(origin) == before
+
+
+def test_c4_a_forge_that_cannot_be_asked_is_no_verdict_naming_the_error(
+        tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    before = record_text(origin)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "pr list": {"rc": 1, "err": "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n"}})
+
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "done")
+    assert r.returncode == 2
+    assert "no verdict" in r.stderr and "HTTP 502" in r.stderr
+    assert "no merged pull request" not in r.stderr        # a failure is never "none"
+    assert record_text(origin) == before
+
+
+def test_c4_an_unknown_row_a_bad_status_and_done_going_back_are_refused(
+        tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {GH_SEARCH: {"out": gh_merged("feat/FEAT-009-x")}})
+    before = record_text(origin)
+    r = daw(repo, "part", TICKET, "owner/nope", "--status", "active")
+    assert r.returncode == 2 and "no part `owner/nope`" in r.stderr
+    r = daw(repo, "part", TICKET, "owner/web", "--status", "dropped:")
+    assert r.returncode == 2 and "dropped: <why>" in r.stderr
+    r = daw(repo, "part", TICKET, "owner/web", "--status", "merged")
+    assert r.returncode == 2
+    assert record_text(origin) == before
+
+    assert daw(repo, "part", TICKET, "owner/api", "--status", "done").returncode == 0
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "pending")
+    assert r.returncode == 2 and "does not go back" in r.stderr
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "dropped: given up after all")
+    assert r.returncode == 0, r.stderr
