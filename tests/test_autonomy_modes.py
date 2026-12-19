@@ -386,3 +386,38 @@ def test_c4_the_status_line_shows_the_mode_of_what_is_stored(tmp_path):
         box = tr._status_box({"phase": "DEFINE", "tier": "FEATURE", "autonomy": stored,
                               "gates": {}, "history": []}, vt, GRAPH, None)
         assert "autonomy %s " % shown in box, (stored, box)
+
+
+# ── C5: an edge nobody attended is still told apart, old name or new ────────
+
+def test_c5_the_history_marker_names_an_unattended_edge_by_its_stamp():
+    assert vt._mode_of({"from": "A", "to": "B", "autonomy": "autopilot"}) == "autopilot"
+    assert vt._mode_of({"from": "A", "to": "B", "autonomy": "minimal"}) == "minimal"
+    assert vt._mode_of({"from": "A", "to": "B"}) == "attended"
+    for odd in ("step-by-step", "assisted", "banana", None, 7):
+        assert vt._mode_of({"from": "A", "to": "B", "autonomy": odd}) == "attended", odd
+
+
+@pytest.mark.parametrize("mode, stamp", [("step-by-step", None), ("autopilot", "autopilot")])
+def test_c5_an_edge_is_stamped_only_when_nobody_was_asked(tmp_path, mode, stamp):
+    repo = _repo(tmp_path)
+    _arrow(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+           "--autonomy", mode, "--action", "classify")
+    _turn(repo)
+    _arrow(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1", "--action", "define")
+    for entry in _state(repo)["history"]:
+        assert entry.get("autonomy") == stamp, entry
+
+
+def test_c5_history_md_marks_autopilot_edges_and_attended_ones(tmp_path, gitenv):
+    repo = _ticket_repo(tmp_path)
+    _walk(repo, "--to", "CLASSIFY", "--action", "classify: the research")
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % DISC)).write_text("Nothing to report.\n")
+    _walk(repo, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", DISC,
+          "--title", "the research", "--branch-name", "market-research", "--autonomy",
+          "autopilot", "--action", "classified: a discovery")
+    lines = [ln for ln in (_folder(repo) / "history.md").read_text(encoding="utf-8").splitlines()
+             if ln.startswith("- ")]
+    assert lines[0].endswith(" · attended"), lines
+    assert lines[-1].endswith(" · autopilot"), lines
