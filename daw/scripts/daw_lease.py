@@ -239,8 +239,9 @@ def _state_rel(ticket):
     return "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.STATE_FILE)
 
 
-def owner_at(root, rev, ticket):
-    """The `owner` of the ticket's state as `rev` has it, or None."""
+def state_at(root, rev, ticket):
+    """The ticket's `state.json` as `rev` has it, as a dict, or None when `rev`
+    has none or it is not a JSON object."""
     code, text, _ = _git(root, "show", "%s:%s" % (rev, _state_rel(ticket)))
     if code != 0:
         return None
@@ -248,7 +249,13 @@ def owner_at(root, rev, ticket):
         data = json.loads(text)
     except ValueError:
         return None
-    owner = data.get("owner") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def owner_at(root, rev, ticket):
+    """The `owner` of the ticket's state as `rev` has it, or None."""
+    data = state_at(root, rev, ticket)
+    owner = data.get("owner") if data is not None else None
     return owner if isinstance(owner, dict) else None
 
 
@@ -346,15 +353,27 @@ def orphaned(owner, heartbeat_time, now, proc, host, lease_minutes=30, tolerance
     why = local_death(owner, proc, host)
     if why:
         return why
-    since = heartbeat_time if heartbeat_time is not None else _epoch(owner.get("taken_at"))
-    if since is None:
+    limit = lease_expiry(owner, heartbeat_time, lease_minutes, tolerance_minutes)
+    if limit is None:
         return "it has no heartbeat and no time it was taken"
-    limit = (lease_minutes + tolerance_minutes) * 60
-    if now - since > limit:
+    since = heartbeat_time if heartbeat_time is not None else _epoch(owner.get("taken_at"))
+    if now > limit:
         return ("its last heartbeat, %s, is %s old by this machine's clock: older than the "
                 "lease of %d minutes plus %d of clock tolerance"
                 % (iso(since), _age(now - since), lease_minutes, tolerance_minutes))
     return None
+
+
+def lease_expiry(owner, heartbeat_time, lease_minutes=30, tolerance_minutes=5):
+    """When the reservation becomes orphaned by the clock, in seconds since the
+    epoch: origin's last heartbeat (or `taken_at` when there is none) plus the
+    lease plus the clock tolerance. None when neither time is known. Nothing
+    stores it: `orphaned` and `daw list` both compute it here."""
+    since = heartbeat_time if heartbeat_time is not None else _epoch(
+        owner.get("taken_at") if isinstance(owner, dict) else None)
+    if since is None:
+        return None
+    return since + (lease_minutes + tolerance_minutes) * 60
 
 
 def _age(seconds):
@@ -440,20 +459,35 @@ def session_ok(session):
 def ticket_branch(root, ticket, remote=True):
     """The branch that names `ticket`: a local one, else (`remote`) origin's. None."""
     code, out, _ = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    names = [b for b in (out.splitlines() if code == 0 else [])
-             if "/" in b and daw_branch.ticket_names_branch(ticket, b)]
+    names = matching_branches(out.splitlines() if code == 0 else [], ticket)
     if len(names) == 1:
         return names[0]
     if names or not remote:
         return None
-    code, out, _ = _git(root, "ls-remote", "--heads", REMOTE, timeout=NETWORK_TIMEOUT)
-    names = []
-    for line in out.splitlines() if code == 0 else []:
-        ref = line.split()[-1] if line.split() else ""
-        name = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ""
-        if "/" in name and daw_branch.ticket_names_branch(ticket, name):
-            names.append(name)
+    names = matching_branches(remote_heads(root)[0] or [], ticket)
     return names[0] if len(names) == 1 else None
+
+
+def remote_heads(root):
+    """(origin's branch names, None), or (None, git's reason) when origin
+    cannot be read: one `ls-remote --heads` for every ticket of the repository."""
+    code, out, err = _git(root, "ls-remote", "--heads", REMOTE, timeout=NETWORK_TIMEOUT)
+    if code != 0:
+        lines = [l.strip() for l in (err or "").splitlines() if l.strip()]
+        said = [l for l in lines if l.startswith(("fatal:", "error:"))] or lines
+        return None, _clean(said[0] if said else "git ls-remote exited %d" % code, 300)
+    names = []
+    for line in out.splitlines():
+        ref = line.split()[-1] if line.split() else ""
+        if ref.startswith("refs/heads/"):
+            names.append(ref[len("refs/heads/"):])
+    return names, None
+
+
+def matching_branches(names, ticket):
+    """The branches among `names` that name `ticket`, by the one matcher:
+    `FEAT-1` never matches `FEAT-11`, and `chore/<ID>-row-*` never matches."""
+    return [n for n in names if "/" in n and daw_branch.ticket_names_branch(ticket, n)]
 
 
 def ticket_ref(root, ticket):

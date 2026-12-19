@@ -1,0 +1,219 @@
+"""#108: `daw list`, every ticket of a workspace and the phase of each part.
+
+Every test runs on local bare repositories standing in for the workspace's
+origin and its members' origins, with sibling clones next to each other, as a
+family lays them out. The clock and the process table are fakes passed to
+`daw_list.rows`, never read from the environment. No model, no forge, no
+network.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+DAW = os.path.join(SCRIPTS, "daw.py")
+
+sys.path.insert(0, SCRIPTS)
+import daw_tickets  # noqa: E402
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = Tess T\n\temail = tess@example.test\n[commit]\n"
+                   "\tgpgsign = false\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
+
+
+class Clock:
+    def __init__(self, at=2_000_000_000):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+class Procs:
+    """A process table where no process exists (owners are on other hosts)."""
+
+    def started(self, pid):
+        return None
+
+
+def repo(tmp_path, name):
+    """`<name>.git`, a bare origin, and `<name>`, its clone, side by side."""
+    origin = tmp_path / "origins" / (name + ".git")
+    origin.parent.mkdir(exist_ok=True)
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    clone = tmp_path / "work" / name
+    clone.mkdir(parents=True)
+    git(clone, "init", "-q", "-b", "main")
+    (clone / "README.md").write_text("# %s\n" % name)
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "init")
+    git(clone, "remote", "add", "origin", str(origin))
+    git(clone, "push", "-q", "origin", "main")
+    return clone
+
+
+def record(root, ticket, title, parts, tier=None):
+    """A record pushed to the registry `root` names, as `daw new` writes it."""
+    remote, ref = daw_tickets.registry(str(root))
+    tip = daw_tickets.ensure(str(root), remote, ref)
+    path = "%s/%s.md" % (daw_tickets.FOLDER, ticket)
+    tier = tier or {"FEAT": "FEATURE", "FIX": "FIX", "DISC": "DISCOVERY"}[ticket.split("-")[0]]
+    text = daw_tickets.render({
+        "id": ticket, "title": title, "tier": tier, "created-by": "Tess T <tess@example.test>",
+        "created": "2026-01-01T00:00:00Z",
+        "parts": [{"repo": r, "depends": [], "status": s} for r, s in parts]}, path)
+    sha = daw_tickets._commit(str(root), tip, {path: text}, "seed %s" % ticket)
+    assert daw_tickets._push(str(root), remote, sha) is None
+
+
+def raw_record(root, ticket, text):
+    """A record file pushed as is, whatever it holds."""
+    remote, ref = daw_tickets.registry(str(root))
+    tip = daw_tickets.ensure(str(root), remote, ref)
+    path = "%s/%s.md" % (daw_tickets.FOLDER, ticket)
+    sha = daw_tickets._commit(str(root), tip, {path: text}, "raw %s" % ticket)
+    assert daw_tickets._push(str(root), remote, sha) is None
+
+
+def branch(clone, name, ticket, phase, owner=None):
+    """Origin's `name` holds `daw/tickets/<ticket>/state.json` at `phase`; the
+    clone keeps no local branch of it."""
+    git(clone, "checkout", "-q", "-b", name, "main")
+    folder = clone / "daw" / "tickets" / ticket
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text(json.dumps(
+        {"phase": phase, "tier": "FEATURE", "ticket": ticket, "owner": owner,
+         "history": []}, indent=2) + "\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "state of %s" % ticket)
+    git(clone, "push", "-q", "origin", name)
+    git(clone, "checkout", "-q", "main")
+    git(clone, "branch", "-q", "-D", name)
+
+
+def daw_list(cwd, *args):
+    return subprocess.run([sys.executable, DAW, "list", *args, "--repo", str(cwd)],
+                          capture_output=True, text=True, cwd=str(cwd))
+
+
+def rows(root, **kw):
+    import daw_list as dl
+    kw.setdefault("now", Clock())
+    kw.setdefault("proc", Procs())
+    kw.setdefault("host", "this-host")
+    return dl.rows(str(root), **kw)
+
+
+@pytest.fixture()
+def family(tmp_path, env):
+    """A workspace `ws` (its own registry) and two members, `api` and `web`."""
+    ws = repo(tmp_path, "ws")
+    api = repo(tmp_path, "api")
+    web = repo(tmp_path, "web")
+    return ws, api, web
+
+
+# ── C1: one row per part, each with the phase of its own branch at origin ────
+
+def test_c1_three_records_one_across_two_repositories_give_four_rows(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    record(ws, "FEAT-2", "checkout", [("api", "active"), ("web", "pending")])
+    record(ws, "FIX-3", "typo", [("web", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    branch(api, "feat/FEAT-2-checkout", "FEAT-2", "PLAN")
+    branch(web, "feat/FEAT-2-checkout", "FEAT-2", "VERIFY")
+    branch(web, "fix/FIX-3-typo", "FIX-3", "DEFINE")
+    # A decoy: FEAT-11 is not FEAT-1, and must not lend it its phase.
+    branch(api, "feat/FEAT-11-other", "FEAT-11", "CLOSEOUT")
+
+    r = daw_list(ws, "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert len(got) == 4
+    seen = {(row["id"], row["repo"]): row for row in got}
+    assert {k: v["phase"] for k, v in seen.items()} == {
+        ("FEAT-1", "api"): "CODE", ("FEAT-2", "api"): "PLAN",
+        ("FEAT-2", "web"): "VERIFY", ("FIX-3", "web"): "DEFINE"}
+    assert seen[("FEAT-2", "web")]["status"] == "pending"
+    assert seen[("FEAT-2", "web")]["title"] == "checkout"
+    assert seen[("FIX-3", "web")]["tier"] == "FIX"
+    assert all(row["unknown"] is None and row["parked"] == "" for row in got)
+
+    text = daw_list(ws)
+    assert text.returncode == 0, text.stderr
+    lines = text.stdout.splitlines()
+    assert lines[0].split("|")[0].strip() == "ID"
+    body = [ln for ln in lines[1:] if ln.strip() and not set(ln) <= set("-+| ")]
+    assert len(body) == 4
+    assert any("FEAT-1 " in ln and "CODE" in ln for ln in body)
+    assert not any("CLOSEOUT" in ln for ln in body)
+
+
+def test_c1_the_phase_is_origins_not_a_local_branch(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    # A local branch with another phase: origin's is the one that counts.
+    git(api, "checkout", "-q", "-b", "feat/FEAT-1-catalog", "main")
+    (api / "daw" / "tickets" / "FEAT-1").mkdir(parents=True)
+    (api / "daw" / "tickets" / "FEAT-1" / "state.json").write_text(
+        '{"phase": "CLOSEOUT", "history": []}\n')
+    git(api, "add", "-A")
+    git(api, "commit", "-q", "-m", "local only")
+    git(api, "checkout", "-q", "main")
+    assert [r["phase"] for r in rows(ws)] == ["CODE"]
+
+
+def test_c1_a_part_with_no_branch_stays_with_its_status_and_no_phase(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "done"), ("web", "pending")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CLOSEOUT")
+    got = {r["repo"]: r for r in rows(ws)}
+    assert set(got) == {"api", "web"}
+    assert got["web"]["phase"] == "" and got["web"]["owner"] is None
+    assert got["web"]["status"] == "pending" and got["web"]["unknown"] is None
+
+
+def test_c1_a_member_lists_its_workspaces_registry(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active"), ("ws", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    branch(ws, "feat/FEAT-1-catalog", "FEAT-1", "PLAN")
+    (api / "AGENTS.md").write_text("# api\n\n## Repo family\n\n| Field | Value |\n"
+                                   "|---|---|\n| Workspace | o/ws |\n")
+    git(api, "add", "AGENTS.md")
+    git(api, "commit", "-q", "-m", "agents")
+    got = {r["repo"]: r["phase"] for r in rows(api)}
+    assert got == {"api": "CODE", "ws": "PLAN"}
+
+
+def test_c1_a_record_that_breaks_its_schema_is_a_row_never_dropped(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    raw_record(ws, "FEAT-9", "# FEAT-9: broken\n\nnot a header\n")
+    got = {r["id"]: r for r in rows(ws)}
+    assert set(got) == {"FEAT-1", "FEAT-9"}
+    assert got["FEAT-9"]["phase"] == "unknown"
+    assert "FEAT-9.md" in got["FEAT-9"]["unknown"]
