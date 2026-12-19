@@ -105,7 +105,6 @@ class Report:
         self.facts = []
         self.assumptions = []
         self.errors = []
-        self.skipped = {}
 
     def error(self, code, item_id, line, message):
         self.errors.append({"code": code, "id": item_id, "line": line, "message": message})
@@ -491,7 +490,7 @@ def check(facts, entries, blobs, report):
         if fact["state"] != "checking":
             continue
         v, fid, line = fact["values"], fact["id"], fact["line"]
-        skipped = {}
+        skipped = fact.setdefault("skipped", {})
 
         def refute(code, message):
             fact["state"] = "refuted"
@@ -528,7 +527,6 @@ def check(facts, entries, blobs, report):
             found = hits(v["text"], files, entries, blobs, skipped)
             control = hits(v["control"], files, entries, blobs, skipped)
             fact["found"] = found
-            fact["skipped"] = skipped
             if found:
                 refute("E-FOUND", "the text appears at %s" % ", ".join(
                     "%s:%d" % (h["file"], h["line"]) for h in found))
@@ -541,7 +539,6 @@ def check(facts, entries, blobs, report):
 
         found = hits(v["search"], files, entries, blobs, skipped)
         fact["found"] = found
-        fact["skipped"] = skipped
         matched = {h["file"] for h in found}
         listed = set(v["files"])
         missing, extra = sorted(matched - listed), sorted(listed - matched)
@@ -608,7 +605,8 @@ def run(text_path, checkout, title):
     if not any(e["code"] in UNCHECKED for e in report.errors):
         needed = []
         for fact in facts:
-            files, problem = resolve(fact_paths(fact), entries, {})
+            fact["skipped"] = {}
+            files, problem = resolve(fact_paths(fact), entries, fact["skipped"])
             if problem:
                 code, message = problem
                 fact["code"] = code

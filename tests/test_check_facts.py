@@ -349,3 +349,89 @@ def test_c3_a_file_outside_where_it_looks_does_not_count(tmp_path, gitenv):
                                                       "app/b.py, docs/x.md")))
     assert rc == 1
     assert "docs/x.md" in data["errors"][0]["message"]
+
+
+# ── C4: paths that leave the checkout or go through a link; credentials ────
+
+LINKED = {"real/x.py": "import os\nos.system('ls')\n", "app/a.py": "import os\n"}
+LINKS = {"lnk": "real", "app/out": "/etc/hostname", "app/up": "../real/x.py"}
+
+
+@pytest.mark.parametrize("path", ["../x.py", "/etc/hostname", "app/../real/x.py", "./app/a.py",
+                                  "app//a.py", "C:/x.py", "app\\a.py", "a" * 4097])
+def test_c4_a_path_that_leaves_the_checkout_is_refused(tmp_path, gitenv, path):
+    repo = tmp_path / "repo"
+    make_repo(repo, LINKED)
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", path, 1, "import os")))
+    assert rc == 2 and data["ok"] is False
+    assert fact(data, "FACT-01")["state"] == "unverified"
+    assert codes(data) == ["E-PATH"]
+
+
+@pytest.mark.parametrize("item", [
+    quote("FACT-01", "lnk/x.py", 1, "import os"),
+    quote("FACT-01", "lnk", 1, "real"),
+    quote("FACT-01", "app/out", 1, "localhost"),
+    quote("FACT-01", "app/up", 1, "import os"),
+    absent("FACT-01", "os.system(", "lnk/", "import os"),
+    writers("FACT-01", "import os", "app/", "app/a.py, app/up"),
+])
+def test_c4_a_path_through_a_link_is_refused(tmp_path, gitenv, item):
+    repo = tmp_path / "repo"
+    make_repo(repo, LINKED, links=LINKS)
+    rc, data, _ = run(tmp_path, repo, section(item))
+    assert rc == 2 and data["ok"] is False
+    assert fact(data, "FACT-01")["state"] == "unverified"
+    assert codes(data) == ["E-PATH"]
+
+
+def test_c4_a_link_under_a_directory_is_never_followed_and_is_named(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, LINKED, links=LINKS)
+    text = section(absent("FACT-01", "os.system(", "app/", "import os"))
+    rc, data, _ = run(tmp_path, repo, text)
+    assert rc == 0, data
+    rc, _, r = run(tmp_path, repo, text, as_json=False)
+    assert "app/out, a link" in r.stdout and "app/up, a link" in r.stdout
+
+
+def credentials():
+    """Built at run time, so no credential shape sits in the repository."""
+    return [
+        "ghp_" + "A1b2C3d4" * 5,
+        "AKIA" + "ABCDEFGH23456789",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+        "pass" + "word = hunter2hunter2",
+        "xox" + "b-1234567890-abcdefghij",
+        "eyJ" + "hbGciOi.eyJ" + "zdWIiOi.sig",
+        "Author" + "ization: Bearer abc.def",
+        "c2VjcmV0IGtleSBmb3IgdGhlIHRlc3Qx" + "MjM0NTY3OA==",
+    ]
+
+
+@pytest.mark.parametrize("secret", credentials())
+@pytest.mark.parametrize("where", ["quote", "absent-text", "absent-control", "writers"])
+def test_c4_a_credential_is_refused_and_appears_in_no_output(tmp_path, gitenv, secret, where):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/a.py": "import os\n%s\n" % secret})
+    item = {
+        "quote": quote("FACT-01", "app/a.py", 2, secret),
+        "absent-text": absent("FACT-01", secret, "app/", "import os"),
+        "absent-control": absent("FACT-01", "eval(", "app/", secret),
+        "writers": writers("FACT-01", secret, "app/", "app/a.py"),
+    }[where]
+    for as_json in (True, False):
+        rc, data, r = run(tmp_path, repo, section(item), as_json=as_json)
+        assert rc == 2
+        assert secret not in r.stdout and secret not in r.stderr
+        assert "E-SECRET" in r.stdout
+        if as_json:
+            assert fact(data, "FACT-01")["state"] == "unverified"
+            assert codes(data) == ["E-SECRET"]
+
+
+def test_c4_code_that_names_a_credential_prefix_can_still_be_quoted(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/a.py": 'PREFIXES = ("ghp_", "sk-")\n'})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/a.py", 1, 'PREFIXES = ("ghp_", "sk-")')))
+    assert rc == 0, data
