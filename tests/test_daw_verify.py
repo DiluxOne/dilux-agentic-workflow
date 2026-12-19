@@ -410,3 +410,96 @@ def test_c9_the_organization_may_let_a_branch_with_no_ticket_pass(repo):
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     assert any(ln.startswith("PASS V0-no-ticket") and "allow-no-ticket" in ln
                for ln in lines(r, "PASS")), r.stdout[-1000:]
+
+
+# ── C10: each check has a test its mutation fails ────────────────────────────
+#
+# The criteria above reach V0, V1, V2's gates, V3's journal, V4's forge and
+# `--check`. These reach the rest, so every fault `scripts/mutate.py` injects
+# in `daw_verify.py` is caught by a test that names it.
+
+def test_c10_a_receipt_no_validator_is_recorded_as_writing_fails_v2(repo):
+    spec = receipt(repo, "spec-validated")
+    path = folder(repo) / "journal.jsonl"
+    kept = [ln for ln in path.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not (ln.strip() and json.loads(ln).get("record") == "receipt"
+                    and json.loads(ln).get("name") == spec.name)]
+    path.write_text("".join(kept), encoding="utf-8")
+    commit_all(repo, "chore: a receipt's record, dropped")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any(ln.startswith("FAIL V2-gate daw/tickets/%s/receipts/%s" % (TICKET, spec.name))
+               and "no validator is recorded" in ln for ln in lines(r, "FAIL")), \
+        "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c10_a_state_that_does_not_replay_fails_v3(repo):
+    path = folder(repo) / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    assert state["phase"] == "PLAN"
+    state["phase"] = "VERIFY"                 # no history entry ever took it there
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    commit_all(repo, "chore: the phase, moved by hand")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any("V3-journal" in ln and "does not replay" in ln for ln in lines(r, "FAIL")), \
+        "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c10_a_history_that_is_not_the_journals_fails_v3_naming_it(repo):
+    path = folder(repo) / "history.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("DEFINE → PLAN", "DEFINE → CODE"),
+                    encoding="utf-8")
+    commit_all(repo, "chore: history.md, edited")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any(ln.startswith("FAIL V3-journal daw/tickets/%s/history.md" % TICKET)
+               for ln in lines(r, "FAIL")), "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c10_an_edited_recorded_config_fails_v4_naming_it(repo):
+    path = folder(repo) / "config.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    rec["effective"] = dict(rec.get("effective") or {}, forge="azure")
+    path.write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    commit_all(repo, "chore: the recorded config, edited")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any(ln.startswith("FAIL V4-config daw/tickets/%s/config.json" % TICKET)
+               for ln in lines(r, "FAIL")), "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c10_a_claimed_sast_gate_is_judged_by_todays_rerun_not_its_receipts_day(repo):
+    """The SAST receipt was earned on EARNED; V1 re-runs it against the day
+    verify is asked on, so V2 does not refuse it for its date."""
+    path = folder(repo) / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["gates"]["sast"] = True
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    commit_all(repo, "chore: the sast gate")
+    r = verify(repo, today=DUE)
+    assert r.returncode == 0, r.stdout[-3000:]
+    assert any(ln.startswith("PASS V2-gate sast") for ln in lines(r, "PASS")), r.stdout[-2000:]
+
+
+@pytest.mark.parametrize("allow", [None, "false"])
+def test_c10_a_legacy_ticket_is_not_verifiable_and_passes_only_where_allowed(repo, allow):
+    P.write(repo, ".daw-state.json", json.dumps({"phase": "CODE", "tier": "FIX",
+                                                 "ticket": "OLD-1", "history": []}))
+    if allow is not None:
+        P.write(repo, ".daw/config.yml", "version: 2\nverify:\n  allow-legacy: %s\n" % allow)
+    commit_all(repo, "chore: a legacy ticket")
+    r = verify(repo)
+    verdict = "PASS" if allow is None else "FAIL"
+    assert r.returncode == (0 if allow is None else 1), r.stdout[-3000:]
+    got = [ln for ln in lines(r, verdict) if ln.startswith(verdict + " V5-legacy")]
+    assert got and "not verifiable" in got[0], r.stdout[-2000:]
+
+
+def test_c10_every_verify_test_runs_on_temporary_repositories_and_fake_forges():
+    with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+        src = fh.read()
+    # No forge CLI, no model CLI, no key: git, python and the fakes on PATH.
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src)
+    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "AZURE" + "_DEVOPS")), src)
+    assert "FakeCLI(tmp_path, monkeypatch)" in src and "tmp_path_factory.mktemp(" in src

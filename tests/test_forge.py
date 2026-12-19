@@ -828,3 +828,90 @@ def test_a_slug_or_path_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, s
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", _az_routes())
     assert forge.file_at_default(slug, path, str(tmp_path)) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+# ── file_at_commit: a file of another repository at a commit (#105) ──────────
+#
+# `daw verify` asks the forge for the workspace commit a ticket recorded. A
+# commit the forge says it does not have is NO_COMMIT, an answer; anything
+# the forge cannot say is NO_VERDICT, never a pass and never "no commit".
+
+_AZ_AT = ("devops invoke --area git --resource items --route-parameters project=Shop "
+          "repositoryId=ws --query-parameters path=/.daw/config.yml "
+          "versionDescriptor.version=%s versionDescriptor.versionType=commit "
+          "includeContent=true --org https://dev.azure.com/acme --detect false -o json" % _SHA_A)
+
+
+def _gh_at(commit=None, contents=None):
+    import base64
+    return {"api repos/acme/ws/commits/%s --jq .sha" % _SHA_A:
+                commit if commit is not None else {"out": _SHA_A + "\n"},
+            "api repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A:
+                contents if contents is not None else {"out": json.dumps(
+                    {"type": "file", "encoding": "base64",
+                     "content": base64.b64encode(_TEXT.encode()).decode()})}}
+
+
+def test_file_at_commit_reads_github_at_that_commit(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at()).add("az", {})
+    got = forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [c[:2] for c in fakes.calls("gh")] == [
+        ["api", "repos/acme/ws/commits/" + _SHA_A],
+        ["api", "repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A]]
+
+
+@pytest.mark.parametrize("err", ["gh: No commit found for SHA: %s (HTTP 422)\n" % _SHA_A,
+                                 "gh: Not Found (HTTP 404)\n"])
+def test_a_commit_github_does_not_have_is_no_commit(tmp_path, monkeypatch, err):
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit={"err": err, "rc": 1}))
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_COMMIT
+
+
+@pytest.mark.parametrize("commit", [{"err": "gh: HTTP 401: Bad credentials\n", "rc": 1},
+                                    {"out": "b" * 40 + "\n"}, {"sleep": 3}])
+def test_a_github_that_cannot_say_is_no_verdict(tmp_path, monkeypatch, commit):
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit=commit))
+    monkeypatch.setattr(forge, "TIMEOUT", 1)
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_file_at_commit_reads_azure_at_that_commit(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: {"out": json.dumps(
+        {"content": _TEXT, "commitId": _SHA_A})}}).add("gh", {})
+    got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [" ".join(c) for c in fakes.calls("az")] == [_AZ_AT]
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ({"err": "ERROR: TF401175: The version descriptor could not be resolved\n", "rc": 1},
+     "no-commit"),
+    ({"err": "ERROR: TF401174: The item '/.daw/config.yml' could not be found\n", "rc": 1},
+     "absent"),
+    ({"err": "ERROR: TF400813: not authorized\n", "rc": 1}, "no-verdict"),
+    ({"out": json.dumps({"content": _TEXT, "commitId": "b" * 40})}, "no-verdict"),
+])
+def test_azure_at_a_commit_tells_no_commit_absent_and_no_verdict_apart(
+        tmp_path, monkeypatch, answer, expected):
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: answer})
+    got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    want = {"no-commit": forge.NO_COMMIT, "no-verdict": forge.NO_VERDICT}.get(expected)
+    if want is None:
+        assert got == {"text": None, "sha": _SHA_A}
+    else:
+        assert got is want
+
+
+@pytest.mark.parametrize("slug,path,sha", [
+    ("acme/ws", ".daw/config.yml", "abc"), ("acme/ws", ".daw/config.yml", "A" * 40),
+    ("acme/ws", ".daw/config.yml", _SHA_A + ";rm"), ("acme/ws", "../x", _SHA_A),
+    ("acme", ".daw/config.yml", _SHA_A), ("acme/-p/ws", ".daw/config.yml", _SHA_A),
+])
+def test_a_sha_slug_or_path_of_the_wrong_shape_asks_nothing_at_a_commit(
+        tmp_path, monkeypatch, slug, path, sha):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    assert forge.file_at_commit(slug, path, sha, str(tmp_path)) is forge.NO_VERDICT
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
