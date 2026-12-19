@@ -3521,6 +3521,11 @@ def _method_write_denied(target, method, repo=None):
 
 _TRANSITION_WRITE = re.compile(r"transition\.py\b")
 _LEASE_CMD = re.compile(r"\bdaw(?:\.py)?\s+(take|release)\b((?:\s+\S+)*)")
+# What separates the commands of one shell line: `;`, `&&`, `||`, `|`, `&`, a
+# newline, a subshell's parentheses and backticks. Split even inside quotes, so
+# a `bash -c "…; …"` is judged part by part too. A redirection's `&` (`2>&1`,
+# `&>`) separates nothing.
+_COMMAND_PARTS = re.compile(r"&&|\|\||(?<![<>])&(?!>)|[;|\n()`]")
 _RESUME_FLAG = re.compile(r"--resume(?:=|\s+)([A-Za-z0-9._-]+)")
 # The flags of `daw take` and `daw release` that take a value: the word after one
 # is its value, never the ticket (`release --session X FEAT-007` named X).
@@ -3564,6 +3569,17 @@ def owner_refusal(repo, command, session_id, now=None):
     """
     if not isinstance(command, str) or not session_id or not repo:
         return None
+    # Every part of a compound command is judged on its own: a `daw take` first
+    # must not let a `transition.py --write` after it go unjudged.
+    for part in _COMMAND_PARTS.split(command):
+        reason = _owner_refusal_one(repo, part, session_id, now)
+        if reason:
+            return reason
+    return None
+
+
+def _owner_refusal_one(repo, command, session_id, now):
+    """owner_refusal for one simple command, no `;`, `&&`, `||` or pipe in it."""
     import daw_lease
     session = daw_lease.safe_session(session_id)
     ticket, verb = None, None

@@ -251,6 +251,31 @@ def test_c3_a_heartbeat_two_minutes_old_refuses_another_host(tmp_path, env, monk
     assert origin_state(origin)["owner"]["session"] == "session-a"
 
 
+@pytest.mark.parametrize("failing", ["ls-remote", "fetch"])
+def test_c3_an_unread_heartbeat_is_not_an_old_one(tmp_path, env, monkeypatch, failing):
+    origin, a, b = two_machines(tmp_path)
+    clock = Clock()
+    take_as_a(a, monkeypatch, clock() - 5 * HOUR)
+    # B last read a heartbeat five hours old; A's has moved since, two minutes ago.
+    assert daw_lease.beat(str(a), TICKET, "session-a", clock() - 5 * HOUR) is None
+    assert daw_lease.fetch_heartbeat(str(b), TICKET)[1] == clock() - 5 * HOUR
+    assert daw_lease.beat(str(a), TICKET, "session-a", clock() - 120) is None
+    real = daw_lease._git
+
+    def broken(root, *args, **kw):
+        if args and args[0] == failing and any("refs/daw/heartbeat" in x for x in args):
+            return 1, "", "fatal: unable to access origin"
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(daw_lease, "_git", broken)
+    assert daw_lease.fetch_heartbeat(str(b), TICKET) == (None, None)
+    live(b, "session-b")
+    with pytest.raises(daw_lease.Refused, match="heartbeat of FEAT-007 could not be read"):
+        daw_lease.take(str(b), TICKET, "session-b", orphan=True, now=clock(), proc=Procs(),
+                       host="host-b", spawn=None)
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+
+
 def test_c3_the_lease_is_measured_from_the_heartbeat_by_the_takers_clock():
     owner = {"who": "t", "session": "s", "host": "host-a", "pid": 1, "pid_started": "1",
              "taken_at": "2033-01-01T00:00:00Z"}
@@ -439,6 +464,27 @@ def test_c6_a_transition_by_a_session_that_is_not_the_owner_is_refused(
         assert r.returncode == 2 and "does not own" in r.stderr, (flags, r.stderr)
 
 
+@pytest.mark.parametrize("command", [
+    "python3 .daw/scripts/daw.py take --session session-b FEAT-007; " + MOVE,
+    "python3 .daw/scripts/daw.py take --session session-b FEAT-007 && " + MOVE,
+    MOVE + " || python3 .daw/scripts/daw.py take --session session-b FEAT-007",
+    "python3 .daw/scripts/daw.py take --session session-b FEAT-007 || "
+    "python3 .daw/scripts/daw.py release FEAT-007",
+    "python3 .daw/scripts/daw.py release FEAT-007 | "
+    "python3 .daw/scripts/daw.py take --session session-b FEAT-007",
+    "true\n" + MOVE,
+    "bash -c \"python3 .daw/scripts/daw.py take --session session-b FEAT-007; " + MOVE + "\"",
+])
+def test_c6_every_part_of_a_compound_command_is_judged(tmp_path, env, command):
+    _, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    r = hook(a, command, "session-b")
+    assert r.returncode == 2 and "does not own the ticket" in r.stderr, (command, r.stderr)
+    # A redirection's `&` splits nothing: the write is still seen as one.
+    assert hook(a, MOVE + " 2>&1", "session-a").returncode == 0
+
+
 def test_c6_take_with_another_sessions_id_is_refused(tmp_path, env):
     _, a, _ = two_machines(tmp_path)
     r = hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --session session-a", "session-b")
@@ -587,6 +633,9 @@ RULES_104 = (
     "the hooks let a session that is not the owner move the ticket",
     "the hooks take a flag's value for the ticket a release names",
     "a clock tolerance of 0 falls back to the default",
+    "the hooks judge only the first command of a compound line",
+    "an unread heartbeat is taken as none, and a live owner as orphaned",
+    "a failed fetch of the heartbeat reads the stale ref an earlier one left",
 )
 
 

@@ -263,9 +263,14 @@ def fetch_heartbeat(root, ticket):
     if not sha:
         _git(root, "update-ref", "-d", ref)
         return "", None
-    _git(root, "fetch", "--quiet", "--no-tags", REMOTE, "+%s:%s" % (ref, ref),
-         timeout=NETWORK_TIMEOUT)
-    return sha, local_heartbeat(root, ticket)[1]
+    code, _, _ = _git(root, "fetch", "--quiet", "--no-tags", REMOTE, "+%s:%s" % (ref, ref),
+                      timeout=NETWORK_TIMEOUT)
+    # A failed fetch leaves whatever an earlier one brought: that is no reading
+    # of origin, and a stale beat must not age a live owner.
+    here_sha, when = local_heartbeat(root, ticket)
+    if code != 0 or here_sha != sha:
+        return None, None
+    return sha, when
 
 
 def local_heartbeat(root, ticket):
@@ -642,7 +647,13 @@ def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
             spawn(wt, ticket, session)       # its heartbeat had stopped: start it again
         return "%s is already this session's." % ticket
     if owner:
-        _, hb_time = fetch_heartbeat(wt, ticket)
+        hb_sha, hb_time = fetch_heartbeat(wt, ticket)
+        if hb_sha is None and not local_death(owner, proc, host):
+            # Origin's heartbeat could not be read: no heartbeat is not the same
+            # as an unread one, and a live owner must not be judged orphaned.
+            raise Refused("origin's heartbeat of %s could not be read, so whether its owner "
+                          "(%s) is still working it is unknown; run it again."
+                          % (ticket, _clean(owner.get("session") or "unknown")))
         reason = orphaned(owner, hb_time, now, proc, host, cfg["lease-minutes"],
                           cfg["clock-tolerance-minutes"])
         if reason is None:
