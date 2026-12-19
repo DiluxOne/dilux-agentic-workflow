@@ -1316,9 +1316,24 @@ python3 "$TRC" --to IDLE --action "abandon: wrong classification" --graph "$G" >
   && ok "abandoning from PLAN stays ungated" || bad "abandoning was blocked"
 python3 "$TRC" --to IDLE --action "discarded" --graph "$G" >/dev/null 2>&1 \
   && bad "reached IDLE off-graph without declaring the abandon" || ok "an undeclared exit to IDLE is refused"
-# The tier built for exploring ideas has to let you drop one that did not hold up.
+# DISCOVERY takes no new ticket (#160): the refusal names what replaced it. A
+# ticket opened in it before still closes by its own rules, and has to let you
+# drop an idea that did not hold up: it is written here as that ticket's state.
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket"
+_disc="$(python3 "$TRC" --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket" --graph "$G" 2>&1 >/dev/null)" || true
+case "$_disc" in
+  *"/daw-explore"*) ok "a new ticket entering DISCOVERY is refused, naming /daw-explore" ;;
+  *) bad "DISCOVERY still takes a new ticket, or its refusal does not name /daw-explore" ;;
+esac
+python3 - "$CLOSE" <<'PY'
+import json, sys
+p = f"{sys.argv[1]}/.daw-state.json"; s = json.load(open(p))
+last = s["history"][-1]
+s.update({"phase": "DISCOVERY", "tier": "DISCOVERY", "ticket": "T-1", "title": "the fixture ticket"})
+s["history"].append({"timestamp": last["timestamp"], "from": "CLASSIFY", "to": "DISCOVERY",
+                     "action": "d", "ticket": "T-1", "tier": "DISCOVERY"})
+json.dump(s, open(p, "w"))
+PY
 python3 "$TRC" --to IDLE --action done --graph "$G" >/dev/null 2>&1 \
   && bad "DISCOVERY closed without commit+pr" || ok "DISCOVERY closeout still needs commit+pr"
 python3 "$TRC" --to IDLE --action "abandon: the idea does not hold up" --graph "$G" >/dev/null 2>&1 \
