@@ -217,9 +217,41 @@ def end(root):
 
 
 def approve(root, numbers, out=None, err=None):
+    """Create only the numbered entries, each with its notes, through
+    `daw_tickets.new`; no number ends with nothing created. Every number is
+    checked before anything is created."""
     if not numbers:
         return end(root)
-    raise Refused("approving tickets is not available yet")
+    entries = load(root)
+    if entries is None:
+        raise Refused("no proposal is kept: propose the tickets first "
+                      "(`daw explore propose --file <json>`)")
+    if len(set(numbers)) != len(numbers):
+        raise Refused("a number is named twice: %s" % " ".join(str(n) for n in numbers))
+    for n in numbers:
+        if not 1 <= n <= len(entries):
+            raise Refused("there is no ticket %d: the proposal has %d (1 to %d)"
+                          % (n, len(entries), len(entries)))
+        if entries[n - 1].get("created"):
+            raise Refused("ticket %d was already created, as %s"
+                          % (n, entries[n - 1]["created"]))
+    made = []
+    for n in sorted(numbers):
+        e = entries[n - 1]
+        try:
+            got = daw_tickets.new(root, e["tier"], e["title"], err=err, notes=notes_of(e))
+        except (daw_tickets.Failed, daw_tickets.Invalid) as why:
+            if made:
+                save(root, entries)          # what was created stays marked, never twice
+            raise Refused("ticket %d (%s) could not be created: %s%s" % (
+                n, e["title"], why, ("; created before it: %s" % ", ".join(made))
+                if made else "; nothing was created"))
+        e["created"] = got["id"]
+        made.append(got["id"])
+    clear(root)
+    return "\n".join(made + ["daw explore: created %s, each with its notes on `%s`; "
+                             "nothing else was created." % (", ".join(made),
+                                                            daw_tickets.BRANCH)])
 
 
 def current(root):

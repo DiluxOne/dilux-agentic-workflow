@@ -98,7 +98,8 @@ def snapshot(repo):
 
 def records(origin):
     out = git(origin, "ls-tree", "-r", "--name-only", BRANCH, check=False)
-    return sorted(p for p in out.splitlines() if p.endswith(".md") and "README" not in p)
+    return sorted(p for p in out.splitlines() if p.endswith(".md") and "README" not in p
+                  and not p.startswith("daw/tickets/notes/"))
 
 
 # ── C1: nothing approved leaves nothing behind ───────────────────────────────
@@ -139,3 +140,65 @@ def test_c1_a_broken_proposal_is_refused_and_creates_nothing(tmp_path, env):
     assert not os.path.exists(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
     assert snapshot(repo) == before
     assert records(origin) == []
+
+
+# ── C2: only what is approved is created, with its notes ─────────────────────
+
+def notes_path(ticket):
+    return "daw/tickets/notes/%s.md" % ticket
+
+
+def test_c2_only_the_approved_ticket_is_created_with_its_notes(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    before = snapshot(repo)
+    r = propose(tmp_path, repo, [entry("export the report"),
+                                 entry("a faster search", "FIX",
+                                       decided=["the index stays"], open=["which field first"],
+                                       **{"waits-for": ["the new index"]})])
+    assert r.returncode == 0, r.stderr
+
+    r = daw(repo, "explore", "approve", "2")
+    assert r.returncode == 0, r.stderr
+    assert "FIX-001" in r.stdout
+
+    assert records(origin) == ["daw/tickets/FIX-001.md"]
+    tip_files = git(origin, "show", "--name-only", "--format=", BRANCH).splitlines()
+    assert sorted(tip_files) == ["daw/tickets/FIX-001.md", notes_path("FIX-001")], \
+        "the notes were not written in the record's own commit"
+    notes = git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001")))
+    for said in ("a faster search", "the index stays", "which field first", "the new index"):
+        assert said in notes
+    assert "export the report" not in notes
+    assert not os.path.exists(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
+    assert snapshot(repo) == before
+
+
+def test_c2_a_number_out_of_the_list_creates_nothing(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert propose(tmp_path, repo, [entry("one"), entry("two")]).returncode == 0
+    for bad in (["3"], ["0"], ["1", "1"], ["1", "3"]):
+        r = daw(repo, "explore", "approve", *bad)
+        assert r.returncode == 2, (bad, r.stdout)
+    assert records(origin) == []
+    assert os.path.isfile(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
+
+
+def test_c2_notes_never_count_as_records_or_ids(tmp_path, env):
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert propose(tmp_path, repo, [entry("one"), entry("two")]).returncode == 0
+    r = daw(repo, "explore", "approve", "1", "2")
+    assert r.returncode == 0, r.stderr
+    assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md"]
+    tip = git(origin, "rev-parse", BRANCH)
+    assert daw_tickets.names_at(str(origin), tip) == ["FEAT-001.md", "FEAT-002.md"]
+    assert sorted(daw_tickets.load_all(str(origin), tip)) == ["FEAT-001", "FEAT-002"]
+    r = daw(repo, "new", "--tier", "FEATURE", "--title", "three")
+    assert r.returncode == 0 and "FEAT-003" in r.stdout
+    # The ticket made without notes has none, and the others kept theirs.
+    names = git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
+    assert notes_path("FEAT-001") in names and notes_path("FEAT-002") in names
+    assert notes_path("FEAT-003") not in names

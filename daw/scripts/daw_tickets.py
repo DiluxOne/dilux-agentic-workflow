@@ -52,6 +52,11 @@ BRANCH = "daw/tickets"
 REF = "refs/heads/" + BRANCH
 FOLDER = "daw/tickets"           # the records' folder on the registry branch
 README = FOLDER + "/README.md"
+# A ticket's notes from `/daw-explore` (#160): `daw/tickets/notes/<ID>.md`,
+# written in the record's own commit, never parsed as a record. The listing of
+# records is not recursive and reads only blobs, so this subtree is skipped.
+NOTES = FOLDER + "/notes"
+MAX_NOTES = 64 * 1024
 SCHEMA = os.path.join(os.path.dirname(_HERE), "ticket-record.schema.json")
 WORKSPACE_REMOTE = "daw-workspace"
 ATTEMPTS = 5
@@ -126,6 +131,35 @@ def title_problem(title):
     if len(title) > 200:
         return "the title is over 200 characters"
     return None
+
+
+def notes_problem(notes):
+    """Why `notes` cannot travel with a ticket, or None."""
+    if not isinstance(notes, str) or not notes.strip():
+        return "the notes are empty"
+    if "\x00" in notes:
+        return "the notes are not text"
+    if len(notes.encode("utf-8")) > MAX_NOTES:
+        return "the notes are over %d bytes" % MAX_NOTES
+    return None
+
+
+def notes_path(ticket):
+    """The notes' path on the registry branch: built only from an ID that
+    passed `_ID`, never from a person's text."""
+    if not _ID.match(ticket or ""):
+        raise Invalid("`%s` is not a ticket ID" % (ticket,))
+    return "%s/%s.md" % (NOTES, ticket)
+
+
+def load_notes(root, ticket, ref=None):
+    """The notes of `ticket` at the registry's tracking ref (or `ref`), as
+    text, or None when it has none. Data for DEFINE, never a record."""
+    ref = ref or tracking_ref(root)
+    if not ref or not _ID.match(ticket or ""):
+        return None
+    code, text, _ = _git(root, "cat-file", "-p", "%s:%s" % (ref, notes_path(ticket)))
+    return (text + "\n") if code == 0 else None
 
 
 def _check_id(ticket, tier, where):
@@ -606,8 +640,10 @@ def _opened_but(opened, why, tier, title):
                      opened["number"]))
 
 
-def new(root, tier, title, issue=None, out=None, err=None):
+def new(root, tier, title, issue=None, out=None, err=None, notes=None):
     """Allocate a ticket and push its record; `{"id", "path", "issue"}`.
+    `notes` (text, from `/daw-explore`) are written beside it, in the same
+    commit: a ticket never exists without them, nor they without it.
     Raises `Failed` with the reason; nothing is ever allocated locally. A
     record that breaks its schema is named on `err` and skipped: it blocks
     nobody's new ticket (its own ID stays taken)."""
@@ -619,6 +655,10 @@ def new(root, tier, title, issue=None, out=None, err=None):
     why = title_problem(title)
     if why:
         raise Failed(why)
+    if notes is not None:
+        why = notes_problem(notes)
+        if why:
+            raise Failed(why)
     if issue is not None and not (str(issue).isascii() and str(issue).isdigit()
                                   and int(issue) > 0):
         raise Failed("--issue takes the issue's number, digits only")
@@ -653,7 +693,7 @@ def new(root, tier, title, issue=None, out=None, err=None):
         number, url = None, None
     try:
         return _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url,
-                            author)
+                            author, notes)
     except (Failed, Invalid) as why:         # any failure once the issue exists names it
         if opened is not None:
             raise _opened_but(opened, str(why), tier, title) from None
@@ -663,7 +703,8 @@ def new(root, tier, title, issue=None, out=None, err=None):
         raise
 
 
-def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author):
+def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author,
+                 notes=None):
     """The retry loop of `new`: the record pushed, `{"id", "path", "issue"}`.
     Raises `Failed` with the bare reason; `new` names the issue it opened."""
     if source == "issue":
@@ -681,7 +722,10 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
                          % issue_taken(names, number)[:-3])
         path = "%s/%s.md" % (FOLDER, ticket)
         text = render(_record(root, ticket, tier, title, url, author), path)
-        sha = _commit(root, tip, {path: text}, "daw: %s %s" % (ticket, title))
+        files = {path: text}
+        if notes is not None:
+            files[notes_path(ticket)] = notes
+        sha = _commit(root, tip, files, "daw: %s %s" % (ticket, title))
         last = _push(root, remote, sha)
         if last is None:
             try:
