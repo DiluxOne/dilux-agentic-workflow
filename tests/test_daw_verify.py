@@ -22,6 +22,7 @@ import sys
 import pytest
 
 from fakecli import FakeCLI
+from registry_seed import seed  # #106: a ticket is born in the registry
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
@@ -308,6 +309,12 @@ def built_member(tmp_path_factory):
         P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY)
         P.git(repo, "add", "AGENTS.md")
         P.git(repo, "commit", "-q", "-m", "docs: the family")
+        # A family's ticket is born in its workspace's registry (#106): a
+        # clone of the workspace beside the member names it.
+        ws_origin = base / "ws.git"
+        P.git(base, "init", "-q", "--bare", "-b", "main", str(ws_origin))
+        P.git(base, "clone", "-q", str(ws_origin), str(base / "ws"))
+        seed(repo, TICKET)
         P.ok(P.transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog",
                           "--write"))
         P.write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
