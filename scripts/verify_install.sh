@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=735
+EXPECT_CHECKS=736
 
 # The suite in units, each with the checks it owes. A unit is a `section` of
 # this file (two or three, where they share a fixture that is built while it is
@@ -40,7 +40,7 @@ EXPECT_CHECKS=735
 UNITS='
 preflight:7
 inventory:5
-source-integrity:72
+source-integrity:73
 install:78
 fsm:29
 identical:28
@@ -7103,11 +7103,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **73** | **18** | **91** |", "| **Total** | **77** | **18** | **95** |")
+        "| **Total** | **74** | **18** | **92** |", "| **Total** | **78** | **18** | **96** |")
 code, out = lint()
-assert code != 0 and "73" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "74" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **77** | **18** | **95** |", "| **Total** | **73** | **18** | **91** |")
+        "| **Total** | **78** | **18** | **96** |", "| **Total** | **74** | **18** | **92** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
