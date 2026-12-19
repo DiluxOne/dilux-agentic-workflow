@@ -372,3 +372,66 @@ def test_c3_phase_status_and_tier_are_exact_ignoring_case(owned):
     assert listed(ws, "--tier", "fix") == [("FIX-3", "web")]
     assert listed(ws, "--tier", "feature", "--phase", "verify") == \
         [("FEAT-2", "web")]
+
+
+# ── C4: a part that cannot be read is unknown, with the reason ───────────────
+
+def test_c4_a_part_with_no_sibling_clone_is_unknown_with_the_reason(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active"), ("mobile", "pending")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    r = daw_list(ws, "--json")
+    assert r.returncode == 0, r.stderr
+    got = {row["repo"]: row for row in json.loads(r.stdout)}
+    assert got["api"]["phase"] == "CODE" and got["api"]["unknown"] is None
+    assert got["mobile"]["phase"] == "unknown"
+    assert "no clone of mobile" in got["mobile"]["unknown"]
+    text = daw_list(ws)
+    assert text.returncode == 0
+    assert any("mobile" in ln and "unknown" in ln and "no clone" in ln
+               for ln in text.stdout.splitlines())
+
+
+def test_c4_a_part_whose_origin_is_gone_is_unknown_with_the_reason(family, tmp_path):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active"), ("web", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    branch(web, "feat/FEAT-1-catalog", "FEAT-1", "PLAN")
+    shutil.rmtree(str(tmp_path / "origins" / "web.git"))
+    got = {r["repo"]: r for r in rows(ws)}
+    assert got["api"]["phase"] == "CODE"
+    assert got["web"]["phase"] == "unknown"
+    assert "origin of web cannot be read" in got["web"]["unknown"]
+
+
+def test_c4_a_clone_with_no_origin_is_unknown(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("web", "active")])
+    git(web, "remote", "remove", "origin")
+    [row] = rows(ws)
+    assert row["phase"] == "unknown" and "no remote `origin`" in row["unknown"]
+
+
+def test_c4_two_branches_naming_the_id_are_unknown_naming_both(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    branch(api, "fix/FEAT-1-again", "FEAT-1", "PLAN")
+    [row] = rows(ws)
+    assert row["phase"] == "unknown"
+    assert "feat/FEAT-1-catalog" in row["unknown"] and "fix/FEAT-1-again" in row["unknown"]
+
+
+def test_c4_a_repository_name_that_is_no_path_segment_is_refused(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api/", "active")])
+    [row] = rows(ws)
+    assert row["phase"] == "unknown" and "not a repository name" in row["unknown"]
+
+
+def test_c4_a_registry_that_cannot_be_read_exits_2(family, tmp_path):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    shutil.rmtree(str(tmp_path / "origins" / "ws.git"))
+    r = daw_list(ws)
+    assert r.returncode == 2 and "daw list:" in r.stderr and r.stdout == ""
