@@ -1,0 +1,266 @@
+"""The family file has one format and one reader (#151).
+
+`daw/scripts/families.py` reads `families.yml`, the file that says which
+repositories make up each family, and `docs/FAMILY-FORMAT.md` is its contract:
+the directory of examples beside it gives, for each file, the JSON or the
+errors expected of it, and `daw/family.schema.json` is the shape of the
+normalised JSON. These tests hold the reader to all three.
+"""
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+READER = os.path.join(ROOT, "daw", "scripts", "families.py")
+SCHEMA = os.path.join(ROOT, "daw", "family.schema.json")
+EXAMPLES = os.path.join(ROOT, "docs", "family-format", "examples")
+DEFAULT_HOLDER = "acme/factory"
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def families():
+    return load(READER, "families_under_test")
+
+
+def cases():
+    """Every example: its name, its directory, and whether it is valid."""
+    if not os.path.isdir(EXAMPLES):
+        return []
+    return sorted(name for name in os.listdir(EXAMPLES)
+                  if os.path.isfile(os.path.join(EXAMPLES, name, "family.yml")))
+
+
+def holder_args(case):
+    """`--holder` for a case: `acme/factory`, or its `holder` file, where an
+    empty file means no `--holder` at all."""
+    path = os.path.join(EXAMPLES, case, "holder")
+    holder = DEFAULT_HOLDER
+    if os.path.isfile(path):
+        holder = open(path, encoding="utf-8").read().strip()
+    return ["--holder", holder] if holder else []
+
+
+def run(argv, cwd=None, env=None, stdin=None):
+    return subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env, input=stdin,
+                          timeout=60)
+
+
+def run_reader(case, reader=READER, cwd=None, env=None, python=(sys.executable,)):
+    return run(list(python) + [reader] + holder_args(case)
+               + [os.path.join(EXAMPLES, case, "family.yml")], cwd=cwd, env=env)
+
+
+def expected(case):
+    return json.load(open(os.path.join(EXAMPLES, case, "expected.json"), encoding="utf-8"))
+
+
+# ── A small JSON Schema validator ─────────────────────────────────────────────
+# CI does not install `jsonschema`, so the test carries the few keywords the
+# schema uses, and refuses any other: a keyword this does not know would be a
+# rule nobody checks.
+
+KNOWN = {"$schema", "$id", "title", "description", "type", "properties", "required",
+         "additionalProperties", "items", "pattern", "const", "enum", "minItems"}
+TYPES = {"object": dict, "array": list, "string": str}
+
+
+def schema_errors(value, schema, where="$"):
+    unknown = set(schema) - KNOWN
+    assert not unknown, "the schema uses %s, which this validator does not check" % sorted(unknown)
+    out = []
+    if "type" in schema and not isinstance(value, TYPES[schema["type"]]):
+        return ["%s is not a %s" % (where, schema["type"])]
+    if "const" in schema and (value != schema["const"] or type(value) is not type(schema["const"])):
+        out.append("%s is not %r" % (where, schema["const"]))
+    if "enum" in schema and value not in schema["enum"]:
+        out.append("%s is not one of %s" % (where, schema["enum"]))
+    if "pattern" in schema and not re.search(schema["pattern"], value):
+        out.append("%s (%r) does not match %s" % (where, value, schema["pattern"]))
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                out.append("%s has no %s" % (where, key))
+        props = schema.get("properties", {})
+        for key, sub in value.items():
+            if key in props:
+                out += schema_errors(sub, props[key], "%s.%s" % (where, key))
+            elif schema.get("additionalProperties") is False:
+                out.append("%s has %s, which the schema does not allow" % (where, key))
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            out.append("%s has fewer than %d items" % (where, schema["minItems"]))
+        for i, item in enumerate(value):
+            if "items" in schema:
+                out += schema_errors(item, schema["items"], "%s[%d]" % (where, i))
+    return out
+
+
+def validate(value):
+    schema = json.load(open(SCHEMA, encoding="utf-8"))
+    errors = schema_errors(value, schema)
+    try:
+        import jsonschema
+    except ImportError:
+        return errors
+    official = [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(value)]
+    assert bool(official) == bool(errors), (official, errors)
+    return errors
+
+
+# ── C1: every example gives what it says ──────────────────────────────────────
+
+
+def test_c1_the_examples_are_there_both_valid_and_invalid():
+    assert os.path.isdir(EXAMPLES), "%s is missing" % EXAMPLES
+    found = cases()
+    assert [c for c in found if c.startswith("valid-")], "no valid example in %s" % EXAMPLES
+    assert [c for c in found if c.startswith("invalid-")], "no invalid example in %s" % EXAMPLES
+    for case in found:
+        assert case.startswith(("valid-", "invalid-")), case
+        assert os.path.isfile(os.path.join(EXAMPLES, case, "expected.json")), \
+            "%s has no expected.json" % case
+
+
+@pytest.mark.parametrize("case", cases())
+def test_c1_each_example_gives_its_expected_result(case):
+    r = run_reader(case)
+    want = expected(case)
+    got = json.loads(r.stdout)
+    if case.startswith("valid-"):
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert got == want
+        assert validate(got) == []
+    else:
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "errors" in want
+        assert [{"code": e["code"], "line": e["line"]} for e in got["errors"]] == want["errors"]
+        assert all(e["message"] for e in got["errors"])
+
+
+def test_c1_every_error_code_has_an_example():
+    codes = {e["code"] for case in cases() if case.startswith("invalid-")
+             for e in expected(case)["errors"]}
+    assert codes == set(families().CODES), codes
+
+
+def test_c1_the_schema_refuses_what_is_not_the_normalised_form():
+    good = expected("valid-minimal")
+    assert validate(good) == []
+    for broken in (
+        dict(good, version=2),
+        dict(good, provider="gitlab"),
+        dict(good, holder="factory"),
+        dict(good, families=[]),
+        dict(good, extra=True),
+        dict(good, families=[dict(good["families"][0], repos=["shop-api"])]),
+        dict(good, families=[dict(good["families"][0], repos=["acme/.."])]),
+        dict(good, families=[dict(good["families"][0], repos=["-x/y"])]),
+        {k: v for k, v in good.items() if k != "tickets"},
+    ):
+        assert validate(broken), broken
+
+
+def test_c1_read_is_a_pure_function_of_the_text():
+    reader = families()
+    text = open(os.path.join(EXAMPLES, "valid-minimal", "family.yml"), encoding="utf-8").read()
+    data, errors = reader.read(text, DEFAULT_HOLDER)
+    assert errors == [] and data == expected("valid-minimal")
+    data, errors = reader.read("version: 2\n", DEFAULT_HOLDER)
+    assert data is None and [e["code"] for e in errors] == ["unknown-version"]
+
+
+def test_c1_stdin_is_read_with_a_dash():
+    text = open(os.path.join(EXAMPLES, "valid-minimal", "family.yml"), encoding="utf-8").read()
+    r = run([sys.executable, READER, "--holder", DEFAULT_HOLDER, "-"], stdin=text)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == expected("valid-minimal")
+
+
+def test_c1_a_file_it_cannot_read_exits_2(tmp_path):
+    assert run([sys.executable, READER, str(tmp_path / "nothing.yml")]).returncode == 2
+    big = tmp_path / "big.yml"
+    big.write_text("version: 1\n" + "#" * (64 * 1024) + "\n", encoding="utf-8")
+    assert run([sys.executable, READER, "--holder", DEFAULT_HOLDER, str(big)]).returncode == 2
+    latin = tmp_path / "latin.yml"
+    latin.write_bytes("version: 1\n# caf\xe9\n".encode("latin-1"))
+    assert run([sys.executable, READER, "--holder", DEFAULT_HOLDER, str(latin)]).returncode == 2
+    ok = os.path.join(EXAMPLES, "valid-minimal", "family.yml")
+    assert run([sys.executable, READER, "--holder", "not a slug", ok]).returncode == 2
+    assert run([sys.executable, READER]).returncode == 2
+
+
+def test_c1_a_bare_name_with_no_holder_is_refused():
+    reader = families()
+    _, errors = reader.read("version: 1\nfamilies:\n  shop:\n    repos: [shop-api]\n")
+    assert [(e["code"], e["line"]) for e in errors] == [("bad-shape", 4)]
+    assert "--holder" in errors[0]["message"]
+
+
+# The parser is a copy of daw_config's: both must read every input alike.
+PARITY = [
+    "a: 1\n",
+    "a: [x, 'y, z', 3]\n",
+    "a:\n  b:\n    c: true\n",
+    "a:\n  - x\n  - \"y\"\n",
+    "a:\n- x\n- y\nb: 2\n",
+    "# c\n---\na: b # c\n...\n",
+    "a: 'x' y\n",
+    "a: \"never closed\n",
+    "a: &x 1\n",
+    "a: *x\n",
+    "a: [x, [y]]\n",
+    "a: [x,, y]\n",
+    "a: [x\n",
+    "a:\n\tb: 1\n",
+    "a: 1\na: 2\n",
+    "a:\n",
+    "a:\n  b:\n    c:\n      d:\n        e: 1\n",
+    "a:\n  - b: 1\n",
+    "- x\n",
+    "9a: 1\n",
+    "a: 1\n---\nb: 2\n",
+    "a: 1\n...\nb: 2\n",
+    "a:\n  b: 1\n c: 2\n",
+    "a: |\n  x\n",
+    "a: -1\nb: false\nc: 'true'\n",
+]
+
+
+@pytest.mark.parametrize("text", PARITY)
+def test_c1_the_copied_parser_reads_as_daw_config_does(text):
+    reader = families()
+    config = load(os.path.join(ROOT, "daw", "scripts", "daw_config.py"), "daw_config_parity")
+
+    def outcome(module):
+        try:
+            return ("ok", module._parse(text))
+        except module.Invalid as exc:
+            return ("invalid", str(exc))
+    assert outcome(reader) == outcome(config)
+
+
+def test_c1_the_copied_parser_is_the_same_code():
+    """The same functions, word for word: a fix made to one and not the other
+    shows up here even for an input the list above does not try."""
+    import ast
+    import inspect
+    reader = families()
+    config = load(os.path.join(ROOT, "daw", "scripts", "daw_config.py"), "daw_config_source")
+    for name in ("_scalar", "_flow", "_value", "_empty", "_parse"):
+        ours = ast.dump(ast.parse(inspect.getsource(getattr(reader, name))))
+        theirs = ast.dump(ast.parse(inspect.getsource(getattr(config, name))))
+        assert ours == theirs, "%s differs from daw_config.%s" % (name, name)
+    assert reader.KEY.pattern == config.KEY.pattern
+    assert reader.MAX_DEPTH == config.MAX_DEPTH
+    assert reader.MAX_BYTES == config.MAX_BYTES

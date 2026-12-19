@@ -1,0 +1,9 @@
+version: 1
+tickets: planning
+families:
+  shop:
+    description: Catalogue and checkout
+    tickets: acme/shop-tickets
+    repos: [shop-api, shop-web]
+  ops:
+    repos: [deploy]

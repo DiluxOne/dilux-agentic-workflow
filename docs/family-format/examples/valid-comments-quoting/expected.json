@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "provider": "github",
+  "holder": "acme/factory",
+  "tickets": "acme/factory",
+  "families": [
+    {
+      "name": "api",
+      "description": "APIs",
+      "tickets": "acme/factory",
+      "repos": [
+        "acme/shop-api",
+        "acme/blog-api"
+      ]
+    },
+    {
+      "name": "web",
+      "description": "Front ends: the shop, the blog # not a comment",
+      "tickets": "acme/factory",
+      "repos": [
+        "acme/shop-web",
+        "acme/blog-web"
+      ]
+    }
+  ]
+}
