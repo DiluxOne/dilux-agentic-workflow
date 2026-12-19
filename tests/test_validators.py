@@ -1486,12 +1486,18 @@ def test_un_indice_multirepo_sano_pasa_y_deja_recibo(tmp_path):
     assert "Receipt:" in r.stdout, "a PASSED family index earned no receipt"
 
 
-def test_una_familia_de_un_solo_repo_es_un_ticket_comun(tmp_path):
+def test_una_familia_de_un_solo_repo_es_un_split(tmp_path):
+    """#107: one row is a split, as the ticket record's parts take it; a table
+    with no row at all is still refused."""
     solo = "\n".join(l for l in INDICE_FAMILIA.splitlines()
                      if "tienda-bff" not in l and "tienda-front" not in l)
     _, refused = _indice(tmp_path, solo)
-    assert _refuses(refused, "F-PRD-12"), \
-        "a one-repo initiative passed as multirepo: " + ("\n".join(refused) or "no refusals")
+    assert not _refuses(refused, "F-PRD-12"), \
+        "a one-repo split was refused: " + "\n".join(refused)
+    vacia = "\n".join(l for l in INDICE_FAMILIA.splitlines()
+                      if not l.startswith("| acme/"))
+    _, refused = _indice(tmp_path, vacia)
+    assert _refuses(refused, "F-PRD-12"), "an index with no row passed"
 
 
 def test_una_dependencia_fuera_de_la_tabla_es_refusada(tmp_path):

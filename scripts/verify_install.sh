@@ -2385,8 +2385,8 @@ cat > "$WLAW/bin/gh" <<'WLAWGH'
 import json, sys
 a = sys.argv[1:]
 if a[:2] == ["pr", "list"]:
-    print(json.dumps([{"number": 44, "headRefName": "feat/T-11-otra-cosa"},
-                      {"number": 45, "headRefName": "chore/T-1-row-api"}]))
+    print(json.dumps([{"number": 44, "headRefName": "feat/T-11-otra-cosa", "state": "MERGED"},
+                      {"number": 45, "headRefName": "chore/T-1-row-api", "state": "MERGED"}]))
     sys.exit(0)
 print("{}"); sys.exit(0)
 WLAWGH
@@ -2418,7 +2418,7 @@ if a[:1] == ["api"] and "/contents/" in arg:
            "| acme/child | T-1a | parte | none | active |\n")
     print(base64.b64encode(idx.encode()).decode()); sys.exit(0)
 if a[:2] == ["pr", "list"]:
-    print(json.dumps([{"number": 9, "headRefName": "feat/T-1a-cosa"}])); sys.exit(0)
+    print(json.dumps([{"number": 9, "headRefName": "feat/T-1a-cosa", "state": "MERGED"}])); sys.exit(0)
 sys.exit(1)
 WLAW2GH
 chmod +x "$WLAW/bin/gh"
@@ -2580,7 +2580,7 @@ rm -f "$WTT/.daw-state.json"
 git -C "$WTR/repo" remote set-url origin https://github.com/acme/child.git
 cat > "$WTR/bin/gh" <<'WTGH'
 #!/usr/bin/env python3
-print('[{"number": 7, "headRefName": "feat/T-9-x"}]')
+print('[{"number": 7, "headRefName": "feat/T-9-x", "state": "MERGED"}]')
 WTGH
 chmod +x "$WTR/bin/gh"
 echo "x = 1" > "$WTT/avance.py"
