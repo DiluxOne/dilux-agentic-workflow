@@ -367,3 +367,42 @@ def test_c3_version_1_is_read_and_a_missing_version_is_bad_shape():
     assert errors == [] and data["version"] == 1
     _, errors = reader.read("families:\n  shop:\n    repos: [a]\n", DEFAULT_HOLDER)
     assert [(e["code"], e["line"]) for e in errors] == [("bad-shape", 1)]
+
+
+# ── C4: the reader alone, with only Python ────────────────────────────────────
+
+
+def test_c4_the_reader_copied_alone_gives_the_same_results(tmp_path):
+    import shutil
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    copy = alone / "families.py"
+    shutil.copy(READER, copy)
+    env = {"PATH": os.environ.get("PATH", "")}
+    found = cases()
+    assert found, "no example to run"
+    for case in found:
+        here = run_reader(case)
+        there = run_reader(case, reader=str(copy), cwd=str(alone), env=env,
+                           python=(sys.executable, "-I"))
+        assert (there.stdout, there.returncode) == (here.stdout, here.returncode), case
+        assert here.returncode in (0, 1), case
+    assert sorted(os.listdir(alone)) == ["families.py"], "the reader wrote beside itself"
+
+
+def test_c4_every_import_is_from_the_standard_library():
+    import ast
+    tree = ast.parse(open(READER, encoding="utf-8").read())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "a relative import"
+            names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "__import__":
+            pytest.fail("the reader imports by __import__")
+    assert names, "no import found: the check reads nothing"
+    outside = sorted(n for n in names if n not in sys.stdlib_module_names)
+    assert not outside, "imports outside the standard library: %s" % outside
+    assert not names & {"socket", "urllib", "http", "subprocess", "os"}, sorted(names)
