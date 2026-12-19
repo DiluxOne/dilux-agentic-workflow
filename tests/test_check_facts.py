@@ -71,13 +71,15 @@ def section(*items, title="Facts about the code", level=2):
 
 
 def run(tmp_path, repo, text, *args, as_json=True, script=SCRIPT):
+    assert os.path.exists(str(script)), "%s does not exist" % script
     path = tmp_path / "text.md"
     path.write_text(text, encoding="utf-8")
     argv = [sys.executable, str(script), "--text", str(path), "--checkout", str(repo), *args]
     if as_json:
         argv.append("--json")
     r = subprocess.run(argv, capture_output=True, text=True)
-    data = json.loads(r.stdout) if as_json and r.stdout.strip() else None
+    assert r.stdout.strip(), "the script printed nothing: %s" % r.stderr[-500:]
+    data = json.loads(r.stdout) if as_json else None
     return r.returncode, data, r
 
 
@@ -559,6 +561,7 @@ def tree_of(base):
 
 
 def test_c6_the_schema_is_the_prds_shape_and_the_validator_bites():
+    assert os.path.exists(SCHEMA), "daw/check-facts.schema.json does not exist"
     with open(SCHEMA, encoding="utf-8") as fh:
         schema = json.load(fh)
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -574,6 +577,7 @@ def test_c6_the_schema_is_the_prds_shape_and_the_validator_bites():
 
 
 def test_c6_there_is_an_example_of_every_code_and_state():
+    assert os.path.isdir(EXAMPLES), "daw/rules/examples/check-facts/ does not exist"
     seen_codes, seen_states, args = set(), set(), set()
     for case in cases():
         with open(os.path.join(EXAMPLES, case, "expected.json"), encoding="utf-8") as fh:
@@ -657,6 +661,7 @@ def test_c7_a_checkout_below_the_top_of_its_repository_is_refused(tmp_path, gite
 
 def test_c7_anything_unexpected_is_exit_2_and_prints_no_text(monkeypatch, tmp_path, capsys):
     import importlib.util
+    assert os.path.exists(SCRIPT), "daw/scripts/check_facts.py does not exist"
     spec = importlib.util.spec_from_file_location("check_facts", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
