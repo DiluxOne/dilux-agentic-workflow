@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/family.schema.json",
+  "title": "A family file, normalised",
+  "description": "What daw/scripts/families.py prints for a valid family file (docs/FAMILY-FORMAT.md): every name in full, every default filled in, the families sorted by name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "provider", "holder", "tickets", "families"],
+  "properties": {
+    "version": {"const": 1},
+    "provider": {"enum": ["github", "azure"]},
+    "holder": {
+      "description": "The repository that holds the file.",
+      "type": "string",
+      "pattern": "^(?!-)(?!\\.\\.?/)[A-Za-z0-9._-]+(/(?!-)(?!\\.\\.?(/|$))[A-Za-z0-9._-]+){1,2}$"
+    },
+    "tickets": {
+      "description": "The repository that holds the tickets, by default.",
+      "type": "string",
+      "pattern": "^(?!-)(?!\\.\\.?/)[A-Za-z0-9._-]+(/(?!-)(?!\\.\\.?(/|$))[A-Za-z0-9._-]+){1,2}$"
+    },
+    "families": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "tickets", "repos"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "description": {"type": "string"},
+          "tickets": {
+            "type": "string",
+            "pattern": "^(?!-)(?!\\.\\.?/)[A-Za-z0-9._-]+(/(?!-)(?!\\.\\.?(/|$))[A-Za-z0-9._-]+){1,2}$"
+          },
+          "repos": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^(?!-)(?!\\.\\.?/)[A-Za-z0-9._-]+(/(?!-)(?!\\.\\.?(/|$))[A-Za-z0-9._-]+){1,2}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

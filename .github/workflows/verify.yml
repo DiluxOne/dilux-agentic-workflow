@@ -129,7 +129,8 @@ jobs:
   # per system and Python, under a 15-minute limit it had grown into: 8–10
   # minutes on macOS in the morning of 2026-12-18, 13–14 by the afternoon, and
   # #136 was cancelled at 15 for no fault of its own (#137). The suite is cut in
-  # units now, each pinned to the checks it owes (`UNITS` in the suite), and
+  # units now, each pinned to the checks it owes (declared in
+  # `scripts/totals.d/`, read by `scripts/suite_totals.py`), and
   # `suite_shards.py` holds the arithmetic: about a minute and a half per
   # hundred checks, the setup every shard pays, six minutes a shard. Growth adds
   # shards, never minutes, and nothing here is edited when it does. The values

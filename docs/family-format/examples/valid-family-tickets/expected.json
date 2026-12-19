@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "provider": "github",
+  "holder": "acme/factory",
+  "tickets": "acme/planning",
+  "families": [
+    {
+      "name": "ops",
+      "description": "",
+      "tickets": "acme/planning",
+      "repos": [
+        "acme/deploy"
+      ]
+    },
+    {
+      "name": "shop",
+      "description": "Catalogue and checkout",
+      "tickets": "acme/shop-tickets",
+      "repos": [
+        "acme/shop-api",
+        "acme/shop-web"
+      ]
+    }
+  ]
+}

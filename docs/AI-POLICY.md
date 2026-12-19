@@ -78,8 +78,8 @@ the underlying guarantee true has broken the only thing anyone is buying.
    the result. This is the single most common way a change here can be wrong and
    green at the same time.
 
-7. **Never make a failing check pass by weakening it.** Not by lowering
-   `EXPECT_CHECKS`, not by deleting a mutation, not by softening a fixture until
+7. **Never make a failing check pass by weakening it.** Not by lowering a
+   total declared in `scripts/totals.d/`, not by deleting a mutation, not by softening a fixture until
    only the fix's own reasoning is left standing. If a mutation survives, the
    hole is a missing check — the mutation is the measurement, and adjusting the
    measurement to fit the result is the one thing this repository cannot
@@ -126,8 +126,11 @@ the underlying guarantee true has broken the only thing anyone is buying.
 - Open a PR whose suite you did not run.
 - Open a PR with a rule file you cannot defend when a human asks "what will a
   model do differently after reading this?"
-- Open a PR that adjusts `EXPECT_CHECKS` or the mutation list without saying, in
-  the description, why the count moved.
+- Open a PR that adds or removes a check or a mutation without declaring it in
+  `scripts/totals.d/<issue>.txt`: an addition as `checks <unit> +1` or
+  `mutations +1`, a removal with what it removed and why
+  (`mutations -1 "<description>": <why>`), and the description of the PR saying
+  why the count moved.
 - Pipe review feedback into a model and round-trip the response back into the PR
   without reading it. It produces the most exhausting kind of thread, where a
   human reviewer is conversing with a chatbot via a person.

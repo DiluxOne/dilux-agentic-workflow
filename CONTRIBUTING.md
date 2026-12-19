@@ -129,8 +129,12 @@ Assumed, not merely tolerated — this is a tool for driving coding agents, buil
 with one. What it costs you is spelled out in [`docs/AI-POLICY.md`](docs/AI-POLICY.md),
 and two rules there catch almost everyone:
 
-- **Never make a failing check pass by weakening it.** Not `EXPECT_CHECKS`, not a
-  deleted mutation, not a softened fixture. A model told to "make CI green" goes
+- **Never make a failing check pass by weakening it.** Not a declared total in
+  `scripts/totals.d/` moved to fit, not a deleted mutation, not a softened fixture.
+  A check or a mutation you add is declared in `scripts/totals.d/<issue>.txt`
+  (`checks <unit> +1`, `mutations +1`); one you remove is declared there with
+  what and why (`checks <unit> -1 "<what it asserted>": <why>`), as
+  [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#declaring-a-check-or-a-mutation) says. A model told to "make CI green" goes
   for exactly this, and it is the one thing this repository cannot tolerate.
 - **No prompt-injection vectors, especially in `daw/`.** That directory is copied
   verbatim into other people's repositories and loaded into their agents. There

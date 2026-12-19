@@ -1,0 +1,12 @@
+{
+  "errors": [
+    {
+      "code": "bad-shape",
+      "line": 3
+    },
+    {
+      "code": "bad-shape",
+      "line": 6
+    }
+  ]
+}

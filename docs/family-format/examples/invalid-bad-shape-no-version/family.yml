@@ -1,0 +1,3 @@
+families:
+  shop:
+    repos: [shop-api]
