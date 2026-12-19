@@ -505,3 +505,90 @@ def test_c6_the_validators_hold_no_ceiling_of_their_own():
         src = open(os.path.join(SCRIPTS, name), encoding="utf-8").read()
         assert "LOOP_CEILING" not in src, name
         assert "gate_limit(" in src, name
+
+
+# ── C7: a corrupt state is reported parked: corrupt-state wherever listed ────
+
+def own_record(repo):
+    """FEAT-007's record with this repository's own row, as `daw new` writes it."""
+    import daw_tickets as dt
+    root = str(repo)
+    remote, ref = dt.registry(root)
+    tip = dt.fetch(root, remote, ref)
+    path = "%s/%s.md" % (dt.FOLDER, TICKET)
+    text = dt.render({"id": TICKET, "title": "the ticket", "tier": "FEATURE",
+                      "created-by": "t <t@t>", "created": "2026-01-01T00:00:00Z",
+                      "parts": [{"repo": dt.repo_name(root), "depends": [],
+                                 "status": "active"}]}, path)
+    assert dt._push(root, remote, dt._commit(root, tip, {path: text}, "record")) is None
+    dt.fetch(root, remote, ref)
+
+
+def row(repo):
+    import daw_tickets as dt
+    dt.fetch(str(repo))
+    return dt.load(str(repo), TICKET)["parts"][0]
+
+
+def test_c7_a_corrupt_state_is_parked_corrupt_state_in_the_hook_the_report_and_the_row(
+        tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path)
+    own_record(repo)
+    broken = dict(state(repo), phase="SOMEWHERE")
+    text = json.dumps(broken, indent=2) + "\n"
+    (repo / STATE).write_text(text)
+
+    r = post_hook(repo)
+    said = r.stdout + r.stderr
+    assert "FEAT-007 is parked: corrupt-state" in said, said
+    parked = daw_park.parked_of(str(repo), TICKET)
+    assert parked["reason"] == "corrupt-state" and "SOMEWHERE" in parked["detail"], parked
+    # Never written into the broken file.
+    assert (repo / STATE).read_text() == text
+    # The record's row says it, and the part keeps its status.
+    got = row(repo)
+    assert got["parked"] == "corrupt-state" and got["status"] == "active", got
+    # The report lists it.
+    r = daw(repo, "report", TICKET)
+    assert "parked: corrupt-state" in r.stdout, r.stdout + r.stderr
+    r = daw(repo, "report", TICKET, "--json")
+    assert json.loads(r.stdout)["parked"]["reason"] == "corrupt-state", r.stdout
+    # A second call says it again without a second push of the record.
+    pushes = git(origin, "rev-list", "--count", "daw/tickets")
+    r = post_hook(repo)
+    assert "corrupt" in r.stdout + r.stderr
+    assert git(origin, "rev-list", "--count", "daw/tickets") == pushes
+
+
+def test_c7_a_park_shows_in_the_record_and_the_report_and_an_unpark_clears_them(
+        tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    own_record(repo)
+    assert daw(repo, "park", TICKET, "--question", "Which currency?").returncode == 0
+    got = row(repo)
+    assert got["parked"] == "question" and got["status"] == "active", got
+    import daw_tickets as dt
+    text = git(repo, "show", "refs/remotes/origin/daw/tickets:daw/tickets/FEAT-007.md")
+    assert "| Repo | Depends on | Status | Parked |" in text
+    assert "| active | parked: question |" in text, text
+    assert "Which currency" not in text, "the record gets the reason, never the detail"
+    r = daw(repo, "report", TICKET)
+    assert "parked: question — Which currency?" in r.stdout, r.stdout
+    assert daw(repo, "unpark", TICKET, "--answer", "ARS").returncode == 0
+    assert "parked" not in row(repo)
+    r = daw(repo, "report", TICKET, "--json")
+    assert json.loads(r.stdout)["parked"] is None
+    assert "parked:" not in daw(repo, "report", TICKET).stdout
+    # A record written before the column reads as not parked.
+    three = dt.parse(text.replace(" Parked |", "").replace("--------|\n", "\n", 1)
+                     .replace(" parked: question |", ""), "r.md")
+    assert "parked" not in three["parts"][0]
+
+
+def test_c7_a_ticket_with_no_record_still_parks(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)          # the seeded record names another repo
+    r = daw(repo, "park", TICKET, "--question", "Which currency?")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert state(repo)["parked"]["reason"] == "question"
+    assert "row" in r.stderr, r.stderr

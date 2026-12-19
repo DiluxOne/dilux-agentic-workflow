@@ -372,6 +372,10 @@ def render(rep):
     lines.append("%d records untimed, left out" % rep["untimed"])
     models = rep["models"]
     lines.append("model: " + (models if isinstance(models, str) else ", ".join(models)))
+    if rep.get("parked"):
+        detail = rep["parked"].get("detail")
+        lines.append("parked: %s%s" % (rep["parked"].get("reason"),
+                                       (" — " + str(detail)[:300]) if detail else ""))
     if rep["not_measured"]:
         lines += ["", "Not measured on this tool"]
         lines += ["  - " + WHY[m] for m in rep["not_measured"]]
@@ -386,8 +390,20 @@ def report(repo, ticket, as_json):
         print("daw report: no ticket %s in %s" % (ticket, _state_file(repo, ticket)),
               file=sys.stderr)
         return 2
+    rep["parked"] = parked(repo, ticket)
     print(json.dumps(rep, indent=2) if as_json else render(rep))
     return 0
+
+
+def parked(repo, ticket):
+    """Why the ticket waits (#109), from `daw_park.parked_of`, the one reader;
+    None when it does not, or when this checkout has no state of it."""
+    sys.path.insert(0, _HERE)
+    import daw_park
+    try:
+        return daw_park.parked_of(repo, ticket)
+    except Exception:                                         # noqa: BLE001
+        return None
 
 
 def lease(args):

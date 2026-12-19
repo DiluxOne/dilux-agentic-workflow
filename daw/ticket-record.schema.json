@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/ticket-record.schema.json",
   "title": "The header of a ticket record: daw/tickets/<ID>.md on the branch daw/tickets",
-  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`) is checked in code. docs/TICKET-RECORDS.md describes the record.",
+  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`, with a fourth column `Parked` while a part is parked, #109) is checked in code. docs/TICKET-RECORDS.md describes the record.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "tier", "created-by", "created"],

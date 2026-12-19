@@ -342,9 +342,11 @@ STOP_AND_REPORT = (
 )
 
 
-def corrupt_state_reason(exc):
-    """One sentence of finding, one instruction, on every dialect."""
-    return ("DAW FSM found an ILLEGAL state file on disk: "
+def corrupt_state_reason(exc, ticket=None):
+    """One sentence of finding, one instruction, on every dialect. A ticket's
+    corrupt state is the reason it is parked (#109), said first."""
+    lead = "%s is parked: corrupt-state. " % ticket if ticket else ""
+    return (lead + "DAW FSM found an ILLEGAL state file on disk: "
             f"{str(exc).rstrip('.')}. This can come from a Bash/jq/sed write, which bypasses "
             "the pre-write hook, or from a write that was legal when it was made and is not "
             "legal now." + STOP_AND_REPORT)
@@ -378,6 +380,16 @@ def already_reported(state_path, reason):
     except OSError:
         pass
     return False
+
+
+def record_corrupt_row(state_path, ticket):
+    """`parked: corrupt-state` in the ticket record's row (#109), through
+    `daw_tickets`, the one writer. Bookkeeping: it never fails the hook."""
+    try:
+        import daw_tickets
+        daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None, "corrupt-state")
+    except Exception:                                         # noqa: BLE001
+        pass
 
 
 def count_review_rounds(state_path):
@@ -954,11 +966,20 @@ def main():
         # it is all there is — and saying it is still worth doing.
         _refuse = report_post if args.dialect in POST_CANNOT_BLOCK else deny
 
-        def refuse(dialect, reason):
+        _kind, _ticket = daw_state.kind_of(args.state)
+        _ticket = _ticket if _kind == "ticket" else None
+
+        def refuse(dialect, reason, corrupt=False):
             """Still refuses every time; says the whole finding only the first."""
             if already_reported(args.state, reason):
                 reason = ("DAW: the state file is still the corrupt one reported above. "
                           "STOP and wait for the user — nothing here is yours to repair.")
+                if corrupt and _ticket:
+                    reason = "%s is parked: corrupt-state. %s" % (_ticket, reason)
+            elif corrupt and _ticket:
+                # The first report only: the ticket record's row says it too,
+                # best effort, and never more than once per finding.
+                record_corrupt_row(args.state, _ticket)
             _refuse(dialect, reason)
 
         try:
@@ -967,7 +988,7 @@ def main():
             # `{exc}.` doubled the full stop on every reason that already ended
             # in one — which is most of them, and it is the first thing a user
             # sees when the net catches something.
-            refuse(args.dialect, corrupt_state_reason(exc))
+            refuse(args.dialect, corrupt_state_reason(exc, _ticket), corrupt=True)
         if reason:
             refuse(args.dialect, reason + STOP_AND_REPORT)
         # Block review rounds (#109): each new content of a failing
