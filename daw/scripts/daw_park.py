@@ -53,8 +53,8 @@ DETAIL_MAX = 500
 GOBACK = os.path.join(".daw-work", "goback-proposal.txt")
 # A review line that is a failure: `verifier:` or `arch:` followed by one of these.
 _REVIEW_LINE = re.compile(r"^\s*[-*]?\s*(verifier|arch)\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
-_FAILED_VERDICT = re.compile(r"(\bfail(?:s|ed|ing|ure)?\b|\breject(?:s|ed)?\b|❌|\bblock(?:ed)?\b)",
-                             re.IGNORECASE)
+# The verdict is the value's first word: `FAIL`, `FAILED`, `REJECTED` or ❌.
+_FAILED_VERDICT = re.compile(r"^[\s*_`>\[(]*(❌|fail|reject)", re.IGNORECASE)
 _REVIEW_FILE = re.compile(r"^review-block-([0-9]+)\.md$")
 
 

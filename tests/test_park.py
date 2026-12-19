@@ -187,3 +187,53 @@ def test_c1_a_state_without_parked_stays_valid():
             "by": "t <t@t>", "needs": "owner"}
     assert daw_state.validate_schema(dict(base, parked=good)) == []
     assert daw_state.validate_schema(dict(base, parked=dict(good, reason="bored")))
+
+
+# ── C2: a block whose review fails three rounds parks the ticket ─────────────
+
+def post_hook(repo):
+    return subprocess.run([sys.executable, HOOK, "--mode", "post", "--graph", GRAPH,
+                           "--repo", str(repo)], capture_output=True, text=True,
+                          cwd=str(repo), stdin=subprocess.DEVNULL)
+
+
+def review(repo, n, text):
+    (repo / ".daw-work" / ("review-block-%d.md" % n)).write_text(text)
+
+
+def test_c2_the_third_failed_round_of_a_block_parks_review_limit(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    review(repo, 2, "verifier: FAIL — the test of AC-01 never failed\narch: PASS\n")
+    r = post_hook(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # Writing the same content again is not a new round, and neither is a
+    # call that wrote nothing.
+    review(repo, 2, "verifier: FAIL — the test of AC-01 never failed\narch: PASS\n")
+    post_hook(repo)
+    post_hook(repo)
+    rounds = [j for j in journal(repo) if j.get("scope") == "review"]
+    assert [(j["key"], j["outcome"]) for j in rounds] == [("block 2", "failed")], rounds
+    # A passing review is a round, and not a failed one.
+    review(repo, 2, "verifier: PASS — no failing test left\narch: PASS\n")
+    post_hook(repo)
+    review(repo, 2, "verifier: PASS\narch: FAILED — the module reaches into another's tables\n")
+    post_hook(repo)
+    assert state(repo).get("parked") is None
+    review(repo, 2, "verifier: ❌ AC-02 untested\narch: PASS\n")
+    r = post_hook(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "review-limit", parked
+    assert "block 2" in parked["detail"], parked
+    assert origin_state(origin)["parked"]["reason"] == "review-limit"
+    assert "FEAT-007 is parked: review-limit" in r.stdout + r.stderr
+    rounds = [j for j in journal(repo) if j.get("scope") == "review"]
+    assert [j["outcome"] for j in rounds] == ["failed", "complete", "failed", "failed"]
+    assert all(len(j["digest"]) == 64 for j in rounds)
+
+
+def test_c2_review_rounds_follow_the_config(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, config="version: 2\nlimits:\n  review-rounds: 1\n")
+    review(repo, 1, "verifier: FAIL — nothing tested\narch: PASS\n")
+    post_hook(repo)
+    assert state(repo)["parked"]["reason"] == "review-limit"

@@ -380,6 +380,25 @@ def already_reported(state_path, reason):
     return False
 
 
+def count_review_rounds(state_path):
+    """The post hook's count of block review rounds (#109): the sentence of
+    the park when one round too many parked the ticket, else None."""
+    try:
+        kind, ticket = daw_state.kind_of(state_path)
+        if kind != "ticket" or not os.path.isfile(state_path):
+            return None
+        root = daw_state.root_of(state_path)
+        import daw_park
+        with open(os.devnull, "w") as quiet:
+            if daw_park.record_reviews(root, ticket, err=quiet) is None:
+                return None
+        parked = daw_park.parked_of(root, ticket)
+        return (daw_park.describe(ticket, parked) + ". " + daw_park.remedy(ticket, parked)
+                if parked else None)
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
 def report_post(dialect, reason):
     """Say it where a refusal is not available. Exits 0 on purpose."""
     if dialect == "copilot":
@@ -951,6 +970,13 @@ def main():
             refuse(args.dialect, corrupt_state_reason(exc))
         if reason:
             refuse(args.dialect, reason + STOP_AND_REPORT)
+        # Block review rounds (#109): each new content of a failing
+        # `.daw-work/review-block-N.md` is one round, and at
+        # `limits.review-rounds` the ticket is parked. Bookkeeping: it never
+        # fails the hook, and says only a park.
+        _parked = count_review_rounds(args.state)
+        if _parked:
+            notice_post(args.dialect, "DAW: " + _parked)
         # Detection, not prevention, and deliberately not a refusal: the shell
         # bypasses the pre-write guard, and DAW cannot tell the agent's shell
         # from the user's own editing in another terminal. See
