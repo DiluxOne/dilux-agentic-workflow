@@ -877,11 +877,23 @@ ESCAPE = "the archive tried to write outside the sweep"
 
 
 def _az_slug(slug):
-    """(org, project, repo) of an `org/project/repo` slug az may be given, or None."""
+    """(org, project, repo) of an `org/project/repo` slug az may be given, or None.
+    Azure DevOps names may hold spaces (`My Project`), as `file_at_default` takes."""
     parts = slug.split("/") if isinstance(slug, str) else []
-    if len(parts) != 3 or not _az_safe(*parts) or ".." in parts:
+    if len(parts) != 3 or not _az_safe(*parts) or any(p in (".", "..") for p in parts):
         return None
     return tuple(parts)
+
+
+def _shape(slug):
+    """2 for an `owner/repo` gh may be given, 3 for an `org/project/repo` az
+    may be given, None for anything else: nothing is asked."""
+    parts = slug.split("/") if isinstance(slug, str) else []
+    if len(parts) == 2 and all(_GH_PART.match(p) and ".." not in p for p in parts):
+        return 2
+    if _az_slug(slug) is not None:
+        return 3
+    return None
 
 
 def head_at_default(slug, cwd=None, env=None, why=None):
@@ -889,15 +901,13 @@ def head_at_default(slug, cwd=None, env=None, why=None):
     or NO_VERDICT. `owner/repo` is GitHub, `org/project/repo` Azure DevOps;
     the branch is whatever the forge names as its default."""
     with _using(env):
-        if not _slug_ok(slug):
+        shape = _shape(slug)
+        if shape is None:
             return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
         cwd = cwd or os.getcwd()
-        if len(slug.split("/")) == 2:
+        if shape == 2:
             return _gh_head(slug, cwd, why)
-        parts = _az_slug(slug)
-        if parts is None:
-            return _say(why, "`%s` cannot be handed to az" % slug)
-        org, project, repo = parts
+        org, project, repo = _az_slug(slug)
         common = ["--org", _az_org({"org": org}), "--detect", "false", "-o", "json"]
         branch = _az_default_branch(project, repo, common, cwd, why)
         if branch is NO_VERDICT:
@@ -1120,7 +1130,8 @@ def tree_at(slug, sha, dest, cwd=None, env=None, why=None):
     import shutil
     import tempfile
     with _using(env):
-        if not _slug_ok(slug):
+        shape = _shape(slug)
+        if shape is None:
             return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
         if not (isinstance(sha, str) and _SHA.match(sha)):
             return _say(why, "`%s` is not a commit" % (sha,))
@@ -1131,7 +1142,7 @@ def tree_at(slug, sha, dest, cwd=None, env=None, why=None):
         scratch = tempfile.mkdtemp(prefix="daw-archive-")
         try:
             archive = os.path.join(scratch, "export")
-            if len(slug.split("/")) == 2:
+            if shape == 2:
                 kind = _gh_tarball(slug, sha, archive, cwd, why)
             else:
                 kind = _az_zip(slug, sha, archive, cwd, why)

@@ -1327,3 +1327,14 @@ def test_c6_mutate_names_one_mutation_per_azure_path_of_90():
         for path in paths:
             hits = [label for label in labels if path in label]
             assert len(hits) == 1, f"the Azure path {path!r} has {len(hits)} mutations: {hits}"
+
+
+def test_c6_an_azure_project_named_with_a_space_is_asked(tmp_path, monkeypatch):
+    # Azure DevOps names may hold spaces; az takes them as one argv element.
+    need_90()
+    routes = {k.replace("--project Shop", "--project My Shop"): v
+              for k, v in _az_head_routes().items()}
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", routes)
+    assert forge.head_at_default("acme/My Shop/api", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "trunk"}
+    assert fakes.calls("az")[0][fakes.calls("az")[0].index("--project") + 1] == "My Shop"
