@@ -367,3 +367,37 @@ def test_c4_another_reason_unparked_does_not_reset_the_gate_counter(tmp_path, en
     assert daw_park.failures(str(repo), TICKET, "gate", "docs/daw/specs/spec-FEAT-007.md") == 2
     validate(VALIDATE_SPEC, repo, spec)
     assert state(repo)["parked"]["reason"] == "gate-limit"
+
+
+# ── C5: a run that moved nothing is no_progress, and parks ───────────────────
+
+def test_c5_a_clean_run_with_no_transition_is_no_progress_and_parks(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path)
+    got = daw_park.record_run(str(repo), TICKET, "complete", 600, "DEFINE", "DEFINE")
+    assert got == {"outcome": "no_progress", "parked": "no-progress"}, got
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "no-progress" and parked["needs"] == "owner", parked
+    assert origin_state(origin)["parked"]["reason"] == "no-progress"
+    runs = [j for j in journal(repo) if j.get("scope") == "run"]
+    assert len(runs) == 1 and runs[0]["outcome"] == "no_progress", runs
+    assert runs[0]["seconds"] == 600 and runs[0]["key"] == TICKET
+
+
+def test_c5_a_run_that_moved_parks_nothing_and_each_outcome_parks_its_reason(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path)
+    got = daw_park.record_run(str(repo), TICKET, "complete", 60, "CLASSIFY", "DEFINE")
+    assert got == {"outcome": "complete", "parked": None}, got
+    assert state(repo).get("parked") is None
+    # The run's record is committed and pushed even when nothing parks.
+    assert any(j.get("scope") == "run" for j in
+               (json.loads(l) for l in git(origin, "show", "%s:%s" % (BRANCH, JOURNAL))
+                .splitlines()))
+    for outcome, reason in (("stopped", "stopped"), ("failed", "error")):
+        got = daw_park.record_run(str(repo), TICKET, outcome, 60, "DEFINE", "DEFINE")
+        assert got == {"outcome": outcome, "parked": reason}, got
+        assert state(repo)["parked"]["reason"] == reason
+        assert daw(repo, "unpark", TICKET, "--answer", "go on").returncode == 0
+    with pytest.raises(ValueError):
+        daw_park.record_run(str(repo), TICKET, "running", 1, "DEFINE", "DEFINE")
