@@ -1,0 +1,197 @@
+"""#104: who works a ticket, across machines: take, the heartbeat, the lease.
+
+Every test runs against a local bare repository standing in for origin and two
+clones standing in for two machines. The clock and the process table are
+fakes passed to `daw_lease`, never read from the environment. No model, no
+network.
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+DAW = os.path.join(SCRIPTS, "daw.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+TICKET = "FEAT-007"
+BRANCH = "feat/FEAT-007-product-catalog"
+STATE = "daw/tickets/FEAT-007/state.json"
+
+sys.path.insert(0, SCRIPTS)
+import daw_lease  # noqa: E402
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    yield home
+    # A heartbeat a test started ends when its pid file goes.
+    for path in glob.glob(str(tmp_path / "*" / ".daw-sessions" / "heartbeat" / "*.pid")):
+        os.unlink(path)
+
+
+class Clock:
+    """The taker's clock: seconds since the epoch, moved by the test."""
+
+    def __init__(self, at=2_000_000_000):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+class Procs:
+    """A process table: pid -> start time; a pid that is not in it is gone."""
+
+    def __init__(self, table=None):
+        self.table = dict(table or {})
+
+    def started(self, pid):
+        return self.table.get(pid)
+
+
+def make_origin(tmp_path):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "-q", "-b", "main")
+    (seed / "README.md").write_text("# project\n")
+    (seed / ".gitignore").write_text(".daw-sessions/\n.daw-work/\n.daw-journal.jsonl\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "init")
+    git(seed, "remote", "add", "origin", str(origin))
+    git(seed, "push", "-q", "origin", "main")
+    return origin
+
+
+def clone(tmp_path, origin, name):
+    path = tmp_path / name
+    git(tmp_path, "clone", "-q", str(origin), str(path))
+    return path
+
+
+def transition(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def daw(repo, *args):
+    return subprocess.run([sys.executable, DAW, *args, "--repo", str(repo)],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def open_ticket(repo):
+    """FEAT-007 in DEFINE, its folder committed and pushed (C1)."""
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                   "--title", "the ticket", "--branch-name", "product-catalog",
+                   "--action", "classified: a feature", "--write")
+    assert r.returncode == 0, r.stderr
+
+
+def live(repo, session, pid=None, started=None):
+    """The record session-start writes: the harness's pid and its start time."""
+    pid = os.getpid() if pid is None else pid
+    started = daw_lease.ProcessTable().started(pid) if started is None else started
+    path = repo / ".daw-sessions" / "live" / (session + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": pid, "pid_started": started}))
+
+
+def origin_state(origin):
+    return json.loads(git(origin, "show", "%s:%s" % (BRANCH, STATE)))
+
+
+def two_machines(tmp_path):
+    origin = make_origin(tmp_path)
+    a = clone(tmp_path, origin, "a")
+    open_ticket(a)
+    b = clone(tmp_path, origin, "b")
+    return origin, a, b
+
+
+# ── C2: two takers at once, exactly one push lands ───────────────────────────
+
+def test_c2_two_clones_take_at_once_and_exactly_one_owns_it(tmp_path, env):
+    origin, a, b = two_machines(tmp_path)
+    live(a, "session-a")
+    live(b, "session-b")
+    # The race, made certain: B has read origin and built its take when A's
+    # take lands, from inside B's own push (a pre-push hook runs A's).
+    hook = b / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n"
+                    "[ -f '%(m)s' ] && exit 0\ntouch '%(m)s'\n"
+                    "'%(py)s' '%(daw)s' take %(t)s --session session-a --repo '%(a)s' "
+                    ">/dev/null 2>&1\nexit 0\n"
+                    % {"m": tmp_path / "raced", "py": sys.executable, "daw": DAW,
+                       "t": TICKET, "a": a})
+    hook.chmod(0o755)
+
+    r = daw(b, "take", TICKET, "--session", "session-b")
+    assert (tmp_path / "raced").exists()
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "taken by t <t@t> (session session-a" in r.stderr, r.stderr
+
+    owner = origin_state(origin)["owner"]
+    assert owner["session"] == "session-a"
+    assert owner["who"] == "t <t@t>" and owner["pid"] == os.getpid()
+    takes = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert sum("take FEAT-007" in s for s in takes) == 1, takes
+    # B kept nothing of its take: its branch is not ahead of origin and its
+    # folder names no owner.
+    assert git(b, "rev-list", "--count", "origin/%s..HEAD" % BRANCH) == "0"
+    assert json.loads((b / STATE).read_text()).get("owner") is None
+    assert git(b, "status", "--porcelain", "--", "daw/") == ""
+
+
+def test_c2_an_unowned_ticket_is_taken_and_its_heartbeat_starts(tmp_path, env):
+    origin, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    clock = Clock()
+    said = daw_lease.take(str(a), TICKET, "session-a", now=clock(), proc=Procs(),
+                          host="host-a", spawn=None)
+    assert "session-a" in said
+    owner = origin_state(origin)["owner"]
+    assert owner == {"who": "t <t@t>", "session": "session-a", "host": "host-a",
+                     "pid": os.getpid(), "pid_started": owner["pid_started"],
+                     "taken_at": daw_lease.iso(clock())}
+    sys.path.insert(0, SCRIPTS)
+    import daw_state
+    assert daw_state.validate_schema(origin_state(origin)) == []
+    beat = git(origin, "log", "-1", "--format=%s%n%ct", "refs/daw/heartbeat/" + TICKET)
+    assert beat.splitlines() == ["daw heartbeat FEAT-007 session=session-a", str(clock())]
+    # The ticket branch got the take, and no keep-alive commit.
+    assert git(origin, "log", "-1", "--format=%s", BRANCH).endswith("take FEAT-007 (session-a)")
+
+
+def test_c2_take_refuses_without_origin_and_without_a_live_record(tmp_path, env):
+    _, a, _ = two_machines(tmp_path)
+    with pytest.raises(daw_lease.Refused, match="no record of its process"):
+        daw_lease.take(str(a), TICKET, "session-a", spawn=None)
+    live(a, "session-a")
+    git(a, "remote", "remove", "origin")
+    with pytest.raises(daw_lease.Refused, match="no remote `origin`"):
+        daw_lease.take(str(a), TICKET, "session-a", spawn=None)

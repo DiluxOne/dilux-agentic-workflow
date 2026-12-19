@@ -18,6 +18,38 @@
       "enum": ["github", "azure"],
       "x-daw-levels": ["organization", "repository"],
       "x-daw-merge": "own"
+    },
+    "tickets": {
+      "description": "How a ticket is reserved across machines (#104): its owner's heartbeat and the lease after which a silent owner is orphaned. docs/METHOD.md, \"Tickets on origin\".",
+      "type": "object",
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "own",
+      "properties": {
+        "heartbeat-minutes": {
+          "description": "How often the owner's session moves refs/daw/heartbeat/<ID> on origin.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 5,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        },
+        "lease-minutes": {
+          "description": "How long a heartbeat keeps its owner alive: older than this plus the clock tolerance, by the taker's clock, the reservation is orphaned.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 30,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "lower"
+        },
+        "clock-tolerance-minutes": {
+          "description": "The drift between two machines' clocks the lease absorbs. Machines are expected to keep their clocks synchronised.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 5,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        }
+      }
     }
   }
 }

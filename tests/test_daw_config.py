@@ -15,6 +15,12 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+
+# The schema's defaults every effective config carries (#104's `tickets.*`).
+TICKETS = {"tickets": {"heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}}
+SHOWN = {"tickets.heartbeat-minutes": {"value": 5, "level": "default"},
+         "tickets.lease-minutes": {"value": 30, "level": "default"},
+         "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}}
 INIT = os.path.join(SCRIPTS, "daw_init.py")
 BOOT = os.path.join(SCRIPTS, "session-boot.py")
 
@@ -99,7 +105,7 @@ def test_init_writes_a_config_that_passes_its_schema(repo):
     path = repo / ".daw" / "config.yml"
     data = daw_config.parse(path.read_text())
     assert daw_config.validate(data, json.load(open(daw_config.SCHEMA))) == []
-    assert daw_config.load(str(repo)) == {"version": 1}
+    assert daw_config.load(str(repo)) == {"version": 1, **TICKETS}
 
 
 def test_init_never_replaces_a_config_without_force(repo):
@@ -109,7 +115,7 @@ def test_init_never_replaces_a_config_without_force(repo):
     assert out.returncode == 1 and "--force" in out.stderr
     assert daw_config.forge(str(repo)) == "azure"
     assert init(repo, "--force").returncode == 0
-    assert daw_config.load(str(repo)) == {"version": 1}
+    assert daw_config.load(str(repo)) == {"version": 1, **TICKETS}
 
 
 def test_init_refuses_while_a_ticket_is_running(repo):
@@ -185,7 +191,7 @@ def test_the_forge_key_validates(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
     assert _forge(str(repo)) == value
-    assert daw_config.load(str(repo)) == {"version": 1, "forge": value}
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": value, **TICKETS}
 
 
 def test_no_forge_key_lets_the_remote_decide(repo):
