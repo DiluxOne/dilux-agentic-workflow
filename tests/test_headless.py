@@ -76,6 +76,48 @@ def test_c1_hooks_under_headless_are_what_the_documentation_says():
                    "codex": False, "gemini": False, "cursor": "unverified"}, got
 
 
+def eval_runner():
+    """evals/runner.py, loaded as the eval tests load it."""
+    import importlib.util
+    pytest.importorskip("yaml")
+    spec = importlib.util.spec_from_file_location("daw_eval_runner_110",
+                                                  os.path.join(ROOT, "evals", "runner.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ── C1: the eval reads the same profiles ─────────────────────────────────────
+#
+# The command an eval turn runs is built from `adapters/<tool>/adapter.json`'s
+# `headless` profile plus the eval's own plumbing. These pin each tool's turn
+# byte for byte, so moving the profile out of the runner changed no scenario.
+
+def test_c1_the_eval_turns_are_the_ones_they_were_before_the_profiles_moved(tmp_path):
+    runner = eval_runner()
+    repo, home = tmp_path / "repo", tmp_path / "home"
+    _, cmd, _ = runner.agent_turn_cmd(["claude"], "m1", "s1", "hola", repo=repo)
+    assert cmd == ["claude", "--permission-mode", "bypassPermissions", "--output-format", "json",
+                   "--model", "m1", "--resume", "s1", "-p", "hola"]
+    _, cmd, env = runner.agent_turn_cmd(["opencode"], "m1", "s1", "hola", repo=repo)
+    assert cmd == ["opencode", "run", "--auto", "--format", "json", "-m", "m1", "-s", "s1",
+                   "--dir", str(repo), "hola"]
+    assert env["PWD"] == str(repo)
+    _, cmd, _ = runner.agent_turn_cmd(["copilot"], "m1", "s1", "hola", repo=repo, home=home)
+    assert cmd == ["copilot", "--allow-all", "--no-color", "--stream", "off", "--model", "m1",
+                   "--resume=s1", "-C", str(repo), "-p", "hola"]
+
+
+def test_c1_the_eval_reads_the_adapter_profile_not_a_copy_of_its_own(tmp_path):
+    runner = eval_runner()
+    prof = runner.headless_profile("claude")
+    assert prof is not None and prof["argv"][0] == "claude"
+    moved = dict(prof, model_arg=["--use-model", "{model}"])
+    cli = runner.eval_cli("claude", moved, runner.EVAL_EXTRAS["claude"])
+    assert cli["model"] == ["--use-model", "{model}"]
+    assert runner.AGENT_CLIS["claude"]["model"] == prof["model_arg"]
+
+
 # ── The fake tool: a stub that runs tests/fixtures/fake_tool.py ──────────────
 
 FAKE = os.path.join(ROOT, "tests", "fixtures", "fake_tool.py")
