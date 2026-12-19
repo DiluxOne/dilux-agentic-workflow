@@ -386,6 +386,30 @@ blocks force pushes and deletion and requires no pull request; on Azure DevOps a
 push (rewrite history and delete branches)" and no required-reviewer policy. `daw new` creates the
 branch too when it is missing, so skipping this step loses only the printed protection.
 
+### The worker's identity: `worker.identity` and `run.full-access`
+
+DAW's unattended worker (`daw worker` and `daw run`, which come in later versions) acts as an
+identity of its own, never as the person whose machine it runs on. Both keys are the
+organization's, `fixed`:
+
+```yaml
+version: 2
+worker:
+  identity:
+    name: DAW Worker                 # the author and committer of the worker's commits
+    email: daw-worker@example.org
+    github: your-org-daw[bot]        # the GitHub App or machine user it acts as
+    azure: daw-worker@your-org       # the service principal or account on Azure DevOps
+run:
+  full-access: false                 # true: the tool's widest permission mode, only with DAW_ISOLATED=1
+```
+
+A worker refuses to start without `worker.identity`. Its forge credentials never go in the file:
+they come from `DAW_GITHUB_TOKEN` and `DAW_AZURE_TOKEN` in its environment, or from the forge
+CLI's login of the account it runs as. Interactive sessions keep your own identity.
+[worker.md](worker.md) says how to create the identity on each forge, the permissions it needs, and
+the tool's own login for unattended runs.
+
 ### Protecting the workspace's config
 
 The workspace's `.daw/config.yml` decides the rules of every member, so changing it should need

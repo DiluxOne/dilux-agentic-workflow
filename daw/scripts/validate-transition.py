@@ -45,6 +45,7 @@ if _branch is None:
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_state  # noqa: E402
+import daw_worker  # noqa: E402  (no credential in a journal line, #111)
 
 # Verbs that mean a tool is writing. Matched as substrings because every tool
 # spells it differently — `Write`, `write_file`, `create_file`, `apply_patch`,
@@ -3174,7 +3175,7 @@ def _journal_append(state_path, lines):
         with open(journal_path(state_path), "a", encoding="utf-8") as fh:
             _lock(fh)
             for line in lines:
-                fh.write(json.dumps(_stamp(line), sort_keys=True) + "\n")
+                fh.write(daw_worker.journal_line(_stamp(line)) + "\n")
     except (OSError, TypeError, ValueError):
         pass
 
@@ -3264,7 +3265,7 @@ def record_journal(state_path):
                               "ticket": state.get("ticket"),
                               "phase": phase_now})
             for line in lines:
-                fh.write(json.dumps(_stamp(line), sort_keys=True) + "\n")
+                fh.write(daw_worker.journal_line(_stamp(line)) + "\n")
     except (OSError, TypeError, ValueError):
         pass
     if daw_state.kind_of(state_path)[0] == "ticket":
@@ -3300,7 +3301,7 @@ def _mirror_transitions(state_path, history):
                     continue
                 if entry.get("ticket") != ticket or any(_same_entry(entry, e) for e in seen):
                     continue
-                fh.write(json.dumps(entry, sort_keys=True) + "\n")
+                fh.write(daw_worker.journal_line(entry) + "\n")
                 seen.append(entry)
     except (OSError, TypeError, ValueError):
         pass
