@@ -183,7 +183,8 @@ declared ID, `Undeclared:` and `Writers:`). Validate it:
 python3 .daw/scripts/impact_scan.py --validate .daw-work/impact-scan-{ticket}.md --spec docs/daw/specs/spec-{ticket}.md
 ```
 
-It passes when the digest is the spec's as sealed now, every declared ID has its line, nothing is
+It passes when the header names the ticket's own spec (`docs/daw/specs/spec-<ticket>.md` or
+`fix-<ticket>.md`), the digest is that spec's as sealed now, every declared ID has its line, nothing is
 refuted, and every undeclared claim and every writers search judged wrong has its reply in the spec
 (`IMP-NN → …`, under `## Decisions`). A reply edits the spec, so validate the spec again and run the
 scanner again. The PLAN → CODE edge refuses a new spec with no receipt for the scan's current content
@@ -318,7 +319,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 2. Identify the root cause.
 3. Identify the files affected.
 4. Design the correction.
-5. **Impact check** (apply the same 5 checks as FEATURE — see the section above). For FIX, the most
+5. **Impact check** (apply the same 6 checks as FEATURE — see the section above). For FIX, the most
    relevant checks are: siblings (other implementations), callers (functions with a modified
    signature), and similar patterns.
 6. Run `daw-threat-modeling` on the proposed design.

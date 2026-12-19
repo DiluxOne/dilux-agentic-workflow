@@ -224,11 +224,12 @@ parsed by `check_facts.py` (#150), never by a second reader; F-SPEC-17 to F-SPEC
 | F-SPEC-26 | New piece with nothing that runs it | A block whose **Files** marks a file that is not a test `(new)`/`(nuevo)`, or that carries a **New piece** label, has a **Runs it** part with `run by: …` (what calls or starts it) and `dead if: …` (what could leave it dead with no error), and a **Required tests** item marked `entry point`. Otherwise → FAIL naming the block and what is missing. | A new piece nothing calls passes every unit test and does nothing; only a test through the real entry point notices. |
 
 **Before PLAN ends.** For a new Spec, `daw-impact-scanner` writes `.daw-work/impact-scan-<ticket>.md`
-(the Spec's digest, one `holds|refuted` line per declared ID, `Undeclared:` and `Writers:`), and
-`impact_scan.py --validate` writes its receipt; the PLAN → CODE edge refuses without it
-(`impact_scan_receipt_missing`). **After.** On every edge forward out of CODE or VERIFY, and in
+(the ticket's own Spec, `docs/daw/specs/spec-<ticket>.md` or `fix-<ticket>.md`, and its digest,
+one `holds|refuted` line per declared ID, `Undeclared:` and `Writers:`), and
+`impact_scan.py --validate` writes its receipt; the PLAN → CODE edge refuses without it, or with a
+scan of any other file (`impact_scan_receipt_missing`). **After.** On every edge forward out of CODE or VERIFY, and in
 `daw verify` (`V6-facts`), the facts are checked again when the branch's merge base with the default
-branch moved; a fact that no longer holds is named `unverified` until the Spec is corrected in PLAN
+branch moved, against that new merge base (never HEAD, whose code the branch's own blocks rewrite); a fact that no longer holds is named `unverified` until the Spec is corrected in PLAN
 and validated again (`daw_facts.py`).
 
 ### 2.6 The OpenSpec bridge
