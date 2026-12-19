@@ -22,7 +22,14 @@ EXAMPLES = os.path.join(ROOT, "docs", "family-format", "examples")
 DEFAULT_HOLDER = "acme/factory"
 
 
+def need(path):
+    """An assertion, not a crash, when a file the feature adds is missing: the
+    "Test first" check reads only a failed assertion as the feature missing."""
+    assert os.path.exists(path), "%s is missing" % os.path.relpath(path, ROOT)
+
+
 def load(path, name):
+    need(path)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -35,10 +42,10 @@ def families():
 
 def cases():
     """Every example: its name, its directory, and whether it is valid."""
-    if not os.path.isdir(EXAMPLES):
-        return []
-    return sorted(name for name in os.listdir(EXAMPLES)
-                  if os.path.isfile(os.path.join(EXAMPLES, name, "family.yml")))
+    found = sorted(name for name in (os.listdir(EXAMPLES) if os.path.isdir(EXAMPLES) else [])
+                   if os.path.isfile(os.path.join(EXAMPLES, name, "family.yml")))
+    # With no example, one case that fails, rather than none that is skipped.
+    return found or ["valid-the-examples-are-missing"]
 
 
 def holder_args(case):
@@ -57,11 +64,14 @@ def run(argv, cwd=None, env=None, stdin=None):
 
 
 def run_reader(case, reader=READER, cwd=None, env=None, python=(sys.executable,)):
+    need(reader)
+    need(os.path.join(EXAMPLES, case, "family.yml"))
     return run(list(python) + [reader] + holder_args(case)
                + [os.path.join(EXAMPLES, case, "family.yml")], cwd=cwd, env=env)
 
 
 def expected(case):
+    need(os.path.join(EXAMPLES, case, "expected.json"))
     return json.load(open(os.path.join(EXAMPLES, case, "expected.json"), encoding="utf-8"))
 
 
@@ -107,6 +117,7 @@ def schema_errors(value, schema, where="$"):
 
 
 def validate(value):
+    need(SCHEMA)
     schema = json.load(open(SCHEMA, encoding="utf-8"))
     errors = schema_errors(value, schema)
     try:
@@ -123,7 +134,7 @@ def validate(value):
 
 def test_c1_the_examples_are_there_both_valid_and_invalid():
     assert os.path.isdir(EXAMPLES), "%s is missing" % EXAMPLES
-    found = cases()
+    found = [c for c in cases() if os.path.isdir(os.path.join(EXAMPLES, c))]
     assert [c for c in found if c.startswith("valid-")], "no valid example in %s" % EXAMPLES
     assert [c for c in found if c.startswith("invalid-")], "no invalid example in %s" % EXAMPLES
     for case in found:
@@ -173,6 +184,7 @@ def test_c1_the_schema_refuses_what_is_not_the_normalised_form():
 
 def test_c1_read_is_a_pure_function_of_the_text():
     reader = families()
+    need(os.path.join(EXAMPLES, "valid-minimal", "family.yml"))
     text = open(os.path.join(EXAMPLES, "valid-minimal", "family.yml"), encoding="utf-8").read()
     data, errors = reader.read(text, DEFAULT_HOLDER)
     assert errors == [] and data == expected("valid-minimal")
@@ -181,6 +193,8 @@ def test_c1_read_is_a_pure_function_of_the_text():
 
 
 def test_c1_stdin_is_read_with_a_dash():
+    need(READER)
+    need(os.path.join(EXAMPLES, "valid-minimal", "family.yml"))
     text = open(os.path.join(EXAMPLES, "valid-minimal", "family.yml"), encoding="utf-8").read()
     r = run([sys.executable, READER, "--holder", DEFAULT_HOLDER, "-"], stdin=text)
     assert r.returncode == 0, r.stderr
@@ -374,6 +388,7 @@ def test_c3_version_1_is_read_and_a_missing_version_is_bad_shape():
 
 def test_c4_the_reader_copied_alone_gives_the_same_results(tmp_path):
     import shutil
+    need(READER)
     alone = tmp_path / "alone"
     alone.mkdir()
     copy = alone / "families.py"
@@ -392,6 +407,7 @@ def test_c4_the_reader_copied_alone_gives_the_same_results(tmp_path):
 
 def test_c4_every_import_is_from_the_standard_library():
     import ast
+    need(READER)
     tree = ast.parse(open(READER, encoding="utf-8").read())
     names = set()
     for node in ast.walk(tree):
@@ -490,7 +506,7 @@ def test_c5_every_fault_is_in_the_mutation_list_and_edits_the_reader():
     missing = [label for label in FAULTS if label not in labels]
     assert not missing, "no fault in mutate.py --list for: %s" % missing
     known = mutation_list()
-    for label in FAULTS:
+    for label in [label for label in FAULTS if label in known]:
         probe = known[label].probe
         assert probe[1] == "daw/scripts/families.py", (label, probe[1])
 
@@ -502,10 +518,13 @@ def test_c5_the_rules_hold_without_a_fault(tmp_path):
 @pytest.mark.parametrize("label", sorted(FAULTS))
 def test_c5_each_fault_is_caught(tmp_path, label):
     import shutil
+    need(READER)
     root = tmp_path / "copy"
     (root / "daw" / "scripts").mkdir(parents=True)
     shutil.copy(READER, root / "daw" / "scripts" / "families.py")
-    fault = mutation_list()[label]
+    known = mutation_list()
+    assert label in known, "no fault in mutate.py for: %s" % label
+    fault = known[label]
     assert fault(str(root)) is None, "the fault no longer applies"
     with pytest.raises((AssertionError, json.JSONDecodeError, KeyError, TypeError)):
         reader_holds(str(root / "daw" / "scripts" / "families.py"), str(tmp_path / "work"))
