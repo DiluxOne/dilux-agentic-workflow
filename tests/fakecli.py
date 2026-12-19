@@ -6,7 +6,8 @@ file and answers from `routes`, a dict whose keys are argv prefixes joined by
 spaces; the longest prefix that matches wins, and each value is
 `{"out": str, "err": str, "rc": int, "sleep": float}`. An argv no route
 matches exits 1 with `no route` on stderr, so a call nobody expected is a
-failure, never an empty answer.
+failure, never an empty answer. `.cwds(name)` is the directory each call ran
+in: the repository the forge's CLI would have resolved.
 """
 import json
 import os
@@ -18,6 +19,8 @@ import json, os, sys, time
 args = sys.argv[1:]
 with open({calls!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
+with open({calls!r} + ".cwd", "a") as fh:
+    fh.write(os.getcwd() + "\n")
 with open({routes!r}) as fh:
     routes = json.load(fh)
 line = " ".join(args)
@@ -88,6 +91,14 @@ class FakeCLI:
         self._write("git", _GIT.format(py=sys.executable, calls=self._calls("git"),
                                        real=self.real_git))
         return self
+
+    def cwds(self, name):
+        """The directory each call of the fake `name` ran in, in order."""
+        try:
+            with open(self._calls(name) + ".cwd") as fh:
+                return [line.rstrip("\n") for line in fh if line.strip()]
+        except OSError:
+            return []
 
     def calls(self, name):
         try:

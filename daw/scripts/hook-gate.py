@@ -272,6 +272,30 @@ def staged_ticket_folder_altered(repo):
             "--staged` it) and commit again." % (", ".join(altered), daw_state.TICKETS))
 
 
+# A shell command that writes the ticket registry branch `daw/tickets` (#106)
+# instead of `daw new`: a push to it, a checkout, switch or worktree of it, a
+# forced move or deletion of it, and `update-ref` or a fetch into it or into
+# the remote-tracking ref the gate reads offline. `daw new` is a Python script
+# and is not matched; reading the branch (`log`, `show`, `fetch origin`) is not.
+# A quote before the ref (`"daw/tickets"`, `'HEAD:daw/tickets'`) is matched too,
+# and so are git's shorthands (`heads/daw/tickets`, `remotes/origin/daw/tickets`).
+_REGISTRY_REF = r"[\"']?(?:\+?[^\s:]*:)?(?:(?:refs/)?heads/|(?:refs/)?remotes/[^\s/]+/|origin/)?daw/tickets(?![\w/.-])"
+_REGISTRY_WRITE = re.compile(
+    r"\bgit\b[^|;&]*?\s(?:"
+    r"push\b[^|;&]*\s" + _REGISTRY_REF + r"|"
+    r"(?:checkout|switch)\b[^|;&]*\s" + _REGISTRY_REF + r"|"
+    r"worktree\s+add\b[^|;&]*\s" + _REGISTRY_REF + r"|"
+    r"branch\b[^|;&]*\s-(?:-force|-delete|-move|[A-Za-z]*[fdDmM])\b[^|;&]*\s" + _REGISTRY_REF + r"|"
+    r"update-ref\b[^|;&]*\s[\"']?(?:refs/)?(?:heads|remotes/[^\s/]+)/daw/tickets(?![\w/.-])|"
+    r"fetch\b[^|;&]*:[\"']?(?:(?:refs/)?(?:heads|remotes/[^\s/]+)/)?daw/tickets(?![\w/.-])"
+    r")")
+
+
+def shell_writes_registry(command):
+    """Does this shell command write the registry branch `daw/tickets`?"""
+    return bool(_REGISTRY_WRITE.search(command or ""))
+
+
 def shell_writes_ticket_folder(command):
     """Does this shell command write inside `daw/tickets/`?"""
     return bool(_TICKET_FOLDER_WRITE.search(command or ""))
@@ -973,6 +997,12 @@ def main():
     # replays the state that lands.
     if args.mode in ("pre", "commit"):
         _shell = tool_input.get("command")
+        if isinstance(_shell, str) and shell_writes_registry(_shell):
+            deny(args.dialect, "DAW blocked this command: it writes the ticket registry, the "
+                 "branch `daw/tickets`, which `daw new` writes and the agent never does. A "
+                 "ticket's ID and its record come from `python3 .daw/scripts/daw.py new --tier "
+                 "<TIER> --title \"<title>\"`; the branch is never checked out, moved, merged or "
+                 "force-pushed.")
         if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
             _proof = daw_state.daw_only_reason(_shell)
             if _proof:

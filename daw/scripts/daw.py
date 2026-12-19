@@ -5,10 +5,18 @@
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> [--session <ID>] [--repo .]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
 done · 2 = refused, with the reason and the remedies on stderr.
+
+`new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
+the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
+number under `tickets.id-source: counter`, the issue it opens on the forge
+under `issue`, or the issue `--issue` names. It prints the ID on its first
+line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
+The work is `daw_tickets`'s, the one writer of a record.
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -414,11 +422,23 @@ def main(argv=None):
     release.add_argument("--session", default=None,
                          help="this session's id: a ticket another session owns is refused")
     release.add_argument("--repo", default=".")
+    new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
+    new.add_argument("--tier", required=True,
+                     help="FEATURE, FIX, QUICK-FIX or DISCOVERY (FREE takes no ID)")
+    new.add_argument("--title", required=True, help="the ticket's one-line name")
+    new.add_argument("--issue", default=None,
+                     help="the number of an issue already opened: its record is written "
+                          "without opening another")
+    new.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd in ("take", "release"):
         return lease(args)
     if args.cmd == "report":
         return report(args.repo, args.ticket, args.json)
+    if args.cmd == "new":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)

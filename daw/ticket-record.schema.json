@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/ticket-record.schema.json",
+  "title": "The header of a ticket record: daw/tickets/<ID>.md on the branch daw/tickets",
+  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`) is checked in code. docs/TICKET-RECORDS.md describes the record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "tier", "created-by", "created"],
+  "properties": {
+    "id": {
+      "description": "The ticket's ID: FEAT, FIX or DISC, a dash and a number, never reused.",
+      "type": "string"
+    },
+    "title": {
+      "description": "The ticket's one-line name: no newline, no `|`.",
+      "type": "string"
+    },
+    "tier": {
+      "description": "The tier the ticket was opened in. FREE takes no ID and so no record.",
+      "enum": ["FEATURE", "FIX", "QUICK-FIX", "DISCOVERY"]
+    },
+    "created-by": {
+      "description": "The git identity that pushed the record: `Name <email>`.",
+      "type": "string"
+    },
+    "created": {
+      "description": "When the record was written, UTC, `YYYY-MM-DDTHH:MM:SSZ`.",
+      "type": "string"
+    },
+    "issue": {
+      "description": "The issue or work item the ID's number is, under `tickets.id-source: issue`.",
+      "type": "string"
+    }
+  }
+}

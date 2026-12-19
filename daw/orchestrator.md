@@ -444,6 +444,10 @@ refusing to ship.
   ticket keeps that config to its end. When the workspace cannot be read, the edge is refused with
   what to do (log in to the forge, fetch or clone the workspace next to the repository): do that,
   never write `config` by hand.
+- **Ticket ID:** a new ticket's ID comes from `python3 .daw/scripts/daw.py new --tier <TIER>
+  --title "<title>"`, which pushes its ticket record to the registry branch `daw/tickets`
+  (`docs/TICKET-RECORDS.md`), or is the ID of a record that already exists. Never make one up:
+  the edge out of CLASSIFY is refused for an ID with no record, naming the ID.
 
 ---
 

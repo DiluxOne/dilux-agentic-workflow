@@ -16,9 +16,10 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 
-# The schema's defaults every effective config carries (#104's `tickets.*`).
-TICKETS = {"tickets": {"heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}}
-SHOWN = {"tickets.heartbeat-minutes": {"value": 5, "level": "default"},
+# The schema's defaults every effective config carries (#104's and #106's `tickets.*`).
+TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}}
+SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
+         "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
          "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}}
 INIT = os.path.join(SCRIPTS, "daw_init.py")
