@@ -100,3 +100,54 @@ def test_c3_the_owner_with_its_own_session_writes_as_today(tmp_path, env, where)
     assert git(origin, "rev-parse", "refs/heads/" + BRANCH) == \
         git(repo, "rev-parse", "refs/heads/" + BRANCH)
     assert origin_refs(origin)[1] == ""          # the pause released it: no heartbeat
+
+
+# ── C4: the four spellings #142's review found, run for real, change nothing ─
+
+PY = "'%s'" % sys.executable
+T = "%s '%s' --graph '%s'" % (PY, TRANSITION, GRAPH)
+D = "%s '%s'" % (PY, DAW)
+SPELLINGS = {
+    # (a) the order of the arguments: the flag's value before the ticket.
+    "argument-order": D + " release --session session-b FEAT-007",
+    # (b) two commands in one line: a take, then the write.
+    "two-commands": D + " take --session session-b FEAT-007; "
+                    + T + " --to IDLE --action 'pause: later' --write --session session-b",
+    # (c) a separator inside quotes, before --write.
+    "quoted-separator": T + " --to IDLE --action 'pause: a; b' --write --session session-b",
+    # (d) a release from a clone that has only fetched origin.
+    "fetched-only": D + " release FEAT-007 --session session-b",
+}
+
+
+def test_c4_each_spelling_from_142_changes_nothing_on_origin(tmp_path, env):
+    for spelling in sorted(SPELLINGS):
+        _spelling_changes_nothing(tmp_path / spelling, spelling)
+
+
+def _spelling_changes_nothing(tmp_path, spelling):
+    tmp_path.mkdir()
+    if spelling == "fetched-only":
+        origin, a, b = two_machines(tmp_path)
+        live(a, "session-a")
+        daw_lease.take(str(a), TICKET, "session-a", now=Clock()(), proc=Procs(),
+                       host="host-a", spawn=None)
+        git(b, "fetch", "-q", "origin")
+        assert git(b, "for-each-ref", "refs/heads/" + BRANCH) == ""
+    else:
+        origin, a, b = taken_by_a(tmp_path)
+    live(b, "session-b")
+    before = origin_refs(origin)
+    assert before[1], "A's take left a heartbeat on origin"
+    # No hook: the shell runs the line as it is, in clone B.
+    r = subprocess.run(["bash", "-c", SPELLINGS[spelling]], capture_output=True, text=True,
+                       cwd=str(b))
+    said = r.stderr
+    assert r.returncode != 0, (spelling, r.stdout + said)
+    assert "taken by t <t@t> (session session-a, on host-a)" in said, (spelling, said)
+    if "transition.py" in SPELLINGS[spelling]:
+        # The write itself is refused, not only the take before it.
+        assert "daw-transition: this session (session-b) does not own the ticket" in said, \
+            (spelling, said)
+    assert origin_refs(origin) == before, spelling
+    assert origin_state(origin)["owner"]["session"] == "session-a", spelling
