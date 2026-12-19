@@ -258,9 +258,14 @@ def _check_scan_receipt(run, root, ticket, name, rel):
         run.add("V1-receipt", FAIL, rel, "the impact scan it validated, %s, is not in the "
                 "ticket's evidence" % impact_scan.scan_name(ticket))
         return
+    header = impact_scan.parse(content)["header"]
+    why = (impact_scan.not_own_spec(header[0], ticket) if header
+           else "the impact scan in the evidence has no `Spec:` header")
     if impact_scan.receipt_name(content) != name:
         run.add("V1-receipt", FAIL, rel, "not the receipt of the impact scan in the ticket's "
                 "evidence, which computes %s" % impact_scan.receipt_name(content))
+    elif why:
+        run.add("V1-receipt", FAIL, rel, why)
     else:
         run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
 

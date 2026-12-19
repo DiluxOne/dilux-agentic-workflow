@@ -123,6 +123,45 @@ def test_c4_the_spec_edited_after_the_scan_closes_the_edge(tmp_path, gitenv):
     assert why and "another version" in why, why
 
 
+def test_c4_a_scan_of_another_spec_does_not_open_the_edge(tmp_path, gitenv):
+    """A genuine receipt for a scan of some other file is not the scan of
+    this ticket's Spec: the header must name the ticket's own Spec."""
+    repo = approved(tmp_path)
+    other = "notes/spec-elsewhere.md"
+    (repo / "notes").mkdir()
+    (repo / other).write_text("# Spec\n\n## Facts about the code\nNone — nothing.\n",
+                              encoding="utf-8")
+    sha = hashlib.sha256((repo / other).read_bytes()).hexdigest()
+    path = repo / SCAN_REL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Spec: %s sha256:%s\nUndeclared:\n- none\nWriters:\n- none\n"
+                    % (other, sha), encoding="utf-8")
+    r = subprocess.run([sys.executable, SCRIPT, "--validate", SCAN_REL, "--spec", other],
+                       capture_output=True, text=True, cwd=str(repo))
+    assert r.returncode == 1 and "spec-T-1.md" in r.stdout, r.stdout
+    receipt = "impact-scan-validated-" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    receipts = vt._receipts_dir(str(repo), "T-1")
+    os.makedirs(receipts, exist_ok=True)
+    with open(os.path.join(receipts, receipt), "w", encoding="utf-8") as fh:
+        fh.write("a receipt for the other file's scan\n")
+    why = vt.impact_scan_receipt_missing(str(repo), *plan_to_code())
+    assert why and "spec-T-1.md" in why and other in why, why
+
+
+def test_c4_daw_verify_refuses_a_scan_of_another_spec(tmp_path, gitenv):
+    dv = _load("daw_verify_scan_other", "daw/scripts/daw_verify.py")
+    repo = tmp_path / "repo"
+    evidence = repo / "daw" / "tickets" / "T-1" / "evidence"
+    evidence.mkdir(parents=True)
+    content = "Spec: notes/spec-elsewhere.md sha256:%s\nUndeclared:\n- none\n" % ("a" * 64)
+    (evidence / "impact-scan-T-1.md").write_text(content, encoding="utf-8")
+    good = "impact-scan-validated-" + hashlib.sha256(content.encode()).hexdigest()[:12]
+    run = dv.Run(True)
+    dv._check_scan_receipt(run, str(repo), "T-1", good, "r/" + good)
+    assert [c["verdict"] for c in run.checks] == [dv.FAIL], run.checks
+    assert "spec-T-1.md" in run.checks[0]["reason"], run.checks
+
+
 def test_c4_a_declared_id_with_no_line_fails_naming_it(tmp_path, gitenv):
     repo = approved(tmp_path)
     scan(repo, lines=["FACT-01: holds — app/main.py:4"])

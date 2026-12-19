@@ -4444,7 +4444,7 @@ def impact_scan_receipt_missing(root, old_state, new_state):
            % (name, name))
     if not content.strip():
         return "a new Spec leaves PLAN with the impact scanner's result, and none is on disk. " + ask
-    why = impact_scan.header_problem(root, content)
+    why = impact_scan.header_problem(root, content, ticket)
     if why:
         return why + ". " + ask
     receipt = impact_scan.receipt_name(content)

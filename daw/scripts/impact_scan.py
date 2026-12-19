@@ -65,6 +65,32 @@ def scan_name(ticket):
     return "impact-scan-%s.md" % ticket
 
 
+SPEC_DIR = "docs/daw/specs"
+
+
+def own_specs(ticket):
+    """The two paths a ticket's Spec has: `spec-` for FEATURE, `fix-` for FIX."""
+    return tuple("%s/%s-%s.md" % (SPEC_DIR, stem, ticket) for stem in ("spec", "fix"))
+
+
+def ticket_of(scan_path):
+    """The ticket a scan file is named for (`impact-scan-<ticket>.md`), or None."""
+    m = re.match(r"^%s-(.+)\.md$" % re.escape(PREFIX), os.path.basename(scan_path))
+    return m.group(1) if m else None
+
+
+def not_own_spec(rel, ticket):
+    """Why a scan whose header names `rel` is not of `ticket`'s Spec, or None.
+
+    A digest only says the scan is of the file it names: a scan of some other
+    file, validated against that file, would carry a genuine receipt and say
+    nothing about the facts of this ticket's Spec."""
+    if rel in own_specs(ticket):
+        return None
+    return ("the scan is of %s, and the Spec of %s is %s: scan the ticket's own Spec"
+            % (rel, ticket, " or ".join(own_specs(ticket))))
+
+
 def receipt_name(content):
     return "%s-validated-%s" % (PREFIX, daw_receipt.digest_of(content))
 
@@ -109,12 +135,17 @@ def parse(content):
     return out
 
 
-def header_problem(root, content):
-    """Why the scan is not of the Spec as it is now, or None."""
+def header_problem(root, content, ticket=None):
+    """Why the scan is not of the Spec as it is now (of `ticket`'s own Spec
+    when a ticket is given), or None."""
     data = parse(content)
     if not data["header"]:
         return "the scan has no first line `Spec: <path> sha256:<digest>`"
     rel, digest = data["header"]
+    if ticket:
+        why = not_own_spec(rel, ticket)
+        if why:
+            return why
     path = inside(rel, root)
     if path is None:
         return "the scan names a Spec outside the repository: %s" % rel
@@ -142,7 +173,7 @@ def problems(root, scan_path, spec_path):
         if data["header"][0] != rel:
             out.append("the scan names %s, and the Spec is %s" % (data["header"][0], rel))
         else:
-            why = header_problem(root, content)
+            why = header_problem(root, content, ticket_of(scan_path))
             if why:
                 out.append(why)
     body, why = check_facts.find_section(text.split("\n"), check_facts.DEFAULT_SECTION)
