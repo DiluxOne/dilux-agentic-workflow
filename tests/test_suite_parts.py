@@ -348,3 +348,38 @@ def test_c4_a_test_file_whose_name_could_carry_a_command_is_refused(tmp_path):
     suite, script, _ = fixture_tree(tmp_path, tests=FIXTURE_TESTS + ["tests/test_x::y.py"])
     out = shards_cli("--suite", str(suite), "--tests", "1/2", script=str(script))
     assert out.returncode != 0 and "test_x::y.py" in out.stdout + out.stderr
+
+
+# ── C5: a unit with no measured cost takes the estimate, and is named ───────
+
+def test_c5_an_unmeasured_unit_takes_the_estimate_and_is_named(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path, costs="run r\nunit beta 1.0\n")
+    out = shards_cli("--suite", str(suite), "--plan", script=str(script))
+    assert out.returncode == 0, out.stderr
+    assert "unit alpha has no measured cost" in out.stderr, out.stderr
+    assert "unit beta" not in out.stderr
+    # stdout is $GITHUB_OUTPUT: the two lines and nothing else.
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    ss = load_shards()
+    w = ss.unit_weights(FIXTURE_UNITS, str(suite))
+    assert w["alpha"] == pytest.approx(40 * ss.MINUTES_PER_CHECK), w
+
+
+def test_c5_the_estimate_is_never_lower_than_what_the_checks_cost_today(tmp_path):
+    suite, _script, _ = fixture_tree(tmp_path, costs="run r\n" + "".join(
+        "test %s 0.0\n" % t for t in FIXTURE_TESTS))
+    ss = load_shards()
+    w = ss.unit_weights(FIXTURE_UNITS, str(suite))
+    for uid, pin in FIXTURE_UNITS:
+        assert w[uid] >= pin * ss.MINUTES_PER_CHECK, (uid, w[uid])
+    assert ss.MINUTES_PER_CHECK == 1.5 / 100
+
+
+def test_c5_an_unmeasured_test_file_or_guard_is_named_and_takes_the_largest_of_its_kind(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path, costs="run r\ntest tests/test_a.py 2.0\n"
+                                    "test tests/test_b.py 0.5\n")
+    out = shards_cli("--suite", str(suite), "--slice", "1/1", script=str(script))
+    assert out.returncode == 0, out.stderr
+    assert "test tests/d_test.py has no measured cost: it takes 2.00 minutes" in out.stderr
+    assert "guard g-one has no measured cost: it takes 0.50 minutes" in out.stderr
+    assert "tests/test_a.py" not in out.stderr
