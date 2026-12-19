@@ -433,3 +433,78 @@ def test_c5_classify_offers_the_skill_and_has_no_discovery_tier():
             and "/daw-explore" not in l]
     assert rows == [], rows
     assert os.path.isfile(os.path.join(ROOT, "skills", "daw-explore", "SKILL.md"))
+
+
+# ── C6: a DISCOVERY ticket opened before the update goes on and closes ───────
+
+def open_legacy_discovery(tmp_path, repo, ticket="DISC-001", short="market-research"):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from legacy_discovery import legacy_transition
+    from registry_seed import seed
+    seed(repo, ticket)
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: research", "--write")
+    assert r.returncode == 0, r.stderr
+    r = legacy_transition(tmp_path, repo, "--to", "DISCOVERY", "--tier", "DISCOVERY",
+                          "--ticket", ticket, "--title", "market research",
+                          "--branch-name", short, "--action", "classified: a discovery",
+                          "--write")
+    assert r.returncode == 0, r.stderr
+    return "discovery/%s-%s" % (ticket, short)
+
+
+def test_c6_an_open_discovery_ticket_pauses_resumes_closes_and_verifies(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    branch = open_legacy_discovery(tmp_path, repo)
+    assert git(repo, "symbolic-ref", "--short", "HEAD") == branch
+
+    # It goes on, on the method as it is now: a pause and a resume...
+    r = transition(repo, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    git(repo, "checkout", "-q", branch)
+    r = transition(repo, "--to", "DISCOVERY", "--action", "resume: back to it", "--write")
+    assert r.returncode == 0, r.stderr
+    # ...and its close, with its own gates.
+    r = transition(repo, "--to", "IDLE", "--action", "done: the discovery closed", "--write")
+    assert r.returncode != 0, "DISCOVERY closed without its commit and pr gates"
+    for args in (("--claim", "commit"), ("--claim", "pr"),
+                 ("--to", "IDLE", "--action", "done: the discovery closed")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, (args, r.stderr)
+    st = json.loads((repo / "daw" / "tickets" / "DISC-001" / "state.json").read_text())
+    assert st["phase"] == "IDLE"
+
+    # `daw verify` passes the ticket's pull request, on a detached checkout of
+    # its branch, as CI reads it (the closing write stays in the working tree).
+    ci = tmp_path / "ci"
+    git(repo, "worktree", "add", "-q", "--detach", str(ci), branch)
+    r = daw(ci, "verify", "--branch", branch, "--repo", str(ci))
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+    assert r.stdout.rstrip().splitlines()[-1] == "PASSED"
+
+
+def test_c6_disc_ids_stay_taken_and_are_never_given_out_again(tmp_path, env):
+    import daw_tickets
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from registry_seed import seed
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    seed(repo, "DISC-001", "FEAT-001")
+    tip = git(origin, "rev-parse", BRANCH)
+    names = daw_tickets.names_at(str(origin), tip)
+    assert "DISC-001.md" in names
+    assert sorted(daw_tickets.load_all(str(origin), tip)) == ["DISC-001", "FEAT-001"]
+    assert daw_tickets.PREFIX["DISCOVERY"] == "DISC"
+    assert daw_tickets.issue_taken(["DISC-7.md"], 7) == "DISC-7.md"
+    r = daw(repo, "new", "--tier", "DISCOVERY", "--title", "again")
+    assert r.returncode == 2
+    r = daw(repo, "new", "--tier", "FEATURE", "--title", "next")
+    assert r.returncode == 0 and "FEAT-002" in r.stdout
+    assert records(origin) == ["daw/tickets/DISC-001.md", "daw/tickets/FEAT-001.md",
+                               "daw/tickets/FEAT-002.md"]
+
+
+def test_c6_the_discovery_rules_say_they_are_for_tickets_already_open():
+    with open(os.path.join(ROOT, "daw", "rules", "discovery.instructions.md")) as fh:
+        head = fh.read()[:1500]
+    assert "/daw-explore" in head and "opened before" in head
