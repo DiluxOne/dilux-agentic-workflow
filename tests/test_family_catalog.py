@@ -779,3 +779,31 @@ def test_c3_the_sweep_lists_an_azure_project_and_reads_each_zip(tmp_path, monkey
     assert lists and "--detect" in lists[0] and lists[0][lists[0].index("--detect") + 1] == \
         "false", lists
     assert fakes.calls("gh") == [], fakes.calls("gh")
+
+
+def test_c4_a_zip_that_escapes_the_scratch_directory_fails_the_extraction(
+        tmp_path, monkeypatch):
+    # The zip export is produced from the repository the sweep reads, so it is
+    # hostile input: a member that climbs out of the scratch directory, by
+    # `..` or by an absolute name, fails the whole extraction, as for a tarball.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    absolute = tmp_path / "outside" / "abs-escaped.txt"
+    absolute.parent.mkdir()
+    climbing = _make_zip(tmp_path, "climb", {"README.md": "# ok\n",
+                                             "../escaped.txt": "owned\n"})
+    rooted = _make_zip(tmp_path, "rooted", {"README.md": "# ok\n",
+                                            str(absolute): "owned\n"})
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, _az_project({
+        "climb": ("d" * 40, climbing), "rooted": ("e" * 40, rooted)}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = {f["name"]: f for f in facts["repos"]}
+    for name in ("climb", "rooted"):
+        assert got[name]["unreadable"] and "outside" in got[name]["unreadable"], got[name]
+        assert "files" not in got[name], got[name]
+        assert name in r.stdout, r.stdout
+    assert not absolute.exists(), "the sweep wrote an absolute member"
+    assert not (scratch / "escaped.txt").exists() and not (tmp_path / "escaped.txt").exists()
+    assert os.listdir(scratch) == [], "the sweep left its scratch behind: %s" % os.listdir(
+        scratch)
