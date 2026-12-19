@@ -163,21 +163,22 @@ def test_c2_a_repository_level_cannot_set_the_identity(tmp_path, home):
 
 # ── C3: the forge's credential travels in the environment only ───────────────
 
-_ENV_GH = r'''#!{py}
+_ENV_CLI = r'''#!{py}
 import json, os, sys
 with open({log!r}, "a") as fh:
     fh.write(json.dumps({{"argv": sys.argv[1:], "token": os.environ.get("GH_TOKEN"),
-                         "github_token": os.environ.get("GITHUB_TOKEN")}}) + "\n")
+                         "github_token": os.environ.get("GITHUB_TOKEN"),
+                         "pat": os.environ.get("AZURE_DEVOPS_EXT_PAT")}}) + "\n")
 sys.stdout.write("[]")
 '''
 
 
-def env_gh(tmp_path, monkeypatch):
-    """A fake `gh` that records its argv and the token its environment holds,
-    and answers an empty list of pull requests."""
+def env_gh(tmp_path, monkeypatch, name="gh"):
+    """A fake `gh` (or `az`) that records its argv and the tokens its
+    environment holds, and answers an empty list."""
     fake = FakeCLI(tmp_path, monkeypatch)
-    log = os.path.join(fake.bin, "gh.env.jsonl")
-    fake._write("gh", _ENV_GH.format(py=sys.executable, log=log))
+    log = os.path.join(fake.bin, name + ".env.jsonl")
+    fake._write(name, _ENV_CLI.format(py=sys.executable, log=log))
     def calls():
         with open(log) as fh:
             return [json.loads(line) for line in fh if line.strip()]
@@ -227,6 +228,31 @@ def test_c3_without_env_forge_inherits_the_environment_as_today(tmp_path, home, 
     monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
     assert forge.pr_list_by_head(str(repo), "feat/FEAT-007-x") == []
     assert calls()[-1]["token"] == "the-persons-own-token"
+
+
+def test_c3_the_boot_question_runs_gh_in_the_worker_environment(tmp_path, home, monkeypatch):
+    import forge
+    _, calls = env_gh(tmp_path, monkeypatch)
+    _, repo = make_repo(tmp_path)
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    prs, why = forge.open_prs_by_me(str(repo), env=daw_worker.forge_env())
+    assert why is None and prs == [], why
+    assert calls()[-1]["token"] == TOKEN
+    assert not any(TOKEN in arg for c in calls() for arg in c["argv"])
+
+
+def test_c3_az_receives_the_azure_token_in_its_environment(tmp_path, home, monkeypatch):
+    import forge
+    _, calls = env_gh(tmp_path, monkeypatch, "az")
+    _, repo = make_repo(tmp_path)
+    git(repo, "remote", "set-url", "origin", "https://dev.azure.com/org/proj/_git/repo")
+    write_config(repo, "forge: azure\n")
+    monkeypatch.setenv("DAW_AZURE_TOKEN", AZ_TOKEN)
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "the-persons-own-pat")
+    forge.issue_view(str(repo), 5, env=daw_worker.forge_env())
+    seen = calls()
+    assert seen and all(c["pat"] == AZ_TOKEN for c in seen)
+    assert not any(AZ_TOKEN in arg for c in seen for arg in c["argv"])
 
 
 def test_c3_forge_env_maps_and_drops():
@@ -283,6 +309,17 @@ def test_c4_a_journal_line_holding_the_token_is_redacted(tmp_path, home, monkeyp
     vt._journal_append(str(state), [{"record": "notice", "note": "gh: bad token " + TOKEN}])
     text = (repo / ".daw-journal.jsonl").read_text()
     assert TOKEN not in text and "[redacted: DAW_GITHUB_TOKEN]" in text
+
+    state.write_text(json.dumps({"phase": "CLASSIFY", "history": [
+        {"from": "IDLE", "to": "CLASSIFY", "action": "classify " + TOKEN,
+         "timestamp": "2026-12-19T00:00:00Z"}]}))
+    vt.record_journal(str(state))
+    text = (repo / ".daw-journal.jsonl").read_text()
+    assert "classify [redacted: DAW_GITHUB_TOKEN]" in text and TOKEN not in text
+
+    import daw_receipt
+    daw_receipt.witness(str(repo), "config-" + TOKEN)
+    assert TOKEN not in (repo / ".daw-journal.jsonl").read_text()
 
     path, _ = daw_lease._journal(str(repo), "FEAT-009", {"record": "lease", "note": TOKEN})
     text = open(path).read()
