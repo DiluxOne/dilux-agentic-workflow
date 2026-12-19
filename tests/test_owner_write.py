@@ -151,3 +151,16 @@ def _spelling_changes_nothing(tmp_path, spelling):
             (spelling, said)
     assert origin_refs(origin) == before, spelling
     assert origin_state(origin)["owner"]["session"] == "session-a", spelling
+
+
+# ── C5: a ticket nobody owns is written as before, with or without a session ─
+
+@pytest.mark.parametrize("flags", [(), ("--session", "session-b")], ids=["none", "named"])
+def test_c5_an_unowned_ticket_is_written_without_a_session(tmp_path, env, flags):
+    origin, a, _ = two_machines(tmp_path)
+    assert origin_state(origin).get("owner") is None
+    r = run(a, *PAUSE, *flags)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert origin_state(origin)["phase"] == "IDLE"
+    assert git(origin, "rev-parse", "refs/heads/" + BRANCH) == \
+        git(a, "rev-parse", "refs/heads/" + BRANCH)
