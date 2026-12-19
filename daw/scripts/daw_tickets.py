@@ -64,7 +64,8 @@ STATUSES = ("pending", "active", "done")
 TABLE_HEAD = "| Repo | Depends on | Status |"
 
 _ID = re.compile(r"^(FEAT|FIX|DISC)-([0-9]+)$")
-_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 _SEP = re.compile(r"^\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
@@ -132,13 +133,47 @@ def _check_id(ticket, tier, where):
                       % (where, ticket, m.group(1), tier, PREFIX[tier]))
 
 
-def _check_parts(parts, rows_at, where):
+def slug_problem(name):
+    """Why `name` is not a forge slug (`owner/repo` on GitHub,
+    `org/project/repo` on Azure DevOps), or None. Each segment is
+    `[A-Za-z0-9._-]+`, never starting with `-` (a flag to a CLI) or `.`, and
+    never holding `..`."""
+    segs = name.split("/") if isinstance(name, str) else []
+    if len(segs) not in (2, 3) or len(name) > 200:
+        return "`%s` is not a repository slug (owner/repo or org/project/repo)" % (name,)
+    for seg in segs:
+        if not _SEGMENT.match(seg) or ".." in seg:
+            return ("`%s` is not a repository slug: its segment `%s` is not `[A-Za-z0-9._-]+` "
+                    "starting with neither `-` nor `.`, with no `..`" % (name, seg))
+    return None
+
+
+def is_slug(name):
+    return slug_problem(name) is None
+
+
+def is_split(rec):
+    """Has this record been split across repositories: are its parts slugs?"""
+    return bool(rec and rec.get("parts")) and all(is_slug(p["repo"]) for p in rec["parts"])
+
+
+def _check_parts(parts, rows_at, where, split=False):
+    """The table of parts, checked in code: the one checker every reader and
+    writer of it goes through. A name with a `/` is a slug, checked segment
+    by segment; a one-segment name is the birth row of `daw new`. `split`: the
+    table a split writes, whose rows must all be slugs."""
     names = [p["repo"] for p in parts]
     if not parts:
         raise Invalid("%s: the table of parts has no row" % where)
     for n, (part, line) in enumerate(zip(parts, rows_at)):
         at = "%s:%d" % (where, line)
-        if not _REPO.match(part["repo"]) or ".." in part["repo"]:
+        if split or "/" in part["repo"]:
+            # A split's rows are slugs: the forge is asked about each by name.
+            why = slug_problem(part["repo"])
+            if why:
+                raise Invalid("%s: %s; a split's rows are slugs, each the repository the "
+                              "forge is asked about" % (at, why))
+        elif not _REPO.match(part["repo"]) or ".." in part["repo"]:
             raise Invalid("%s: `%s` is not a repository name" % (at, part["repo"]))
         if part["repo"] in names[:n]:
             raise Invalid("%s: the repository `%s` has two rows" % (at, part["repo"]))
@@ -684,4 +719,102 @@ def main_new(root, tier, title, issue=None, out=None, err=None):
     out.write("daw new: %s is recorded at %s on `%s`%s.\n"
               % (got["id"], got["path"], BRANCH,
                  (", issue %s" % got["issue"]) if got["issue"] else ""))
+    return 0
+
+
+# ── `daw split` and `daw part` (#107) ────────────────────────────────────────
+#
+# A multirepo split's parts live in the record's table, and nowhere else for a
+# ticket born in the registry: `split` writes them once, `part` changes one
+# row's status. Both fetch the registry, rebuild the record from its tip, and
+# push without force; a push refused because the tip moved is fetched and the
+# same change re-applied to the new tip, up to ATTEMPTS. Nothing is ever
+# deleted from the table.
+
+def _rewrite(root, ticket, change, message):
+    """Apply `change(record) -> record` to `ticket`'s record at the registry's
+    tip and push it. Returns the record written. Raises `Failed` (or `Invalid`
+    from the checker) with the reason; nothing is written then."""
+    root = os.path.abspath(root)
+    m = _ID.match(ticket or "")
+    if not m or int(m.group(2)) == 0:
+        raise Failed("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)" % (ticket,))
+    remote, ref = registry(root)
+    _author(root)                          # a missing git identity fails before anything
+    path = "%s/%s.md" % (FOLDER, ticket)
+    last = None
+    for _ in range(ATTEMPTS):
+        tip = fetch(root, remote, ref)
+        rec = load(root, ticket, ref) if tip else None
+        if rec is None:
+            raise Failed("%s has no record on `%s`: a ticket is born with `daw new`"
+                         % (ticket, BRANCH))
+        new = change(rec)
+        text = render(new, path)
+        sha = _commit(root, tip, {path: text}, message)
+        last = _push(root, remote, sha)
+        if last is None:
+            try:
+                fetch(root, remote, ref)   # the local ref the gates read, best effort
+            except Failed:
+                pass
+            return new
+        if last != "moved":
+            break
+    raise Failed("the record could not be pushed to `%s`: %s"
+                 % (BRANCH, "the remote's tip moved on each of %d attempts" % ATTEMPTS
+                    if last == "moved" else "the push was refused: %s" % last))
+
+
+def split_parts(specs):
+    """The table of a split, from `<slug>[:<dep>,<dep>]` specs in their order:
+    the first row `active`, the others `pending`. Raises `Failed`."""
+    if not specs:
+        raise Failed("a split names at least one part (`--part owner/repo`)")
+    parts = []
+    for spec in specs:
+        repo, _, deps = (spec or "").partition(":")
+        why = slug_problem(repo.strip())
+        if why:
+            raise Failed("--part %s: %s" % (spec, why))
+        depends = [d.strip() for d in deps.split(",")] if deps.strip() else []
+        if any(not d for d in depends):
+            raise Failed("--part %s: the dependencies are a comma list of the split's "
+                         "repositories" % spec)
+        parts.append({"repo": repo.strip(), "depends": depends,
+                      "status": "active" if not parts else "pending"})
+    return parts
+
+
+def split(root, ticket, specs):
+    """Write the split's parts into `ticket`'s record, replacing its birth row.
+    Refused when the record has already been split: its rows are changed by
+    `part` from then on, never removed or rewritten."""
+    parts = split_parts(specs)
+    _check_parts(parts, range(1, len(parts) + 1), "the split", split=True)
+
+    def change(rec):
+        if is_split(rec):
+            raise Failed("%s is already split across %s: a split is written once, and a "
+                         "part's status changes with `daw part %s <repo> --status <s>`"
+                         % (ticket, ", ".join(p["repo"] for p in rec["parts"]), ticket))
+        return dict(rec, parts=parts)
+
+    return _rewrite(root, ticket, change, "daw: %s split into %s"
+                    % (ticket, ", ".join(p["repo"] for p in parts)))
+
+
+def main_split(root, ticket, specs, out=None, err=None):
+    """`daw split`: exit 0 once the record holds the parts, or 2 with the reason."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    try:
+        rec = split(root, ticket, specs)
+    except (Failed, Invalid) as why:
+        print("daw split: %s" % why, file=err)
+        return 2
+    out.write("daw split: %s is split on `%s`:\n" % (ticket, BRANCH))
+    for p in rec["parts"]:
+        out.write("  %s  depends on: %s  %s\n"
+                  % (p["repo"], ", ".join(p["depends"]) or "-", p["status"]))
     return 0

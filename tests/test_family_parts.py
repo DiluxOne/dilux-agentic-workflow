@@ -1,0 +1,174 @@
+"""#107: the multirepo index becomes the ticket record's table of parts.
+
+A split in DEFINE writes its parts (repository, depends on, status) into the
+ticket record on the registry branch `daw/tickets` (`daw split`), and a part's
+status changes through `daw part`, which writes `done` only when the forge
+confirms the merge. Every test runs on local bare repositories and fake `gh`
+and `az` (tests/fakecli.py), with no model and no network.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+DAW = os.path.join(SCRIPTS, "daw.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, SCRIPTS)
+
+from fakecli import FakeCLI  # noqa: E402
+
+BRANCH = "refs/heads/daw/tickets"
+TICKET = "FEAT-009"
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = Tess T\n\temail = tess@example.test\n[commit]\n"
+                   "\tgpgsign = false\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
+
+
+def make_repo(tmp_path, name="api"):
+    """A committed clone of a bare `origin`, with FEAT-009's record born on
+    the registry with its one birth row, as `daw new` writes it."""
+    origin = tmp_path / (name + ".git")
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# %s\n" % name)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    seed(repo, [{"repo": name, "depends": [], "status": "active"}])
+    return repo, origin
+
+
+def seed(repo, parts, ticket=TICKET):
+    import daw_tickets as dt
+    root = str(repo)
+    remote, ref = dt.registry(root)
+    tip = dt.ensure(root, remote, ref)
+    path = "%s/%s.md" % (dt.FOLDER, ticket)
+    text = dt.render({"id": ticket, "title": "split across repositories", "tier": "FEATURE",
+                      "created-by": "t <t@t>", "created": "2026-01-01T00:00:00Z",
+                      "parts": parts}, path)
+    sha = dt._commit(root, tip, {path: text}, "seed %s" % ticket)
+    assert dt._push(root, remote, sha) is None
+    dt.fetch(root, remote, ref)
+
+
+def daw(repo, *args):
+    return subprocess.run([sys.executable, DAW, *args], capture_output=True, text=True,
+                          cwd=str(repo))
+
+
+def record_text(origin, ticket=TICKET):
+    return git(origin, "show", "%s:daw/tickets/%s.md" % (BRANCH, ticket))
+
+
+def parts_on(origin, ticket=TICKET):
+    import daw_tickets
+    return daw_tickets.parse(record_text(origin, ticket) + "\n", "%s.md" % ticket)["parts"]
+
+
+# ── C1: the split writes the record, and no index file ───────────────────────
+
+def _pause(repo):
+    vt = _load("vt_family_parts", "daw/scripts/validate-transition.py")
+    hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "IDLE", "to": "CLASSIFY",
+             "action": "x", "tier": "FEATURE", "ticket": TICKET},
+            {"timestamp": "2026-08-06T10:01:00Z", "from": "CLASSIFY", "to": "DEFINE",
+             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
+    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "title": "t",
+           "gates": {}, "history": hist}
+    new = dict(old, phase="IDLE", tier=None, ticket=None, title=None,
+               history=hist + [{"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE",
+                                "to": "IDLE", "tier": "FEATURE", "ticket": TICKET,
+                                "action": "pause: multirepo split into owner/api, owner/web"}])
+    return vt.family_split_pause_missing(str(repo), old, new)
+
+
+def test_c1_the_split_writes_two_parts_in_order_and_no_index(tmp_path, env):
+    repo, origin = make_repo(tmp_path)
+    # Before the split, the pause has nothing to stand on: no index, no parts.
+    assert _pause(repo) is not None
+
+    r = daw(repo, "split", TICKET, "--part", "owner/api", "--part", "owner/web:owner/api")
+    assert r.returncode == 0, r.stderr
+
+    assert parts_on(origin) == [
+        {"repo": "owner/api", "depends": [], "status": "active"},
+        {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}]
+    # No index file, in the tree or on the registry branch.
+    assert not (repo / "docs" / "daw" / "prd").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    on_registry = git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
+    assert not any(p.startswith("docs/") for p in on_registry)
+    # One commit, on top of the record's: never forced.
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert log[0].startswith("daw: %s split" % TICKET) and log[1] == "seed %s" % TICKET
+    # The pause gate takes the record as its proof.
+    assert _pause(repo) is None
+
+
+def test_c1_a_split_is_written_once_and_never_rewritten(tmp_path, env):
+    repo, origin = make_repo(tmp_path)
+    assert daw(repo, "split", TICKET, "--part", "owner/api").returncode == 0
+    before = record_text(origin)
+
+    r = daw(repo, "split", TICKET, "--part", "owner/web")
+    assert r.returncode == 2
+    assert "already split" in r.stderr and "daw part" in r.stderr
+    assert record_text(origin) == before
+
+
+@pytest.mark.parametrize("parts,said", [
+    (["api"], "owner/repo"),
+    (["owner/api", "owner/web:owner/nope"], "owner/nope"),
+    (["-x/api"], "-x"),
+    (["owner/a..b"], "a..b"),
+    (["o/p/r/s"], "o/p/r/s"),
+])
+def test_c1_a_split_of_rows_that_are_not_slugs_writes_nothing(tmp_path, env, parts, said):
+    repo, origin = make_repo(tmp_path)
+    before = record_text(origin)
+    argv = ["split", TICKET]
+    for p in parts:
+        argv += ["--part=%s" % p]
+    r = daw(repo, *argv)
+    assert r.returncode == 2, r.stdout
+    assert said in r.stderr
+    assert record_text(origin) == before
+
+
+def test_c1_a_ticket_with_no_record_is_refused(tmp_path, env):
+    repo, origin = make_repo(tmp_path)
+    r = daw(repo, "split", "FEAT-010", "--part", "owner/api")
+    assert r.returncode == 2 and "FEAT-010" in r.stderr and "no record" in r.stderr

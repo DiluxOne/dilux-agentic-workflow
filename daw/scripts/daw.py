@@ -5,6 +5,7 @@
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+    python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
 
 `new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
 the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
@@ -12,6 +13,12 @@ number under `tickets.id-source: counter`, the issue it opens on the forge
 under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
 The work is `daw_tickets`'s, the one writer of a record.
+
+`split` writes a multirepo split's parts into the ticket's record (#107): one
+row per `--part`, in their order, the first `active` and the others `pending`,
+with the dependencies after `:`. No index file is written. It is refused when
+the record is already split. Exit: 0 = written · 2 = refused (the reason on
+stderr).
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -402,6 +409,11 @@ def main(argv=None):
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
+    spl = sub.add_parser("split", help="write a multirepo split's parts into the ticket record")
+    spl.add_argument("ticket")
+    spl.add_argument("--part", action="append", required=True,
+                     help="<slug>[:<dep>,<dep>], once per part, in their order")
+    spl.add_argument("--root", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
@@ -413,6 +425,10 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+    if args.cmd == "split":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_split(args.root, args.ticket, args.part)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)
