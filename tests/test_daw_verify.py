@@ -244,3 +244,29 @@ def test_c4_a_gate_the_state_claims_with_no_receipt_fails_naming_the_gate(repo, 
     assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
     assert any(ln.startswith("FAIL V2-gate %s:" % gate) for ln in lines(r, "FAIL")), \
         "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+# ── C5: a receipt's age is not a failure; an expired suppression is ──────────
+
+def test_c5_a_spec_receipt_earned_last_week_passes_today(repo):
+    path = receipt(repo, "spec-validated")
+    week_ago = (EARNED - datetime.timedelta(days=7)).isoformat()
+    text = re.sub(r"^at: \d{4}-\d\d-\d\d", "at: " + week_ago, path.read_text(encoding="utf-8"),
+                  flags=re.M)
+    assert "at: " + week_ago in text
+    path.write_text(text, encoding="utf-8")
+    commit_all(repo, "chore: the spec receipt, as earned a week ago")
+    r = verify(repo, today=EARNED)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any(path.name in ln for ln in lines(r, "PASS")), r.stdout[-2000:]
+
+
+def test_c5_a_sast_suppression_that_expired_yesterday_fails_naming_it(repo):
+    sast = receipt(repo, "sast-validated")
+    assert verify(repo, today=DUE).returncode == 0          # its last day in date
+    r = verify(repo, today=DUE + datetime.timedelta(days=1))
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    failed = [ln for ln in lines(r, "FAIL") if "V1-receipt" in ln and sast.name in ln]
+    assert failed, "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+    assert "F-SAST-19" in failed[0] and "S-01" in failed[0] \
+        and "due %s" % DUE.isoformat() in failed[0], failed[0]
