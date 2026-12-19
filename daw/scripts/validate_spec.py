@@ -82,6 +82,14 @@ NO_ERRORS = re.compile(r"^[ \t]*(?:"
                        r"(?:errors?|errores|failure modes?|fallos?|fallas?|"
                        r"condici[oó]n(?:es)?\s+de\s+error|error conditions?)\b"
                        r")", re.IGNORECASE)
+# W-SPEC-03, widened by #152: what reverting the pull request does not undo
+# (data written, a format others read, something already sent), in both
+# languages, and the section that says how to go back instead.
+NO_UNDO = re.compile(r"\b(migrations?|migraci[oó]n(?:es)?|persist\w*|writes?|written|writing|"
+                     r"escrib\w*|formats?|formatos?|schemas?|esquemas?|send\w*|sent|"
+                     r"env[ií]\w*|publish\w*|publica\w*|notif\w*|webhooks?|e-?mails?|"
+                     r"correos?)\b", re.IGNORECASE)
+GOING_BACK = ("going back", "rollback", "volver atr", "vuelta atr", "reversa")
 REGRESSION = re.compile(r"\bregression|regresi[oó]n\b", re.IGNORECASE)
 ROLLBACK = re.compile(r"\brollback|revert|reversa|reverse migration|migraci[oó]n inversa\b",
                       re.IGNORECASE)
@@ -799,6 +807,13 @@ def main():
         warn("W-SPEC-02", f"large block, consider splitting: {', '.join(oversized)}")
     if not is_fix and SCHEMA.search(text) and not ROLLBACK.search(text):
         warn("W-SPEC-03", "schema changes with no rollback or reverse-migration consideration")
+    elif not is_fix and facts_value is not None and not _section_body(text, GOING_BACK):
+        undo = NO_UNDO.search(text)
+        if undo:
+            warn("W-SPEC-03", "the Spec writes data, changes a format others read or sends "
+                              "something (`%s`), and has no `Going back` section saying how to "
+                              "go back when reverting the pull request is not enough"
+                 % undo.group(0))
 
     # ── The OpenSpec bridge (F-SPEC-OS-01/02) ──────────────────────────────────
     # A new FEATURE's spec (`what: openspec`) owes a change. A FIX answers to an

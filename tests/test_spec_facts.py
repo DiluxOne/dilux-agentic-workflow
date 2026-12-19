@@ -460,3 +460,21 @@ def test_c6_the_gates_after_plan_do_not_ask_an_old_ticket(tmp_path, gitenv):
     vt = _vt()
     assert vt.impact_scan_receipt_missing(str(repo), *_edge("PLAN", "CODE")) is None
     assert vt.facts_recheck_missing(str(repo), *_edge("CODE", "VERIFY")) is None
+
+
+# ── W-SPEC-03: how to go back when reverting is not enough ──────────────────
+
+def test_w_spec_03_a_spec_that_sends_something_and_says_no_way_back_warns(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK, tail="\n## Notes\nThe entry sends a webhook.\n"))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert any("W-SPEC-03" in ln and "⚠️" in ln and "`sends`" in ln
+               for ln in r.stdout.splitlines()), r.stdout[-1500:]
+
+
+def test_w_spec_03_a_going_back_section_answers_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    tail = ("\n## Notes\nThe entry sends a webhook.\n\n## Going back\nA sent webhook stays sent: "
+            "the receiver ignores a repeated id, so the revert is enough.\n")
+    r, refused = validate(repo, spec(QUOTE_OK, tail=tail))
+    assert r.returncode == 0 and "W-SPEC-03" not in r.stdout, r.stdout[-1500:]
