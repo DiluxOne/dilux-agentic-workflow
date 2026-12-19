@@ -468,3 +468,62 @@ def main_test(kind, number, repo):
     except Refused as why:
         print("daw test %s %s: %s" % (kind, number, why), file=sys.stderr)
         return 2
+
+
+# ── VERIFY: F-VER-07 ─────────────────────────────────────────────────────────
+
+def verify_findings(root, ticket, spec_text):
+    """F-VER-07's findings, `[(level, message)]` with level `fail`, `warn` or
+    `ok`: every block of the spec has a witnessed green receipt whose recorded
+    production files still hold the bytes it ran against. A `skipped` receipt,
+    or no `tests.local.command`, is not proven: a refusal under
+    `tests.local.required: true`, a warning otherwise."""
+    root = os.path.abspath(root)
+    try:
+        local = settings(root)
+    except daw_config.Invalid as why:
+        return [("fail", "%s cannot be read (%s), so no test run can be judged"
+                 % (daw_config.CONFIG, why))]
+    strict = required(root)
+    soft = "fail" if strict else "warn"
+    if local is None:
+        return [(soft, "`tests.local.command` is not set, so DAW ran no test of this ticket: "
+                       "the tests are not proven%s" % (
+                           " and `tests.local.required` is true" if strict else ""))]
+    all_blocks = blocks(spec_text)
+    if not all_blocks:
+        return [("warn", "the spec names no blocks, so no block's test run is proven")]
+    paths = local.get("paths") or []
+    now = {}
+    for b in all_blocks:
+        for rel in production_files(b, paths):
+            now[rel] = file_digest(root, rel)
+    out, skipped, fresh = [], [], 0
+    for b in all_blocks:
+        n = b["number"]
+        got = read_receipt(root, ticket, "green", n) if ticket else None
+        again = "run `python3 .daw/scripts/daw.py test green %d`" % n
+        if got is None:
+            out.append(("fail", "Block %d has no green receipt a DAW run wrote: %s" % (n, again)))
+            continue
+        if got.get("result") == "skipped":
+            skipped.append("Block %d (%s)" % (n, got.get("reason") or "the command could not "
+                                                                      "start"))
+            continue
+        if got.get("result") != "green":
+            out.append(("fail", "Block %d's green receipt records no green run: %s" % (n, again)))
+            continue
+        recorded = got.get("production") if isinstance(got.get("production"), dict) else {}
+        stale = [rel for rel in sorted(now) if rel not in recorded or recorded[rel] != now[rel]]
+        if stale:
+            out.append(("fail", "Block %d's green receipt is stale: `%s` changed after it was "
+                                "earned; %s again" % (n, "`, `".join(stale[:5]), again)))
+            continue
+        fresh += 1
+    if skipped:
+        out.append((soft, "the tests were skipped, so they are not proven%s: %s" % (
+            " and `tests.local.required` is true" if strict else "", "; ".join(skipped))))
+    if fresh == len(all_blocks):
+        out.append(("ok", "every block (%d) has a green receipt, fresh against the production "
+                          "files" % fresh))
+    return out

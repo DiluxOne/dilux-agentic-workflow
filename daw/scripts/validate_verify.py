@@ -467,6 +467,17 @@ def main():
         fail("F-VER-05", "no lint or type-check result in the report — if the project has none "
                          "configured, the report has to say so")
 
+    # F-VER-07 (#114): the runs DAW made itself, `daw test green <block>`, one
+    # per block, and still true of the production files' current bytes.
+    try:
+        import daw_tests  # same directory
+        _root = daw_receipt.repo_root(args.report)
+        _tk = ticket or daw_tests.current_ticket(_root)
+        for level, msg in daw_tests.verify_findings(_root, _tk, spec_text):
+            {"fail": fail, "warn": warn, "ok": ok}[level]("F-VER-07", msg)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("F-VER-07", "the test runs could not be judged (%s)" % type(exc).__name__)
+
     rows.append("  👁  DAW does not run your suite: the numbers above are the report's, not this")
     rows.append("      script's. What is checked is that the verdict is COMPLETE — see the header.")
 

@@ -357,3 +357,93 @@ def test_c4_the_failure_tail_is_capped(project):
     r = daw(project, "test", "green", "1")
     assert r.returncode == 2
     assert len(r.stderr.encode("utf-8")) < 4096 + 512
+
+
+# ── C5: a command that cannot start is `skipped`, and `required` refuses it ──
+
+REPORT = "docs/daw/reports/verify-%s.md" % TICKET
+
+
+def verify(repo):
+    """VERIFY's validator on a report; returns (exit, the F-VER-07 rows)."""
+    write(repo, REPORT, "# Verify %s\n\nBlock 1: pass. Block 2: pass.\n" % TICKET)
+    r = subprocess.run([sys.executable, VERIFY, str(repo / REPORT), "--tier", "FEATURE"],
+                       capture_output=True, text=True, cwd=str(repo))
+    rows = [ln for ln in r.stdout.splitlines() if "F-VER-07" in ln]
+    return r.returncode, rows
+
+
+def not_installed(repo, required=None):
+    write(repo, ".daw/config.yml", config_text("daw-no-such-runner-114 --flag", required))
+
+
+def test_c5_red_with_a_command_not_installed_is_skipped(project):
+    not_installed(project)
+    write(project, "tests/test_parser.py", "def test_parses():\n    assert False\n")
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 3, r.stdout + r.stderr
+    got = receipt(project, "test-red-1.json")
+    assert got["result"] == "skipped"
+    assert "daw-no-such-runner-114" in got["reason"] and "could not start" in got["reason"]
+    assert [e for e in journal(project) if e.get("name") == "test-red-1.json"]
+
+
+def test_c5_green_with_a_command_not_installed_is_skipped(project):
+    not_installed(project)
+    passing_block_one(project)
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 3, r.stdout + r.stderr
+    got = receipt(project, "test-green-1.json")
+    assert got["result"] == "skipped" and "could not start" in got["reason"]
+
+
+def test_c5_exit_127_is_a_skip_and_a_failing_runner_is_not(project):
+    write(project, ".daw/config.yml", config_text("%s -c 'raise SystemExit(127)'"
+                                                  % sys.executable))
+    passing_block_one(project)
+    assert daw(project, "test", "green", "1").returncode == 3
+    write(project, ".daw/config.yml", config_text("%s -c 'import no_such_module_114'"
+                                                  % sys.executable))
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 2, r.stdout + r.stderr
+
+
+def skipped_everywhere(repo, required):
+    not_installed(repo, required)
+    passing_block_one(repo)
+    write(repo, "tests/test_printer.py", "def test_prints():\n    assert True\n")
+    assert daw(repo, "test", "green", "1").returncode == 3
+    assert daw(repo, "test", "green", "2").returncode == 3
+
+
+def test_c5_verify_refuses_skipped_under_required(project):
+    skipped_everywhere(project, required=True)
+    code, rows = verify(project)
+    assert code == 2
+    assert any("❌" in r and "skipped" in r for r in rows), rows
+
+
+def test_c5_verify_reports_skipped_as_not_proven_otherwise(project):
+    skipped_everywhere(project, required=False)
+    _, rows = verify(project)
+    assert rows and all("❌" not in r for r in rows), rows
+    assert any("⚠" in r and "not proven" in r for r in rows), rows
+
+
+def test_c5_no_tests_local_refuses_only_under_required(project):
+    write(project, ".daw/config.yml", "version: 2\n")
+    _, rows = verify(project)
+    assert any("⚠" in r and "not proven" in r for r in rows), rows
+    write(project, ".daw/config.yml", "version: 2\ntests:\n  local:\n    required: true\n")
+    code, rows = verify(project)
+    assert code == 2 and any("❌" in r and "not proven" in r for r in rows), rows
+
+
+def test_c5_the_hook_lets_a_skipped_red_through_unless_required(project):
+    not_installed(project)
+    write(project, "tests/test_parser.py", "def test_parses():\n    assert False\n")
+    assert daw(project, "test", "red", "1").returncode == 3
+    assert pre(project, "src/parser.py") is None
+    not_installed(project, required=True)
+    why = pre(project, "src/parser.py")
+    assert why and "skipped" in why and "Block 1" in why
