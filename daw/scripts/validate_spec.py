@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
+import check_facts  # noqa: E402 — the one parser of `Facts about the code` (#150)
 
 # A block opens with `## Block N — name`; a fix-plan's unit is a numbered step
 # under `## Solution — steps`. Both are what the create-spec templates emit.
@@ -41,8 +42,8 @@ BLOCK_HEAD = re.compile(r"^##\s+Block\s+(\d+)\s*[—\-:]?\s*(.*)$", re.MULTILINE
 # The template labels every part of a block in bold. Parsing on the label rather
 # than on position is what lets a spec add prose without the parser losing the
 # thread.
-LABELS = ("Files", "Logic", "API contract", "Data model", "Input validation",
-          "Error handling", "Required tests", "Completion criterion")
+LABELS = ("Files", "Logic", "Runs it", "New piece", "API contract", "Data model",
+          "Input validation", "Error handling", "Required tests", "Completion criterion")
 
 # Vocabulary, in both languages the templates are written in. A spec written in
 # Spanish is not a spec with no error handling, and a matcher that only knows
@@ -84,6 +85,66 @@ NO_ERRORS = re.compile(r"^[ \t]*(?:"
 REGRESSION = re.compile(r"\bregression|regresi[oó]n\b", re.IGNORECASE)
 ROLLBACK = re.compile(r"\brollback|revert|reversa|reverse migration|migraci[oó]n inversa\b",
                       re.IGNORECASE)
+
+# ── Facts about the code (#152, F-SPEC-20…26) ─────────────────────────────────
+#
+# A Spec states what it rests on in the code, in check_facts's syntax, under
+# one heading. The section is parsed by check_facts itself, never by a second
+# reader here, and checked against the checkout's HEAD before the receipt is
+# written. A Spec that rests on no fact says so in one line, in the shape
+# NO_ERRORS accepts for a block with no error conditions.
+FACTS_TITLE = check_facts.DEFAULT_SECTION
+NO_FACTS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:none|n/?a|ninguno|ninguna|ning[uú]n)\b"
+                      r"[ \t]*[—–:-]", re.IGNORECASE)
+# What check_facts says when it cannot read the section: the Spec's form, which
+# is F-SPEC-20. Every other code is about the code at HEAD, which is F-SPEC-21.
+FACTS_FORM = ("E-SECTION", "E-FORMAT", "E-ID", "E-QUOTE", "E-ASSUMPTION", "E-SECRET")
+
+
+def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
+    """F-SPEC-20 and F-SPEC-21: the section is there and readable, and every
+    fact it states holds at HEAD. Returns `(value, report)`: the receipt's
+    `facts:` value (`none`, or how many facts and assumptions it states) and
+    check_facts's report, or `(None, report)` when the section failed."""
+    body, why = check_facts.find_section(text.split("\n"), FACTS_TITLE)
+    if body is None:
+        fail("F-SPEC-20", "E-SECTION: %s. A new Spec carries `## %s`: the facts it rests "
+                          "on, in check_facts's form, or one line `None — <why>` when it "
+                          "rests on none" % (why, FACTS_TITLE))
+        return None, None
+    content = [ln for _, ln in body if ln.strip()]
+    if len(content) == 1 and NO_FACTS.match(content[0]):
+        ok("F-SPEC-20", "the Spec says, in one line, that it rests on no fact about the code")
+        rows.append("  ·  F-SPEC-21: no fact to check against HEAD")
+        return "none", None
+    report = check_facts.run(spec_path, repo, FACTS_TITLE)
+    form = [e for e in report.errors if e["code"] in FACTS_FORM]
+    if form:
+        fail("F-SPEC-20", "check_facts cannot read the section: " + "; ".join(
+            "%s %s" % (e["code"], e["message"]) for e in form[:5]))
+        rows.append("  ·  F-SPEC-21: not run, the section is not readable")
+        return None, report
+    ok("F-SPEC-20", "the section states %d fact(s) and %d assumption(s) check_facts reads"
+       % (len(report.facts), len(report.assumptions)))
+    held = True
+    if report.commit is None:
+        held = False
+        fail("F-SPEC-21", "the facts could not be checked against HEAD: " + "; ".join(
+            e["message"] for e in report.errors if e["code"] == "E-PATH") +
+            ". A fact nobody checked is not a fact that holds")
+    else:
+        bad = [f for f in report.facts if f["state"] in ("refuted", "unverified")]
+        if bad:
+            held = False
+            msgs = {(e["id"], e["code"]): e["message"] for e in report.errors}
+            fail("F-SPEC-21", "a fact does not hold at HEAD %s: %s. Correct the fact, or "
+                              "the design that rests on it" % (report.commit[:12], "; ".join(
+                                  "%s %s (%s)" % (f["id"], f["code"] or f["state"],
+                                                  msgs.get((f["id"], f["code"]), f["state"]))
+                                  for f in bad)))
+        else:
+            ok("F-SPEC-21", "every fact holds at HEAD %s" % report.commit[:12])
+    return (len(report.facts) + len(report.assumptions)) if held else None, report
 
 
 def _section_body(text, names):
@@ -579,6 +640,9 @@ def main():
         else:
             fail("F-SPEC-15", "no rollback plan (mandatory for FIX, even to say reverting is trivial)")
 
+    # ── Facts about the code (F-SPEC-20…26, #152) ────────────────────────────
+    facts_value, _facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
+
     if no_fr:
         warn("W-SPEC-01", f"block referencing no FR — enabler or gold-plating?: {', '.join(no_fr)}")
     if oversized:
@@ -669,7 +733,7 @@ def main():
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
         print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
-                                       openspec=change))
+                                       openspec=change, facts=facts_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
 

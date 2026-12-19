@@ -448,6 +448,9 @@ Formulario publico con persistencia.
 ## Dependencies between blocks
 Block 1 no depende de nadie.
 
+## Facts about the code
+Ninguno — el bloque crea una ruta nueva y no se apoya en codigo existente.
+
 ## Block 1 — Formulario publico
 
 **Files**
@@ -1850,6 +1853,9 @@ El handler construye un contexto nuevo en vez de reusar el body recibido.
 
 ## Dependencies between steps
 Ninguna: es un solo paso.
+
+## Facts about the code
+None — the step is one line and rests on no claim about other code.
 
 ## Error handling
 - 422 con el formulario repoblado cuando el email es invalido.

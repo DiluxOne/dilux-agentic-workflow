@@ -1,0 +1,213 @@
+"""#152: a new Spec lists its facts about the code, and `validate_spec.py`
+checks them with `check_facts.py` before it writes the `spec` receipt.
+
+Every test builds a small git repository in `tmp_path` (the global and system
+git config isolated), writes a Spec and its PRD under `docs/daw/`, and runs the
+validator as a subprocess, the way the skill runs it. No network, no model.
+"""
+import glob
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "daw", "scripts", "validate_spec.py")
+
+CODE = "import os\n\n\ndef main(argv=None):\n    return 0\n"
+
+PRD = """# PRD T-1: Demo
+
+## Context and Problem
+Contexto minimo.
+
+## Goals
+- Reducir 30% el tiempo.
+
+## Functional Requirements
+- FR-01: El sistema debe exponer una entrada.
+
+## Non-Functional Requirements
+- NFR-01: Responde en < 3 s p95.
+
+## Acceptance Criteria
+- AC-01 (FR-01): WHEN un usuario la llama, THE sistema SHALL responder.
+- AC-02 (FR-01): IF falta el argumento, THEN THE sistema SHALL decirlo.
+
+## Out of Scope
+- Login.
+
+## Dependencies
+- Ninguna.
+
+## Risks and Mitigations
+- Riesgo: ninguno relevante.
+"""
+
+HEAD = """# Spec T-1: Demo
+
+| Field | Value |
+|-------|-------|
+| Ticket | T-1 |
+| PRD | docs/daw/prd/prd-T-1.md |
+| Tier | FEATURE |
+
+## Summary
+Una entrada.
+
+## Coverage: PRD → blocks
+| Requirement | Covered by |
+|---|---|
+| FR-01 | Block 1 |
+| NFR-01 | Strategy: una sola llamada sin red, medida p95 bajo 3 s |
+
+## Dependencies between blocks
+Block 1 no depende de nadie.
+"""
+
+BLOCK = """
+## Block 1 — Entry
+
+**Files**
+- `app/main.py` — the entry it changes
+
+**Logic**
+Implements FR-01 on `main` ({cites}).
+
+**Error handling**
+- 400 when the argument is missing.
+
+**Required tests**
+- [ ] test_main_runs — validates AC-01{tests_extra}
+- [ ] test_missing_argument_returns_400 — validates AC-02, missing argument
+
+**Completion criterion**
+Both tests pass.
+"""
+
+QUOTE_OK = ("- FACT-01 quote supports: Block-1\n  file: app/main.py\n  line: 4\n"
+            "  text: `def main(argv=None):`")
+QUOTE_GONE = ("- FACT-01 quote supports: Block-1\n  file: app/main.py\n  line: 4\n"
+              "  text: `def run(argv):`")
+
+
+@pytest.fixture()
+def gitenv(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
+                       ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):
+        monkeypatch.setenv(var, value)
+    return home
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def make_repo(tmp_path, files=None):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for rel, body in (files or {"app/main.py": CODE}).items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fixture")
+    prd = repo / "docs" / "daw" / "prd" / "prd-T-1.md"
+    prd.parent.mkdir(parents=True)
+    prd.write_text(PRD, encoding="utf-8")
+    (repo / "docs" / "daw" / "specs").mkdir(parents=True)
+    return repo
+
+
+def spec(facts, cites="FACT-01", tests_extra="", blocks=None, tail=""):
+    body = HEAD
+    if facts is not None:
+        body += "\n## Facts about the code\n\n%s\n" % facts
+    body += blocks if blocks is not None else BLOCK.format(cites=cites, tests_extra=tests_extra)
+    return body + tail
+
+
+def validate(repo, text, name="spec-T-1.md", *extra):
+    path = repo / "docs" / "daw" / "specs" / name
+    path.write_text(text, encoding="utf-8")
+    r = subprocess.run([sys.executable, SCRIPT, str(path), "--tier", "FEATURE",
+                        "--prd", str(repo / "docs" / "daw" / "prd" / "prd-T-1.md"), *extra],
+                       capture_output=True, text=True, cwd=str(repo))
+    refused = [ln for ln in r.stdout.splitlines() if ln.strip().startswith("❌")]
+    return r, refused
+
+
+def receipts(repo):
+    return sorted(glob.glob(str(repo / ".daw-sessions" / "spec-validated-*")))
+
+
+def refused_by(refused, rule):
+    return [ln for ln in refused if rule in ln]
+
+
+# ── C1: a refuted fact fails the Spec, and no receipt is written ────────────
+
+def test_c1_a_spec_whose_facts_hold_passes_and_its_receipt_counts_them(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:] + r.stderr[-500:]
+    assert any("F-SPEC-21" in ln and "✅" in ln for ln in r.stdout.splitlines()), r.stdout
+    got = receipts(repo)
+    assert len(got) == 1, got
+    assert "facts: 1\n" in open(got[0], encoding="utf-8").read()
+
+
+def test_c1_a_refuted_fact_fails_naming_it_and_writes_no_receipt(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_GONE))
+    assert r.returncode == 2, r.stdout
+    rows = refused_by(refused, "F-SPEC-21")
+    assert rows, "a refuted fact was not refused: " + r.stdout[-1500:]
+    assert "FACT-01" in rows[0] and "E-NO-TEXT" in rows[0], rows
+    assert receipts(repo) == [], "a Spec with a refuted fact earned a receipt"
+    assert "Receipt:" not in r.stdout
+
+
+def test_c1_the_fact_is_read_at_head_not_in_the_working_tree(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    (repo / "app" / "main.py").write_text(CODE.replace("main(argv=None)", "run(argv)"),
+                                          encoding="utf-8")
+    r, refused = validate(repo, spec(QUOTE_GONE))
+    assert refused_by(refused, "F-SPEC-21") and receipts(repo) == [], r.stdout[-1500:]
+
+
+def test_c1_a_spec_with_no_facts_section_fails_f_spec_20(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(None, cites="no fact"))
+    assert r.returncode == 2 and refused_by(refused, "F-SPEC-20"), r.stdout[-1500:]
+    assert receipts(repo) == []
+
+
+def test_c1_a_section_check_facts_cannot_read_fails_f_spec_20_with_its_code(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec("- FACT-01 nonsense supports: Block-1"))
+    rows = refused_by(refused, "F-SPEC-20")
+    assert r.returncode == 2 and rows and "E-FORMAT" in rows[0], r.stdout[-1500:]
+    assert receipts(repo) == []
+
+
+@pytest.mark.parametrize("line", ["None — this Spec rests on no fact about the code.",
+                                  "Ninguno — esta Spec no se apoya en ningún hecho del código."])
+def test_c1_a_spec_that_rests_on_no_fact_says_so_in_one_line(tmp_path, gitenv, line):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(line, cites="no fact"))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    got = receipts(repo)
+    assert len(got) == 1 and "facts: none\n" in open(got[0], encoding="utf-8").read()
