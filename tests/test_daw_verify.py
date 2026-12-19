@@ -205,3 +205,42 @@ def test_c3_a_receipt_renamed_to_another_digest_fails_naming_it(repo):
     assert r.returncode == 1, r.stdout[-3000:]
     assert any("V1-receipt" in ln and forged.name in ln for ln in lines(r, "FAIL")), \
         "\n".join(lines(r, "FAIL"))
+
+
+# ── C4: a transition removed from the journal; a gate claimed with no receipt ─
+
+def test_c4_a_journal_with_a_transition_removed_fails_naming_it(repo):
+    path = folder(repo) / "journal.jsonl"
+    kept, removed = [], None
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        rec = json.loads(line) if line.strip() else {}
+        if removed is None and rec.get("from") == "DEFINE" and rec.get("to") == "PLAN":
+            removed = rec
+            continue
+        kept.append(line)
+    assert removed is not None, "the fixture's journal has no DEFINE → PLAN"
+    path.write_text("".join(kept), encoding="utf-8")
+    commit_all(repo, "chore: a transition, dropped from the journal")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    failed = [ln for ln in lines(r, "FAIL") if "V3-journal" in ln]
+    assert any("DEFINE → PLAN" in ln and re.search(r"transition \d+", ln) for ln in failed), \
+        "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+@pytest.mark.parametrize("how", ["claimed", "receipt-deleted"])
+def test_c4_a_gate_the_state_claims_with_no_receipt_fails_naming_the_gate(repo, how):
+    state_path = folder(repo) / "state.json"
+    if how == "claimed":
+        gate = "threat"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["gates"][gate] = True
+        state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    else:
+        gate = "spec"
+        receipt(repo, "spec-validated").unlink()
+    commit_all(repo, "chore: a gate with no receipt")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any(ln.startswith("FAIL V2-gate %s:" % gate) for ln in lines(r, "FAIL")), \
+        "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
