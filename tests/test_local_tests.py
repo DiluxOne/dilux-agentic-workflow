@@ -221,9 +221,11 @@ def test_c2_red_refuses_a_test_that_already_passes(project):
 def test_c2_a_test_id_that_reads_as_an_option_is_refused(project):
     spec = SPEC.replace("`tests/test_parser.py::test_parses`", "`--collect-only`")
     write(project, "docs/daw/specs/spec-%s.md" % TICKET, spec)
+    # The name is in the block's test file, so only the option rule stops it.
+    write(project, "tests/test_parser.py", "# --collect-only\ndef test_parses():\n    pass\n")
     r = daw(project, "test", "red", "1")
     assert r.returncode == 2
-    assert "--collect-only" in r.stderr
+    assert "--collect-only" in r.stderr and "option" in r.stderr
     assert not (receipts(project) / "test-red-1.json").exists()
 
 
@@ -497,3 +499,63 @@ def test_c6_a_green_receipt_edited_by_hand_is_not_one(project):
     path.write_text(json.dumps(body))
     code, rows = verify(project)
     assert code == 2 and any("❌" in r and "Block 1" in r for r in rows), rows
+
+
+# ── C7: every rule has a fault the suite catches ─────────────────────────────
+
+def _mutations():
+    spec = importlib.util.spec_from_file_location(
+        "daw_mutate_local_tests", os.path.join(ROOT, "scripts", "mutate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MUTATIONS
+
+
+# (file, a piece of the anchor) of each rule #114 added: the fault that undoes
+# it must be in `scripts/mutate.py`, and this file is what catches it.
+GUARDED = [
+    # the pre hook's refusal (C3)
+    ("daw/scripts/validate-transition.py", "reason = red_receipt_missing(target, root, disk)"),
+    # red: each test has to exist (C1)
+    ("daw/scripts/daw_tests.py", "missing = missing_tests(root, block, paths)"),
+    # red: each test has to fail (C2)
+    ("daw/scripts/daw_tests.py", '(passing if got["exit_code"] == 0 else failing).append(tid)'),
+    # red: a test id is never an option (threats)
+    ("daw/scripts/daw_tests.py", 'if t.startswith("-") or "\\0" in t:'),
+    # green: the whole suite runs (C4)
+    ("daw/scripts/daw_tests.py", '("the whole suite", None)'),
+    # a receipt counts only when the journal witnesses its bytes (C3, C6)
+    ("daw/scripts/daw_tests.py", 'seen[-1].get("sha256") != _sha(data)'),
+    # a command that cannot start is skipped (C5)
+    ("daw/scripts/daw_tests.py", "if r.returncode in NOT_STARTED:"),
+    # `required` turns skipped into a refusal, at VERIFY and at the hook (C5)
+    ("daw/scripts/daw_tests.py", 'soft = "fail" if strict else "warn"'),
+    ("daw/scripts/validate-transition.py", "if daw_tests.required(root):"),
+    # F-VER-07: the digests are compared (C6)
+    ("daw/scripts/daw_tests.py", "stale = [rel for rel in sorted(now)"),
+    ("daw/scripts/validate_verify.py", "daw_tests.verify_findings(_root, _tk, spec_text)"),
+]
+
+
+def test_c7_each_rule_has_a_mutation_in_the_list():
+    probes = []
+    for _, fault in _mutations():
+        for f in getattr(fault, "parts", None) or [fault]:
+            p = getattr(f, "probe", None) or getattr(fault, "probe", None)
+            if p and p[0] == "text":
+                probes.append((p[1], p[2]))
+    for rel, anchor in GUARDED:
+        assert any(r == rel and anchor in old for r, old in probes), \
+            "no mutation in scripts/mutate.py undoes %s in %s" % (anchor, rel)
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            assert anchor in fh.read(), "the anchor %s is gone from %s" % (anchor, rel)
+
+
+def test_c7_the_suite_runs_a_fake_command_and_no_model():
+    """Every run above is the fake runner in the test's own directory."""
+    with open(__file__, encoding="utf-8") as fh:
+        text = fh.read()
+    above = text[:text.index("# ── C7")]
+    assert "runner.py" in above
+    for word in ("anthropic", "openai", "claude -p", "API_KEY"):
+        assert word not in above.lower()
