@@ -139,3 +139,54 @@ def test_c2_full_access_replaces_the_allowlist_only_when_asked(tmp_path):
     assert "bypassPermissions" not in cmd and "acceptEdits" in cmd
     cmd, _ = headless.build_command(prof, "x", None, True)
     assert "bypassPermissions" in cmd and "acceptEdits" not in cmd
+
+
+# ── C3: a timeout stops the tool and every process it started ────────────────
+
+def alive(pid):
+    """True while `pid` runs; a zombie waiting to be reaped is gone."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+def pids(log):
+    out = {}
+    for line in (log / "pids").read_text().splitlines():
+        role, pid = line.split()
+        out[role] = int(pid)
+    return out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the process group of POSIX; Windows uses taskkill /T")
+def test_c3_a_tool_that_sleeps_past_the_timeout_is_stopped_with_its_child(tmp_path):
+    import headless
+    import time
+    stub, log = fake_tool(tmp_path)
+    started = time.monotonic()
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=1.5, grace=0.5,
+                       env=run_env(log, FAKE_TOOL_CHILD=1, FAKE_TOOL_SLEEP=60), argv0=stub)
+    assert got["outcome"] == "timed_out", got
+    assert time.monotonic() - started < 30, "the run waited for the tool instead of its timeout"
+    found = pids(log)
+    assert set(found) == {"tool", "child"}, found
+    deadline = time.monotonic() + 10
+    while any(alive(p) for p in found.values()) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not [r for r, p in found.items() if alive(p)], "a process of the run outlived it"
+
+
+def test_c3_the_timeout_is_the_organizations_run_timeout_minutes(tmp_path):
+    import headless
+    assert headless.timeout_minutes(str(tmp_path)) == 20
+    (tmp_path / ".daw").mkdir()
+    (tmp_path / ".daw" / "config.yml").write_text("version: 2\nrun:\n  timeout-minutes: 7\n")
+    assert headless.timeout_minutes(str(tmp_path)) == 7

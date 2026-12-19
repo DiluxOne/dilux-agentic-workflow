@@ -212,9 +212,17 @@
       "description": "How a run (`daw run` and `daw worker`, which come in later versions) starts the tool it runs.",
       "type": "object",
       "additionalProperties": false,
-      "x-daw-levels": ["organization"],
+      "x-daw-levels": ["organization", "repository"],
       "x-daw-merge": "own",
       "properties": {
+        "timeout-minutes": {
+          "description": "How many minutes one run of the tool may last before it is stopped with every process it started, and its outcome is `timed_out` (daw/scripts/headless.py, docs/HEADLESS.md). A repository may only shorten it.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 20,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        },
         "full-access": {
           "description": "The run starts the tool in its widest permission mode. It starts only when `DAW_ISOLATED=1` is set in its environment, which the operator sets only inside a container or a virtual machine: DAW cannot check isolation, and the variable is the operator's statement that it holds (docs/worker.md). Only the organization sets it.",
           "type": "boolean",

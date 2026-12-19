@@ -22,14 +22,15 @@ TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-mi
            # #109's limits, where a ticket parks on its own.
            "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
 # The default #111 added (`run.full-access`): `load` carries it.
-RUN_DEFAULTS = {"run": {"full-access": False}}
+RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20}}
 SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
          "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"},
          "limits.gate-attempts": {"value": 3, "level": "default"},
          "limits.review-rounds": {"value": 3, "level": "default"},
-         "limits.ticket-minutes": {"value": 180, "level": "default"}}
+         "limits.ticket-minutes": {"value": 180, "level": "default"},
+         "run.timeout-minutes": {"value": 20, "level": "default"}}
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 
 
