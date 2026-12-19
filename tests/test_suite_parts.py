@@ -174,3 +174,129 @@ def test_c1_a_malformed_costs_line_is_refused(tmp_path):
     suite, script, _ = fixture_tree(tmp_path, costs="run r\nunit alpha lots\n")
     out = shards_cli("--suite", str(suite), "--plan", script=str(script))
     assert out.returncode != 0 and "suite_costs.txt:2" in (out.stdout + out.stderr)
+
+
+# ── C3: a test file or a guard that ran in no part, or in two, fails --cover ─
+
+def cover(paths, suite=SUITE, script=SHARDS):
+    return shards_cli("--suite", str(suite), "--cover", *paths, script=str(script))
+
+
+def test_c3_cover_passes_on_a_complete_run(tmp_path):
+    out = cover(full_reports(tmp_path, load_shards()))
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_c3_a_test_file_that_ran_in_no_part_fails_naming_it(tmp_path):
+    ss = load_shards()
+    victim = ss.test_files()[-1]
+    out = cover(full_reports(tmp_path, ss, drop_test=victim))
+    assert out.returncode != 0
+    assert "test file %s ran in no part" % victim in out.stdout, out.stdout
+
+
+def test_c3_a_test_file_that_ran_in_two_parts_fails_naming_it(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    items = ss.part_items(table)
+    first = ss.assign(table, ss.plan(table))[0]
+    victim = next(t for u, ts in items.items() if u.startswith("tests-") and u not in first
+                  for t in ts)
+    out = cover(full_reports(tmp_path, ss, twice_test=victim))
+    assert out.returncode != 0
+    assert re.search(r"test file %s ran in 2 parts" % re.escape(victim), out.stdout), out.stdout
+
+
+def test_c3_a_guard_that_ran_in_no_part_fails_naming_it(tmp_path):
+    ss = load_shards()
+    victim = ss.guard_names(open(SUITE, encoding="utf-8").read())[0]
+    out = cover(full_reports(tmp_path, ss, drop_guard=victim))
+    assert out.returncode != 0
+    assert "guard %s ran in no part" % victim in out.stdout, out.stdout
+
+
+def test_c3_a_guard_that_ran_in_two_parts_fails_naming_it(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    items = ss.part_items(table)
+    first = ss.assign(table, ss.plan(table))[0]
+    victim = next(g for u, gs in items.items() if u.startswith("guards-") and u not in first
+                  for g in gs)
+    out = cover(full_reports(tmp_path, ss, twice_guard=victim))
+    assert out.returncode != 0
+    assert "guard %s ran in 2 parts" % victim in out.stdout, out.stdout
+
+
+def test_c3_a_test_file_the_tree_does_not_have_fails(tmp_path):
+    paths = full_reports(tmp_path, load_shards())
+    with open(paths[0], "a") as fh:
+        fh.write("tests ran: tests/test_ghost.py=3\n")
+    out = cover(paths)
+    assert out.returncode != 0 and "tests/test_ghost.py ran, and the tree has no such" in out.stdout
+
+
+def test_c3_a_part_runs_every_guard_once_across_its_parts(tmp_path):
+    suite, script, heredoc = fixture_tree(tmp_path)
+    ran = []
+    for i in (1, 2):
+        record = tmp_path / ("guards-%d.txt" % i)
+        out = shards_cli("--suite", str(suite), "--guards", "%d/2" % i, "--record", str(record),
+                         "--", "arg", script=str(script), stdin=heredoc)
+        assert out.returncode == 0, out.stdout + out.stderr
+        line = record.read_text().strip()
+        assert line.startswith("guards ran: "), line
+        ran += [item.split("=")[0] for item in line[len("guards ran: "):].split()]
+    assert sorted(ran) == sorted(FIXTURE_GUARDS), ran
+
+
+def test_c3_a_guard_that_fails_fails_its_part(tmp_path):
+    body = {"g-two": "assert sys.argv[1] == 'right', 'the guard measured nothing'"}
+    suite, script, heredoc = fixture_tree(tmp_path, guard_body=body)
+    outs = [shards_cli("--suite", str(suite), "--guards", "%d/2" % i, "--", "wrong",
+                       script=str(script), stdin=heredoc) for i in (1, 2)]
+    assert sorted(o.returncode != 0 for o in outs) == [False, True]
+    assert any("the guard measured nothing" in o.stdout + o.stderr for o in outs)
+
+
+def test_c3_the_suites_guards_are_marked_and_split_without_losing_a_line():
+    text = open(SUITE, encoding="utf-8").read()
+    m = re.search(r"<<'PYMETA'\n(.*?)\nPYMETA\n", text, re.S)
+    assert m, "the suite's guards are gone"
+    ss = load_shards()
+    names = ss.guard_names(m.group(1))
+    assert len(names) >= 3, names
+    pieces = ss.GUARD_MARK.split(m.group(1))
+    # The parts are the heredoc's own text: nothing between two markers is lost.
+    assert "".join([pieces[0]] + pieces[2::2]) == ss.GUARD_MARK.sub("", m.group(1))
+    assert len(pieces[2::2]) == len(names) and all(b.strip() for b in pieces[2::2])
+    units = [u for u, _ in ss.units()]
+    assert [u for u in units if u.startswith("guards-")] == ["guards-1", "guards-2", "guards-3"]
+    for i in (1, 2, 3):
+        assert re.search(r"^if unit guards-%d; then\n(?:.*\n)*?suite_guards %d/3 && ok " % (i, i),
+                         text, re.M), "unit guards-%d does not run its part" % i
+
+
+def test_c3_a_test_part_fails_on_a_failing_test_and_names_it(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path)
+    (tmp_path / "tests" / "test_b.py").write_text("def test_broken():\n    assert 1 == 2\n")
+    record = tmp_path / "rec.txt"
+    outs = {i: shards_cli("--suite", str(suite), "--run-tests", "%d/2" % i, "--record",
+                          str(record), script=str(script)) for i in (1, 2)}
+    failed = [i for i, o in outs.items() if o.returncode != 0]
+    assert len(failed) == 1, {i: o.stdout for i, o in outs.items()}
+    assert "FAILED tests/test_b.py::test_broken" in outs[failed[0]].stdout
+    text = record.read_text()
+    ran = dict(i.split("=") for line in text.splitlines() if line.startswith("tests ran: ")
+               for i in line.split()[2:])
+    assert sorted(ran) == sorted(FIXTURE_TESTS), text
+    assert ran["tests/test_b.py"] == "0" and ran["tests/test_a.py"] == "2", text
+    assert "test seconds: " in text
+
+
+def test_c3_a_test_part_with_a_file_that_runs_no_test_fails(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path)
+    (tmp_path / "tests" / "test_a.py").write_text("X = 1\n")
+    outs = [shards_cli("--suite", str(suite), "--run-tests", "%d/2" % i, script=str(script))
+            for i in (1, 2)]
+    assert sum(o.returncode != 0 for o in outs) == 1
+    assert any("tests/test_a.py ran no test" in o.stdout for o in outs)
