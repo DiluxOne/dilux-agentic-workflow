@@ -326,7 +326,7 @@ def test_c3_a_writers_list_that_misses_a_file_names_it(tmp_path, gitenv):
     assert f["state"] == "refuted" and f["code"] == "E-WRITERS"
     assert codes(data) == ["E-WRITERS"]
     message = data["errors"][0]["message"]
-    assert "lib/c.py" in message and "not listed" in message
+    assert "lib/c.py" in message and "the list misses it" in message
     assert "app/b.py" not in message
 
 
@@ -338,7 +338,7 @@ def test_c3_a_writers_list_that_names_a_file_that_does_not_match_names_it(tmp_pa
     assert rc == 1
     assert fact(data, "FACT-01")["code"] == "E-WRITERS"
     message = data["errors"][0]["message"]
-    assert "app/a.py" in message and "does not match" in message
+    assert "app/a.py" in message and "no line of it" in message
     assert "lib/c.py" not in message
 
 
@@ -491,3 +491,136 @@ def test_c5_an_assumption_badly_written_is_assumption_and_exit_2(tmp_path, giten
     assert rc == 2 and data["ok"] is False, data
     assert codes(data) == ["E-ASSUMPTION"]
     assert data["assumptions"][0]["code"] == "E-ASSUMPTION"
+
+
+# ── C6: the script alone, on the examples, against the JSON Schema ─────────
+
+EXAMPLES = os.path.join(ROOT, "daw", "rules", "examples", "check-facts")
+SCHEMA = os.path.join(ROOT, "daw", "check-facts.schema.json")
+UNCHECKED = ("E-SECTION", "E-FORMAT", "E-ID", "E-PATH", "E-QUOTE", "E-SECRET", "E-ASSUMPTION")
+
+
+def schema_errors(value, schema, where="$"):
+    """The subset of JSON Schema the report's schema uses, by hand: the suite
+    has no `jsonschema` package."""
+    out = []
+    if "const" in schema and value != schema["const"]:
+        out.append("%s: %r is not %r" % (where, value, schema["const"]))
+    if "enum" in schema and value not in schema["enum"]:
+        out.append("%s: %r is not one of %r" % (where, value, schema["enum"]))
+    if "type" in schema:
+        kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        check = {"object": lambda v: isinstance(v, dict), "array": lambda v: isinstance(v, list),
+                 "string": lambda v: isinstance(v, str), "boolean": lambda v: isinstance(v, bool),
+                 "null": lambda v: v is None,
+                 "integer": lambda v: isinstance(v, int) and not isinstance(v, bool)}
+        if not any(check[k](value) for k in kinds):
+            return out + ["%s: %r is not %s" % (where, value, "/".join(kinds))]
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        for key in schema.get("required", []):
+            if key not in value:
+                out.append("%s: %s is missing" % (where, key))
+        for key, item in value.items():
+            if key in props:
+                out += schema_errors(item, props[key], "%s.%s" % (where, key))
+            elif schema.get("additionalProperties") is False:
+                out.append("%s: %s is not allowed" % (where, key))
+    if isinstance(value, list) and "items" in schema:
+        for n, item in enumerate(value):
+            out += schema_errors(item, schema["items"], "%s[%d]" % (where, n))
+    return out
+
+
+def expected_exit(report):
+    if report["ok"]:
+        return 0
+    if (report["commit"] is None or any(e["code"] in UNCHECKED for e in report["errors"])
+            or any(f["state"] == "unverified" for f in report["facts"])):
+        return 2
+    return 1
+
+
+def cases():
+    return sorted(d for d in os.listdir(EXAMPLES) if os.path.isdir(os.path.join(EXAMPLES, d)))
+
+
+def tree_of(base):
+    out = {}
+    for top, _, names in os.walk(base):
+        for name in names:
+            path = os.path.join(top, name)
+            with open(path, "rb") as fh:
+                out[os.path.relpath(path, base).replace(os.sep, "/")] = fh.read()
+    return out
+
+
+def test_c6_the_schema_is_the_prds_shape_and_the_validator_bites():
+    with open(SCHEMA, encoding="utf-8") as fh:
+        schema = json.load(fh)
+    assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert sorted(schema["required"]) == sorted(["format", "commit", "ok", "facts", "assumptions", "errors"])
+    good = {"format": 1, "commit": None, "ok": False, "facts": [], "assumptions": [], "errors": []}
+    assert schema_errors(good, schema) == []
+    assert schema_errors(dict(good, extra=1), schema)
+    assert schema_errors(dict(good, format=2), schema)
+    assert schema_errors(dict(good, facts=[{"id": "FACT-01", "kind": "quote", "supports": [],
+                                             "state": "holds", "found": [], "code": None}]), schema)
+    assert schema_errors(dict(good, errors=[{"code": "E-NEW", "id": None, "line": None,
+                                             "message": ""}]), schema)
+
+
+def test_c6_there_is_an_example_of_every_code_and_state():
+    seen_codes, seen_states, args = set(), set(), set()
+    for case in cases():
+        with open(os.path.join(EXAMPLES, case, "expected.json"), encoding="utf-8") as fh:
+            report = json.load(fh)
+        seen_codes |= {e["code"] for e in report["errors"]}
+        seen_states |= {f["state"] for f in report["facts"]}
+        with open(os.path.join(EXAMPLES, case, "args"), encoding="utf-8") as fh:
+            args.add(fh.read().strip())
+    assert seen_codes == {"E-SECTION", "E-FORMAT", "E-ID", "E-PATH", "E-QUOTE", "E-SECRET",
+                          "E-NO-FILE", "E-NO-TEXT", "E-AMBIGUOUS", "E-FOUND", "E-CONTROL",
+                          "E-WRITERS", "E-ASSUMPTION", "A-FALSE"}
+    assert seen_states == {"confirmed", "moved", "refuted", "unverified"}
+    assert any(a.startswith("--section") for a in args)
+    assert any(os.path.isdir(os.path.join(EXAMPLES, c, "uncommitted")) for c in cases())
+
+
+@pytest.mark.parametrize("case", cases() if os.path.isdir(EXAMPLES) else ["(no examples)"])
+def test_c6_the_script_alone_gives_each_examples_json_which_passes_the_schema(tmp_path, gitenv, case):
+    src = os.path.join(EXAMPLES, case)
+    assert os.path.isdir(src), "daw/rules/examples/check-facts/ has no examples"
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    script = alone / "check_facts.py"
+    with open(SCRIPT, "rb") as fh:
+        script.write_bytes(fh.read())
+    links = {}
+    if os.path.exists(os.path.join(src, "links")):
+        with open(os.path.join(src, "links"), encoding="utf-8") as fh:
+            for line in fh.read().splitlines():
+                if line.strip():
+                    name, _, target = line.partition(" -> ")
+                    links[name.strip()] = target.strip()
+    uncommitted = {k: v.decode() for k, v in tree_of(os.path.join(src, "uncommitted")).items()}
+    repo = tmp_path / "repo"
+    sha = make_repo(repo, tree_of(os.path.join(src, "repo")), links=links, uncommitted=uncommitted)
+    with open(os.path.join(src, "args"), encoding="utf-8") as fh:
+        extra = fh.read().strip()
+    argv = [sys.executable, "-I", str(script), "--text", os.path.join(src, "text.md"),
+            "--checkout", str(repo), "--json"]
+    if extra:
+        flag, _, value = extra.partition(" ")
+        argv += [flag, value]
+    r = subprocess.run(argv, capture_output=True, text=True, cwd=str(alone))
+    got = json.loads(r.stdout)
+    with open(os.path.join(src, "expected.json"), encoding="utf-8") as fh:
+        want = json.load(fh)
+    if want["commit"] == "<HEAD>":
+        want["commit"] = sha
+    assert got == want
+    assert r.returncode == expected_exit(want)
+    with open(SCHEMA, encoding="utf-8") as fh:
+        assert schema_errors(got, json.load(fh)) == []
+    assert os.listdir(str(alone)) == ["check_facts.py"], "the script wrote something beside itself"

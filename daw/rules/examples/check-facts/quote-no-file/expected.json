@@ -1,0 +1,26 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-NO-FILE",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: app/cli.py is not in HEAD"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-NO-FILE",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "refuted",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

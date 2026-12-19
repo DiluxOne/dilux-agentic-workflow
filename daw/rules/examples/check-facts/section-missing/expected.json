@@ -1,0 +1,15 @@
+{
+  "assumptions": [],
+  "commit": null,
+  "errors": [
+    {
+      "code": "E-SECTION",
+      "id": null,
+      "line": null,
+      "message": "the text has no heading `Facts about the code`"
+    }
+  ],
+  "facts": [],
+  "format": 1,
+  "ok": false
+}

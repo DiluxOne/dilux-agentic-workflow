@@ -545,9 +545,9 @@ def check(facts, entries, blobs, report):
         if missing or extra:
             parts = []
             if missing:
-                parts.append("matches but is not listed: %s" % ", ".join(missing))
+                parts.append("matches, but the list misses it: %s" % ", ".join(missing))
             if extra:
-                parts.append("is listed but does not match in %s: %s"
+                parts.append("listed, but no line of it under %s matches: %s"
                              % (", ".join(v["in"]), ", ".join(extra)))
             refute("E-WRITERS", "; ".join(parts))
         else:
