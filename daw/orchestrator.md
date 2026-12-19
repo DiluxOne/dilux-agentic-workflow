@@ -612,9 +612,10 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    folder itself; without `--write` it only prints a preview. **As soon as the ticket's folder
    exists, reserve it:** `.daw/scripts/daw.py take <ID> --session <id>` with the session id the
    session start printed. A refusal names the owner and the remedies (wait, ask the owner, or
-   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. A pause and the closeout
-   release the ticket; `daw.py release <ID>` releases it by hand. A push origin rejects stops the
-   transition with the reason: STOP and report it, never retry it or force it. `--tier` (an enum) and `--ticket` are the
+   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. A pause frees the ticket;
+   so do the closeout and, by hand, `daw.py release <ID>` (the closeout's own step does it too).
+   A push origin rejects stops the transition with the reason: STOP and report it, never retry it
+   or force it. `--tier` (an enum) and `--ticket` are the
    metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
    gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
    updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any

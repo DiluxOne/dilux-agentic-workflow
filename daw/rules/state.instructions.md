@@ -38,7 +38,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   local and says so.
 - **From the claim of the `pr` gate on, DAW stops committing**, so its bookkeeping never moves the
   head CI and the reviewers saw. The closing records stay in the working tree and the local
-  journal. The one exception is the release: when the ticket has an owner, the closeout commits the
+  journal. The one exception is the closeout freeing its owner: when the ticket has one, it commits the
   committed state with `owner` null, and nothing else, and pushes it.
 - **Who works the ticket: `owner`.** `{who, session, host, pid, pid_started, taken_at}` or null,
   only in `state.json`, and only the copy on origin counts. `daw.py take <ID> --session <id>` writes
@@ -46,7 +46,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   `refs/daw/heartbeat/<ID>` on origin moves every `tickets.heartbeat-minutes`. Two takers at once:
   one push lands, the other is told who has it. `daw.py release <ID>`, a pause and the closeout set
   `owner` to null, push it and delete the heartbeat ref. While a ticket has an owner, the hooks
-  refuse `transition.py --write` and `daw.py release` by any other session, naming the owner, the
+  refuse `transition.py --write` and `daw.py release` (or the closeout) by any other session, naming the owner, the
   last heartbeat and the remedies: wait, ask the owner, or `daw.py take --orphan <ID>` once it is
   orphaned. A ticket nobody owns moves as before.
 - **Orphans.** A reservation is orphaned when its heartbeat is older than `tickets.lease-minutes`

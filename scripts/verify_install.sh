@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=735
+EXPECT_CHECKS=736
 
 # The suite in units, each with the checks it owes. A unit is a `section` of
 # this file (two or three, where they share a fixture that is built while it is
@@ -40,7 +40,7 @@ EXPECT_CHECKS=735
 UNITS='
 preflight:7
 inventory:5
-source-integrity:72
+source-integrity:73
 install:78
 fsm:29
 identical:28
@@ -5950,7 +5950,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -9039,18 +9039,22 @@ os.makedirs(markers, exist_ok=True)
 for evil in ("../.daw-state.json", "../../.daw-state.json", "../../../etc/passwd",
              "a/b/c", "..", "."):
     json.dump(live, open(state, "w"))
-    before = sorted(p for p in os.listdir(os.path.join(repo, ".daw-sessions")) if p != "live")
+    # `harness/` holds each session's process record (#104), named like a marker.
+    before = sorted(p for p in os.listdir(os.path.join(repo, ".daw-sessions"))
+                    if p not in ("live", "harness"))
     subprocess.run([sys.executable, boot, "--repo", repo, "--session-id", evil],
                    capture_output=True, text=True)
     back = json.load(open(state))
     assert back.get("ticket") == "FEAT-001", f"session id {evil!r} clobbered the state"
     assert sorted(p for p in os.listdir(os.path.join(repo, ".daw-sessions"))
-                  if p != "live") == before, \
+                  if p not in ("live", "harness")) == before, \
         f"session id {evil!r} wrote outside .daw-sessions/live/"
-    for name in os.listdir(markers):
-        assert os.path.realpath(os.path.join(markers, name)).startswith(
-            os.path.realpath(markers) + os.sep), \
-            f"session id {evil!r} left a marker that points out of its own directory"
+    harness = os.path.join(repo, ".daw-sessions", "harness")
+    for where in (markers, harness):
+        for name in (os.listdir(where) if os.path.isdir(where) else []):
+            assert os.path.realpath(os.path.join(where, name)).startswith(
+                os.path.realpath(where) + os.sep), \
+                f"session id {evil!r} left a record that points out of its own directory"
 PYEOF
 
 python3 - "$SB" <<'PYEOF' && ok "a .gitignore reduced to comments is repaired, not read as complete" || bad "the runtime gets staged for commit: the check matched DAW's own comment text"
