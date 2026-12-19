@@ -580,7 +580,7 @@ GUARDED = [
     # a receipt counts only when the journal witnesses its bytes (C3, C6)
     ("daw/scripts/daw_tests.py", 'seen[-1].get("sha256") != _sha(data)'),
     # a command that cannot start is skipped (C5)
-    ("daw/scripts/daw_tests.py", "if r.returncode in NOT_STARTED:"),
+    ("daw/scripts/daw_tests.py", "if proc.returncode in NOT_STARTED:"),
     # `required` turns skipped into a refusal, at VERIFY and at the hook (C5)
     ("daw/scripts/daw_tests.py", 'soft = "fail" if strict else "warn"'),
     ("daw/scripts/validate-transition.py", "if daw_tests.required(root):"),

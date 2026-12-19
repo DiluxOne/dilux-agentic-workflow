@@ -43,6 +43,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -312,22 +313,42 @@ def run(root, local, ids=None):
     argv = argv_for(local, ids)
     limit = int(local.get("timeout-minutes") or 10) * 60
     start = time.monotonic()
+    if not argv:
+        return {"argv": argv, "skipped": "`tests.local.command` is empty"}
     try:
-        r = subprocess.run(argv, cwd=root, capture_output=True, timeout=limit,
-                           stdin=subprocess.DEVNULL)
-    except (FileNotFoundError, PermissionError) as exc:
+        # Its own process group, so a timeout kills the runner's children too:
+        # one left holding the pipes would keep the wait going past the limit.
+        proc = subprocess.Popen(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, start_new_session=os.name == "posix")
+    except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         return {"argv": argv, "skipped": "`%s` could not start: %s"
-                % (argv[0] if argv else "", exc.strerror or type(exc).__name__)}
+                % (argv[0], exc.strerror or type(exc).__name__)}
+    try:
+        stdout, stderr = proc.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
+        _kill(proc)
         return {"argv": argv, "exit_code": None, "duration_s": round(time.monotonic() - start, 3),
                 "output": "timed out after %d minute(s)" % (limit // 60), "timeout": True}
-    out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8",
-                                                                                   "replace")
-    if r.returncode in NOT_STARTED:
+    out = (stdout or b"").decode("utf-8", "replace") + (stderr or b"").decode("utf-8", "replace")
+    if proc.returncode in NOT_STARTED:
         return {"argv": argv, "skipped": "`%s` exited %d: the command could not start (%s)"
-                % (argv[0] if argv else "", r.returncode, _tail(out).strip()[:200])}
-    return {"argv": argv, "exit_code": r.returncode,
+                % (argv[0], proc.returncode, _tail(out).strip()[:200])}
+    return {"argv": argv, "exit_code": proc.returncode,
             "duration_s": round(time.monotonic() - start, 3), "output": out}
+
+
+def _kill(proc):
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
 
 
 def _tail(output):

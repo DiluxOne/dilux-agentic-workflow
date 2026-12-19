@@ -4882,7 +4882,7 @@ MUTATIONS = [
           '    if False:\n')),
     ("a test command that exits 127 is read as a failure, not a skip",
      edit("daw/scripts/daw_tests.py",
-          "    if r.returncode in NOT_STARTED:\n",
+          "    if proc.returncode in NOT_STARTED:\n",
           "    if False:\n")),
     ("tests.local.required no longer turns a skipped run into a refusal at VERIFY",
      edit("daw/scripts/daw_tests.py",
