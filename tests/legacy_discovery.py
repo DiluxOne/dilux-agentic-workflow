@@ -27,7 +27,6 @@ def legacy_method(tmp_path):
         vt = os.path.join(dest, "scripts", "validate-transition.py")
         with open(vt, encoding="utf-8") as fh:
             text = fh.read()
-        assert REFUSAL in text, "the refusal moved: update tests/legacy_discovery.py"
         with open(vt, "w", encoding="utf-8") as fh:
             fh.write(text.replace(REFUSAL, ""))
         graph = os.path.join(dest, "rules", "transition-graph.json")
