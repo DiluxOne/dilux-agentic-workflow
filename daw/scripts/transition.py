@@ -1138,6 +1138,17 @@ def main():
         args.action = args.action or "resume: %s" % args.resume
         args.ticket = args.ticket or args.resume
 
+    # A run (#110) moves only its own ticket, and only out of its own phase;
+    # outside a run this asks nothing.
+    _phase = old_state.get("phase", "IDLE")
+    _scope = (daw_state.run_scope_reason(
+        daw_state.root_of(args.state),
+        transition=(old_state.get("ticket") or args.ticket, _phase, args.to))
+        if args.to else daw_state.run_scope_reason(daw_state.root_of(args.state), phase=_phase))
+    if _scope:
+        print("daw-transition: " + _scope, file=sys.stderr)
+        sys.exit(2)
+
     # A legacy ticket still open in this checkout keeps it (C7): a new ticket
     # starts only once it closes.
     if (args.to == "CLASSIFY" and not explicit_state

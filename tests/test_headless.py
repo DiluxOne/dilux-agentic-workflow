@@ -227,3 +227,83 @@ def test_c4_a_tool_that_fails_is_failed_with_its_exit_code(tmp_path):
     got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
                        env=run_env(log, FAKE_TOOL_EXIT=3, FAKE_TOOL_STATE=state), argv0=stub)
     assert got["outcome"] == "failed" and got["exit_code"] == 3, got
+
+
+# ── C5: a run is held to its ticket and its phase ────────────────────────────
+
+import subprocess  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_park import (BRANCH, GRAPH, HOOK, STATE, env, open_ticket,  # noqa: E402,F401
+                       transition)
+
+SCOPE = {"DAW_RUN_TICKET": "FEAT-007", "DAW_RUN_PHASE": "CODE"}
+NAMED = "scoped to FEAT-007 in CODE"
+
+
+def scoped(**extra):
+    out = {k: v for k, v in os.environ.items() if not k.startswith("DAW_RUN_")}
+    out.update(SCOPE)
+    out.update(extra)
+    return out
+
+
+def pre_hook(repo, path, content, run_env=None):
+    event = {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": content}}
+    return subprocess.run([sys.executable, HOOK, "--mode", "pre", "--graph", GRAPH,
+                           "--repo", str(repo)], input=json.dumps(event), capture_output=True,
+                          text=True, cwd=str(repo), env=run_env or scoped())
+
+
+def test_c5_the_scope_rule_names_the_ticket_and_the_phase(tmp_path):
+    import daw_state
+    root = str(tmp_path)
+    other = os.path.join(root, "daw", "tickets", "FEAT-008", "notes.md")
+    why = daw_state.run_scope_reason(root, path=other, env=SCOPE)
+    assert why and NAMED in why and "FEAT-008" in why, why
+    why = daw_state.run_scope_reason(root, transition=("FEAT-007", "PLAN", "CODE"), env=SCOPE)
+    assert why and NAMED in why and "PLAN" in why, why
+    why = daw_state.run_scope_reason(root, transition=("FEAT-008", "CODE", "VERIFY"), env=SCOPE)
+    assert why and NAMED in why and "FEAT-008" in why, why
+    # Inside the scope, and with no scope at all, nothing is refused.
+    mine = os.path.join(root, "daw", "tickets", "FEAT-007", "notes.md")
+    assert daw_state.run_scope_reason(root, path=mine, env=SCOPE) is None
+    assert daw_state.run_scope_reason(root, transition=("FEAT-007", "CODE", "VERIFY"),
+                                      env=SCOPE) is None
+    assert daw_state.run_scope_reason(root, path=other, env={}) is None
+    assert daw_state.run_scope_reason(root, transition=("FEAT-007", "PLAN", "CODE"),
+                                      env={}) is None
+
+
+def test_c5_the_pre_hook_refuses_a_write_to_another_tickets_folder(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    target = repo / "daw" / "tickets" / "FEAT-008" / "notes.md"
+    r = pre_hook(repo, target, "not mine\n")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert NAMED in r.stdout + r.stderr and "FEAT-008" in r.stdout + r.stderr
+    assert not target.exists()
+
+
+def test_c5_the_pre_hook_refuses_a_transition_out_of_another_phase(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    old = json.loads((repo / STATE).read_text())
+    new = dict(old, phase="PLAN")
+    new["history"] = list(old["history"]) + [dict(old["history"][-1], **{
+        "from": old["phase"], "to": "PLAN", "action": "defined"})]
+    r = pre_hook(repo, repo / STATE, json.dumps(new, indent=2))
+    assert r.returncode == 2, r.stdout + r.stderr
+    said = r.stdout + r.stderr
+    assert NAMED in said and old["phase"] in said, said
+    # Without the scope, the same write is judged by the usual rules only.
+    plain = {k: v for k, v in os.environ.items() if not k.startswith("DAW_RUN_")}
+    assert NAMED not in (pre_hook(repo, repo / STATE, json.dumps(new, indent=2), plain).stderr)
+
+
+def test_c5_the_transition_helper_refuses_out_of_scope_too(tmp_path, env, monkeypatch):
+    origin, repo = open_ticket(tmp_path)
+    for k, v in SCOPE.items():
+        monkeypatch.setenv(k, v)
+    r = transition(repo, "--to", "PLAN", "--action", "defined", "--write")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert NAMED in r.stdout + r.stderr, r.stdout + r.stderr
+    assert json.loads((repo / STATE).read_text())["phase"] == "DEFINE"
