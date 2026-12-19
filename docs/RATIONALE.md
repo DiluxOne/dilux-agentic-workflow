@@ -127,7 +127,8 @@ becomes countable. It comes out of safety-critical engineering at Rolls-Royce, a
 it for spec-driven work with agents for the same reason.
 
 **The cost.** EARS is more rigid than prose and its `SHALL` reads bureaucratic to people who do not
-write requirements for a living. DISCOVERY and QUICK-FIX are exempt for that reason.
+write requirements for a living. QUICK-FIX is exempt for that reason, and so is a DISCOVERY ticket
+opened before `/daw-explore` replaced the tier.
 
 **Sources.** [EARS](https://en.wikipedia.org/wiki/Easy_Approach_to_Requirements_Syntax) ·
 [Kiro feature specs](https://kiro.dev/docs/specs/feature-specs/)

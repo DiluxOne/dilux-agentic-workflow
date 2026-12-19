@@ -12481,6 +12481,7 @@ CLAIMS = {
     "daw-family-impact":     ["family_impact.py", "impact-data-", "--validate", "Sin impacto"],
     "daw-family-status":     ["family_next.py", "origin/main", "update-row", "Never improvise"],
     "daw-eject":             [".daw/", "The repo wins", "CLAUDE_PLUGIN_ROOT"],
+    "daw-explore":           ["daw.py explore propose", "explore approve", "daw/tickets/notes/"],
     "daw-help":              ["/daw-status", "/daw-self-check"],
     "daw-init":              ["daw_init.py", "openspec init", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],

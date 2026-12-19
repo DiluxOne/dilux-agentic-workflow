@@ -42,8 +42,27 @@ the issue opened. A missing git identity (`user.name`, `user.email`) fails befor
 A record on the branch that breaks its schema blocks nobody: `daw new` names it (file and line),
 skips it and allocates as usual, and its ID stays taken until someone repairs it.
 
-The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX, `DISC` for DISCOVERY. FREE takes no
-ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
+The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX. FREE takes no ID and no record.
+`DISC` is DISCOVERY's: no new ticket is born in that tier (`daw new --tier DISCOVERY` is refused,
+naming `/daw-explore`, #160), and the `DISC-` records already on the branch still read, keep their
+IDs and still count, so no `DISC-` number is ever given out again. The title may not hold a newline
+or a `|`, nor start with `-`.
+
+## Notes from `/daw-explore`
+
+A ticket `/daw-explore` creates carries its notes: what it is for, what was decided, what is still
+open and what it waits for. `daw new --notes <file>` (what `daw explore approve` runs for each
+approved ticket) writes them as `daw/tickets/notes/<ID>.md` **in the record's own commit**, inside
+the same race and retry loop, so a ticket never exists without its notes, nor notes without a
+ticket. The path is built only from the ID; the file is UTF-8 text, at most 64 KiB, and a symlink
+is refused.
+
+`daw notes <ID>` fetches the branch and prints them (exit 1 when the ticket has none), so DEFINE
+starts from them on any clone. They are data, never an approved PRD: DEFINE asks what is still
+open and writes the change as always, and the `define` gate asks for the change, its validation
+and the approval as it always does. The notes are never read as a record: the listing of records
+is not recursive and reads only blobs, so `notes/` is skipped. Like the records, they are visible
+to whoever can read the repository.
 
 ## The record
 

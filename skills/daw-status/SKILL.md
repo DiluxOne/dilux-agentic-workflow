@@ -75,7 +75,8 @@ Show only the gates that apply to the current tier. The names are the ones in
 `transition-graph.json` — `define`, `spec`, `threat`, `tests`, `sast`, `verify`, `commit`, `pr` —
 and nothing else is ever written to `gates`: a status panel that prints a gate no edge asks for
 stays empty forever and teaches you to ignore the panel. QUICK-FIX has `define`, `tests`, `sast`,
-`commit` and `pr`; DISCOVERY has only `commit` and `pr` (report the concept and the PRDs instead).
+`commit` and `pr`; a DISCOVERY ticket (opened before `/daw-explore` replaced the tier) has only
+`commit` and `pr` (report the concept and the PRDs instead).
 
 ## PASS/FAIL criteria
 - N/A — this skill is informational; it has no verdict.
