@@ -861,6 +861,36 @@ def _status_problem(status):
     return "the status `%s` is not pending, active, done or `dropped: <why>`" % status
 
 
+class Legacy(Failed):
+    """An initiative opened before #107: its parts are rows of an index file,
+    which `family_index_pr.py update-row` changes, never the record."""
+
+
+_FAMILY_MARKER = re.compile(r"^\|\s*Status\s*\|\s*Multirepo", re.MULTILINE | re.IGNORECASE)
+
+
+def legacy_index(root, ticket):
+    """The path of `ticket`'s legacy family index (`docs/daw/prd/prd-<ID>.md`
+    with the `| Status | Multirepo` marker) in this repository or the
+    family's workspace clone, or None."""
+    homes = [root]
+    try:
+        ws = _workspace_clone(root)
+    except Failed:
+        ws = None
+    if ws is not None:
+        homes.append(ws[0])
+    for home in homes:
+        path = os.path.join(home, "docs", "daw", "prd", "prd-%s.md" % ticket)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                if _FAMILY_MARKER.search(fh.read()):
+                    return path
+        except OSError:
+            continue
+    return None
+
+
 def part(root, ticket, repo, status):
     """Set the status of `repo`'s row in `ticket`'s record, and nothing else:
     no row is added or deleted. `done` is written only when the forge names
@@ -874,6 +904,14 @@ def part(root, ticket, repo, status):
     asked = {}
 
     def change(rec):
+        if not is_split(rec) and legacy_index(root, ticket):
+            import shlex
+            raise Legacy("%s is an initiative opened before its parts moved into the record: "
+                         "its rows are the index %s, and nothing was written. Run "
+                         "`python3 .daw/scripts/family_index_pr.py update-row --ticket %s "
+                         "--repo-row %s --status %s`"
+                         % (ticket, legacy_index(root, ticket), ticket, shlex.quote(repo),
+                            shlex.quote(status)))
         rows = [p for p in rec["parts"] if p["repo"] == repo]
         if not rows:
             raise Failed("%s has no part `%s`: its parts are %s"

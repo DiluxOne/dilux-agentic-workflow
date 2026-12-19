@@ -312,16 +312,17 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           "    if not _branch.ticket_names_branch(ticket, head):",
           "    if ticket.lower() not in head.lower():")),
+    # #107: the family's one question is `forge.merged_pr_for`.
     ("the family gate goes back to a substring of the branch",
-     edit("daw/scripts/validate-transition.py",
-          '            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]',
-          '            and ticket.lower() in str(p.get("headRefName", "")).lower()]')),
+     edit("daw/scripts/forge.py",
+          "    return daw_branch.ticket_names_branch(ticket, head)",
+          '    return ticket.lower() in str(head or "").lower()')),
     # #95 review: GitHub's `head:` search may match whole branch names only,
     # so a merge it misses must still be found by the plain merged listing.
     ("the family gate trusts the head: search alone and refuses merges it misses",
-     edit("daw/scripts/validate-transition.py",
-          '    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])',
-          "    listed = []")),
+     edit("daw/scripts/forge.py",
+          '    return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)',
+          "    return None")),
     ("a pull request closed without merging satisfies the receipt check",
      edit("daw/scripts/validate-transition.py",
           '    if pr.get("state") in ("OPEN", "MERGED"):',
@@ -1674,16 +1675,20 @@ MUTATIONS = [
           "        if os.path.isdir(path):",
           "        if True:")),
     ("a gh failure reads as none merged",
-     edit("daw/scripts/family_index_pr.py",
-          '        return None, ((err or out).strip() or "gh failed")[:200]',
-          "        return None, None")),
+     edit("daw/scripts/forge.py",
+          '                         "--json", "number,headRefName,state"], cwd, TIMEOUT)\n'
+          '    if err:\n'
+          '        return _say(why, err)\n',
+          '                         "--json", "number,headRefName,state"], cwd, TIMEOUT)\n'
+          '    if err:\n'
+          '        return None\n')),
     ("non-JSON output raises again",
-     edit("daw/scripts/family_index_pr.py",
+     edit("daw/scripts/forge.py",
           '    try:\n'
-          '        rows = json.loads(out or "[]")\n'
+          '        prs = json.loads(out or "[]")\n'
           '    except ValueError:\n'
-          '        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]\n',
-          '    rows = json.loads(out or "[]")\n')),
+          '        return _say(why, "gh answered something that is not JSON.")\n',
+          '    prs = json.loads(out or "[]")\n')),
     ("a failed question at close reads as none merged",
      edit("daw/scripts/ticket_worktree.py",
           "        if forge_err:\n"
