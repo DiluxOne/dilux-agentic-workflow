@@ -437,3 +437,29 @@ def test_a_plan_that_fails_fails_its_step(tmp_path):
     out = subprocess.run(shell + [run], env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "out")),
                          capture_output=True, text=True, timeout=30)
     assert out.returncode != 0, "a failed plan leaves its step green"
+
+
+# ── #173: the two slow checks run in parts, balanced by measured time ───────
+
+def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
+    """The plan aims every shard at SHARD_TARGET_MINUTES by the minutes measured
+    on macOS, the slowest system; the gate warns past two thirds of the shard
+    job's limit, which is ten minutes: a macOS shard over ten is named in the
+    run, and the pull request links its `verify` run as the measurement."""
+    ss = load_shards()
+    limit = shard_job_limit()
+    assert ss.JOB_LIMIT_MINUTES == limit == 15
+    assert limit * ss.WARN_FRACTION == 10
+    table = ss.units()
+    weights = ss.unit_weights(table)
+    n = ss.plan(table, weights)
+    worst = max(ss.estimate(x) for x in ss.loads(table, n, weights))
+    assert worst <= ss.SHARD_TARGET_MINUTES < 10, worst
+    with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
+        head = fh.read()
+    assert "macOS" in head and re.search(r"^run \S+$", head, re.M), "the costs do not say their run"
+    jobs = workflow()["jobs"]
+    gate = jobs["suite"]
+    measure = [s for s in gate["steps"] if "suite_shards.py --measure" in str(s.get("run", ""))]
+    assert measure, "the gate does not print what this run measured"
+    assert "github.run_id" in str(measure[0].get("env", {}).get("RUN_URL", ""))
