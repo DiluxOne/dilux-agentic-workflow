@@ -1,0 +1,3 @@
+# #152: a new Spec lists its facts, validate_spec.py checks them, the impact scan's receipt closes PLAN and the facts are checked again after the branch takes main.
+# The suite checks that every script compiles, one check each: daw/scripts/daw_facts.py and daw/scripts/impact_scan.py are two more.
+checks source-integrity +2

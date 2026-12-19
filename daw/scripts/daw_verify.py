@@ -236,6 +236,28 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
     return gate
 
 
+SCAN_RECEIPT = "impact-scan-validated-"
+
+
+def _check_scan_receipt(run, root, ticket, name, rel):
+    """V1 for the impact scan's receipt (#152): it names the content of the
+    scan the ticket's evidence holds, the one the PLAN → CODE edge accepted."""
+    import impact_scan
+    path = os.path.join(daw_state.evidence_dir(root, ticket), impact_scan.scan_name(ticket))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+    except (OSError, UnicodeDecodeError):
+        run.add("V1-receipt", FAIL, rel, "the impact scan it validated, %s, is not in the "
+                "ticket's evidence" % impact_scan.scan_name(ticket))
+        return
+    if impact_scan.receipt_name(content) != name:
+        run.add("V1-receipt", FAIL, rel, "not the receipt of the impact scan in the ticket's "
+                "evidence, which computes %s" % impact_scan.receipt_name(content))
+    else:
+        run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
+
+
 # ── V2: the gates the state claims have their receipts ───────────────────────
 
 def _check_gates(run, root, ticket, state, receipts):
@@ -458,6 +480,10 @@ def verify(root, branch, as_json=False, today=None):
         if name.startswith(SKIPPED_RECEIPTS):
             continue
         rel = "%s/%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.RECEIPTS, name)
+        if name.startswith(SCAN_RECEIPT):
+            _check_scan_receipt(run, root, ticket, name, rel)
+            receipts.append((name, rel, None))
+            continue
         gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)
         receipts.append((name, rel, gate))
     if not receipts:
