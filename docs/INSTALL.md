@@ -437,8 +437,8 @@ only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/iss
 
 DAW runs your project's tests itself only through the command you declare. `/daw-init` proposes one
 from your files (pytest for `pyproject.toml`, `pytest.ini`, `setup.cfg` or `conftest.py`; `go test`
-for `go.mod`; `npm test` for a `package.json` with a `test` script) and writes it when you confirm
-(`daw_init.py --tests yes`):
+for `go.mod`; `npm test -- --testNamePattern=…`, which jest and vitest read as names, for a
+`package.json` with a `test` script) and writes it when you confirm (`daw_init.py --tests yes`):
 
 ```yaml
 version: 2

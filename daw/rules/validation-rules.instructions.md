@@ -392,7 +392,9 @@ with no shell and `tests.local.timeout-minutes` as its limit:
   one that times out, is refused. A bare name (`` `test_y` ``) is looked for in the block's test
   files and, when `select` hands `{tests}` over as positional arguments (pytest's `{tests}`, not
   go's `-run {tests}`), is passed as `path::name` of the file that holds it, so the runner never
-  reads it as a path it cannot find. The receipt `test-red-<N>.json` records the command, the selection, the exit code,
+  reads it as a path it cannot find. Under an option (`-run {tests}`, or the npm proposal's
+  `--testNamePattern={tests}`) the runner selects by name, so `path::name` reaches it as the name
+  alone. The receipt `test-red-<N>.json` records the command, the selection, the exit code,
   the duration and the failing tests.
 - **The pre hook**, in CODE: a write to a production file of the block in progress (a file the
   block lists that does not match `tests.local.paths`; the block after the last `block` record of

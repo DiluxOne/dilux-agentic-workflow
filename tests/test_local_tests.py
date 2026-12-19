@@ -283,6 +283,39 @@ def test_c2_a_name_under_an_option_stays_as_written(project):
     assert dt.selection(str(project), block, local) == ["tests/test_parser.py::test_parses"]
 
 
+def test_c2_the_npm_proposal_selects_by_name_never_by_node_id(project):
+    """jest and vitest read a positional argument as a path pattern: a pytest
+    node id (`path::name`) matches no file, jest exits 1 "No tests found", and
+    that passed for a red run (review of #143). The npm proposal selects by
+    name, and a `path::name` reaches it as the name alone."""
+    dt = _daw_tests()
+    sys.path.insert(0, SCRIPTS)
+    import daw_init
+    local = dict(daw_init.NPM)
+    write(project, "src/parser.test.js", "test('test_parses', () => {});\n")
+    local["paths"] = ["**/*.test.*"]
+    block = {"number": 1, "files": ["src/parser.test.js"], "tests": ["test_parses"]}
+    ids = dt.selection(str(project), block, local)
+    assert ids == ["test_parses"]
+    block["tests"] = ["src/parser.test.js::test_parses", "test_other"]
+    ids = dt.selection(str(project), block, local)
+    assert ids == ["test_parses", "test_other"]
+    argv = dt.argv_for(local, ids)
+    assert argv == ["npm", "test", "--", "--testNamePattern=test_parses|test_other"]
+    assert not any("::" in a for a in argv)
+
+
+def test_c2_a_path_name_under_an_option_reaches_the_runner_as_its_name(project):
+    """`-run {tests}` (go) matches names: `path::name` there is the name alone."""
+    dt = _daw_tests()
+    block = {"number": 1, "files": ["tests/test_parser.py"],
+             "tests": ["tests/test_parser.py::test_parses"]}
+    local = {"command": "go test ./...", "select": "-run {tests}", "paths": ["tests/**"]}
+    assert dt.selection(str(project), block, local) == ["test_parses"]
+    local["select"] = "{tests}"
+    assert dt.selection(str(project), block, local) == ["tests/test_parser.py::test_parses"]
+
+
 def test_c2_a_test_that_times_out_is_not_red(project, monkeypatch):
     dt = _daw_tests()
     failing_parser_test(project)
@@ -609,8 +642,8 @@ def _load(repo):
 @pytest.mark.parametrize("files,command,select,path", [
     ({"pyproject.toml": "[project]\nname = 'x'\n"}, "python3 -m pytest", "{tests}", "tests/**"),
     ({"go.mod": "module x\n"}, "go test ./...", "-run {tests}", "**/*_test.go"),
-    ({"package.json": json.dumps({"scripts": {"test": "jest"}})}, "npm test --", "{tests}",
-     "**/*.test.*"),
+    ({"package.json": json.dumps({"scripts": {"test": "jest"}})}, "npm test --",
+     "--testNamePattern={tests}", "**/*.test.*"),
 ])
 def test_init_proposes_tests_local_and_writes_it_on_yes(tmp_path, monkeypatch, files, command,
                                                         select, path):
@@ -677,7 +710,10 @@ GUARDED = [
     ("daw/scripts/daw_tests.py", "stale = [rel for rel in sorted(now)"),
     ("daw/scripts/validate_verify.py", "daw_tests.verify_findings(_root, _tk, spec_text)"),
     # a bare name carries its file to a positional runner (review of #143)
-    ("daw/scripts/daw_tests.py", "    if not _positional(local):\n        return ids\n"),
+    ("daw/scripts/daw_tests.py", "    if not _positional(local):\n        return [_name_only(t) for t in ids]\n"),
+    # a runner that selects by name gets names, never pytest's path::name (review of #143)
+    ("daw/scripts/daw_tests.py", "        return [_name_only(t) for t in ids]\n"),
+    ("daw/scripts/daw_init.py", '"select": "--testNamePattern={tests}",'),
     # a timeout is never red
     ("daw/scripts/daw_tests.py", '        if got.get("timeout"):\n'),
     # the hook fails open only on an unreadable config

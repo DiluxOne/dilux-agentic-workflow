@@ -167,7 +167,10 @@ def write_config(repo, force=False):
 PYTEST = {"command": "python3 -m pytest", "select": "{tests}",
           "paths": ["tests/**", "**/test_*.py", "**/*_test.py"]}
 GO = {"command": "go test ./...", "select": "-run {tests}", "paths": ["**/*_test.go"]}
-NPM = {"command": "npm test --", "select": "{tests}", "paths": ["**/*.test.*", "**/*.spec.*"]}
+# jest and vitest read a positional argument as a path pattern, never a test's
+# name, so the npm proposal selects by name (review of #143).
+NPM = {"command": "npm test --", "select": "--testNamePattern={tests}",
+       "paths": ["**/*.test.*", "**/*.spec.*"]}
 
 
 def propose_tests(repo):

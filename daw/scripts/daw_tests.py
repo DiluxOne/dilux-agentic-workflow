@@ -408,15 +408,24 @@ def _positional(local):
     return False
 
 
+def _name_only(tid):
+    """`path::name` as the name alone: `path::name` is a pytest node id, and a
+    runner that selects by name (go's `-run`, jest's `--testNamePattern`)
+    matches it against no test."""
+    return tid.rsplit("::", 1)[-1] if "::" in tid else tid
+
+
 def selection(root, block, local):
     """The identifiers handed to the runner, one per Required test. Under a
-    positional `{tests}` a bare name becomes `path::name`, the block's test file
-    that holds it: pytest reads a bare `test_y` as a file, exits 4 (not found),
-    and that would pass for a red run and never for a green one. Under an option
-    (`-run {tests}`) the names stay as the spec writes them."""
+    positional `{tests}` (pytest's node ids) a bare name becomes `path::name`,
+    the block's test file that holds it: pytest reads a bare `test_y` as a file,
+    exits 4 (not found), and that would pass for a red run and never for a green
+    one. Under an option (`-run {tests}`, `--testNamePattern={tests}`) the runner
+    selects by name, so each identifier reaches it as its name alone, without
+    the pytest-only `path::` in front."""
     ids = list(block["tests"])
     if not _positional(local):
-        return ids
+        return [_name_only(t) for t in ids]
     paths = local.get("paths") or []
     test_files = [f for f in block["files"] if is_test_file(f, paths)]
     out = []
