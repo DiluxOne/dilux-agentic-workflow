@@ -13433,14 +13433,21 @@ for tier in g["tiers"]:
     for key in edges(tier):
         src, _, dst = key.partition("->")
         adj.setdefault(src, set()).add(dst)
+    # A retired tier (#160) has no way in, only its own edges out: a ticket
+    # opened in it before it was retired starts from its phases, and must
+    # still reach IDLE from every one of them.
+    own = [k for k in g["tiers"][tier] if "->" in k]
+    retired = (own and not g["tiers"][tier].get("extends")
+               and not any(k.startswith("CLASSIFY->") for k in own))
     # Forward: what can be reached from IDLE at all.
-    seen, stack = set(), ["IDLE"]
+    seen, stack = set(), (sorted({k.partition("->")[0] for k in own}) if retired else ["IDLE"])
     while stack:
         cur = stack.pop()
         if cur in seen:
             continue
         seen.add(cur)
-        stack.extend(adj.get(cur, ()))
+        if not (retired and cur == "IDLE"):     # at IDLE the old ticket has left the tier
+            stack.extend(adj.get(cur, ()))
     reachable = {p for p in seen if p != "IDLE"}
     assert reachable, f"{tier}: nothing is reachable from IDLE"
 
