@@ -624,3 +624,83 @@ def test_c6_the_script_alone_gives_each_examples_json_which_passes_the_schema(tm
     with open(SCHEMA, encoding="utf-8") as fh:
         assert schema_errors(got, json.load(fh)) == []
     assert os.listdir(str(alone)) == ["check_facts.py"], "the script wrote something beside itself"
+
+
+# ── C7: each rule has a fault in scripts/mutate.py that this suite catches ──
+
+def test_c7_two_sections_with_the_title_are_refused(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    item = quote("FACT-01", "app/main.py", 4, "def main(argv=None):")
+    rc, data, _ = run(tmp_path, repo, section(item) + "\n### Facts about the code\n\n" + item + "\n")
+    assert rc == 2 and codes(data) == ["E-SECTION"]
+
+
+def test_c7_an_unknown_key_is_form(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    item = quote("FACT-01", "app/main.py", 4, "def main(argv=None):") + "\n  regex: `def .*`"
+    rc, data, _ = run(tmp_path, repo, section(item))
+    assert rc == 2 and codes(data) == ["E-FORMAT"]
+    assert fact(data, "FACT-01")["state"] == "unverified"
+
+
+def test_c7_a_checkout_below_the_top_of_its_repository_is_refused(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo / "app", section(quote("FACT-01", "app/main.py", 4, "def main(")))
+    assert rc == 2 and data["commit"] is None and codes(data) == ["E-PATH"]
+
+
+RULES_150 = (
+    "check_facts: a quote not at its line is confirmed",
+    "check_facts: a quote once at another line is refuted instead of moved",
+    "check_facts: a quote not in the file passes",
+    "check_facts: a quote at two other lines is read as moved",
+    "check_facts: the working tree is read instead of HEAD",
+    "check_facts: a path through a link is followed",
+    "check_facts: a path with `..` is accepted",
+    "check_facts: a path with a drive is accepted",
+    "check_facts: a link under a directory searched is read and not named",
+    "check_facts: a text that looks like a credential is matched",
+    "check_facts: a long base64 run is not read as a credential",
+    "check_facts: the refusal of a credential prints it",
+    "check_facts: a false assumption changes the exit code",
+    "check_facts: a false assumption is not reported",
+    "check_facts: an assumption confirmed by a refuted fact stays confirmed",
+    "check_facts: an assumption confirmed with no fact is accepted",
+    "check_facts: a run that could not check exits 0",
+    "check_facts: an absent text that appears passes",
+    "check_facts: an absent whose control matches nothing passes",
+    "check_facts: a writers list that misses a file passes",
+    "check_facts: a writers list that names a file that does not match passes",
+    "check_facts: a place to look that is not in HEAD is searched as empty",
+    "check_facts: two sections with the title read as the first",
+    "check_facts: an ID written twice is read twice",
+    "check_facts: an unknown key is ignored",
+    "check_facts: a text over 200 characters is matched",
+    "check_facts: a heading inside a fenced block ends the section",
+    "check_facts: a search is read as a regular expression",
+    "check_facts: a checkout below the top of its repository reads the whole repository",
+)
+
+
+def _mutations():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("daw_mutate", os.path.join(ROOT, "scripts", "mutate.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.MUTATIONS
+
+
+def test_c7_every_rule_of_the_checker_has_a_mutation_in_the_list():
+    listed = {label: apply for label, apply in _mutations()}
+    missing = [r for r in RULES_150 if r not in listed]
+    assert not missing, "rules of #150 with no fault in scripts/mutate.py: %s" % missing
+    with open(SCRIPT, encoding="utf-8") as fh:
+        source = fh.read()
+    for rule in RULES_150:
+        probe = listed[rule].probe
+        assert probe[0] == "text" and probe[1] == "daw/scripts/check_facts.py", rule
+        assert source.count(probe[2]) >= 1, "the fault %r no longer finds its anchor" % rule
+
