@@ -171,6 +171,15 @@ corrective loop that hit its ceiling**, and **a corrupt state**. And every trans
 a human says so in the history, because a record that reads the same for a run you watched and one
 that ran at three in the morning is a record that lies by omission.
 
+Each stop is machine-readable: the ticket is **parked**, its state says why (`question`,
+`gate-limit`, `review-limit`, `go-back`, `corrupt-state`, …), every forward transition is refused
+naming the reason, and `daw.py unpark <ID> --answer "…"` journals the answer that lets it go on. A
+person runs `unpark` (in their own terminal, or the engine between runs): the hook refuses it in the
+agent's shell, so the agent that stopped can never be the one that lets itself go on. A
+question for a person is parked the same way, with `daw.py park <ID> --question "…"`. The ceilings
+are `limits.*` of the config ([`docs/INSTALL.md`](docs/INSTALL.md)), which an organization sets and
+a repository may only lower.
+
 ## Status
 
 - **Claude Code** — exercised end to end, and **five of the six acceptance checks pass against the

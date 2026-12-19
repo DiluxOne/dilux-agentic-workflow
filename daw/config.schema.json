@@ -132,6 +132,39 @@
         }
       }
     },
+    "limits": {
+      "description": "Where a ticket stops on its own and waits for a person (#109): at a limit it is parked with the matching reason (`parked` in its state), and every forward transition is refused until `daw unpark`. Each limit is counted in the ticket's journal (`attempt` records) and an unpark of its reason starts it again at zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own",
+      "properties": {
+        "gate-attempts": {
+          "description": "How many failed validations of one artifact (the PRD or change, the spec) park the ticket with `gate-limit`; also the ceiling F-PRD-LOOP and F-SPEC-LOOP hold the header's loop counter to.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        },
+        "review-rounds": {
+          "description": "How many failed review rounds of one block (`.daw-work/review-block-N.md` with a failing `verifier:` or `arch:` line) park the ticket with `review-limit`.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        },
+        "ticket-minutes": {
+          "description": "How many minutes of runs (the durations `daw run` records, never an interactive session) a ticket may spend before it is parked with `time-limit`.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 180,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        }
+      }
+    },
     "worker": {
       "description": "DAW's unattended worker (`daw worker` and `daw run`, which come in later versions): who it is. docs/worker.md says how to create the identity on each forge.",
       "type": "object",

@@ -325,6 +325,13 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # …and so does its owner (#104): a pause and the closeout release it.
         if new_state.get("owner") is not None:
             new_state["owner"] = None
+        # …and why it waited (#109): closed or abandoned, it waits on nothing.
+        # A pause keeps it: setting a ticket aside answers nothing, so a
+        # pause and a resume is no way past a limit or a question.
+        _pause = isinstance(action, str) and action.strip().lower().split(":", 1)[0].strip() in (
+            "pause", "paused")
+        if new_state.get("parked") is not None and not _pause:
+            new_state["parked"] = None
         new_state["gates"] = {}
     else:
         if tier is not None:
@@ -695,6 +702,7 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
                       "folder did not land: %s" % reason, file=sys.stderr)
                 sys.exit(2)
             after("done")
+        _clear_parked_row(root, old_state or {}, state)
     print(emitted)
     if args.write and vt is not None:
         # On stderr, like every note here: stdout is the state, and the box is
@@ -726,6 +734,24 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
               "because that is the door PreToolUse guards. It has NOT been written yet: copy "
               "the JSON into that Write. A shell redirect (`>`, tee, sed -i) bypasses the guard "
               "and is refused.", file=sys.stderr)
+
+
+def _clear_parked_row(root, old_state, new_state):
+    """An edge that clears `parked` without `daw unpark` (an abandon, #109)
+    clears the ticket record's row too, best effort: a dead ticket's row must
+    not say it waits on a person. A notice, never a failed transition."""
+    if not isinstance(old_state.get("parked"), dict) or new_state.get("parked") is not None:
+        return
+    ticket = old_state.get("ticket")
+    if not daw_state.ticket_id_ok(ticket):
+        return
+    try:
+        import daw_tickets
+        said = daw_tickets.set_parked(root, ticket, None, None)
+    except Exception as exc:                  # noqa: BLE001 — bookkeeping
+        said = "the ticket record's row was not updated (%s)" % exc
+    if said:
+        print("daw-transition: %s" % said, file=sys.stderr)
 
 
 def _snapshot(paths):
@@ -1298,6 +1324,17 @@ def main():
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker)
+
+    # A parked ticket waits (#109): said first, before any gate asks for its
+    # evidence, because no evidence moves it. `validate()` below refuses the
+    # same edge with the same words; this only says it before the rest.
+    try:
+        vt._check_not_parked(old_state, new_state,
+                             (new_state.get("history") or [])[len(old_state.get("history") or []):],
+                             graph)
+    except vt.Block as exc:
+        print("daw-transition: %s" % exc, file=sys.stderr)
+        sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header
     # its branch committed last in the phase it was paused in (C6).

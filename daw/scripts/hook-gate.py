@@ -301,6 +301,22 @@ def shell_writes_ticket_folder(command):
     return bool(_TICKET_FOLDER_WRITE.search(command or ""))
 
 
+# The agent's shell running `daw unpark` (#109): its CLI (`daw unpark`,
+# `daw.py unpark`) and the module's function (`daw_park.unpark(`, an import of
+# it). An unpark is a person's answer, and `--approve` stands in for the turn
+# seal of the go-back gate, so the agent that parked cannot be the one that
+# answers: a person runs it in their own terminal, or the engine between runs.
+# Over-matches on purpose, like the registry's check: a refused read costs a
+# rewording, an agent approving its own go-back is the defect.
+_UNPARK_RUN = re.compile(
+    r"\bdaw(?:\.py)?[\"']?\s+unpark\b|\bunpark\s*\(|\bimport\b[^\n|;&]*\bunpark\b")
+
+
+def shell_runs_unpark(command):
+    """Does this shell command run `daw unpark`?"""
+    return bool(_UNPARK_RUN.search(command or ""))
+
+
 _IS_COMMIT = re.compile(r"\bgit\b(?![^|&;]*--dry-run)[^|&;]*\bcommit\b")
 
 # `gh … pr … merge`, same matching bargain. The merge is the ONE act in the
@@ -342,9 +358,11 @@ STOP_AND_REPORT = (
 )
 
 
-def corrupt_state_reason(exc):
-    """One sentence of finding, one instruction, on every dialect."""
-    return ("DAW FSM found an ILLEGAL state file on disk: "
+def corrupt_state_reason(exc, ticket=None):
+    """One sentence of finding, one instruction, on every dialect. A ticket's
+    corrupt state is the reason it is parked (#109), said first."""
+    lead = "%s is parked: corrupt-state. " % ticket if ticket else ""
+    return (lead + "DAW FSM found an ILLEGAL state file on disk: "
             f"{str(exc).rstrip('.')}. This can come from a Bash/jq/sed write, which bypasses "
             "the pre-write hook, or from a write that was legal when it was made and is not "
             "legal now." + STOP_AND_REPORT)
@@ -378,6 +396,69 @@ def already_reported(state_path, reason):
     except OSError:
         pass
     return False
+
+
+def _corrupt_row_marker(state_path, ticket):
+    return os.path.join(daw_state.root_of(state_path), ".daw-sessions",
+                        "corrupt-row-%s" % ticket)
+
+
+def record_corrupt_row(state_path, ticket):
+    """`parked: corrupt-state` in the ticket record's row (#109), through
+    `daw_tickets`, the one writer. Bookkeeping: it never fails the hook. A
+    row that now says it leaves a marker, so the repair clears it again."""
+    try:
+        import daw_tickets
+        said = daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None,
+                                      "corrupt-state")
+        if said is None:
+            marker = _corrupt_row_marker(state_path, ticket)
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("corrupt-state\n")
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def clear_corrupt_row(state_path, ticket):
+    """The state is legal again: the row this hook set to `corrupt-state`
+    shows what the state says now (its `parked` reason, or nothing). Once,
+    best effort: the marker goes whether or not the registry answered, so an
+    offline repository is not fetched on every tool call."""
+    marker = _corrupt_row_marker(state_path, ticket)
+    if not os.path.exists(marker):
+        return
+    try:
+        os.unlink(marker)
+    except OSError:
+        return
+    try:
+        with open(state_path, encoding="utf-8") as fh:
+            parked = json.load(fh).get("parked")
+        reason = parked.get("reason") if isinstance(parked, dict) else None
+        import daw_tickets
+        daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None, reason)
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def count_review_rounds(state_path):
+    """The post hook's count of block review rounds (#109): the sentence of
+    the park when one round too many parked the ticket, else None."""
+    try:
+        kind, ticket = daw_state.kind_of(state_path)
+        if kind != "ticket" or not os.path.isfile(state_path):
+            return None
+        root = daw_state.root_of(state_path)
+        import daw_park
+        with open(os.devnull, "w") as quiet:
+            if daw_park.record_reviews(root, ticket, err=quiet) is None:
+                return None
+        parked = daw_park.parked_of(root, ticket)
+        return (daw_park.describe(ticket, parked) + ". " + daw_park.remedy(ticket, parked)
+                if parked else None)
+    except Exception:                                         # noqa: BLE001
+        return None
 
 
 def report_post(dialect, reason):
@@ -935,11 +1016,20 @@ def main():
         # it is all there is — and saying it is still worth doing.
         _refuse = report_post if args.dialect in POST_CANNOT_BLOCK else deny
 
-        def refuse(dialect, reason):
+        _kind, _ticket = daw_state.kind_of(args.state)
+        _ticket = _ticket if _kind == "ticket" else None
+
+        def refuse(dialect, reason, corrupt=False):
             """Still refuses every time; says the whole finding only the first."""
             if already_reported(args.state, reason):
                 reason = ("DAW: the state file is still the corrupt one reported above. "
                           "STOP and wait for the user — nothing here is yours to repair.")
+                if corrupt and _ticket:
+                    reason = "%s is parked: corrupt-state. %s" % (_ticket, reason)
+            elif corrupt and _ticket:
+                # The first report only: the ticket record's row says it too,
+                # best effort, and never more than once per finding.
+                record_corrupt_row(args.state, _ticket)
             _refuse(dialect, reason)
 
         try:
@@ -948,9 +1038,20 @@ def main():
             # `{exc}.` doubled the full stop on every reason that already ended
             # in one — which is most of them, and it is the first thing a user
             # sees when the net catches something.
-            refuse(args.dialect, corrupt_state_reason(exc))
+            refuse(args.dialect, corrupt_state_reason(exc, _ticket), corrupt=True)
         if reason:
             refuse(args.dialect, reason + STOP_AND_REPORT)
+        # Legal again: a row this hook said `corrupt-state` on says the
+        # state's own `parked` again (#109, review of #149).
+        if _ticket:
+            clear_corrupt_row(args.state, _ticket)
+        # Block review rounds (#109): each new content of a failing
+        # `.daw-work/review-block-N.md` is one round, and at
+        # `limits.review-rounds` the ticket is parked. Bookkeeping: it never
+        # fails the hook, and says only a park.
+        _parked = count_review_rounds(args.state)
+        if _parked:
+            notice_post(args.dialect, "DAW: " + _parked)
         # Detection, not prevention, and deliberately not a refusal: the shell
         # bypasses the pre-write guard, and DAW cannot tell the agent's shell
         # from the user's own editing in another terminal. See
@@ -1003,6 +1104,13 @@ def main():
                  "ticket's ID and its record come from `python3 .daw/scripts/daw.py new --tier "
                  "<TIER> --title \"<title>\"`; the branch is never checked out, moved, merged or "
                  "force-pushed.")
+        if isinstance(_shell, str) and shell_runs_unpark(_shell):
+            deny(args.dialect, "DAW blocked this command: `daw unpark` is a person's answer to "
+                 "a parked ticket, never the agent's. Its `--approve` stands in for the user "
+                 "having seen the go-back question, and its `--answer` lifts a limit, so the "
+                 "agent that parked the ticket cannot be the one that unparks it. Say what is "
+                 "parked and why, and END YOUR TURN: the person runs `daw unpark` in their own "
+                 "terminal (or answers here, and the go-back gate takes their turn's seal).")
         if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
             _proof = daw_state.daw_only_reason(_shell)
             if _proof:
