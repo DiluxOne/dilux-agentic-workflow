@@ -711,6 +711,8 @@ def file_at_commit(slug, path, sha, cwd=None):
 # reason appended to `why`). A failure is never read as "none".
 
 _TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Listing up to 1000 merged pull requests takes longer than a single read.
+MERGED_TIMEOUT = 60
 
 
 def _say(why, reason):
@@ -732,7 +734,7 @@ def _names(ticket, head):
 
 def _gh_merged_page(slug, ticket, narrowing, cwd, why):
     out, err = _gh_call(["gh", "pr", "list", "--repo", slug, "--state", "merged", *narrowing,
-                         "--json", "number,headRefName,state"], cwd, TIMEOUT)
+                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)
     if err:
         return _say(why, err)
     try:
@@ -770,7 +772,8 @@ def _az_merged_for(slug, ticket, cwd, why):
         return _say(why, "`%s` cannot be handed to az" % slug)
     out, err = _az_call(["az", "repos", "pr", "list", "--org", _az_org({"org": org}),
                          "--project", project, "--repository", repo, "--status", "completed",
-                         "--top", "1000", "--detect", "false", "-o", "json"], cwd, TIMEOUT)
+                         "--top", "1000", "--detect", "false", "-o", "json"], cwd,
+                        MERGED_TIMEOUT)
     if err:
         return _say(why, err)
     try:

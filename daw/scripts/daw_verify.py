@@ -391,9 +391,7 @@ def _check_family(run, root, ticket):
     except daw_tickets.Failed as why:
         run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)
         return
-    if remote == "origin" and subprocess.run(
-            ["git", "-C", root, "remote", "get-url", "origin"], capture_output=True,
-            stdin=subprocess.DEVNULL, timeout=30).returncode != 0:
+    if remote == "origin" and daw_tickets._git(root, "remote", "get-url", "origin")[0] != 0:
         run.add("V6-family", PASS, ticket, "no registry remote: not applicable")
         return
     try:

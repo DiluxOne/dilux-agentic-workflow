@@ -391,3 +391,12 @@ def test_c5_the_legacy_index_reads_org_project_repo_and_takes_one_row(tmp_path):
                         "--tier", "FEATURE"], capture_output=True, text=True, cwd=str(tmp_path))
     assert r.returncode == 0, r.stdout
     assert "F-PRD-12" in r.stdout
+
+
+def test_c2_a_status_the_row_already_has_writes_no_commit(tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {})
+    tip = git(origin, "rev-parse", BRANCH)
+    r = daw(repo, "part", TICKET, "owner/web", "--status", "pending")
+    assert r.returncode == 0, r.stderr
+    assert git(origin, "rev-parse", BRANCH) == tip

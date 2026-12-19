@@ -1676,10 +1676,10 @@ MUTATIONS = [
           "        if True:")),
     ("a gh failure reads as none merged",
      edit("daw/scripts/forge.py",
-          '                         "--json", "number,headRefName,state"], cwd, TIMEOUT)\n'
+          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
           '    if err:\n'
           '        return _say(why, err)\n',
-          '                         "--json", "number,headRefName,state"], cwd, TIMEOUT)\n'
+          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
           '    if err:\n'
           '        return None\n')),
     ("non-JSON output raises again",

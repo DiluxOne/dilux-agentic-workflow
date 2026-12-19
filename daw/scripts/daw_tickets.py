@@ -783,6 +783,8 @@ def _rewrite(root, ticket, change, message):
                          % (ticket, BRANCH))
         new = change(rec)
         text = render(new, path)
+        if text == render(rec, path):
+            return new                     # already so: nothing to commit
         sha = _commit(root, tip, {path: text}, message)
         last = _push(root, remote, sha)
         if last is None:
