@@ -198,3 +198,30 @@ def test_c1_the_suite_reads_its_totals_from_the_declarations():
     for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS"):
         assert not re.search(r"^%s=[0-9]" % pin, suite, re.M), "%s is still a number in the suite" % pin
     assert not re.search(r"^UNITS='", suite, re.M), "the suite still carries a UNITS table"
+
+
+# ── C2: a deletion nobody declared fails, with both numbers ─────────────────
+
+def test_c2_a_mutation_deleted_with_no_declaration_fails_with_both_numbers(tmp_path):
+    root = fixture_repo(tmp_path)
+    write_mutate(root / "scripts" / "mutate.py", BASE_MUTATIONS[:-1])
+    run = run_suite(root)
+    assert run.returncode != 0, run.stdout
+    assert "bad expected 3 mutations, found 2" in run.stdout, run.stdout
+
+
+def test_c2_a_check_deleted_with_no_declaration_fails_with_both_numbers(tmp_path):
+    root = fixture_repo(tmp_path)
+    edit(root / "scripts" / "verify_install.sh", 'ok "alpha-2"\n', "")
+    run = run_suite(root)
+    assert run.returncode != 0, run.stdout
+    assert "bad unit alpha ran 2 checks and is pinned to 3" in run.stdout, run.stdout
+    assert "bad only 4 of 5 checks ran" in run.stdout, run.stdout
+
+
+def test_c2_an_addition_nobody_declared_fails_too(tmp_path):
+    root = fixture_repo(tmp_path)
+    edit(root / "scripts" / "verify_install.sh", 'ok "beta-1"\n', 'ok "beta-1"\nok "beta-2"\nok "beta-3"\n')
+    run = run_suite(root)
+    assert run.returncode != 0, run.stdout
+    assert "bad unit beta ran 4 checks and is pinned to 2" in run.stdout, run.stdout
