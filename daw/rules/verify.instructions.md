@@ -100,7 +100,7 @@ Present to the user:
 ```
 
 Wait for the user's explicit approval.
-> **Under `autonomy: "minimal"` this arrow does not wait.** The state is still
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The state is still
 > written, the gates are still owed and still refused by the hook, and the
 > closing box is still shown — what goes away is the pause for a confirmation of
 > something a receipt already attests. Three things stop the run anyway, in

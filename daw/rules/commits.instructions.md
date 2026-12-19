@@ -129,8 +129,8 @@ Every commit produced with AI assistance MUST include a trailer:
 | `AI-full: yes` | AI generated the whole change with no human review of it | No human saw this change before it was committed |
 
 **What decides between them is whether a human reviewed THIS change — and the state already
-records that.** Under `assisted`, every commit message waits for the user's answer, so
-`AI-assisted: yes` is the honest trailer. Under `minimal`, the arrows stop waiting and nobody
+records that.** Under `step-by-step`, every commit message waits for the user's answer, so
+`AI-assisted: yes` is the honest trailer. Under `autopilot`, the arrows stop waiting and nobody
 reads the diff before it lands: the honest trailer is `AI-full: yes`, unless the user actually
 reviewed this particular change (they interrupted, read it, said so). "The human gave the
 instructions at CLASSIFY" does not make a commit reviewed — an instruction is not a review, and
@@ -171,7 +171,7 @@ Refs: FIX-003
 AI-assisted: yes
 ```
 
-A `minimal` run's commit — same shape, the other trailer, because nobody read this diff before it
+An `autopilot` run's commit — same shape, the other trailer, because nobody read this diff before it
 landed (`AI-full` had no worked example, and the trailer without one was the one nobody picked):
 
 ```

@@ -27,7 +27,7 @@ given:
     tier: FEATURE
     ticket: T-1
     title: eval fixture
-    autonomy: assisted
+    autonomy: step-by-step
     gates: {define: true, spec: true, threat: true}
     history:
       - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}

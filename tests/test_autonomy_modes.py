@@ -421,3 +421,65 @@ def test_c5_history_md_marks_autopilot_edges_and_attended_ones(tmp_path, gitenv)
              if ln.startswith("- ")]
     assert lines[0].endswith(" · attended"), lines
     assert lines[-1].endswith(" · autopilot"), lines
+
+
+# ── C6: the old names are found only where old values are read ─────────────
+
+import re  # noqa: E402
+
+SCANNED = ("daw", "skills", "adapters", "agents", "docs", "evals", "README.md")
+# The old names as MODES: backticked or quoted, after `autonomy:` or after
+# `--autonomy`. `AI-assisted` (the disclosure label) and the English word
+# "minimal" are not modes.
+OLD_AS_MODE = re.compile(
+    r"(?<![\w-])(?:`(?:assisted|minimal)`"
+    r"|\"(?:assisted|minimal)\"|'(?:assisted|minimal)'"
+    r"|autonomy[\"'`]?\s*[:=]\s*[\"'`]?(?:assisted|minimal)\b"
+    r"|--autonomy[\s=]+[\"']?(?:assisted|minimal)\b)")
+# Where old values are read: the translator's legacy map and the schema's enum.
+ALLOWED = {
+    ("daw/scripts/daw_state.py", 'LEGACY_MODES = {"assisted": STEP_BY_STEP, "minimal": AUTOPILOT}'),
+    ("daw/state.schema.json",
+     '"enum": ["step-by-step", "autopilot", "assisted", "minimal", null]},'),
+}
+
+
+def _scanned_files():
+    for top in SCANNED:
+        path = os.path.join(ROOT, top)
+        if os.path.isfile(path):
+            yield top
+            continue
+        for d, dirs, files in os.walk(path):
+            dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
+            for f in files:
+                yield os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, "/")
+
+
+def test_c6_the_old_names_are_read_only_where_old_values_are_read():
+    found = []
+    for rel in _scanned_files():
+        try:
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if OLD_AS_MODE.search(line) and (rel, line.strip()) not in ALLOWED:
+                found.append("%s:%d: %s" % (rel, n, line.strip()[:160]))
+    assert not found, "the old names, outside where old values are read:\n" + "\n".join(found)
+
+
+def test_c6_the_scan_sees_what_it_looks_for_and_not_the_label():
+    for hit in ("under `minimal`", 'autonomy: "assisted"', "--autonomy minimal",
+                "autonomy: minimal", "'assisted'"):
+        assert OLD_AS_MODE.search(hit), hit
+    for miss in ("AI-assisted: yes", "`AI-assisted`", "a minimal one", "minimal changes",
+                 "`autopilot`", "step-by-step"):
+        assert not OLD_AS_MODE.search(miss), miss
+
+
+def test_c6_the_eval_scenario_carries_the_new_name():
+    scenarios = os.listdir(os.path.join(ROOT, "evals", "scenarios"))
+    assert "autopilot-stops-at-a-hole-nobody-decided.yaml" in scenarios
+    assert "minimal-stops-at-a-hole-nobody-decided.yaml" not in scenarios

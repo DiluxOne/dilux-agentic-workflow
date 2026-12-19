@@ -39,7 +39,7 @@ here why there is not one.
       construction** (`SKIP_EXT = (".py",)` in `scripts/lint_kill_map.py`:
       this check is the linter's first that reads code and not prose). What
       the site asserts — that the guard refuses the second arrow under
-      `assisted` — IS measured, one layer down, by
+      `step-by-step` — IS measured, one layer down, by
       `test_dos_flechas_en_un_turno_son_rechazadas`. What is left without a
       fault is the linter's WARNING, not the behaviour.
 - [ ] `check_autonomy_prose_matches_the_hook[2]`
@@ -49,12 +49,12 @@ here why there is not one.
       fault.
 - [ ] `check_autonomy_prose_matches_the_hook[4]`
       **The same ceiling as `[1]`**: the reverse direction of the same pair
-      (the prose says the hook exempts `minimal` and the guard refuses anyway)
+      (the prose says the hook exempts `autopilot` and the guard refuses anyway)
       also needs to touch the `.py` the map skips. The behaviour is measured
       by `test_en_minimal_las_flechas_no_esperan`.
 - [ ] `check_minimal_exemption_reaches_the_phase_rules[0]`
       **Shape guard, and the shape is six routers at once.** It fires when
-      NO orchestrator exit declares itself exempt under `minimal`, which is
+      NO orchestrator exit declares itself exempt under `autopilot`, which is
       six edits in one fault. The one that matters — a phase that IS exempt
       whose rules file does not say so — is the neighbouring site, and that
       one has its fault.

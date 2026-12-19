@@ -58,15 +58,15 @@ AI-assisted: yes
      the state's `tracker` is not null.
 
 7. Write that exact message to `.daw-work/commit-message.txt` and **present it — in full.**
-   Under `assisted`, **end your turn**: the file is the message, it is what will be committed, so
+   Under `step-by-step`, **end your turn**: the file is the message, it is what will be committed, so
    what they read and what lands are the same bytes, and the gate holds the commit until that
-   exact text was on screen before their answer. Under `minimal`, the showing still happens and
+   exact text was on screen before their answer. Under `autopilot`, the showing still happens and
    the asking does not (`.daw/orchestrator.md` § Autonomy — a commit is local and reversible, not
    one of the acts that keep their confirmation in both modes): present the message and continue
-   to step 8 in the same response. This step used to read as unconditional, and a live `minimal`
+   to step 8 in the same response. This step used to read as unconditional, and a live `autopilot`
    run stopped at every one of its commits waiting for an "ok" the mode had already given —
-   `assisted` with different words, in the exact place the orchestrator's exemption was not.
-8. `git commit -F .daw-work/commit-message.txt` — under `assisted`, only after they answer.
+   `step-by-step` with different words, in the exact place the orchestrator's exemption was not.
+8. `git commit -F .daw-work/commit-message.txt` — under `step-by-step`, only after they answer.
 9. **NEVER push automatically.** Ask the user.
 
 ## Rules
@@ -81,7 +81,7 @@ The two worth repeating, because they are about *this* skill's behaviour:
   commit may carry it as DAW left it, and never a copy you changed.
 - **Never push automatically.** Ask.
 
-- **Step 7 is enforced, not promised.** While `autonomy` is `assisted`, the commit gate reads
+- **Step 7 is enforced, not promised.** While `autonomy` is `step-by-step`, the commit gate reads
   `.daw-work/commit-message.txt` and allows the commit only if that exact text was on disk
   before the user's last turn. Showing the message and creating the commit therefore cannot happen
   in one response, and a message that changed after they read it is refused — the file is compared,

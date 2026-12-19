@@ -127,7 +127,7 @@ Then resolve, out loud:
   the hook that holds it counts the user's messages, which no picker answer moves. The sequence is
   fixed: write `merge PR #<n> into <base>` with the PR's title to `.daw-work/merge-proposal.txt`,
   show it, END YOUR TURN with the banner, and run `gh pr merge` only after their answer — the hook
-  refuses it otherwise, in `assisted` AND in `minimal` alike. If it conflicts, stop and hand it
+  refuses it otherwise, in `step-by-step` AND in `autopilot` alike. If it conflicts, stop and hand it
   back: a conflict resolved by an agent nobody is watching is worse than a conflict.
 - **Option 3** → this is the honest answer for a chain of sub-tickets in a repo with no PR flow. Say
   it plainly, because the next ticket's branch check reads it as its base.
@@ -197,7 +197,7 @@ Present the final summary:
 └─────────────────────────────────────────────────────────┘
 ```
 
-> **Under `autonomy: "minimal"` this arrow does not wait.** The state is still
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The state is still
 > written, the gates are still owed and still refused by the hook, and the
 > closing box is still shown — what goes away is the pause for a confirmation of
 > something a receipt already attests. Three things stop the run anyway, in

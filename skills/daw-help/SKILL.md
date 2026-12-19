@@ -68,14 +68,20 @@ A question is answered directly, a typo takes a short lane, a feature runs the w
 
 ## 2b. How much of it waits for you
 
-At classification time DAW records **`autonomy`**. The default, `assisted`, asks you to approve every
-arrow. Say "no me preguntes en cada paso" (or the equivalent) and you get `minimal`: the arrows stop
+At classification time DAW records **`autonomy`**. The default, `step-by-step`, asks you to approve every
+arrow. Say "no me preguntes en cada paso" (or the equivalent) and you get `autopilot`: the arrows stop
 waiting and **nothing else changes** — the same eight gates, refused by the same hook, over the same
 bytes. What goes away is being asked to approve something a receipt already attests.
 
-Three things stop the run in either mode: a decision nobody wrote down, a corrective loop that hit
-its ceiling, and a corrupt state. And merging a pull request or closing a tracker ticket always asks
-— those are acts on systems other people read.
+What `autopilot` still asks, and says so in the box where it is chosen: a decision nobody wrote
+down, a limit reached (a corrective loop at its ceiling parks the ticket; a corrupt state stops it
+too), going back when a decision of yours motivates it, and what leaves the repository — merging a
+pull request or closing a tracker ticket always asks, since those are acts on systems other people
+read.
+
+The modes are shown in your language ("paso a paso", "piloto automático") and you may name them in
+it; the state stores the English name. `autopilot` is a mode of DAW, not the autopilot of
+DiluxOne's GitHub engine: it decides whether DAW's arrows wait for you, not who writes the change.
 
 ## What a gate rests on
 

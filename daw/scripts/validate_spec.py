@@ -631,7 +631,7 @@ def main():
                             "document without converging is the signal that what is missing is a "
                             "decision, not another pass. Stop and put the open question to the "
                             "user; getting past this means editing it with them and resetting the "
-                            "counter with their answer recorded. Under `autonomy: minimal` this is "
+                            "counter with their answer recorded. Under `autonomy: autopilot` this is "
                             "one of the three stops that do not have a mode.")
     else:
         ok("F-SPEC-LOOP", f"{loops} loop(s) since a human decided, under the ceiling of "

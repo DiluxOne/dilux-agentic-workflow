@@ -270,8 +270,8 @@ MUTATIONS = [
           "    if False:")),
     ("the banner goes back to promising the chain the hook will refuse",
      edit("daw/orchestrator.md",
-          "**And under `assisted` it promises at most ONE arrow.**",
-          "**And under `assisted` it may promise the whole of what follows.**")),
+          "**And under `step-by-step` it promises at most ONE arrow.**",
+          "**And under `step-by-step` it may promise the whole of what follows.**")),
     ("the split child is sent back through the CLASSIFY that decides nothing",
      edit("daw/rules/define.instructions.md",
           "2. **Open the sub-ticket, directly in the phase the split paused from.**",
@@ -1877,16 +1877,16 @@ MUTATIONS = [
           '- Reuses `ticket` from Block 2 — no schema change; constraints as declared there: NOT NULL,\n'
           '  default "Pendiente", index on estado.',
           "- Same table as Block 2.")),
-    ("the commit skill's minimal carve-out disappears and every commit waits again",
+    ("the commit skill's autopilot carve-out disappears and every commit waits again",
      edit("skills/daw-commit/SKILL.md",
-          "   Under `assisted`, **end your turn**: the file is the message, it is what will be committed, so\n"
+          "   Under `step-by-step`, **end your turn**: the file is the message, it is what will be committed, so\n"
           "   what they read and what lands are the same bytes, and the gate holds the commit until that\n"
-          "   exact text was on screen before their answer. Under `minimal`, the showing still happens and\n"
+          "   exact text was on screen before their answer. Under `autopilot`, the showing still happens and\n"
           "   the asking does not (`.daw/orchestrator.md` § Autonomy — a commit is local and reversible, not\n"
           "   one of the acts that keep their confirmation in both modes): present the message and continue\n"
-          "   to step 8 in the same response. This step used to read as unconditional, and a live `minimal`\n"
+          "   to step 8 in the same response. This step used to read as unconditional, and a live `autopilot`\n"
           "   run stopped at every one of its commits waiting for an \"ok\" the mode had already given —\n"
-          "   `assisted` with different words, in the exact place the orchestrator's exemption was not.",
+          "   `step-by-step` with different words, in the exact place the orchestrator's exemption was not.",
           "   **end your turn.** The file is the message: it is what will be committed, so what they\n"
           "   read and what lands are the same bytes.")),
     ("--block stops reaching the state and the marker silently stays stale",
@@ -3011,9 +3011,9 @@ MUTATIONS = [
      edit("daw/rules/tracker.instructions.md",
           "**One stop, not a chain.**",
           '**Ask first:** "Do you want me to propose one so you can file it later?" Then,')),
-    ("a backward edge under assisted is taken first and explained after again",
+    ("a backward edge under step-by-step is taken first and explained after again",
      edit("daw/rules/state.instructions.md",
-          "**Under `assisted`, the question comes BEFORE the edge.**",
+          "**Under `step-by-step`, the question comes BEFORE the edge.**",
           "**And taking one is not a question.**")),
     ("the PLAN corrective loop stops asking before it transitions",
      edit("daw/rules/plan.instructions.md",
@@ -4155,7 +4155,7 @@ MUTATIONS = [
           "            continue                                 # not earned yet")),
     ("the per-response arrow limit goes back to being stated as universal",
      edit("daw/orchestrator.md",
-          "**One arrow\n  per RESPONSE** is `assisted` only.",
+          "**One arrow\n  per RESPONSE** is `step-by-step` only.",
           "**One arrow\n  per RESPONSE** holds either way.")),
     ("the autonomy section stops naming the guard that exempts `minimal`",
      edit("daw/orchestrator.md",
@@ -4163,11 +4163,11 @@ MUTATIONS = [
           "hook agrees — the enforcement exempts this mode")),
     ("CLASSIFY goes back to reading as an exit that waits in every mode",
      edit("daw/rules/classify.instructions.md",
-          '> **Under `autonomy: "minimal"` this arrow does not wait.** The mode was chosen\n',
+          '> **Under `autonomy: "autopilot"` this arrow does not wait.** The mode was chosen\n',
           "")),
     ("the banner's arrow limit goes back to naming no autonomy mode at all",
      edit("daw/orchestrator.md",
-          "**And under `assisted` it promises at most ONE arrow.** There the hook lands",
+          "**And under `step-by-step` it promises at most ONE arrow.** There the hook lands",
           "**And it promises at most ONE arrow.** The hook lands")),
     ("regenerating the ledger goes back to keeping one line of each written reason",
      edit("scripts/lint_kill_map.py",
@@ -4191,7 +4191,7 @@ MUTATIONS = [
           "   │  Do we proceed with the corrective loop?                 │")),
     ("going back a phase stops being described as the mandatory move it is",
      edit("daw/rules/state.instructions.md",
-          '**Under `assisted`, the question comes BEFORE the edge.** A backward edge exists because something\nalready approved turned out to be wrong — and what there is to ask is never permission to correct\na known defect (that is a rubber stamp; the corrective loop is mandatory everywhere the catalog\ndescribes one, `validation-rules.instructions.md` §2) but the decision that MOTIVATES the\ncorrection: which of two contradicting stacks stands, whether the too-big scope splits, the answer\nnobody wrote down. Measured on a live run: the helper took `PLAN→DEFINE` first and asked which\nstack should prevail after, so a user answering "neither — drop the ticket" would have answered\ninto a phase already re-entered and a gate already spent. Where such a decision exists, announce\nthe reason, put the question to the user, and take the edge WITH their answer in hand. Where\nnothing is theirs to decide before the fix — CODE finding a block that names the wrong file has no\nquestion in it, only a correction (`code.instructions.md` § When the spec is the thing that is\nwrong) — announce with the flag up and go; inventing a question there is the rubber stamp again.\nUnder `minimal` the pause goes away like every other arrow\'s, and the move is announced with its\nreason.\n\n**The lane is enforced, not promised — through a file.** Before taking a backward edge under\n`assisted`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with\nthe lane: `correction: <the defect a validator or review named>`, or `ask: <the question>`. A\n`correction:` announces and goes, with the file as its durable record. An `ask:` is held by the\nhook until the sealed copy of that exact question matches — which can only be true if it was on\nscreen before the user answered — so executing the loop first and asking after now bounces instead\nof landing (this paragraph alone did not stop it; the fix that introduced it touched only prose,\nand a later run took the edge first anyway). Where no turn hook is wired, the gate stands down and\nsays so here rather than reading as coverage. In both modes what waits at the far end is unchanged:\nthe corrected artifact re-earning the gate the edge just cleared, from a banner that says where it\ncame back from — an approval\nthat does not know it is a re-approval is the same rubber stamp one document later.\n\n',
+          '**Under `step-by-step`, the question comes BEFORE the edge.** A backward edge exists because something\nalready approved turned out to be wrong — and what there is to ask is never permission to correct\na known defect (that is a rubber stamp; the corrective loop is mandatory everywhere the catalog\ndescribes one, `validation-rules.instructions.md` §2) but the decision that MOTIVATES the\ncorrection: which of two contradicting stacks stands, whether the too-big scope splits, the answer\nnobody wrote down. Measured on a live run: the helper took `PLAN→DEFINE` first and asked which\nstack should prevail after, so a user answering "neither — drop the ticket" would have answered\ninto a phase already re-entered and a gate already spent. Where such a decision exists, announce\nthe reason, put the question to the user, and take the edge WITH their answer in hand. Where\nnothing is theirs to decide before the fix — CODE finding a block that names the wrong file has no\nquestion in it, only a correction (`code.instructions.md` § When the spec is the thing that is\nwrong) — announce with the flag up and go; inventing a question there is the rubber stamp again.\nUnder `autopilot` the pause goes away like every other arrow\'s, and the move is announced with its\nreason.\n\n**The lane is enforced, not promised — through a file.** Before taking a backward edge under\n`step-by-step`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with\nthe lane: `correction: <the defect a validator or review named>`, or `ask: <the question>`. A\n`correction:` announces and goes, with the file as its durable record. An `ask:` is held by the\nhook until the sealed copy of that exact question matches — which can only be true if it was on\nscreen before the user answered — so executing the loop first and asking after now bounces instead\nof landing (this paragraph alone did not stop it; the fix that introduced it touched only prose,\nand a later run took the edge first anyway). Where no turn hook is wired, the gate stands down and\nsays so here rather than reading as coverage. In both modes what waits at the far end is unchanged:\nthe corrected artifact re-earning the gate the edge just cleared, from a banner that says where it\ncame back from — an approval\nthat does not know it is a re-approval is the same rubber stamp one document later.\n\n',
           "")),
     # The twin of the fault above, which only touched the update message: the
     # suite's `case` has three arms and the third — the one that says the run

@@ -41,7 +41,7 @@ because:
    everywhere else in this method (`validation-rules.instructions.md` §2: "the loop is
    mandatory"), so permission to correct a known defect is never what gets asked — that is a
    rubber stamp. What IS asked is the decision that motivates the loop (the box below, plus the
-   question under it), and under `assisted` it is asked BEFORE the edge is taken
+   question under it), and under `step-by-step` it is asked BEFORE the edge is taken
    (`state.instructions.md` § Going back) — **and the hook holds the edge to it**: write the
    question to `.daw-work/goback-proposal.txt` as `ask: <the question> — PLAN -> DEFINE`, show
    it, end your turn, and the edge passes only once the user's turn sealed that exact text.
@@ -432,7 +432,7 @@ For FIX (no blocks):
 ```
 
 Wait for the user's explicit confirmation.
-> **Under `autonomy: "minimal"` this arrow does not wait.** The state is still
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The state is still
 > written, the gates are still owed and still refused by the hook, and the
 > closing box is still shown — what goes away is the pause for a confirmation of
 > something a receipt already attests. Three things stop the run anyway, in

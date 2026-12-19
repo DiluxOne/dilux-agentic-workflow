@@ -40,7 +40,7 @@ main. Closing the worktree obeys the same law as every close — the forge's MER
 declared `--drop "<why>"`; a dirty worktree is never removed.
 
 Nothing here waits, in either autonomy mode: the user just spoke, and this arrow is what their
-message asked for. What waits under `assisted` is the NEXT one — the ok that closes this phase pays
+message asked for. What waits under `step-by-step` is the NEXT one — the ok that closes this phase pays
 `CLASSIFY → DEFINE` and nothing else, which is also all the closing banner may promise. Classifying
 while the state still says IDLE looks harmless and costs the user a turn: their ok then owes two
 transitions, the hook (correctly) lands only one, and the second sits until an ok that decides
@@ -419,6 +419,12 @@ record. Leaving CLASSIFY with an ID that has no record is refused, by the helper
 │  Ticket: [new: `daw new` gives the ID / an existing ID]  │
 │  Tracker: [PROJ-XXX, or none]                            │
 │  Title: [tracker ticket title, or generated]             │
+│  Autonomy: [step-by-step, the default, or autopilot —    │
+│    shown in the person's language, e.g. "paso a paso",   │
+│    "piloto automático"]                                  │
+│    Autopilot still asks: a decision nobody wrote down,   │
+│    a limit reached, going back, and what leaves the      │
+│    repository, such as a merge.                          │
 │  Stack: [reference to AGENTS.md ("Stack" section)]       │
 │  Depends on: [sub-tickets only — each dependency and its │
 │    verified state, e.g. "FEAT-001a — merged"; omit the   │
@@ -433,7 +439,7 @@ record. Leaving CLASSIFY with an ID that has no record is refused, by the helper
 Wait for explicit confirmation **of this specific classification**. Generic phrases like "go ahead",
 "next one", "continue" said in the context of ANOTHER ticket do NOT constitute approval of this
 classification. The user has to answer THIS table.
-> **Under `autonomy: "minimal"` this arrow does not wait.** The mode was chosen
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The mode was chosen
 > in this very phase, one question earlier, so the answer that set it is the
 > last one owed here: the table is still SHOWN and the classification still
 > lands in the history, what goes away is the pause. Its four sibling phases
@@ -472,32 +478,50 @@ the ticket's branch, never on `main`.
 Along with the tier, the classification records **`autonomy`**, and the CLASSIFY box shows it so the
 user sees what they are agreeing to before anything is written.
 
-**Showing the value is not telling them there is a choice.** A line reading `autonomy: assisted`
+**Showing the value is not telling them there is a choice.** A line reading `autonomy: step-by-step`
 means nothing to somebody who does not already know the other mode exists — and one run that did
 exactly that was following this section to the letter. So when the box goes up, offer both, the
 way § *Asking* in the orchestrator says: the default, the alternative, and one sentence on what the
-alternative costs. Once, here, before they agree. **Never infer `minimal` from impatience**, and
+alternative costs. Once, here, before they agree. **Never infer `autopilot` from impatience**, and
 never let it be chosen by someone who was not told what it removes.
 
-- **`assisted`** — the default, and what DAW has always done: every arrow waits for the user. Use
+- **`step-by-step`** — the default, and what DAW has always done: every arrow waits for the user. Use
   this unless the user asked otherwise, in those words or plainly equivalent ones ("no me preguntes
-  en cada paso", "corré solo", "minimal intervention"). **Never infer it from impatience.**
-- **`minimal`** — the arrows stop waiting. Nothing else changes: the same eight gates, the same
+  en cada paso", "corré solo", "piloto automático", "autopilot"). **Never infer it from impatience.**
+- **`autopilot`** — the arrows stop waiting. Nothing else changes: the same eight gates, the same
   receipts, refused by the same hook over the same bytes. What goes away is the confirmation on a
   transition whose evidence is already on disk.
 
-**Say what it costs, once, here, before they agree:** in `minimal` nobody reads the tables. The
+**Say what it costs, once, here, before they agree:** in `autopilot` nobody reads the tables. The
 receipts still refuse an incomplete PRD, an unvalidated spec, a SAST report that never judged SSRF
 or a test run whose numbers do not add up — but *complete* is not *true*, and the person who would
 have noticed the difference is the one who just stepped out of the loop.
 
-Three things still stop the run, in either mode, and they are not configurable: a decision nobody
-wrote down (asking is the only correct move — inventing a requirement to clear a check is a worse
-defect than the one it silences), a corrective loop that hit its ceiling, and a corrupt state.
+**Say what `autopilot` still asks, in the same box where it is chosen**, so nobody picks it
+believing it asks nothing. In either mode, and not configurable:
 
-Every transition taken without a human carries `"autonomy": "minimal"` in its history entry, because
-six months later the record has to distinguish a run somebody watched from one that did not have
-anyone to watch it.
+- **a decision nobody wrote down** — asking is the only correct move: inventing a requirement to
+  clear a check is a worse defect than the one it silences;
+- **a limit reached** — a corrective loop at its ceiling parks the ticket, with what was tried in
+  the record (and a corrupt state stops it too);
+- **going back** — a backward edge is announced with its reason, and asked first when what motivates
+  it is a decision of theirs (`state.instructions.md` § Going back);
+- **what leaves the repository**, such as merging a pull request or closing a tracker ticket.
+
+**Shown in their language, stored in English.** The box, the status line and every sentence about
+the mode use the person's language ("paso a paso", "piloto automático" for a Spanish speaker), as
+§ Language of the orchestrator says, and they may name it in theirs. What you pass to
+`--autonomy` and what the state stores is always the English name, `step-by-step` or `autopilot`.
+A ticket opened before these names keeps the value it has until it closes; the helper still takes
+the old names and stores the new one, saying so.
+
+`autopilot` is a mode of DAW: it is not the autopilot of DiluxOne's GitHub engine, which writes code
+in a forge's runners. One decides whether DAW's arrows wait for a person; the other is who writes
+the change.
+
+Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry (a
+ticket opened before these names keeps its old name there), because six months later the record has
+to distinguish a run somebody watched from one that did not have anyone to watch it.
 
 ---
 
@@ -508,7 +532,7 @@ anyone to watch it.
    It creates and checks out the branch, then writes `daw/tickets/<ID>/state.json` with:
    - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"` or
      `"FREE"`)
-   - `autonomy` → `"assisted"` unless the user asked for the other one (see below)
+   - `autonomy` → `"step-by-step"` unless the user asked for the other one (see below)
    - `phase`:
      - For `QUICK-FIX`, `FIX`, `FEATURE` → `"DEFINE"`
      - For `DISCOVERY` → `"DISCOVERY"`

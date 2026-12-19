@@ -66,7 +66,7 @@ continues normally. See `classify.instructions.md`.
 CLASSIFY → DEFINE → PLAN → CODE → VERIFY → CLOSEOUT → IDLE
 ```
 
-Every `→` transition requires the user's explicit approval. **Unless the ticket was classified `autonomy: "minimal"`**, where the arrows stop waiting and nothing else changes — see `.daw/orchestrator.md` § Autonomy.
+Every `→` transition requires the user's explicit approval. **Unless the ticket was classified `autonomy: "autopilot"`**, where the arrows stop waiting and nothing else changes — see `.daw/orchestrator.md` § Autonomy.
 
 Six phases. CLASSIFY is not numbered in the status line, so the numbering the agent shows you
 runs over the other five: DEFINE(1) → PLAN(2) → CODE(3) → VERIFY(4) → CLOSEOUT(5).
@@ -106,7 +106,7 @@ each phase. The agent **never** loads instructions from a phase other than the c
 ### 2. Blocking gates
 - **SAST** (CODE phase): `daw-security-sast` must pass before advancing to VERIFY.
 - **Tests**: the full suite must pass before leaving CODE.
-- **User approval**: every phase transition is confirmed by the user. Under `minimal`, only the acts that leave the repository are (a merge, a tracker ticket).
+- **User approval**: every phase transition is confirmed by the user. Under `autopilot`, only the acts that leave the repository are (a merge, a tracker ticket).
 
 ### 3. Multi-session persistence
 The state is stored in `daw/tickets/<ID>/state.json`. If a session is interrupted, the next one picks up where
