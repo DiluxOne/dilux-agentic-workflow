@@ -435,3 +435,59 @@ def test_c4_code_that_names_a_credential_prefix_can_still_be_quoted(tmp_path, gi
     make_repo(repo, {"app/a.py": 'PREFIXES = ("ghp_", "sk-")\n'})
     rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/a.py", 1, 'PREFIXES = ("ghp_", "sk-")')))
     assert rc == 0, data
+
+
+# ── C5: assumptions, and a false one never changes the verdict ─────────────
+
+def assume(aid, state, text, cited=None, supports="C5"):
+    return "- %s %s%s supports: %s\n  text: `%s`" % (
+        aid, state, " fact: %s" % cited if cited else "", supports, text)
+
+
+HOLDS = quote("FACT-01", "app/main.py", 4, "def main(argv=None):")
+
+
+def test_c5_a_false_assumption_with_facts_that_hold_is_a_false_and_exit_0(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, r = run(tmp_path, repo, section(HOLDS, assume("ASSUME-01", "false", "the hook runs on every edit")))
+    assert rc == 0, data
+    assert data["ok"] is True
+    assert data["assumptions"] == [{"id": "ASSUME-01", "state": "false", "fact": None,
+                                    "supports": ["C5"], "code": "A-FALSE"}]
+    assert codes(data) == ["A-FALSE"]
+    rc, _, r = run(tmp_path, repo, section(HOLDS, assume("ASSUME-01", "false", "x")), as_json=False)
+    assert rc == 0 and "A-FALSE" in r.stdout
+
+
+def test_c5_a_confirmed_assumption_follows_its_fact(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(
+        HOLDS, quote("FACT-02", "app/main.py", 1, "def gone():"),
+        assume("ASSUME-01", "confirmed", "main takes an argv", "FACT-01"),
+        assume("ASSUME-02", "confirmed", "gone exists", "FACT-02"),
+        assume("ASSUME-03", "unverified", "the forge answers within a minute")))
+    assert rc == 1, data
+    by = {a["id"]: a for a in data["assumptions"]}
+    assert by["ASSUME-01"]["state"] == "confirmed" and by["ASSUME-01"]["code"] is None
+    assert by["ASSUME-01"]["fact"] == "FACT-01"
+    assert by["ASSUME-02"]["state"] == "false" and by["ASSUME-02"]["code"] == "A-FALSE"
+    assert by["ASSUME-03"]["state"] == "unverified" and by["ASSUME-03"]["code"] is None
+    assert codes(data) == ["E-NO-TEXT", "A-FALSE"]
+
+
+@pytest.mark.parametrize("item", [
+    assume("ASSUME-01", "probable", "x"),
+    assume("ASSUME-01", "confirmed", "x"),
+    assume("ASSUME-01", "confirmed", "x", "FACT-09"),
+    assume("ASSUME-01", "false", "x", "FACT-01"),
+    assume("ASSUME-01", "unverified", "x", "FACT-01"),
+])
+def test_c5_an_assumption_badly_written_is_assumption_and_exit_2(tmp_path, gitenv, item):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(HOLDS, item))
+    assert rc == 2 and data["ok"] is False, data
+    assert codes(data) == ["E-ASSUMPTION"]
+    assert data["assumptions"][0]["code"] == "E-ASSUMPTION"
