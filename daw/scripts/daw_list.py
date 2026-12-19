@@ -84,9 +84,17 @@ def clone_of(root, repo):
 class _Repos:
     """One `ls-remote --heads` per repository, shared by all its rows."""
 
-    def __init__(self, root):
+    def __init__(self, root, now, proc, host):
         self.root = root
+        self.now, self.proc, self.host = now, proc, host
         self.seen = {}
+        self.cfg = {}
+
+    def settings(self, clone):
+        """`tickets.*` of the part's repository, as `daw_lease` reads them."""
+        if clone not in self.cfg:
+            self.cfg[clone] = daw_lease.settings(clone)
+        return self.cfg[clone]
 
     def heads(self, repo):
         """(clone, branch names, None) or (None, None, the reason)."""
@@ -122,7 +130,27 @@ def _part(repos, ticket, rec, part):
         return _unknown(row, "%s on origin has no readable %s/%s/%s"
                         % (found[0], daw_state.TICKETS, ticket, daw_state.STATE_FILE))
     row["phase"] = _c(phase)
+    holder = state.get("owner")
+    if isinstance(holder, dict):
+        _owner(repos, clone, ticket, holder, row)
     return row
+
+
+def _owner(repos, clone, ticket, holder, row):
+    """The owner column: who and when the lease runs out, or orphaned, or
+    unknown when origin's heartbeat cannot be read."""
+    row["owner"] = {"who": _c(holder.get("who")), "expires_at": None}
+    hb_sha, hb_time = daw_lease.fetch_heartbeat(clone, ticket)
+    if hb_sha is None:
+        row["unknown"] = ("origin's heartbeat of %s could not be read, so whether its owner "
+                          "is still working it is unknown" % ticket)
+        return
+    cfg = repos.settings(clone)
+    lease, tolerance = cfg["lease-minutes"], cfg["clock-tolerance-minutes"]
+    expiry = daw_lease.lease_expiry(holder, hb_time, lease, tolerance)
+    row["owner"]["expires_at"] = daw_lease.iso(expiry) if expiry is not None else None
+    row["orphaned"] = daw_lease.orphaned(holder, hb_time, repos.now(), repos.proc, repos.host,
+                                         lease, tolerance) is not None
 
 
 def _records(root):
@@ -149,7 +177,8 @@ def rows(root, now=None, proc=None, host=None):
     Raises `Failed` when the registry cannot be read."""
     root = os.path.abspath(root)
     records, out = _records(root)
-    repos = _Repos(root)
+    repos = _Repos(root, now or daw_lease.real_clock, proc or daw_lease.ProcessTable(),
+                   host or daw_lease.here())
     listed = []
     for ticket in sorted(records):
         rec = records[ticket]
@@ -160,10 +189,22 @@ def rows(root, now=None, proc=None, host=None):
 
 def _cell(row, key):
     if key == "owner":
-        return ""
+        return owner_cell(row)
     if key == "unknown":
         return row["unknown"] or ""
     return row[key]
+
+
+def owner_cell(row):
+    """`who (until <expiry>)`, `orphaned`, `unknown`, or empty."""
+    holder = row["owner"]
+    if holder is None:
+        return ""
+    if row["orphaned"]:
+        return "orphaned"
+    if holder["expires_at"] is None:
+        return UNKNOWN
+    return "%s (until %s)" % (holder["who"], holder["expires_at"])
 
 
 def render_table(listed):

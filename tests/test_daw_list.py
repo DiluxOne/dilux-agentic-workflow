@@ -217,3 +217,83 @@ def test_c1_a_record_that_breaks_its_schema_is_a_row_never_dropped(family):
     assert set(got) == {"FEAT-1", "FEAT-9"}
     assert got["FEAT-9"]["phase"] == "unknown"
     assert "FEAT-9.md" in got["FEAT-9"]["unknown"]
+
+
+# ── C2: the owner, its expiry, and `orphaned` by this machine's clock ────────
+
+NOW = 2_000_000_000
+
+
+def owner(who="Alice A <alice@example.test>", taken_at=NOW - 600, host="other-host"):
+    import daw_lease
+    return {"who": who, "session": "s-1", "host": host, "pid": 4242, "pid_started": "1",
+            "taken_at": daw_lease.iso(taken_at)}
+
+
+def heartbeat(clone, ticket, at):
+    """Origin's `refs/daw/heartbeat/<ticket>` beat at `at`, as the owner's
+    heartbeat process leaves it."""
+    import daw_lease
+    assert daw_lease.beat(str(clone), ticket, "s-1", at) is None
+
+
+def test_c2_an_old_heartbeat_is_orphaned_by_the_injected_clock(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE", owner=owner(taken_at=NOW - 7200))
+    heartbeat(api, "FEAT-1", NOW - 3600)         # an hour old: past 30 + 5 minutes
+    [row] = rows(ws, now=Clock(NOW))
+    assert row["orphaned"] is True and row["unknown"] is None
+    assert row["owner"]["who"] == "Alice A <alice@example.test>"
+    import daw_list
+    assert "orphaned" in daw_list.render_table([row]).splitlines()[2].split(" | ")[5]
+
+
+def test_c2_a_fresh_heartbeat_shows_who_and_when_the_lease_runs_out(family):
+    import daw_lease
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE", owner=owner(taken_at=NOW - 7200))
+    heartbeat(api, "FEAT-1", NOW - 60)
+    [row] = rows(ws, now=Clock(NOW))
+    assert row["orphaned"] is False and row["unknown"] is None
+    # The heartbeat plus the lease (30) plus the clock tolerance (5).
+    assert row["owner"] == {"who": "Alice A <alice@example.test>",
+                            "expires_at": daw_lease.iso(NOW - 60 + 35 * 60)}
+    import daw_list
+    cell = daw_list.render_table([row]).splitlines()[2].split(" | ")[5]
+    assert "Alice A" in cell and daw_lease.iso(NOW - 60 + 35 * 60) in cell
+
+
+def test_c2_with_no_heartbeat_the_lease_runs_from_taken_at(family):
+    import daw_lease
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE", owner=owner(taken_at=NOW - 600))
+    [row] = rows(ws, now=Clock(NOW))
+    assert row["orphaned"] is False
+    assert row["owner"]["expires_at"] == daw_lease.iso(NOW - 600 + 35 * 60)
+    [late] = rows(ws, now=Clock(NOW + 3600))
+    assert late["orphaned"] is True
+
+
+def test_c2_a_heartbeat_that_cannot_be_read_is_unknown_never_orphaned(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE", owner=owner(taken_at=NOW - 7200))
+    # Origin's heartbeat ref names a blob: listed, and no commit time to read.
+    blob = subprocess.run(["git", "-C", str(api), "hash-object", "-w", "--stdin"], input="x",
+                          capture_output=True, text=True).stdout.strip()
+    git(api, "push", "-q", "origin", "%s:refs/daw/heartbeat/FEAT-1" % blob)
+    [row] = rows(ws, now=Clock(NOW))
+    assert row["orphaned"] is False
+    assert row["unknown"] and "heartbeat" in row["unknown"]
+    assert row["phase"] == "CODE"
+
+
+def test_c2_no_owner_is_an_empty_column(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
+    [row] = rows(ws, now=Clock(NOW))
+    assert row["owner"] is None and row["orphaned"] is False and row["unknown"] is None
