@@ -384,7 +384,9 @@ def refusal(ticket, owner, heartbeat_time, now, orphan_reason=None):
 # ── The live session: the harness's process, as session-start recorded it ────
 
 def live_path(root, session):
-    return os.path.join(root, ".daw-sessions", "live", session + ".json")
+    # Not under `.daw-sessions/live/`, whose markers are counted as sessions
+    # and swept after two hours: this record lives as long as its session.
+    return os.path.join(root, ".daw-sessions", "harness", session + ".json")
 
 
 def record_live(root, session, pid, proc=None):
@@ -411,6 +413,13 @@ def read_live(root, session):
     return data
 
 
+def safe_session(session_id):
+    """A session id as DAW names it on disk and in `owner.session`: one flat
+    name, the way session-start's `safe_id` writes its marker."""
+    clean = "".join(c if (c.isalnum() or c in "-_.") else "-" for c in str(session_id))
+    return (clean.strip(".-") or "session")[:120]
+
+
 def session_ok(session):
     return isinstance(session, str) and bool(session) and len(session) <= 128 and all(
         c.isalnum() or c in "-_." for c in session)
@@ -418,14 +427,14 @@ def session_ok(session):
 
 # ── Where the ticket is worked: its branch and its worktree ─────────────────
 
-def ticket_branch(root, ticket):
-    """The branch that names `ticket`: a local one, else origin's. None."""
+def ticket_branch(root, ticket, remote=True):
+    """The branch that names `ticket`: a local one, else (`remote`) origin's. None."""
     code, out, _ = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
     names = [b for b in (out.splitlines() if code == 0 else [])
              if "/" in b and daw_branch.ticket_names_branch(ticket, b)]
     if len(names) == 1:
         return names[0]
-    if names:
+    if names or not remote:
         return None
     code, out, _ = _git(root, "ls-remote", "--heads", REMOTE, timeout=NETWORK_TIMEOUT)
     names = []
@@ -616,7 +625,7 @@ def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
     live = read_live(root, session)
     if live is None:
         raise Refused("this session (%s) has no record of its process in "
-                      ".daw-sessions/live/: the session-start hook writes it. Start the "
+                      ".daw-sessions/harness/: the session-start hook writes it. Start the "
                       "session with DAW's hooks installed." % session)
     wt, branch, tip = _locate(root, ticket)
     cfg = settings(wt)

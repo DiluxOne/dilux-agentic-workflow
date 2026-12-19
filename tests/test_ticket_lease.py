@@ -116,7 +116,7 @@ def live(repo, session, pid=None, started=None):
     """The record session-start writes: the harness's pid and its start time."""
     pid = os.getpid() if pid is None else pid
     started = daw_lease.ProcessTable().started(pid) if started is None else started
-    path = repo / ".daw-sessions" / "live" / (session + ".json")
+    path = repo / ".daw-sessions" / "harness" / (session + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"pid": pid, "pid_started": started}))
 
@@ -354,3 +354,78 @@ def test_c5_the_real_process_table_knows_this_process_and_not_a_finished_one():
     done = subprocess.Popen([sys.executable, "-c", "pass"])
     done.wait()
     assert procs.started(done.pid) is None
+
+
+# ── C6: the hooks refuse a session that is not the owner ─────────────────────
+
+GATE = os.path.join(SCRIPTS, "hook-gate.py")
+
+
+def hook(repo, command, session, mode="pre", dialect="standard"):
+    event = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, GATE, "--mode", mode, "--dialect", dialect,
+                           "--graph", GRAPH, "--repo", str(repo)], input=json.dumps(event),
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+MOVE = "python3 .daw/scripts/transition.py --to PLAN --action 'prd approved' --write"
+
+
+@pytest.mark.parametrize("mode", ["pre", "commit"])
+def test_c6_a_transition_by_a_session_that_is_not_the_owner_is_refused(
+        tmp_path, env, mode):
+    _, a, _ = two_machines(tmp_path)
+    clock = Clock()
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", now=clock(), proc=Procs(), host="host-a",
+                   spawn=None)
+    r = hook(a, MOVE, "session-b", mode=mode)
+    assert r.returncode == 2, r.stdout + r.stderr
+    said = r.stderr
+    assert "does not own the ticket" in said and "session-b" in said, said
+    assert "taken by t <t@t> (session session-a, on host-a)" in said, said
+    assert "last heartbeat %s" % daw_lease.iso(clock()) in said, said
+    assert "Wait for it to be released, ask its owner" in said, said
+    assert "daw take --orphan FEAT-007" in said, said
+    # The owner passes, and so does a session on a ticket nobody owns (B1).
+    assert hook(a, MOVE, "session-a", mode=mode).returncode == 0
+    # A release by someone else is refused too; a take only checks its --session.
+    r = hook(a, "python3 .daw/scripts/daw.py release FEAT-007", "session-b", mode=mode)
+    assert r.returncode == 2 and "does not own" in r.stderr, r.stderr
+    assert hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --orphan --session session-b",
+                "session-b", mode=mode).returncode == 0
+
+
+def test_c6_take_with_another_sessions_id_is_refused(tmp_path, env):
+    _, a, _ = two_machines(tmp_path)
+    r = hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --session session-a", "session-b")
+    assert r.returncode == 2 and "names a session that is not this one" in r.stderr, r.stderr
+
+
+def test_c6_an_unowned_ticket_moves_as_before(tmp_path, env):
+    _, a, _ = two_machines(tmp_path)
+    assert hook(a, MOVE, "session-b").returncode == 0
+    assert hook(a, MOVE, "session-b", dialect="codex").returncode == 0
+
+
+def test_c6_the_refusal_reaches_every_dialect(tmp_path, env):
+    _, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    for dialect in ("codex", "cursor", "gemini", "copilot"):
+        r = hook(a, MOVE, "session-b", dialect=dialect)
+        assert r.returncode == 2 and "does not own the ticket" in r.stdout + r.stderr, dialect
+
+
+def test_c6_session_start_gives_the_id_and_records_the_harness(tmp_path, env):
+    _, a, _ = two_machines(tmp_path)
+    (a / ".daw").mkdir()
+    (a / ".daw" / "orchestrator.md").write_text("# o\n")
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "session-boot.py"), "--repo",
+                        str(a), "--session-id", "sess-1"], capture_output=True, text=True,
+                       cwd=str(a))
+    assert r.returncode == 0, r.stderr
+    assert "take <ID> --session sess-1" in r.stdout, r.stdout
+    rec = daw_lease.read_live(str(a), "sess-1")
+    assert rec == {"pid": os.getpid(), "pid_started": daw_lease.ProcessTable().started(
+        os.getpid())}

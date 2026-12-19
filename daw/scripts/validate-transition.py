@@ -3465,6 +3465,65 @@ def _method_write_denied(target, method, repo=None):
     )
 
 
+# ── The owner of a ticket (#104) ─────────────────────────────────────────────
+
+_TRANSITION_WRITE = re.compile(r"transition\.py\b")
+_LEASE_CMD = re.compile(r"\bdaw(?:\.py)?\s+(take|release)\b((?:\s+\S+)*)")
+_SESSION_FLAG = re.compile(r"--session(?:=|\s+)(\S+)")
+_RESUME_FLAG = re.compile(r"--resume(?:=|\s+)([A-Za-z0-9._-]+)")
+
+
+def owner_refusal(repo, command, session_id, now=None):
+    """The hooks' refusal of a ticket's move by a session that is not its owner.
+
+    `transition.py --write` and `daw release` are refused when the ticket's
+    committed `state.json` names an owner whose session is not this one, and
+    `daw take --session X` when X is not this session. A ticket nobody owns is
+    judged as before (#104, B1), and an event that names no session is not
+    judged here. The heartbeat is read as last fetched: a hook does not reach
+    the network. None, or the reason with the remedies.
+    """
+    if not isinstance(command, str) or not session_id or not repo:
+        return None
+    import daw_lease
+    session = daw_lease.safe_session(session_id)
+    ticket, verb = None, None
+    lease = _LEASE_CMD.search(command)
+    if lease:
+        verb = lease.group(1)
+        words = [w for w in lease.group(2).split() if not w.startswith("-")]
+        flag = _SESSION_FLAG.search(command)
+        if verb == "take":
+            if flag and daw_lease.safe_session(flag.group(1).strip("'\"")) != session:
+                return ("`daw take --session %s` names a session that is not this one (%s): a "
+                        "ticket is taken by the session that works it, with the id the session "
+                        "start printed." % (daw_lease._clean(flag.group(1)), session))
+            return None
+        ticket = next((w.strip("'\"") for w in words
+                       if daw_state.ticket_id_ok(w.strip("'\""))), None)
+    elif _TRANSITION_WRITE.search(command) and "--write" in command:
+        resume = _RESUME_FLAG.search(command)
+        if resume:
+            ticket = resume.group(1)
+        else:
+            kind, _, ticket = daw_state.resolve(repo)[:3]
+            if kind != "ticket":
+                return None
+    if not daw_state.ticket_id_ok(ticket):
+        return None
+    # The ticket's own branch when the command names it; else this checkout.
+    branch = daw_lease.ticket_branch(repo, ticket, remote=False) \
+        if (lease or _RESUME_FLAG.search(command)) else None
+    rev = ("refs/heads/" + branch) if branch else "HEAD"
+    owner = daw_lease.owner_at(repo, rev, ticket)
+    if not owner or owner.get("session") == session:
+        return None
+    _, beat = daw_lease.local_heartbeat(repo, ticket)
+    now = daw_lease.real_clock() if now is None else now
+    return ("this session (%s) does not own the ticket. %s"
+            % (session, daw_lease.refusal(ticket, owner, beat, now)))
+
+
 def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, raw_tool=None,
                method=None):
     """PreToolUse: judge a pending write. `paths` is every path the event names.

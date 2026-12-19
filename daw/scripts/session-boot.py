@@ -676,6 +676,15 @@ def main():
     session_id = safe_id(args.session_id) if args.session_id else ""
     others, announced = other_live_sessions(repo, session_id) if started else (0, True)
 
+    # The session's harness, for `daw take` (#104): its process id and start
+    # time, so a reservation whose session died is known on this host. The
+    # hook is the harness's child (the adapters `exec` into this script), and
+    # only the session start records it: a per-write `--quiet` run does not.
+    if started and session_id and not args.quiet:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import daw_lease
+        daw_lease.record_live(repo, session_id, os.getppid())
+
     lines = []
     # First, above everything: if the enforcement itself was changed, nothing
     # below it means what it says.
@@ -760,6 +769,10 @@ def main():
             "ticket has been started yet. A hand-written state file that skips the transitions is "
             "not a started ticket."
         )
+    if started and session_id:
+        lines.append(
+            f"DAW: this session's id is {session_id}. A ticket is reserved for it with "
+            f"`daw.py take <ID> --session {session_id}` and freed with `daw.py release <ID>`.")
     lines.append(
         f"DAW is active (phase {phase}). If the DAW orchestrator is not already in your context, "
         f"read {orch} now and run its Boot Sequence, silently, before answering."
