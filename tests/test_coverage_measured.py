@@ -496,3 +496,123 @@ def test_c5_a_change_with_no_coverable_line_passes_and_says_so(project):
     _, rows, _ = verify(project)
     assert passed(rows), rows
     assert "no line that can be covered" in " ".join(rows), rows
+
+
+# ── C6: with no setting, today's flow, and the verdict says it was not measured ──
+
+def test_c6_no_setting_works_as_today_and_says_not_measured(project):
+    write(project, ".daw/config.yml", config_text(coverage=False))
+    head_report(project)
+    r = green(project)
+    assert "coverage" not in r.stdout.lower()
+    assert not (receipts(project) / "test-coverage.json").exists()
+    assert not (receipts(project) / "test-coverage-base.json").exists()
+    _, rows, cov = verify(project)
+    assert rows and all("⚠" in r for r in rows), rows
+    assert "not measured" in rows[0] and "model's report" in rows[0], rows
+    # F-VER-03 judges the model's numbers, as before, and says whose they are.
+    assert passed(cov) and "reported by the model, not measured" in cov[0], cov
+    _, _, low = verify(project, model="Line coverage 20%, branch 20%, function 20%.\n")
+    assert any("❌" in r for r in low), low
+
+
+TEST_REPORT_TEXT = """# Tests FEAT-001
+
+- Runner: fake
+- Command: python3 runner.py
+- Total: 2
+- Passed: 2
+- Failed: 0
+%s- Coverage floor: 80%% (testing.instructions.md)
+- Lint: clean
+"""
+
+
+def validate_tests(repo, coverage):
+    write(repo, TEST_REPORT, TEST_REPORT_TEXT % coverage)
+    r = subprocess.run([sys.executable, TESTS, str(repo / TEST_REPORT), "--check"],
+                       capture_output=True, text=True, cwd=str(repo))
+    return r, [ln for ln in r.stdout.splitlines() if "F-TEST-04:" in ln]
+
+
+def test_c6_f_test_04_without_a_setting_says_the_model_reported_it(project):
+    write(project, ".daw/config.yml", config_text(coverage=False))
+    r, rows = validate_tests(project, "- Line coverage: 95%\n- Branch coverage: 95%\n"
+                                      "- Function coverage: 95%\n")
+    assert r.returncode == 0, r.stdout
+    assert passed(rows) and "reported by the model, not measured" in rows[0], rows
+    assert "DAW does NOT run your suite" not in r.stdout
+
+
+def test_c6_f_test_04_uses_the_measured_figures_when_there_are_some(project):
+    head_report(project, fmt="cobertura")
+    green(project)
+    # The model states no function figure, which Cobertura cannot measure, and a
+    # line figure under the floor, which the measured 100% replaces.
+    r, rows = validate_tests(project, "- Line coverage: 20%\n- Branch coverage: 20%\n")
+    assert r.returncode == 0, r.stdout
+    assert passed(rows), rows
+    assert "measured" in rows[0] and "function not measured" in rows[0], rows
+
+
+INIT = os.path.join(SCRIPTS, "daw_init.py")
+
+
+def init(repo, *argv):
+    return subprocess.run([sys.executable, INIT, "--repo", str(repo), *argv],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def _load(repo):
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import daw_config
+    return daw_config.load(str(repo))
+
+
+@pytest.mark.parametrize("files,flag,report,fmt", [
+    ({"pyproject.toml": "[project]\nname = 'x'\n[project.optional-dependencies]\n"
+                        "test = ['pytest', 'pytest-cov']\n"},
+     "--cov-report=xml:coverage.xml", "coverage.xml", "cobertura"),
+    ({"requirements-dev.txt": "pytest\npytest-cov==5.0\n", "conftest.py": ""},
+     "--cov-report=xml:coverage.xml", "coverage.xml", "cobertura"),
+    ({"package.json": json.dumps({"scripts": {"test": "vitest run"},
+                                  "devDependencies": {"@vitest/coverage-v8": "1"}})},
+     "--coverage", "coverage/lcov.info", "lcov"),
+    ({"package.json": json.dumps({"scripts": {"test": "jest"}, "devDependencies": {"jest": "29"},
+                                  "jest": {"collectCoverage": True}})},
+     "--coverage", "coverage/lcov.info", "lcov"),
+])
+def test_c6_init_proposes_tests_coverage_and_writes_it_on_yes(tmp_path, monkeypatch, files, flag,
+                                                              report, fmt):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "p"
+    repo.mkdir()
+    for rel, text in files.items():
+        write(repo, rel, text)
+    r = init(repo)
+    assert r.returncode == 0, r.stderr
+    assert "coverage:" in r.stdout and report in r.stdout and flag in r.stdout
+    assert "tests" not in (_load(repo) or {}), "the proposal was written without a yes"
+    r = init(repo, "--tests", "yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    tests = _load(repo)["tests"]
+    assert tests["coverage"] == {"report": report, "format": fmt, "floor": 90}
+    assert flag in tests["local"]["command"]
+
+
+@pytest.mark.parametrize("files", [
+    {"pyproject.toml": "[project]\nname = 'x'\n"},
+    {"go.mod": "module x\n"},
+    {"package.json": json.dumps({"scripts": {"test": "jest"}})},
+])
+def test_c6_init_proposes_no_coverage_for_a_tool_it_does_not_recognise(tmp_path, monkeypatch,
+                                                                       files):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "p"
+    repo.mkdir()
+    for rel, text in files.items():
+        write(repo, rel, text)
+    assert "coverage:" not in init(repo).stdout
+    assert init(repo, "--tests", "yes").returncode == 0
+    assert "coverage" not in _load(repo)["tests"]
