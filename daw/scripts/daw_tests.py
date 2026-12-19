@@ -524,8 +524,7 @@ def green(root, number):
     root, local, ticket, block = _context(root, number)
     paths = local.get("paths") or []
     selected = selection(root, block, local)
-    stages = []
-    started = time.time()
+    stages, started = [], time.time()
     for label, ids in (("the block's tests", selected), ("the whole suite", None)):
         started = time.time()
         got = run(root, local, ids)

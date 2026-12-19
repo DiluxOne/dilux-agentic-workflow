@@ -327,7 +327,8 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 def changed_lines(root, base):
     """`{path: {line, ...}}` the working tree adds or changes against `base`
     (`git diff -U0 --no-renames`), plus every line of an untracked file."""
-    out = _git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, "--")
+    out = _git(root, "-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color",
+               "--no-ext-diff", "--no-textconv", base, "--")
     if out is None:
         raise NotMeasured("`git diff` against the merge base %s failed" % base[:12])
     lines, cur = {}, None
