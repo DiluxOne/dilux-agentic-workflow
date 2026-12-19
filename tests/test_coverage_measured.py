@@ -277,7 +277,7 @@ def test_c1_cobertura_says_functions_are_not_reported(project):
     _, rows, cov = verify(project, model="Line coverage 95%, branch coverage 95%.\n")
     assert passed(rows), rows
     text = " ".join(rows)
-    assert "function" in text and "not measured" in text, rows
+    assert "function not measured (cobertura does not report it)" in text, rows
     # F-VER-03 does not ask for a figure the format does not carry.
     assert passed(cov), cov
     assert "function" in " ".join(cov) and "not measured" in " ".join(cov), cov
@@ -346,6 +346,9 @@ def test_c3_the_merge_base_is_measured_once_and_its_worktree_removed(project):
     first = receipt(project, "test-coverage-base.json")
     green(project)
     assert receipt(project, "test-coverage-base.json") == first
+    journal = (project / "daw" / "tickets" / TICKET / "journal.jsonl").read_text()
+    witnessed = [ln for ln in journal.splitlines() if '"name": "test-coverage-base.json"' in ln]
+    assert len(witnessed) == 1, journal
     listed = git(project, "worktree", "list", "--porcelain")
     assert listed.count("worktree ") == 1, listed
 
@@ -449,7 +452,9 @@ def test_c4_a_coverage_receipt_edited_by_hand_is_not_one(project):
 def test_c4_cobertura_with_a_doctype_or_bad_xml_is_not_measured(tmp_path):
     dc = _module()
     write(tmp_path, "src/a.py", "x = 1\n")
-    for body in ('<?xml version="1.0"?><!DOCTYPE c [<!ENTITY e "x">]><coverage/>',
+    good = cobertura({"src/a.py": {1: 1}})
+    # Without the refusal, the first one would parse, and be read as 100%.
+    for body in (good.replace("<coverage ", '<!DOCTYPE coverage [<!ENTITY e "x">]><coverage ', 1),
                  "<coverage><packages>", "<other/>"):
         write(tmp_path, "coverage.xml", body)
         with pytest.raises(dc.NotMeasured):
@@ -616,3 +621,82 @@ def test_c6_init_proposes_no_coverage_for_a_tool_it_does_not_recognise(tmp_path,
     assert "coverage:" not in init(repo).stdout
     assert init(repo, "--tests", "yes").returncode == 0
     assert "coverage" not in _load(repo)["tests"]
+
+
+# ── C7: every rule has a fault the suite catches ─────────────────────────────
+
+def _mutations():
+    spec = importlib.util.spec_from_file_location(
+        "daw_mutate_coverage", os.path.join(ROOT, "scripts", "mutate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MUTATIONS
+
+
+# (file, a piece of the anchor) of each rule #155 added: the fault that undoes
+# it must be in `scripts/mutate.py`, and this file is what catches it.
+GUARDED = [
+    # the change's floor (C2)
+    ("daw/scripts/daw_coverage.py", "        if pct < floor:\n"),
+    # the total against the merge base (C3), measured once per merge base
+    ("daw/scripts/daw_coverage.py", 'total < base["line"]:'),
+    ("daw/scripts/daw_coverage.py", '    if cached and cached.get("sha") == base'),
+    # a floor lowered against the merge base's config (C3)
+    ("daw/scripts/daw_coverage.py", "    if before is not None and floor < before:\n"),
+    # stale digests (C4)
+    ("daw/scripts/daw_coverage.py", "    if changed:\n        return cov, None, ("),
+    # a malformed or missing report is not measured, never a number (C4)
+    ("daw/scripts/daw_coverage.py", '        body.update(result="not-measured", reason=str(why))\n'),
+    ("daw/scripts/daw_coverage.py", "    if mtime + MTIME_SLACK_S < started:\n"),
+    ("daw/scripts/daw_coverage.py", "        if os.path.islink(walk):\n"),
+    ("daw/scripts/daw_coverage.py", '    if b"<!doctype" in lowered or b"<!entity" in lowered:\n'),
+    # the format's unmeasured metric (C1)
+    ("daw/scripts/daw_coverage.py", 'CARRIES = {"lcov": METRICS, "cobertura": ("line", "branch")}'),
+    ("daw/scripts/validate_verify.py",
+     '        unmeasured = [k for k in ("line", "branch", "function") if measured[k] is None]\n'),
+    ("daw/scripts/validate_tests.py",
+     '        unmeasured = [n for n in ("line", "branch", "function") if measured[n] is None]\n'),
+    # the measured numbers win over the model's (C1)
+    ("daw/scripts/validate_verify.py", "    if measured:\n        cov = {k: measured[k]"),
+    ("daw/scripts/validate_tests.py", "    if measured:\n        line, branch, func"),
+    # no coverable lines (C5)
+    ("daw/scripts/daw_coverage.py", '    if change.get("coverable"):\n'),
+    ("daw/scripts/daw_coverage.py",
+     "            lines.setdefault(cur, set()).update(range(start, start + count))\n"),
+    # no setting (C6)
+    ("daw/scripts/daw_coverage.py", '        return [("warn", "`tests.coverage` is not set: coverage'),
+    ("daw/scripts/daw_init.py", 'PYTEST_COV = " --cov --cov-branch --cov-report=xml:coverage.xml"'),
+    # the wiring: green reads the report, VERIFY asks F-VER-08
+    ("daw/scripts/daw_tests.py", "    if cov is not None:\n        # #155"),
+    ("daw/scripts/validate_verify.py",
+     "        for level, msg in daw_coverage.verify_findings(_root, _tk):\n"),
+]
+
+
+def test_c7_each_rule_has_a_mutation_in_the_list():
+    probes = []
+    for _, fault in _mutations():
+        for f in getattr(fault, "parts", None) or [fault]:
+            p = getattr(f, "probe", None) or getattr(fault, "probe", None)
+            if p and p[0] == "text":
+                probes.append((p[1], p[2]))
+    for rel, anchor in GUARDED:
+        assert any(r == rel and anchor in old for r, old in probes), \
+            "no mutation in scripts/mutate.py undoes %s in %s" % (anchor, rel)
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            assert anchor in fh.read(), "the anchor %s is gone from %s" % (anchor, rel)
+
+
+def test_c7_the_suite_runs_a_fake_command_and_no_model_or_network():
+    """Every run above is the fake runner in the test's own directory, and the
+    reader of reports imports nothing that reaches a network."""
+    with open(__file__, encoding="utf-8") as fh:
+        text = fh.read()
+    above = text[:text.index("# ── C7")]
+    assert "runner.py" in above and "remote.git" in above
+    for word in ("anthropic", "openai", "claude -p", "api_key", "http://", "https://"):
+        assert word not in above.lower()
+    with open(os.path.join(SCRIPTS, "daw_coverage.py"), encoding="utf-8") as fh:
+        module = fh.read()
+    for word in ("urllib", "http.client", "socket", "requests", "import forge"):
+        assert word not in module, word
