@@ -551,6 +551,15 @@ def test_c4_every_reason_keeps_daws_words_whole_with_a_long_name(tmp_path):
     assert len(row["unknown"]) < 200
 
 
+@pytest.mark.parametrize("given", ["", ",", " , "])
+def test_c5_repos_with_no_entry_fails_and_never_lists_this_registry(standalone, given):
+    a, _ = standalone
+    r = daw_list(a, "--repos", given, "--json")
+    assert r.returncode == 2, r.stdout
+    assert r.stdout == ""
+    assert "--repos" in r.stderr and "names no repository" in r.stderr
+
+
 def test_c5_an_entry_whose_registry_cannot_be_read_is_one_unknown_row(standalone, tmp_path):
     a, b = standalone
     shutil.rmtree(str(tmp_path / "origins" / "b.git"))

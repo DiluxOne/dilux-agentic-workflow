@@ -1,0 +1,4 @@
+# #108: daw list, every ticket of every repository. The faults of daw_list.py and of the lease expiry it shares with daw_lease.py.
+mutations +11
+# The suite checks that every script compiles, one check each: daw/scripts/daw_list.py is one more.
+checks source-integrity +1

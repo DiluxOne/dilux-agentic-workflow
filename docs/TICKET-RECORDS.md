@@ -93,7 +93,9 @@ pushes, commits, checks out and creates nothing. The records come from the regis
 the section above says it is); each part's phase and owner come from
 `daw/tickets/<ID>/state.json` on that part's ticket branch at its repository's origin, found with
 one `git ls-remote --heads origin` per repository and fetched alone. The only refs it moves are
-the local tracking refs those fetches update, as `daw take` does. (`ticket_worktree.py list`
+the local tracking refs those fetches update and, for a part with an owner, the local
+`refs/daw/heartbeat/<ID>`, written from origin's heartbeat or deleted when origin has none, as
+`daw take` does. (`ticket_worktree.py list`
 still lists the local worktrees of one repository; `daw list` is the view across repositories.)
 
 - **Columns:** ID, title, tier, repository, phase, owner, the part's status, the parked reason
@@ -110,7 +112,8 @@ still lists the local worktrees of one repository; `daw list` is the view across
   `orphaned`. A heartbeat that cannot be read makes the owner `unknown`, never `orphaned`.
 - **Unknown rows:** a part whose clone is missing, whose origin cannot be reached or whose state
   cannot be read, and a record that breaks the schema, are rows marked `unknown` with the reason:
-  never left out, never shown with a phase.
+  never left out, never shown with a phase. A part whose heartbeat alone cannot be read keeps its
+  phase, and only its owner is `unknown`, with the reason.
 - **Filters:** `--phase`, `--status` and `--tier` match exactly, ignoring case. `--owner X`
   matches the owner's whole name, whole email or the email's part before the `@`, ignoring case,
   never a substring. `--mine` matches the owner's email against `git config user.email`, and exits

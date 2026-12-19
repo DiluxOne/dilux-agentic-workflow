@@ -5323,6 +5323,10 @@ MUTATIONS = [
      edit("daw/scripts/daw_list.py",
           '    row["unknown"] = daw_lease._clean(reason, None)',
           '    row["unknown"] = daw_lease._clean(reason)')),
+    ("daw list --repos with no entry lists this registry instead",
+     edit("daw/scripts/daw_list.py",
+          "    if args.repos is not None and not entries:\n",
+          "    if False:\n")),
 ]
 
 

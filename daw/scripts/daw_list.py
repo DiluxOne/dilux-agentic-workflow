@@ -333,6 +333,12 @@ def main(args, out=None, err=None):
                   "this repository has none: set it, or use --owner.", file=err)
             return 2
     entries = [e for e in (args.repos or "").split(",") if e.strip()]
+    if args.repos is not None and not entries:
+        # An empty `--repos` used to list this registry instead, as if it had
+        # not been given: a view of the wrong repositories, with no word of it.
+        print("daw list: --repos \"%s\" names no repository: give it A,B,C, or leave it out "
+              "for this workspace's registry." % _o(args.repos), file=err)
+        return 2
     try:
         listed = rows_of_repos(root, entries) if entries else rows(root)
     except Failed as why:
