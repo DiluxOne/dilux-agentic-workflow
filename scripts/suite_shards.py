@@ -4,7 +4,7 @@
 `scripts/verify_install.sh` ran whole in one job per (os, python) under a
 15-minute limit it had grown into: 13–14 minutes on macOS, and a pull request
 that broke nothing was cancelled at 15. It runs in units now, each pinned to
-the checks it owes in the `UNITS` table at the top of the suite, and this file
+the checks it owes in `scripts/totals.d/` (read by `suite_totals.py`), and this file
 holds the arithmetic once, the way `mutate.py --plan-shards` holds it for the
 mutation list (#130):
 
@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,22 +44,35 @@ MAX_SHARDS = 256 // 4
 
 
 def units(suite=SUITE):
-    """[(id, pinned checks)] from the suite's `UNITS` table, in its order."""
+    """[(id, pinned checks)] the suite owes, in its order: the pins
+    `suite_totals.py` adds up from `totals.d/` beside the suite (#144), base's
+    units in base's order, then the units issues added in the order their
+    `if unit <id>` appears in the suite."""
+    reader = os.path.join(os.path.dirname(os.path.abspath(suite)), "suite_totals.py")
+    r = subprocess.run([sys.executable, reader], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit("%s refused the declared totals: %s" % (reader, r.stderr.strip()))
+    base, new = [], []
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if not parts or parts[0] != "unit":
+            continue
+        if len(parts) not in (3, 4) or not parts[2].isdigit() or parts[3:] not in ([], ["new"]):
+            raise SystemExit("%s: %r is not `unit <id> <checks> [new]`" % (reader, line))
+        (new if parts[3:] else base).append((parts[1], int(parts[2])))
+    if not base and not new:
+        raise SystemExit("%s declares no unit" % reader)
     with open(suite, encoding="utf-8") as fh:
         text = fh.read()
-    m = re.search(r"^UNITS='\n(.*?)^'$", text, re.S | re.M)
-    if not m:
-        raise SystemExit("%s has no UNITS table" % suite)
-    out = []
-    for line in m.group(1).split():
-        uid, _, pin = line.partition(":")
-        if not pin.isdigit():
-            raise SystemExit("UNITS: %r is not id:checks" % line)
-        out.append((uid, int(pin)))
+
+    def where(uid):
+        m = re.search(r"^if unit %s;" % re.escape(uid), text, re.M)
+        return m.start() if m else len(text)
+    out = base + sorted(new, key=lambda u: where(u[0]))
     ids = [u for u, _ in out]
     dup = sorted({u for u in ids if ids.count(u) > 1})
     if dup:
-        raise SystemExit("UNITS pins these units twice: %s" % ", ".join(dup))
+        raise SystemExit("the totals pin these units twice: %s" % ", ".join(dup))
     return out
 
 
@@ -151,7 +165,7 @@ def cover(table, reports):
                                 % (shard, " ".join(got) or "nothing", " ".join(want)))
         for uid, count in ran:
             if uid not in pins:
-                problems.append("unit %s ran and is not in UNITS" % uid)
+                problems.append("unit %s ran and is declared in no file of totals.d" % uid)
                 continue
             if uid in seen:
                 problems.append("unit %s ran twice (%s and %s)" % (uid, seen[uid], path))
@@ -170,7 +184,7 @@ def cover(table, reports):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--suite", default=SUITE, help="the suite whose UNITS table to read")
+    ap.add_argument("--suite", default=SUITE, help="the suite whose units to plan (its totals are the suite_totals.py beside it)")
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--plan", action="store_true", help="print the shard count for $GITHUB_OUTPUT")
     what.add_argument("--slice", metavar="I/N", help="print the units shard I of N runs")

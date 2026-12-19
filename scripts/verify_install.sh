@@ -23,73 +23,41 @@
 # written portably instead, and the pinned total is what catches the next one.
 set -uo pipefail
 
-# Bump this when you add or remove a check, on purpose. NOT read from the
-# environment: `EXPECT_CHECKS=0` used to print "check total not pinned yet" as a
-# PASS, so a run of 43 of 523 checks exited 0 — the pinned total is the one thing
-# standing between "the suite passed" and "the suite stopped early", and it was
-# a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
-# `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
-# softenable without editing the file they were talking about.
-EXPECT_CHECKS=740
-
-# The suite in units, each with the checks it owes. A unit is a `section` of
-# this file (two or three, where they share a fixture that is built while it is
-# checked), and `--shard I/N` runs the units `scripts/suite_shards.py` assigns
-# to slice I. The pins add up to EXPECT_CHECKS, or the run refuses to start: a
-# check added is pinned in its unit AND in the total, on purpose, twice.
-UNITS='
-preflight:7
-inventory:5
-source-integrity:77
-install:78
-fsm:29
-identical:28
-gate:170
-writes-only:2
-post-write:5
-copilot-user-hooks:14
-plugin-or-repo:5
-manifests:19
-front-door:3
-versions:3
-attribution:15
-claims:1
-shell-writes:8
-uninstall:49
-stale-base:10
-upgrade:21
-own-tooling:5
-error-paths:10
-openspec:18
-split-prd:5
-installer-own:4
-session-bookkeeping:3
-tier-idle:1
-recipes:1
-compaction:4
-entry-point:5
-corrupt-state:17
-unexecuted-hooks:12
-refusal-words:9
-quick-fix:6
-blocked-phase:38
-missed-faults:12
-legal-run:33
-whole-ticket:6
-ran-in-full:2
-'
 EXPECT_SKILLS=21
 EXPECT_AGENTS=5
 EXPECT_RULES=14
 EXPECT_ADAPTERS=6
-# The mutation list is the coverage figure, and its length was pinned nowhere:
-# `grep -rn 366` over the whole tree returned nothing. Deleting entries left
-# `--check-anchors`, `--cover` and every check in this file green, and the
-# published percentage went on being a percentage of a smaller list. The same
-# reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1187
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# ── The declared totals ──────────────────────────────────────────────────────
+# The checks this file owes, per unit and in total, and the length of the
+# mutation list, which is the number the coverage figure is a percentage of
+# (`grep -rn 366` over the tree once returned nothing, and deleting entries left
+# every check green). They are DECLARED, in `scripts/totals.d/`: `base.txt`
+# once, and one `<issue>.txt` per issue that adds or removes a check or a
+# mutation (`checks <unit> +1`, `mutations +1`; a removal names what and why).
+# They lived here, as `EXPECT_CHECKS=`, `EXPECT_MUTATIONS=` and a `UNITS`
+# table, and every pull request that added a check edited the same lines, so
+# any two open at once conflicted on a number neither side had right (#144).
+#
+# Assigned unconditionally from `scripts/suite_totals.py`, which reads no
+# environment variable. NOT read from the environment: `EXPECT_CHECKS=0` used
+# to print "check total not pinned yet" as a PASS, so a run of 43 of 523 checks
+# exited 0 — the declared total is the one thing standing between "the suite
+# passed" and "the suite stopped early". `docs/AI-POLICY.md` and
+# `CONTRIBUTING.md` both name these as the thing not to soften.
+# ── totals: begin ──
+_TOTALS="$(python3 "$SELF/scripts/suite_totals.py")" \
+  || { printf 'verify_install.sh: scripts/totals.d/ does not add up (above), so this suite cannot say what it owes\n' >&2; exit 2; }
+EXPECT_MUTATIONS="$(printf '%s\n' "$_TOTALS" | sed -n 's/^mutations \([0-9][0-9]*\)$/\1/p')"
+EXPECT_CHECKS="$(printf '%s\n' "$_TOTALS" | sed -n 's/^checks \([0-9][0-9]*\)$/\1/p')"
+UNITS="$(printf '%s\n' "$_TOTALS" | sed -n 's/^unit \([a-z0-9-]*\) \([0-9][0-9]*\)\( new\)\{0,1\}$/\1:\2/p')"
+if [ -z "$EXPECT_MUTATIONS" ] || [ -z "$EXPECT_CHECKS" ] || [ -z "$UNITS" ]; then
+  printf 'verify_install.sh: scripts/suite_totals.py printed no totals\n' >&2; exit 2
+fi
+# ── totals: end ──
+
 # EXPORTED, because the Python blocks below anchor their own temporary
 # directories to it: `tempfile.mkdtemp(dir=os.environ["WORK"])` registers no finaliser and cleans up
 # nothing, so fifty-four of them per run were left behind for good. One run of
@@ -178,22 +146,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 UNIT_IDS=""
-_owed=0
 for _u in $UNITS; do
   case " $UNIT_IDS " in *" ${_u%%:*} "*)
     printf 'verify_install.sh: unit %s is pinned twice in UNITS\n' "${_u%%:*}" >&2; exit 2 ;;
   esac
   UNIT_IDS="$UNIT_IDS ${_u%%:*}"
-  _owed=$((_owed + ${_u#*:}))
 done
-# Not a check: a table that does not add up is a suite that cannot say what it
-# owes, and it does not start. An unpinned total (0) is left to the check that
-# settles the account at the end, which names it as what it is.
-if [ "$EXPECT_CHECKS" -gt 0 ] && [ "$_owed" -ne "$EXPECT_CHECKS" ]; then
-  printf 'verify_install.sh: the UNITS pins add up to %d and EXPECT_CHECKS is %d — pin the check in its unit and in the total\n' \
-    "$_owed" "$EXPECT_CHECKS" >&2
-  exit 2
-fi
+# The total is the sum of the pins, by construction (`suite_totals.py` derives
+# it), so the table cannot disagree with it; what it owes is still asked of what
+# ran, per unit in `settle_units` and in total at the end.
 pin_of() { local u; for u in $UNITS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}"; return 0; }; done; return 1; }
 if [ -n "$SHARD" ]; then
   RUN_UNITS="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --slice "$SHARD")" \
@@ -203,7 +164,7 @@ else
 fi
 OWED=0
 for _u in $RUN_UNITS; do
-  _p="$(pin_of "$_u")" || { printf 'verify_install.sh: unit %s is not in UNITS\n' "$_u" >&2; exit 2; }
+  _p="$(pin_of "$_u")" || { printf 'verify_install.sh: unit %s is declared in no file of scripts/totals.d/\n' "$_u" >&2; exit 2; }
   OWED=$((OWED + _p))
 done
 CUR_UNIT=""
@@ -212,7 +173,7 @@ RAN=""
 # `if unit <id>; then … fi` around every unit: true when this run owes it.
 unit() {
   unit_close
-  pin_of "$1" >/dev/null || { printf 'verify_install.sh: unit %s has no pin in UNITS\n' "$1" >&2; exit 2; }
+  pin_of "$1" >/dev/null || { printf 'verify_install.sh: unit %s has no pin: declare it in scripts/totals.d/<issue>.txt (checks %s +<n>)\n' "$1" "$1" >&2; exit 2; }
   case " $RUN_UNITS " in
     *" $1 "*) CUR_UNIT="$1"; CUR_START=$CHECKS; return 0 ;;
   esac
@@ -235,7 +196,7 @@ settle_units() {
     if [ -z "$got" ]; then
       bad "a unit this run owes never ran: $u — nothing reached its boundary"
     elif [ "$got" != "$want" ]; then
-      bad "unit $u ran $got checks and is pinned to $want — pin it in UNITS, or find what it skipped"
+      bad "unit $u ran $got checks and is pinned to $want — declare it in scripts/totals.d/<issue>.txt, or find what it skipped"
     fi
   done
   if [ -n "$SHARD" ]; then
@@ -717,7 +678,7 @@ section "Inventory: the method still ships what it claims"
 MUT_N="$(python3 "$SELF/scripts/mutate.py" --list | grep -cE '^ *[0-9]+\.')"
 [ "$MUT_N" = "$EXPECT_MUTATIONS" ] \
   && ok "$EXPECT_MUTATIONS mutations, the number the coverage figure is a percentage of" \
-  || bad "expected $EXPECT_MUTATIONS mutations, found $MUT_N — deleting one deletes the measurement, not the cost"
+  || bad "expected $EXPECT_MUTATIONS mutations, found $MUT_N — deleting one deletes the measurement, not the cost; declare an addition or a removal in scripts/totals.d/<issue>.txt"
 
 # ── 0. Source integrity ───────────────────────────────────────────────────────
 fi
@@ -12047,12 +12008,24 @@ assert not loose, (
 assert "TemporaryDirectory" in suite, \
     "the self-cleaning form is gone from the file, which makes the rule above the only one left"
 
-for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS"):
-    m = re.search(r"^%s=(.+)$" % pin, suite, re.M)
-    assert m, "%s is no longer pinned at the top of the suite" % pin
-    assert re.fullmatch(r"[1-9][0-9]*", m.group(1).strip()), \
-        "%s is not a plain number (%s): a total the environment can set is not a pinned total" % (
-            pin, m.group(1).strip())
+# The three are assigned once, unconditionally, from `suite_totals.py`'s output
+# (#144), and that reader reads no environment variable: a total the
+# environment can set is not a pinned total.
+_reader = '_TOTALS="$(python3 "$SELF/scripts/suite_totals.py")"'
+assert [ln for ln in suite.splitlines() if ln.startswith("_TOTALS=")] == [_reader + " \\"], \
+    "the totals are no longer read from scripts/suite_totals.py, once"
+for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS", "UNITS"):
+    found = re.findall(r"^%s=(.*)$" % pin, suite, re.M)
+    assert len(found) == 1, "%s is assigned %d times, not once" % (pin, len(found))
+    assert found[0].startswith('"$(printf \'%s\\n\' "$_TOTALS" | sed -n '), \
+        "%s is not assigned from suite_totals.py's output (%s)" % (pin, found[0])
+    code = [ln for ln in suite.splitlines() if not ln.lstrip().startswith("#")]
+    soft = [ln for ln in code if re.search(r"\$\{%s:?[-=+?]" % pin, ln)]
+    assert not soft, ("%s is read from the environment (%s): a total the environment can set "
+                      "is not a pinned total" % (pin, soft[0].strip()))
+_reader_src = open(os.path.join(src, "scripts", "suite_totals.py"), encoding="utf-8").read()
+assert not re.search(r"\benviron\b|getenv", _reader_src), \
+    "scripts/suite_totals.py reads the environment, so a variable can soften a total"
 # The six validation skills are DERIVED from the gate table; a hand-typed list
 # named four of them for months. Asked by RUNNING the derivation, not by looking
 # for its shape: a check that greps for its own assertion text is satisfied by
@@ -14483,11 +14456,11 @@ PYSKIP
 if [ "$EXPECT_CHECKS" -le 0 ]; then
   # Not a pass. An unpinned total is the absence of this check, and printing it
   # green is how a run of 43 of 523 exited 0.
-  bad "the check total is not pinned (EXPECT_CHECKS=$EXPECT_CHECKS) — set it to $((CHECKS + 1)) at the top of this file"
+  bad "the check total is not pinned (EXPECT_CHECKS=$EXPECT_CHECKS) — declare the checks in scripts/totals.d/<issue>.txt"
 elif [ "$CHECKS" -eq "$((OWED - 1))" ]; then
   ok "all $OWED checks ran${SHARD:+ in shard $SHARD}"
 else
-  bad "only $((CHECKS + 1)) of $OWED checks ran — something skipped itself and a smaller green total hid it"
+  bad "only $((CHECKS + 1)) of $OWED checks ran — something skipped itself and a smaller green total hid it, or a change to the checks is not declared in scripts/totals.d/<issue>.txt"
 fi
 
 fi

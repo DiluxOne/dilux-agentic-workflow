@@ -625,9 +625,11 @@ def test_c11_every_moved_rule_has_a_mutation_and_a_suite_check():
 def test_c11_the_suite_pins_the_new_totals():
     import re
     suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
-    pinned = int(re.search(r"^EXPECT_MUTATIONS=(\d+)$", suite, re.M).group(1))
+    totals = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "suite_totals.py")],
+                            capture_output=True, text=True).stdout
+    pinned = int(re.search(r"^mutations (\d+)$", totals, re.M).group(1))
     assert pinned == len(_mutations()), (pinned, len(_mutations()))
-    checks = int(re.search(r"^EXPECT_CHECKS=(\d+)$", suite, re.M).group(1))
+    checks = int(re.search(r"^checks (\d+)$", totals, re.M).group(1))
     lines = re.findall(r"^osd \w+ && ok ", suite, re.M)
     assert len(lines) == 18 and checks >= 722, (len(lines), checks)
 

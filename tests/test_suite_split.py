@@ -10,6 +10,7 @@ mutation list (#130). The required checks keep their names: a gate job per
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -117,9 +118,11 @@ def test_every_unit_is_in_exactly_one_shard_of_every_plan():
 
 def test_the_pins_add_up_to_the_pinned_total():
     ss = load_shards()
-    text = open(SUITE, encoding="utf-8").read()
-    total = int(re.search(r"^EXPECT_CHECKS=(\d+)$", text, re.M).group(1))
-    assert sum(p for _, p in ss.units()) == total, "the UNITS pins do not add up to EXPECT_CHECKS"
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "suite_totals.py")],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    total = int(re.search(r"^checks (\d+)$", out.stdout, re.M).group(1))
+    assert sum(p for _, p in ss.units()) == total, "the unit pins do not add up to the check total"
 
 
 def write_reports(tmp_path, n, drop=None, dup=None, off=None):
@@ -193,16 +196,24 @@ def test_cover_fails_when_a_shard_ran_other_than_its_slice(tmp_path):
 FIXTURE_UNITS = [("alpha", 2), ("beta", 3), ("gamma", 1)]
 
 
-def fixture_suite(tmp_path, pins=None, ran=None):
+def fixture_suite(tmp_path, pins=None, ran=None, base=None):
     text = open(SUITE, encoding="utf-8").read()
-    for marker in ("# ── units: begin ──", "# ── units: end ──"):
+    for marker in ("# ── units: begin ──", "# ── units: end ──",
+                   "# ── totals: begin ──", "# ── totals: end ──"):
         assert marker in text, "the suite has no unit machinery between its markers (%s)" % marker
     machinery = text[text.index("# ── units: begin ──"):text.index("# ── units: end ──")]
+    totals = text[text.index("# ── totals: begin ──"):text.index("# ── totals: end ──")]
     pins = pins or dict(FIXTURE_UNITS)
     ran = ran or dict(FIXTURE_UNITS)
+    scripts = tmp_path / "scripts"
+    (scripts / "totals.d").mkdir(parents=True)
+    shutil.copy(os.path.join(ROOT, "scripts", "suite_totals.py"), scripts / "suite_totals.py")
+    (scripts / "totals.d" / "base.txt").write_text(
+        base if base is not None else
+        "mutations 0\n" + "".join("checks %s %d\n" % (u, pins[u]) for u, _ in FIXTURE_UNITS))
     body = ["#!/usr/bin/env bash", "set -uo pipefail",
-            "EXPECT_CHECKS=%d" % sum(dict(FIXTURE_UNITS).values()),
-            "UNITS='"] + ["%s:%d" % (u, pins[u]) for u, _ in FIXTURE_UNITS] + ["'",
+            'SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+            totals,
             "SUITE_SHARDS=%r" % SHARDS,
             "FAILS=0; CHECKS=0",
             'ok()  { CHECKS=$((CHECKS+1)); echo "ok $1"; }',
@@ -212,7 +223,7 @@ def fixture_suite(tmp_path, pins=None, ran=None):
         body.append(("" if k == 0 else "fi\n") + "if unit %s; then" % u)
         body += ['ok "%s-%d"' % (u, j) for j in range(ran[u])]
     body += ["fi", "settle_units", "exit $(( FAILS > 0 ))", ""]
-    path = tmp_path / "suite.sh"
+    path = scripts / "verify_install.sh"
     path.write_text("\n".join(body))
     return path
 
@@ -253,11 +264,11 @@ def test_a_unit_that_runs_other_than_its_pin_fails_its_shard(tmp_path):
         assert "bad unit beta ran 2 checks and is pinned to 3" in out.stdout, out.stdout
 
 
-def test_a_table_that_does_not_add_up_does_not_start(tmp_path):
-    suite = fixture_suite(tmp_path, pins={"alpha": 2, "beta": 2, "gamma": 1})
+def test_a_table_the_reader_refuses_does_not_start(tmp_path):
+    suite = fixture_suite(tmp_path, base="mutations 0\nchecks alpha 2\nchecks beta two\n")
     out = run_fixture(suite)
     assert out.returncode == 2, out.stdout + out.stderr
-    assert "add up to 5 and EXPECT_CHECKS is 6" in out.stderr
+    assert "totals.d/base.txt:3" in out.stderr, out.stderr
     assert "ok alpha-0" not in out.stdout
 
 

@@ -1,0 +1,4 @@
+# #104: shared state, a ticket's owner and its heartbeat. The faults of daw_lease.py and of the owner checks in the hooks and transitions.
+mutations +19
+# The suite checks that every script compiles, one check each: daw/scripts/daw_lease.py is one more.
+checks source-integrity +1
