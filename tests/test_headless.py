@@ -74,3 +74,68 @@ def test_c1_hooks_under_headless_are_what_the_documentation_says():
     got = {tool: profile_of(tool)["hooks_headless"] for tool in ADAPTERS}
     assert got == {"claude": True, "opencode": True, "copilot": True,
                    "codex": False, "gemini": False, "cursor": "unverified"}, got
+
+
+# ── The fake tool: a stub that runs tests/fixtures/fake_tool.py ──────────────
+
+FAKE = os.path.join(ROOT, "tests", "fixtures", "fake_tool.py")
+
+
+def fake_tool(tmp_path, name="claude"):
+    """An executable `name` in its own directory that is the fake tool, and the
+    directory it logs to."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / name
+    stub.write_text("#!%s\nimport os, runpy\nos.environ['FAKE_TOOL_SELF'] = %r\n"
+                    "runpy.run_path(%r, run_name='__main__')\n" % (sys.executable, str(stub), FAKE))
+    stub.chmod(0o755)
+    return str(stub), tmp_path / "log"
+
+
+def recorded(log):
+    argv = json.loads((log / "argv.json").read_text())
+    return argv, (log / "stdin.txt").read_text(), json.loads((log / "env.json").read_text())
+
+
+def run_env(log, **extra):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
+    env["FAKE_TOOL_LOG"] = str(log)
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+# ── C2: the arguments and the prompt arrive as the profile says ──────────────
+
+def test_c2_the_claude_profile_puts_its_arguments_and_the_prompt_on_stdin(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    prof = headless.load_profile("claude")
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "implement C1, then stop",
+                       model="opus", timeout=30, env=run_env(log), argv0=stub)
+    assert got["outcome"] in ("no_progress", "complete"), got
+    argv, stdin, env = recorded(log)
+    expected = ([stub] + prof["argv"][1:] + prof["permission_args"]
+                + [a.replace("{model}", "opus") for a in prof["model_arg"]] + prof["prompt_args"])
+    assert argv == expected, argv
+    assert stdin == "implement C1, then stop", "the claude profile writes the prompt on stdin"
+    assert "implement C1, then stop" not in argv
+    assert env == {"DAW_RUN_TICKET": "FEAT-007", "DAW_RUN_PHASE": "CODE"}, env
+
+
+def test_c2_a_profile_that_takes_the_prompt_as_an_argument_gets_it_there(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path, "copilot")
+    prof = dict(headless.load_profile("copilot"), hooks_headless=True)
+    cmd, stdin = headless.build_command(prof, "do it", None, False, argv0=stub)
+    assert stdin is None
+    assert cmd == [stub] + prof["permission_args"] + ["-p", "do it"], cmd
+
+
+def test_c2_full_access_replaces_the_allowlist_only_when_asked(tmp_path):
+    import headless
+    prof = headless.load_profile("claude")
+    cmd, _ = headless.build_command(prof, "x", None, False)
+    assert "bypassPermissions" not in cmd and "acceptEdits" in cmd
+    cmd, _ = headless.build_command(prof, "x", None, True)
+    assert "bypassPermissions" in cmd and "acceptEdits" not in cmd
