@@ -50,5 +50,27 @@
     "subagents": true,
     "model": false
   },
-  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No end-of-turn event is wired, so human wait runs from the last post hook (it overstates the wait by the final reply); tool.execute.before/after on its task tool time subagents; no hook input names the model."
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No end-of-turn event is wired, so human wait runs from the last post hook (it overstates the wait by the final reply); tool.execute.before/after on its task tool time subagents; no hook input names the model.",
+  "headless": {
+    "argv": [
+      "opencode",
+      "run"
+    ],
+    "prompt": "arg",
+    "prompt_args": [
+      "{prompt}"
+    ],
+    "permission_args": [],
+    "full_access_args": [
+      "--auto"
+    ],
+    "model_arg": [
+      "-m",
+      "{model}"
+    ],
+    "hooks_headless": true,
+    "hooks_needs": "a login (`opencode auth login`); the plugin in .opencode/plugins loads in `opencode run` as in the TUI, and PWD names the project, so the run starts in the checkout",
+    "source": "https://opencode.ai/docs/cli/"
+  },
+  "_headless_note": "OpenCode has no allowlist flag on `opencode run`: its tool allowlist is the `permission` block of the project's opencode.json, which the run reads like the TUI does, so `permission_args` is empty and the allowlist is the project's."
 }

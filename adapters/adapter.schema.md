@@ -61,6 +61,17 @@ silently ignores half the framework:
 | `measures.subagents` | yes | `true` when the tool's hooks see the subagent call and run `hook-gate.py --mode subagent` before and after it. |
 | `measures.model` | yes | `true` when the tool's session-start hook input names the model and the shim passes it (`--hook-input`). Never read from credentials or the tool's private files. |
 | `_measures_note` | no | Why this tool measures what it does, in a sentence: which events are wired, or why none is. |
+| `headless` | yes | How the tool runs without a person (#110), read by `daw/scripts/headless.py` and by the eval runner: `{argv, prompt, prompt_args, permission_args, full_access_args, model_arg, hooks_headless, hooks_needs, source}`. The table of every tool is `docs/HEADLESS.md`. |
+| `headless.argv` | yes | The command that starts a headless run, binary first (`["claude", "-p"]`, `["codex", "exec"]`, `["opencode", "run"]`). |
+| `headless.prompt` | yes | `"stdin"` when the prompt is written to the tool's standard input, `"arg"` when it is an argument. |
+| `headless.prompt_args` | yes | The arguments that close the command: with `"arg"`, where `{prompt}` goes (`["-p", "{prompt}"]`); with `"stdin"`, the marker the tool wants for it, if any (Codex's `["-"]`). |
+| `headless.permission_args` | yes | The tool's allowlist or permission mode for a run. Never its "skip all permissions" flag. Empty only when the tool takes its allowlist from a project file instead of a flag, said in `_headless_note`. |
+| `headless.full_access_args` | yes | That flag, added in place of `permission_args` only when the organization sets `run.full-access: true` and the run has `DAW_ISOLATED=1`. DAW never adds it on its own. |
+| `headless.model_arg` | yes | How a model is named, with `{model}` (`["--model", "{model}"]`). |
+| `headless.hooks_headless` | yes | `true` when DAW's hooks load in a headless run on a fresh checkout, `false` when the documentation says they do not (a quarantine only a person lifts), `"unverified"` when nobody has driven it. A run is refused on anything but `true`. |
+| `headless.hooks_needs` | yes | What the tool needs before its hooks load headless: folder trust, a login, a `/hooks` approval. It is the reason a refused run prints. |
+| `headless.source` | yes | The documentation URL that says how the tool runs headless and whether its hooks load. |
+| `_headless_note` | no | Why a profile looks the way it does, when the recipe alone would read as an omission (an empty `permission_args`). |
 
 ## Template placeholders
 

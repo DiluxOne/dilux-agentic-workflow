@@ -1471,6 +1471,24 @@ diff -r "$ONE/.daw" "$ALL/.daw" >/dev/null 2>&1 \
 [ -f "$ONE/.daw/.installed.json" ] \
   && bad "the manifest is still inside .daw/, which is what made the method differ" \
   || ok ".daw/ carries no per-install bookkeeping"
+# #110: the runner of an installed project finds the headless profiles in the
+# method it was installed with, and never in the project's own `adapters/`,
+# which would otherwise supply the command a run executes.
+mkdir -p "$ONE/adapters/claude"
+printf '{"label":"decoy","headless":{"argv":["decoy"]}}\n' > "$ONE/adapters/claude/adapter.json"
+HLOUT="$(python3 - "$ONE/.daw/scripts" "$SELF/adapters/claude/adapter.json" <<'PYEOF' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import headless
+want = json.load(open(sys.argv[2], encoding="utf-8"))["headless"]
+got = headless.load_profile("claude")
+assert got is not None, "no profile from the installed .daw/scripts"
+got.pop("label", None)
+assert got == want, "the profile is not the method's: %r" % got
+PYEOF
+)" && ok "an installed .daw/scripts/headless.py reads the method's headless profile, not the project's adapters/" \
+  || bad "an installed project's runner finds no headless profile, or the project's own: $HLOUT"
+rm -rf "$ONE/adapters"
 
 check_adapter "Claude Code"     ".claude/hooks"     snake validate-state-transition.sh
 check_adapter "Codex CLI"       ".codex/hooks/daw"  snake
@@ -5912,7 +5930,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "run.timeout-minutes": {"value": 20, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"

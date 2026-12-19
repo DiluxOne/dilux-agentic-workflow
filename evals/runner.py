@@ -324,23 +324,25 @@ def install_verdict_tap(repo: Path) -> int:
 # build one turn and how to read the answer back.
 # --------------------------------------------------------------------------- #
 
-AGENT_CLIS = {
+# The headless command itself (binary, entry point, model flag, where the
+# prompt goes, the full-access flag) is each tool's `headless` profile in
+# `adapters/<tool>/adapter.json` (#110), the one `daw/scripts/headless.py`
+# starts a run from. What stays here is measurement plumbing, keyed by tool:
+# output format, resume, the directory and environment the fixture needs.
+ADAPTERS_DIR = Path(__file__).resolve().parent.parent / "adapters"
+
+EVAL_EXTRAS = {
     "claude": {
-        "argv": ["claude"],
-        "flags": ["--permission-mode", "bypassPermissions", "--output-format", "json"],
-        "model": ["--model", "{model}"],
+        "flags": ["--output-format", "json"],
         "resume": ["--resume", "{session}"],
-        "prompt": ["-p", "{turn}"],
     },
     "opencode": {
         # `opencode run` is the headless entry point (`opencode` with no
-        # subcommand starts the TUI). `--auto` is OpenCode's spelling of
-        # bypassPermissions: without it a headless run stalls on the first
-        # permission prompt. `--format json` streams one JSON event per line —
-        # NOT a single object like Claude's `--output-format json`.
-        "argv": ["opencode", "run"],
-        "flags": ["--auto", "--format", "json"],
-        "model": ["-m", "{model}"],
+        # subcommand starts the TUI). The profile's full-access flag, `--auto`,
+        # is what an eval runs under: without it a headless run stalls on the
+        # first permission prompt. `--format json` streams one JSON event per
+        # line — NOT a single object like Claude's `--output-format json`.
+        "flags": ["--format", "json"],
         "resume": ["-s", "{session}"],
         # OpenCode picks the PROJECT from `PWD`, not from the process's working
         # directory. Measured: `subprocess.run(..., cwd=repo)` leaves PWD at the
@@ -354,16 +356,15 @@ AGENT_CLIS = {
         # measures nothing and can damage the tree it was pointed at.
         "dir": ["--dir", "{repo}"],
         "env": {"PWD": "{repo}"},
-        "prompt": ["{turn}"],
     },
     "copilot": {
-        # `-p` is the headless entry point; `--allow-all` is required for it
-        # (GitHub's own words) and is Copilot's spelling of bypassPermissions.
-        # `--stream off` and `--no-color` are here so the footer this runner
-        # reads the session id out of arrives as plain text.
-        "argv": ["copilot"],
-        "flags": ["--allow-all", "--no-color", "--stream", "off"],
-        "model": ["--model", "{model}"],
+        # `-p` is the headless entry point; the profile's full-access flag,
+        # `--allow-all`, is what an eval runs under (GitHub's own words: -p
+        # needs it or an allow-tool list). It is eval-only: an installed run
+        # gets the profile's `--allow-tool` list instead. `--stream off` and
+        # `--no-color` are here so the footer this runner reads the session id
+        # out of arrives as plain text.
+        "flags": ["--no-color", "--stream", "off"],
         "resume": ["--resume={session}"],
         # `-C` is Copilot's change-directory flag. Named for the same reason
         # OpenCode's `--dir` is: a run pointed at the wrong repo measures
@@ -373,15 +374,63 @@ AGENT_CLIS = {
         # crucially, its user-level hooks are. Without it the agent reads the
         # operator's own wiring and the fixture is gated by whatever that says.
         "env": {"HOME": "{home}"},
-        "prompt": ["-p", "{turn}"],
     },
 }
+
+
+def headless_profile(name, adapters=ADAPTERS_DIR):
+    """The `headless` profile of `adapters/<name>/adapter.json`, or None."""
+    try:
+        with open(Path(adapters) / name / "adapter.json", encoding="utf-8") as fh:
+            prof = json.load(fh).get("headless")
+    except (OSError, ValueError):
+        return None
+    return prof if isinstance(prof, dict) else None
+
+
+def eval_cli(name, prof, extras):
+    """One tool's eval shape, from its installed profile and the eval's extras.
+
+    The profile's entry point splits in two: the binary and its subcommand
+    (`opencode run`) start the command, its flags (`claude -p`) lead the
+    prompt. Every turn passes the prompt as an argument, so a resume and a
+    model can sit before it; for a tool whose profile writes it on stdin the
+    turn is the last argument, which those tools take too."""
+    entry = prof["argv"][1:]
+    if prof.get("prompt") == "arg":
+        tail = [a.replace("{prompt}", "{turn}") for a in prof.get("prompt_args") or []]
+    else:
+        tail = ["{turn}"]
+    cli = {
+        "argv": [prof["argv"][0]] + [a for a in entry if not a.startswith("-")],
+        "flags": list(prof.get("full_access_args") or []) + list(extras.get("flags") or []),
+        "model": list(prof["model_arg"]),
+        "resume": list(extras["resume"]),
+        "prompt": [a for a in entry if a.startswith("-")] + tail,
+    }
+    for key in ("dir", "env"):
+        if key in extras:
+            cli[key] = extras[key]
+    return cli
+
+
+def _agent_clis():
+    out = {}
+    for name, extras in EVAL_EXTRAS.items():
+        prof = headless_profile(name)
+        if prof is not None:
+            out[name] = eval_cli(name, prof, extras)
+    return out
+
+
+AGENT_CLIS = _agent_clis()
 
 
 def agent_profile(agent_cmd) -> tuple[str, dict]:
     name = Path(agent_cmd[0]).name
     if name not in AGENT_CLIS:
-        raise RuntimeError(f"no headless profile for agent {name!r}; add one to AGENT_CLIS")
+        raise RuntimeError(f"no headless profile for agent {name!r}: add `headless` to "
+                           f"adapters/{name}/adapter.json and its extras to EVAL_EXTRAS")
     return name, AGENT_CLIS[name]
 
 

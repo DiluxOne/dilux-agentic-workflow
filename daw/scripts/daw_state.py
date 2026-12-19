@@ -161,6 +161,62 @@ def config_path(root, ticket):
     return legacy
 
 
+# ── A run's scope (#110) ─────────────────────────────────────────────────────
+#
+# A run (`daw/scripts/headless.py`) starts the tool with the ticket and the
+# phase it was given in its environment. Every hook holds it to them: a write
+# under another ticket's folder, a write while the ticket is in another
+# phase, and a transition of another ticket or out of another phase are
+# refused. An interactive session never sets the variables, and then nothing
+# here applies.
+RUN_TICKET = "DAW_RUN_TICKET"
+RUN_PHASE = "DAW_RUN_PHASE"
+
+
+def run_scope(env=None):
+    """`(ticket, phase)` of the run this process belongs to (`phase` None when
+    the run sets none), or None outside a run."""
+    env = os.environ if env is None else env
+    ticket = env.get(RUN_TICKET)
+    if not ticket:
+        return None
+    return ticket, (env.get(RUN_PHASE) or None)
+
+
+def run_scope_reason(root, path=None, transition=None, phase=None, env=None):
+    """None when what is asked stays inside the run's scope (or there is no
+    run), else the refusal, naming the scope.
+
+    `path` is a write's target; `phase` the phase the ticket is in when the
+    write lands; `transition` a `(ticket, from, to)` about to be recorded."""
+    scope = run_scope(env)
+    if scope is None:
+        return None
+    ticket, run_phase = scope
+    head = ("DAW: this run is scoped to %s (DAW_RUN_TICKET/DAW_RUN_PHASE)"
+            % ("%s in %s" % (ticket, run_phase) if run_phase else ticket))
+    if path is not None:
+        full = path if os.path.isabs(path) else os.path.join(root, path)
+        rel = os.path.relpath(os.path.abspath(full), os.path.abspath(root)).replace(os.sep, "/")
+        parts = rel.split("/")
+        if parts[:2] == TICKETS.split("/") and len(parts) >= 4 and parts[2] != ticket:
+            return (head + ", and `%s` is in %s's folder: a run writes only its own ticket's. "
+                    "Another ticket is another run's." % (rel, parts[2]))
+    if phase is not None and run_phase and phase != run_phase:
+        return (head + ", and the ticket is in %s: a run writes only in its own phase. The "
+                "next phase is the next run's." % phase)
+    if transition is not None:
+        moved, src, dst = transition
+        if moved != ticket:
+            return (head + ", and this transition moves %s (%s → %s): a run moves only its "
+                    "own ticket." % (moved, src, dst))
+        if run_phase and src != run_phase:
+            return (head + ", and this transition leaves %s (%s → %s): a run moves its ticket "
+                    "only out of its own phase. The next phase is the next run's."
+                    % (src, src, dst))
+    return None
+
+
 def proof_ticket(root):
     """The ticket whose folder holds this checkout's proof, or None.
 
