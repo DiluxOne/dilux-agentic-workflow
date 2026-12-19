@@ -3833,6 +3833,27 @@ def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
             % (session, daw_lease.refusal(ticket, owner, beat, now)))
 
 
+def run_scope_denied(root, state_path, state_real, targets, lexicals, tool_name, tool_input):
+    """The refusal for a write a run (#110) may not make, or None: a target
+    under another ticket's folder, a write while the ticket is in a phase
+    other than the run's, or a state write that appends an arrow of another
+    ticket or out of another phase (`daw_state.run_scope_reason`)."""
+    for target, lexical in zip(targets, lexicals):
+        for path in (target, lexical):
+            reason = daw_state.run_scope_reason(root, path=path)
+            if reason:
+                return reason
+    old_text, old_state = _read_state_or_refuse(state_path)
+    phase = old_state.get("phase", IDLE)
+    if state_real in targets:
+        new_state = _parse_new_state(_reconstruct_new_text(tool_name, tool_input, old_text))
+        if len(new_state.get("history") or []) > len(old_state.get("history") or []):
+            moved = new_state.get("ticket") or old_state.get("ticket")
+            return daw_state.run_scope_reason(
+                root, transition=(moved, phase, new_state.get("phase", IDLE)))
+    return daw_state.run_scope_reason(root, phase=phase)
+
+
 def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, raw_tool=None,
                method=None):
     """PreToolUse: judge a pending write. `paths` is every path the event names.
@@ -3918,6 +3939,14 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
     if (all(_outside_repo(t, root) for t in targets)
             and all(_outside_repo(lex, root) for lex in lexicals)):
         return None
+
+    # A run (#110) is held to its ticket and its phase before anything else is
+    # asked of the write: outside a run this is a no-op.
+    if writing and daw_state.run_scope() is not None:
+        reason = run_scope_denied(root, state_path, state_real, targets, lexicals,
+                                  tool_name, tool_input)
+        if reason:
+            return reason
 
     # Judge the source guard on every target that is NOT the state file, always.
     # Returning early once the state was recognised meant an envelope naming the

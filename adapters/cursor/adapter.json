@@ -45,5 +45,27 @@
     "subagents": false,
     "model": false
   },
-  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero."
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero.",
+  "headless": {
+    "argv": [
+      "cursor-agent",
+      "-p"
+    ],
+    "prompt": "arg",
+    "prompt_args": [
+      "{prompt}"
+    ],
+    "permission_args": [],
+    "full_access_args": [
+      "--force"
+    ],
+    "model_arg": [
+      "--model",
+      "{model}"
+    ],
+    "hooks_headless": "unverified",
+    "hooks_needs": "a login (CURSOR_API_KEY or `cursor-agent login`); whether .cursor/hooks.json loads under -p has not been driven against the live tool, so no unattended run starts on it until it is",
+    "source": "https://cursor.com/docs/cli/headless"
+  },
+  "_headless_note": "Cursor's CLI takes its tool allowlist from the `permissions` of .cursor/cli.json, not from a flag, so `permission_args` is empty and the allowlist is the project's."
 }

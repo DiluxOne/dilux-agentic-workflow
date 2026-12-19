@@ -43,5 +43,30 @@
     "subagents": true,
     "model": true
   },
-  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). Stop ends the turn, UserPromptSubmit starts the next, PreToolUse/PostToolUse on Agent|Task time subagents, SessionStart's input names the model."
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). Stop ends the turn, UserPromptSubmit starts the next, PreToolUse/PostToolUse on Agent|Task time subagents, SessionStart's input names the model.",
+  "headless": {
+    "argv": [
+      "claude",
+      "-p"
+    ],
+    "prompt": "stdin",
+    "prompt_args": [],
+    "permission_args": [
+      "--permission-mode",
+      "acceptEdits",
+      "--allowedTools",
+      "Read,Edit,Write,MultiEdit,Glob,Grep,Bash"
+    ],
+    "full_access_args": [
+      "--permission-mode",
+      "bypassPermissions"
+    ],
+    "model_arg": [
+      "--model",
+      "{model}"
+    ],
+    "hooks_headless": true,
+    "hooks_needs": "a login (`claude login` or ANTHROPIC_API_KEY); the project's .claude/settings.json hooks load in -p as in a session, with no trust dialog",
+    "source": "https://docs.claude.com/en/docs/claude-code/headless"
+  }
 }
