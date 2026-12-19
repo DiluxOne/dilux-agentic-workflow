@@ -45,6 +45,7 @@ if _HERE not in sys.path:
 import daw_lease  # noqa: E402  (the push, the owner and the lease, #104)
 import daw_receipt  # noqa: E402  (the one clock, and the author)
 import daw_state  # noqa: E402  (where the state is, #102)
+import daw_worker  # noqa: E402  (no credential in what a run writes, #111)
 import subprocess  # noqa: E402
 _DEFAULT_GRAPH = os.path.join(_DAW, "rules", "transition-graph.json")
 
@@ -619,7 +620,8 @@ def _status_box(state, vt, graph, root=None):
 def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
     """Print the state, and land it when asked. One writer, so `--claim` and a
     transition cannot drift on atomicity."""
-    emitted = json.dumps(state, indent=2, ensure_ascii=False)
+    # Redacted like its journal copy, so history and journal stay equal (#111).
+    emitted = daw_worker.scrub(json.dumps(state, indent=2, ensure_ascii=False))
     root = daw_state.root_of(args.state)
     kind, _ = daw_state.kind_of(args.state)
     dest, after = _destination(args, root, kind, old_state or {}, state)
@@ -806,7 +808,7 @@ def _record_proof(root, dest, vt, old_state, new_state):
         src = os.path.join(root, ".daw-work", name)
         try:
             with open(src, "rb") as fh:
-                data = fh.read()
+                data = daw_worker.redact_bytes(fh.read())[0]
             os.makedirs(evidence, exist_ok=True)
             with open(os.path.join(evidence, name), "wb") as fh:
                 fh.write(data)
