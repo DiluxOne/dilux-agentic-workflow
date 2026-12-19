@@ -402,13 +402,15 @@ worker:
     azure: daw-worker@your-org       # the service principal or account on Azure DevOps
 run:
   full-access: false                 # true: the tool's widest permission mode, only with DAW_ISOLATED=1
+  timeout-minutes: 20                # how long one run may last; a repository may only lower it
 ```
 
 A worker refuses to start without `worker.identity`. Its forge credentials never go in the file:
 they come from `DAW_GITHUB_TOKEN` and `DAW_AZURE_TOKEN` in its environment, or from the forge
 CLI's login of the account it runs as. Interactive sessions keep your own identity.
 [worker.md](worker.md) says how to create the identity on each forge, the permissions it needs, and
-the tool's own login for unattended runs.
+the tool's own login for unattended runs. [HEADLESS.md](HEADLESS.md) says how each tool runs
+without a person, whether its hooks load then, and what a run may do.
 
 ### Protecting the workspace's config
 
@@ -512,6 +514,8 @@ pipeline runs on, knowing nothing about your project.
 
 > **Codex and Gemini quarantine project hooks.** Both fingerprint what a repo brings and refuse to
 > run it until you approve it. Run `/hooks` in either after installing, or the gates are decoration.
+> A headless run on a checkout whose hooks were never approved has no gates, so DAW refuses to run
+> either unattended ([HEADLESS.md](HEADLESS.md)).
 
 ## Tickets on origin: the push, the heartbeat and the lease
 
