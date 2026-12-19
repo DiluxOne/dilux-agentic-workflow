@@ -491,6 +491,21 @@ _PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # A GitHub owner or repository name: no `/`, no leading `-` or `.`, so no `..`.
 _GH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# A GitHub repository name, which may start with `.` (`.github`), never `-`,
+# and is never `.` or `..`: a name the forge lists is one it can be asked for.
+_GH_REPO = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")
+
+
+def _gh_repo_ok(name):
+    return bool(_GH_REPO.match(name)) and name not in (".", "..")
+
+
+def _gh_slug_ok(slug):
+    """True for an `owner/repo` gh may be given: the owner as `_GH_PART`, the
+    repository as GitHub names it, `.github` included."""
+    parts = slug.split("/") if isinstance(slug, str) else []
+    return (len(parts) == 2 and bool(_GH_PART.match(parts[0])) and ".." not in parts[0]
+            and _gh_repo_ok(parts[1]))
 # Far above any config file; a file past it is not one (`daw_config.MAX_BYTES`).
 MAX_FILE_BYTES = 64 * 1024
 
@@ -517,8 +532,7 @@ def _gh_api(argv, cwd):
 def _gh_head(slug, cwd, why=None):
     """`{"sha", "branch"}` of the default branch GitHub names, or NO_VERDICT
     (the reason appended to `why`). The branch is the forge's, never `main`."""
-    parts = slug.split("/")
-    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
+    if not _gh_slug_ok(slug):
         return _say(why, "`%s` is not owner/repo" % slug)
     raw, err = _gh_api(["repos/%s" % slug], cwd)
     try:
@@ -673,8 +687,7 @@ NO_COMMIT = object()
 
 
 def _gh_file_at(slug, path, sha, cwd):
-    parts = slug.split("/")
-    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
+    if not _gh_slug_ok(slug):
         return NO_VERDICT
     # GitHub answers 404 both for a commit it lacks and for a repository the
     # token cannot see (a private workspace under `github.token`): only once
@@ -889,7 +902,7 @@ def _shape(slug):
     """2 for an `owner/repo` gh may be given, 3 for an `org/project/repo` az
     may be given, None for anything else: nothing is asked."""
     parts = slug.split("/") if isinstance(slug, str) else []
-    if len(parts) == 2 and all(_GH_PART.match(p) and ".." not in p for p in parts):
+    if _gh_slug_ok(slug):
         return 2
     if _az_slug(slug) is not None:
         return 3
@@ -929,7 +942,7 @@ def _gh_repos(owner, cwd, why):
     if err:
         return _say(why, "gh could not list %s's repositories (%s)" % (owner, err))
     names = [n.strip() for n in (out or "").splitlines() if n.strip()]
-    if not all(_GH_PART.match(n) for n in names):
+    if not all(_gh_repo_ok(n) for n in names):
         return _say(why, "gh listed %s's repositories in a shape it should not" % owner)
     return sorted(set(names))
 
@@ -1076,7 +1089,7 @@ def _unpack(kind, path, dest, why):
 
 
 def _gh_tarball(slug, sha, archive, cwd, why):
-    if len(slug.split("/")) != 2 or not all(_GH_PART.match(p) for p in slug.split("/")):
+    if not _gh_slug_ok(slug):
         return _say(why, "`%s` is not owner/repo" % slug)
     try:
         # An argv list, never a shell; every value is checked before it gets here.

@@ -1,2 +1,2 @@
-# #90: the family's reads on Azure DevOps. One fault for each Azure path of the forge's new questions (the branch az names, --detect false on the listing, a nameless entry, the export's commit, the zip's escape guard, its link skip and its size cap), the impact read's failed file and the sweep's Azure listing.
-mutations +9
+# #90: the family's reads on Azure DevOps. One fault for each Azure path of the forge's new questions (the branch az names, --detect false on the listing, a nameless entry, the export's commit, the zip's escape guard, its link skip and its size cap), the impact read's failed file and the sweep's Azure listing; and on GitHub, a repository name that starts with `.` (`.github`) the listing and the reads must take, while `.` and `..` stay refused.
+mutations +11

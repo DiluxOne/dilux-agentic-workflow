@@ -455,6 +455,29 @@ def test_sweep_registra_los_paths_y_el_sha_de_cada_repo(tmp_path):
     assert "package.json" in repo["manifests"], repo
 
 
+def test_sweep_lee_el_repo_punto_github_que_lista(tmp_path):
+    # `.github` is a repository most organisations have: the sweep lists it
+    # and reads it, never exits 2 on a name GitHub itself gave (review of #178).
+    sha = "89abcdef0123456789abcdef0123456789abcdef"
+    tar = _make_tarball(tmp_path, "dotgithub", {"README.md": "# org\n"})
+    binp = _sweep_stub(
+        tmp_path,
+        {"orgs/acme/repos": ".github",
+         "repos/acme/.github": json.dumps({"default_branch": "main"}),
+         "repos/acme/.github/commits/main": sha},
+        {"repos/acme/.github/tarball/" + sha: tar})
+    out = tmp_path / "facts.json"
+    r = subprocess.run(
+        [sys.executable, SCRIPT, "--sweep", "--org", "acme", "--facts-out", str(out)],
+        capture_output=True, text=True,
+        env=dict(os.environ, PATH="%s:%s" % (binp, os.environ["PATH"])))
+    assert r.returncode == 0, r.stdout + r.stderr
+    repos = json.loads(out.read_text())["repos"]
+    assert [x["name"] for x in repos] == [".github"], repos
+    assert repos[0]["unreadable"] is None, repos[0]
+    assert repos[0]["readme"]["path"] == "README.md", repos[0]
+
+
 def test_sweep_deja_en_el_archivo_al_repo_que_no_pudo_leer(tmp_path):
     # A sweep that drops what it could not read reports a smaller organisation
     # in green. Unreadable is a row with a reason, never an absence.

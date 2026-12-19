@@ -4722,6 +4722,14 @@ MUTATIONS = [
           "        names = sorted(n.strip() for n in (_gh(\"api\", \"orgs/%s/repos\" % org, "
           "\"--paginate\", \"--jq\", \".[].name\") or \"\").splitlines() if n.strip()) "
           "or forge.NO_VERDICT")),
+    ("GitHub: a repository name that starts with `.` (`.github`) is refused again, so the sweep of any organisation that has one cannot list it",
+     edit("daw/scripts/forge.py",
+          '_GH_REPO = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")',
+          '_GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")')),
+    ("GitHub: a listed or given repository named `.` or `..` is taken as a name",
+     edit("daw/scripts/forge.py",
+          '    return bool(_GH_REPO.match(name)) and name not in (".", "..")',
+          '    return bool(_GH_REPO.match(name))')),
     # ── The suite stops depending on the user's global git config (#124) ──
     #
     # Each test that reads its own bare remote back scopes

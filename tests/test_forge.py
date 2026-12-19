@@ -1338,3 +1338,39 @@ def test_c6_an_azure_project_named_with_a_space_is_asked(tmp_path, monkeypatch):
     assert forge.head_at_default("acme/My Shop/api", str(tmp_path)) == \
         {"sha": _SHA_B, "branch": "trunk"}
     assert fakes.calls("az")[0][fakes.calls("az")[0].index("--project") + 1] == "My Shop"
+
+
+def test_c6_github_lists_reads_and_exports_a_leading_dot_repository(tmp_path, monkeypatch):
+    # `.github` is a GitHub repository name most organisations hold: a forge
+    # that lists it must also be able to read it, never turn the sweep into
+    # NO_VERDICT for a name it listed itself (review of #178).
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api orgs/acme/repos --paginate --jq .[].name": {"out": ".github\napi\n"},
+        "api repos/acme/.github": {"out": json.dumps({"default_branch": "main"})},
+        "api repos/acme/.github/commits/main --jq .sha": {"out": _SHA_B + "\n"}}).add("az", {})
+    assert forge.repos_of("acme", str(tmp_path)) == [".github", "api"]
+    assert forge.head_at_default("acme/.github", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "main"}
+    assert fakes.calls("az") == []
+
+
+@pytest.mark.parametrize("names", ["api\n..\n", "api\n.\n", "api\n-x\n", "api\na/b\n"],
+                         ids=["dotdot", "dot", "flag", "slash"])
+def test_c6_a_github_listing_with_a_name_it_cannot_hold_is_no_verdict(
+        tmp_path, monkeypatch, names):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api orgs/acme/repos --paginate --jq .[].name": {"out": names}}).add("az", {})
+    why = []
+    assert forge.repos_of("acme", str(tmp_path), why=why) is forge.NO_VERDICT
+    assert why, why
+
+
+@pytest.mark.parametrize("slug", ["acme/..", "acme/.", ".x/api", "acme/-x"])
+def test_c6_a_github_slug_that_is_no_repository_asks_nothing(tmp_path, monkeypatch, slug):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    assert forge.head_at_default(slug, str(tmp_path), why=[]) is forge.NO_VERDICT
+    assert forge.tree_at(slug, _SHA_B, str(tmp_path), why=[]) is forge.NO_VERDICT
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
