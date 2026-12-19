@@ -536,7 +536,9 @@ def _check_gates_have_a_ticket(new_state):
         )
 
 
-AUTONOMY_VALUES = ("assisted", "minimal")
+# The values a state may store: the two modes, and the names a ticket opened
+# before #161 still carries until it closes. daw_state translates them.
+AUTONOMY_VALUES = daw_state.MODES + tuple(daw_state.LEGACY_MODES)
 
 
 def _check_autonomy(old_state, new_state, appended):
@@ -545,22 +547,25 @@ def _check_autonomy(old_state, new_state, appended):
     This is the field that decides whether a person is asked before each arrow,
     so it is the one field a model has an incentive to set for itself — and it
     shipped with none of the protection `tier` has. Measured on the version that
-    introduced it: a write flipping `assisted` to `minimal` mid-run was accepted,
-    `"banana"` was accepted, and `minimal` survived the reset to IDLE into the
+    introduced it: a write flipping step-by-step to autopilot mid-run was accepted,
+    `"banana"` was accepted, and autopilot survived the reset to IDLE into the
     next ticket. A gate the model can open by writing a word is not a gate, and
     "nobody has to approve this any more" is the last word it should be able to
     write about itself.
 
-    Absent or null reads as `assisted`: a state written before the field existed
-    did not opt into anything, and refusing it would break every repository that
-    upgrades.
+    Absent or null reads as `step-by-step`: a state written before the field
+    existed did not opt into anything, and refusing it would break every
+    repository that upgrades. The names before #161 stay valid (a ticket keeps
+    the value it has until it closes), and the comparison below is of the
+    stored strings, so rewriting an old name into the new one mid-ticket is a
+    change like any other.
     """
     raw_new = new_state.get("autonomy")
-    if raw_new is not None and raw_new not in AUTONOMY_VALUES:
+    if raw_new is not None and daw_state.autonomy_mode(raw_new) is None:
         raise Block(
-            f"`autonomy` must be null, \"assisted\" or \"minimal\", got {raw_new!r}. An "
-            "unrecognised value is read as 'not assisted' by anything that tests for the string, "
-            "which is the failure mode of every unvalidated enum."
+            f"`autonomy` must be null, {daw_state.modes_named()}, got {raw_new!r}. An "
+            "unrecognised value is read as 'not step-by-step' by anything that tests for the "
+            "string, which is the failure mode of every unvalidated enum."
         )
     old_auto = old_state.get("autonomy")
     if old_auto == raw_new:
@@ -3419,8 +3424,11 @@ HISTORY_HEADER = ("# History of {ticket}\n\n"
 
 
 def _mode_of(entry):
-    """How an edge was taken: `minimal` when nobody was asked, else `attended`."""
-    return "minimal" if entry.get("autonomy") == "minimal" else "attended"
+    """How an edge was taken: the name it was stamped with when nobody was
+    asked (`autopilot`, or the old name a ticket opened before #161 keeps, so
+    its history.md renders as it always did), else `attended`."""
+    stamp = entry.get("autonomy")
+    return stamp if daw_state.is_autopilot(stamp) else "attended"
 
 
 def render_history(state_path):
@@ -4057,7 +4065,7 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
 # nothing compares writes across a response.
 #
 # The turn counter the commit gate needed is the signal that was missing. Under
-# `minimal` this does not apply: there the arrows are supposed to run without
+# `autopilot` this does not apply: there the arrows are supposed to run without
 # anyone between them, which is what that mode was opted into.
 def _turn_file(root):
     return os.path.join(root or ".", ".daw-sessions", "turn")
@@ -4086,8 +4094,8 @@ def _record_arrow(root):
 
 def second_arrow_in_one_turn(root, old_state, new_state):
     """The reason to refuse a second transition in one response, or None."""
-    autonomy = new_state.get("autonomy") or old_state.get("autonomy") or "assisted"
-    if autonomy == "minimal":
+    autonomy = new_state.get("autonomy") or old_state.get("autonomy")
+    if daw_state.is_autopilot(autonomy):
         return None
     turn = _turn_now(root)
     if turn is None:
@@ -4103,19 +4111,19 @@ def second_arrow_in_one_turn(root, old_state, new_state):
     if last != turn:
         return None
     return (
-        "a transition already landed in this turn (%s → %s), and `assisted` means every arrow "
+        "a transition already landed in this turn (%s → %s), and `step-by-step` means every arrow "
         "waits for the user.\n"
         "Show the closing summary for the arrow you just took, END YOUR TURN, and take the next "
         "one once they have answered. Do NOT batch the rest of the pipeline into this response: "
         "approving one step is not approving the ones after it, and a run that crosses three "
         "phases on one \"go ahead\" was approved once and recorded as three decisions.\n"
-        "If the user wants the arrows to stop waiting, that is `autonomy: minimal`, decided in "
+        "If the user wants the arrows to stop waiting, that is `autonomy: autopilot`, decided in "
         "CLASSIFY with the cost stated." % (old_state.get("phase", IDLE),
                                             new_state.get("phase", IDLE)))
 
 
 def goback_gate(root, old_state, new_state, graph):
-    """A backward edge under `assisted` carries its reason on disk — and, when
+    """A backward edge under `step-by-step` carries its reason on disk — and, when
     that reason is a question, the user's turn.
 
     § Going back (state.instructions.md) has two lanes: a CORRECTION — a
@@ -4157,8 +4165,8 @@ def goback_gate(root, old_state, new_state, graph):
     cfg = edges.get("%s->%s" % (frm, to))
     if not (isinstance(cfg, dict) and cfg.get("clears")):
         return None                     # forward edges have their own approvals
-    autonomy = new_state.get("autonomy") or old_state.get("autonomy") or "assisted"
-    if autonomy == "minimal":
+    autonomy = new_state.get("autonomy") or old_state.get("autonomy")
+    if daw_state.is_autopilot(autonomy):
         return None                     # opted into with the cost stated out loud
     if _turn_now(root) is None:
         return None                     # no turn signal from this tool: declared above
@@ -4168,7 +4176,7 @@ def goback_gate(root, old_state, new_state, graph):
             text = fh.read()
     except OSError:
         return (
-            "%s->%s goes back a phase under `assisted`, and nothing on disk shows the user was "
+            "%s->%s goes back a phase under `step-by-step`, and nothing on disk shows the user was "
             "told. Write the reason to .daw-work/goback-proposal.txt first, naming the edge "
             "('%s -> %s') and opening with its lane: 'correction: <the defect a validator or "
             "review named>' when nothing is the user's to decide — announce it and go — or "

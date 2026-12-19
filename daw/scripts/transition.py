@@ -456,9 +456,11 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     # a run somebody watched and one that had nobody to watch it is a record that
     # lies by omission — and this is the only place that distinction can live,
     # because the header resets when the ticket closes.
+    # Stamped with the name the ticket stores, as it is: a ticket that chose
+    # the mode before #161 keeps its old name until it closes (#161).
     run_auto = new_state.get("autonomy") or old_state.get("autonomy")
-    if run_auto == "minimal":
-        entry["autonomy"] = "minimal"
+    if daw_state.is_autopilot(run_auto):
+        entry["autonomy"] = run_auto
     # A resume or a split child re-enters the work from IDLE, where `what` is
     # null by definition: it gets back the method version of the run it picks
     # up, read from that run's own pause, which is what the hook demands too.
@@ -613,7 +615,7 @@ def _status_box(state, vt, graph, root=None):
     lines = ["── DAW ─ %s%s" % (phase, who),
              "   tier %s · autonomy %s · block %s" % (
                  state.get("tier") or "—",
-                 state.get("autonomy") or "assisted",
+                 daw_state.autonomy_mode(state.get("autonomy")) or state.get("autonomy"),
                  state.get("block") or "—"),
              "   gates earned: %s" % earned]
     what = define_artifact(root, state) if root else None
@@ -1033,10 +1035,12 @@ def main():
                          "the model remembering it.")
     ap.add_argument("--tracker", default=None,
                     help="The tracker ticket this run belongs to, when there is one.")
-    ap.add_argument("--autonomy", choices=("assisted", "minimal"), default=None,
-                    help="How much of the run waits for the user. Set in CLASSIFY, with the user "
-                         "looking at the box; the hook refuses a change anywhere else. Absent "
-                         "leaves whatever the state carries, and absent there means assisted.")
+    ap.add_argument("--autonomy", default=None, metavar="{step-by-step,autopilot}",
+                    help="How much of the run waits for the user: step-by-step or autopilot. Set "
+                         "in CLASSIFY, with the user looking at the box; the hook refuses a "
+                         "change anywhere else. Absent leaves whatever the state carries, and "
+                         "absent there means step-by-step. The names before #161 are taken too, "
+                         "and the new one is stored.")
     ap.add_argument("--block", default=None,
                     help='CODE progress: "N/M" after finishing block N of M, or "none" once the '
                          "last block is done. An in-phase update: no history entry, no phase "
@@ -1063,6 +1067,12 @@ def main():
                          "truncates it BEFORE this script can read it — measured live — so "
                          "never redirect onto the state; use this flag.")
     args = ap.parse_args()
+    # The mode, checked here rather than by `choices`, so the refusal names
+    # only the two modes that exist (#161).
+    if args.autonomy is not None and daw_state.autonomy_mode(args.autonomy) is None:
+        print("daw-transition: --autonomy takes %s, got %r."
+              % (daw_state.modes_named(), args.autonomy), file=sys.stderr)
+        sys.exit(2)
     explicit_state = args.state is not None
     if args.resume is not None:
         _resume_checkout(args)

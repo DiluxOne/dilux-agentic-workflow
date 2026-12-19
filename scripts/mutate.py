@@ -452,9 +452,9 @@ MUTATIONS = [
           "            reason = second_arrow_in_one_turn(root, old_state, new_state)",
           "        if False:\n"
           "            reason = second_arrow_in_one_turn(root, old_state, new_state)")),
-    ("minimal gets caught by the rule it opted out of",
+    ("autopilot gets caught by the rule it opted out of",
      edit("daw/scripts/validate-transition.py",
-          '    if autonomy == "minimal":\n        return None\n    turn = _turn_now(root)',
+          '    if daw_state.is_autopilot(autonomy):\n        return None\n    turn = _turn_now(root)',
           '    if autonomy == "never-happens":\n        return None\n    turn = _turn_now(root)')),
     # Both halves together: without a counter, `_turn_now` returns 0 instead of
     # None and `_record_arrow` writes anyway, so the first arrow leaves a mark
@@ -2078,14 +2078,15 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           '"pr": _pr_evidence_missing}',
           '}')),
-    # The field itself: absent has to read as assisted, or every repo that
+    # The field itself: absent has to read as step-by-step, or every repo that
     # upgrades is reported broken by its own self-check. The schema is where the
     # field lives since #102: no session materialises an IDLE template any more,
     # so the fault that deleted it from one edited a dict nothing read.
     ("the state schema forgets the autonomy field",
      edit("daw/state.schema.json",
-          '    "autonomy": {"description": "assisted, minimal, or null (assisted).",\n'
-          '                 "type": ["string", "null"], "enum": ["assisted", "minimal", null]},\n',
+          '    "autonomy": {"description": "step-by-step, autopilot, or null (step-by-step). The names before #161, still read for tickets that chose them, are the last two of the enum (daw_state.LEGACY_MODES).",\n'
+          '                 "type": ["string", "null"],\n'
+          '                 "enum": ["step-by-step", "autopilot", "assisted", "minimal", null]},\n',
           "")),
 
     # ── What the user actually reads ─────────────────────────────────────────
