@@ -432,10 +432,30 @@ def test_c4_two_branches_naming_the_id_are_unknown_naming_both(family):
 
 
 def test_c4_a_repository_name_that_is_no_path_segment_is_refused(family):
+    # Since #146 the record's parser refuses `api/` before `daw list` sees it,
+    # so `clone_of`'s own refusal is asked directly: it is what stands between
+    # a name and a directory next to this one, whoever calls it.
     ws, api, web = family
-    record(ws, "FEAT-1", "catalog", [("api/", "active")])
-    [row] = rows(ws)
-    assert row["phase"] == "unknown" and "not a repository name" in row["unknown"]
+    for name in ("api/", "", ".", "..", "o/.."):
+        clone, why = module().clone_of(str(ws), name)
+        assert clone is None and "not a repository name" in why, name
+    assert module().clone_of(str(ws), "o/api") == (str(api), None)
+
+
+def test_c4_a_record_naming_no_path_segment_is_an_unknown_row(family):
+    ws, api, web = family
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    text = daw_tickets.render({
+        "id": "FEAT-2", "title": "bad", "tier": "FEATURE",
+        "created-by": "Tess T <tess@example.test>", "created": "2026-01-01T00:00:00Z",
+        "parts": [{"repo": "api", "depends": [], "status": "active"}]},
+        "%s/FEAT-2.md" % daw_tickets.FOLDER)
+    assert "| api |" in text
+    raw_record(ws, "FEAT-2", text.replace("| api |", "| api/ |", 1))
+    got = {r["id"]: r for r in rows(ws)}
+    assert set(got) == {"FEAT-1", "FEAT-2"}
+    assert got["FEAT-2"]["phase"] == "unknown"
+    assert "breaks its schema" in got["FEAT-2"]["unknown"]
 
 
 def test_c4_a_registry_that_cannot_be_read_exits_2(family, tmp_path):
