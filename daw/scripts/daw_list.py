@@ -153,10 +153,14 @@ def _owner(repos, clone, ticket, holder, row):
                                          lease, tolerance) is not None
 
 
-def _records(root):
-    """(records by ID, broken rows) of the registry `root` reads."""
+def _records(root, own=False):
+    """(records by ID, broken rows) of the registry `root` reads: with `own`,
+    origin's own `daw/tickets`, whatever family `root` names."""
     try:
-        tip = daw_tickets.fetch(root)
+        if own:
+            tip = daw_tickets.fetch(root, "origin", "refs/remotes/origin/" + daw_tickets.BRANCH)
+        else:
+            tip = daw_tickets.fetch(root)
     except daw_tickets.Failed as why:
         raise Failed(str(why))
     broken = []
@@ -172,11 +176,11 @@ def _records(root):
     return records, bad
 
 
-def rows(root, now=None, proc=None, host=None):
+def rows(root, now=None, proc=None, host=None, own=False):
     """Every part of every record of the registry `root` reads, as rows.
     Raises `Failed` when the registry cannot be read."""
     root = os.path.abspath(root)
-    records, out = _records(root)
+    records, out = _records(root, own)
     repos = _Repos(root, now or daw_lease.real_clock, proc or daw_lease.ProcessTable(),
                    host or daw_lease.here())
     listed = []
@@ -185,6 +189,46 @@ def rows(root, now=None, proc=None, host=None):
         for part in rec.get("parts") or []:
             listed.append(_part(repos, ticket, rec, part))
     return listed + out
+
+
+_FIX = ("clone it there, or give its path (an entry is a local clone; a forge's "
+        "owner/repo is not accepted yet)")
+
+
+def entry_clone(root, entry):
+    """(the clone `--repos` names by `entry`, None) or (None, the reason and its
+    fix). A bare name is the sibling of `root`, as a part's repository is;
+    anything else is a path. Nothing is cloned."""
+    entry = entry.strip()
+    bare = _SEGMENT.match(entry) and entry not in (".", "..")
+    if bare and entry == daw_tickets.repo_name(root):
+        return root, None
+    if bare:
+        path = os.path.join(os.path.dirname(os.path.abspath(root)), entry)
+    else:
+        path = os.path.abspath(os.path.expanduser(entry))
+    if not os.path.isdir(path) or daw_lease._git(path, "rev-parse", "--git-dir")[0] != 0:
+        return None, "there is no clone of %s at %s: %s" % (entry, path, _FIX)
+    if not daw_lease.has_origin(path):
+        return None, "the clone of %s at %s has no remote `origin`" % (entry, path)
+    return path, None
+
+
+def rows_of_repos(root, entries, now=None, proc=None, host=None):
+    """`--repos`: the rows of each entry's own registry, one after another. An
+    entry with no clone, or whose registry cannot be read, is one `unknown`
+    row naming it; it never stops the others. It writes nothing."""
+    listed = []
+    for entry in entries:
+        path, why = entry_clone(root, entry)
+        if path is not None:
+            try:
+                listed += rows(path, now=now, proc=proc, host=host, own=True)
+                continue
+            except Failed as failed:
+                why = "the registry of %s cannot be read: %s" % (entry, failed)
+        listed.append(_unknown(_row("", {}, entry, ""), why))
+    return listed
 
 
 def _cell(row, key):
@@ -277,8 +321,9 @@ def main(args, out=None, err=None):
             print("daw list: --mine compares each owner with `git config user.email`, and "
                   "this repository has none: set it, or use --owner.", file=err)
             return 2
+    entries = [e for e in (args.repos or "").split(",") if e.strip()]
     try:
-        listed = rows(root)
+        listed = rows_of_repos(root, entries) if entries else rows(root)
     except Failed as why:
         print("daw list: %s" % why, file=err)
         return 2

@@ -8,7 +8,7 @@
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
-                                     [--tier T] [--json] [--repo .]
+                                     [--tier T] [--json] [--repos A,B,C] [--repo .]
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
@@ -37,7 +37,8 @@ validator's table, one line per check (rules V0 to V5) and `PASSED` or
 `list` prints every ticket of the workspace, one row per part (#108): its ID,
 title, tier, repository, phase and owner, the part's status and why a row is
 unknown, read from the registry branch and from each part's ticket branch at
-origin. It only reads; `daw_list.py` holds it, and docs/TICKET-RECORDS.md
+origin; `--repos a,b` gives the same view over several standalone
+repositories' own registries. It only reads; `daw_list.py` holds it, and docs/TICKET-RECORDS.md
 says what each column means. Exit: 0 = printed · 2 = the registry cannot be
 read (the reason on stderr).
 
@@ -464,6 +465,10 @@ def main(argv=None):
     listing.add_argument("--status", default=None, help="only the parts with this status")
     listing.add_argument("--tier", default=None, help="only the tickets of this tier")
     listing.add_argument("--json", action="store_true", help="print the rows as JSON")
+    listing.add_argument("--repos", default=None, metavar="A,B,C",
+                         help="the same view over these standalone repositories' own "
+                              "registries: local clones, by path or by a name next to this "
+                              "one; it writes nothing")
     listing.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd == "list":

@@ -435,3 +435,94 @@ def test_c4_a_registry_that_cannot_be_read_exits_2(family, tmp_path):
     shutil.rmtree(str(tmp_path / "origins" / "ws.git"))
     r = daw_list(ws)
     assert r.returncode == 2 and "daw list:" in r.stderr and r.stdout == ""
+
+
+# ── C5: --repos a,b over standalone repositories, writing nothing ────────────
+
+def snapshot(tmp_path):
+    """Every origin's refs, and every clone's branches, commits and files."""
+    seen = {}
+    for origin in sorted((tmp_path / "origins").iterdir()):
+        seen[str(origin)] = git(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    for clone in sorted((tmp_path / "work").iterdir()):
+        seen[str(clone)] = (
+            git(clone, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
+            git(clone, "rev-parse", "HEAD"),
+            git(clone, "status", "--porcelain", "--untracked-files=all", "--ignored"),
+            git(clone, "config", "--local", "--list"))
+    return seen
+
+
+@pytest.fixture()
+def standalone(tmp_path, env):
+    """Two standalone repositories, `a` and `b`, each with its own registry."""
+    a = repo(tmp_path, "a")
+    b = repo(tmp_path, "b")
+    record(a, "FEAT-1", "alpha", [("a", "active")])
+    record(a, "FIX-2", "alpha fix", [("a", "pending")])
+    record(b, "FEAT-1", "beta", [("b", "active")])
+    branch(a, "feat/FEAT-1-alpha", "FEAT-1", "CODE")
+    branch(b, "feat/FEAT-1-beta", "FEAT-1", "PLAN")
+    return a, b
+
+
+def test_c5_repos_a_b_shows_both_and_writes_nothing(standalone, tmp_path):
+    a, b = standalone
+    before = snapshot(tmp_path)
+    r = daw_list(a, "--repos", "a,b", "--json")
+    assert r.returncode == 0, r.stderr
+    got = sorted((row["repo"], row["id"], row["title"], row["phase"])
+                 for row in json.loads(r.stdout))
+    assert got == [("a", "FEAT-1", "alpha", "CODE"), ("a", "FIX-2", "alpha fix", ""),
+                   ("b", "FEAT-1", "beta", "PLAN")]
+    text = daw_list(a, "--repos", "a,b")
+    assert text.returncode == 0, text.stderr
+    assert any("beta" in ln and "PLAN" in ln for ln in text.stdout.splitlines())
+    # Only the tracking refs a fetch updates move; nothing else anywhere.
+    after = snapshot(tmp_path)
+    assert after == before
+
+
+def test_c5_repos_takes_a_path_from_anywhere(standalone, tmp_path):
+    a, b = standalone
+    r = daw_list(a, "--repos", "%s,%s" % (b, a), "--json")
+    assert r.returncode == 0, r.stderr
+    assert sorted((row["repo"], row["phase"]) for row in json.loads(r.stdout)) == \
+        [("a", ""), ("a", "CODE"), ("b", "PLAN")]
+
+
+def test_c5_repos_lists_each_repositorys_own_registry_not_its_workspaces(standalone):
+    a, b = standalone
+    # Even a repository that names a workspace is read from its own origin.
+    (b / "AGENTS.md").write_text("# b\n\n## Repo family\n\n| Field | Value |\n"
+                                 "|---|---|\n| Workspace | o/a |\n")
+    git(b, "add", "AGENTS.md")
+    git(b, "commit", "-q", "-m", "agents")
+    r = daw_list(a, "--repos", "b", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [(row["repo"], row["title"]) for row in json.loads(r.stdout)] == [("b", "beta")]
+
+
+def test_c5_an_entry_with_no_clone_is_one_unknown_row_and_the_rest_still_list(
+        standalone, tmp_path):
+    a, b = standalone
+    r = daw_list(a, "--repos", "a,missing,o/elsewhere,b", "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert sorted(row["repo"] for row in got if row["unknown"] is None) == ["a", "a", "b"]
+    bad = {row["repo"]: row for row in got if row["unknown"]}
+    assert set(bad) == {"missing", "o/elsewhere"}
+    for row in bad.values():
+        assert row["phase"] == "unknown"
+        assert "clone it" in row["unknown"] and "path" in row["unknown"]
+
+
+def test_c5_an_entry_whose_registry_cannot_be_read_is_one_unknown_row(standalone, tmp_path):
+    a, b = standalone
+    shutil.rmtree(str(tmp_path / "origins" / "b.git"))
+    r = daw_list(a, "--repos", "a,b", "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert sorted(row["id"] for row in got if row["repo"] == "a") == ["FEAT-1", "FIX-2"]
+    [row] = [row for row in got if row["repo"] == "b"]
+    assert row["phase"] == "unknown" and row["unknown"]
