@@ -7,6 +7,7 @@ lost, and nobody could tell which test it was.
 """
 import importlib.util
 import os
+import shlex
 import subprocess
 import sys
 import types
@@ -76,3 +77,59 @@ def test_c1_fast_layer_prints_pytests_failed_lines_before_its_tail():
                        env=dict(os.environ, PYTEST_OUT=pytest_out), timeout=30)
     assert r.returncode == 0, r.stderr
     assert "      FAILED tests/test_x.py::test_y - AssertionError: boom" in r.stdout, r.stdout
+
+
+# ── C3: the fast layer run N times under a shard's load ──────────────────────
+
+_FLAKY = '''import os
+
+COUNTER = {counter!r}
+
+
+def test_sometimes():
+    with open(COUNTER, "a") as fh:
+        fh.write("x")
+    assert os.path.getsize(COUNTER) != {bad}, "boom: the run that goes red"
+
+
+def test_steady():
+    assert True
+'''
+
+
+def _tree(tmp_path, bad):
+    """A copy of mutate.py with a two-test `tests/` and a quick stand-in suite."""
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    (tree / "tests").mkdir()
+    with open(MUTATE, encoding="utf-8") as fh:
+        (tree / "scripts" / "mutate.py").write_text(fh.read(), encoding="utf-8")
+    (tree / "scripts" / "verify_install.sh").write_text(
+        "#!/usr/bin/env bash\necho load >> %s\nsleep 1\n" % shlex.quote(str(tmp_path / "load")),
+        encoding="utf-8")
+    (tree / "tests" / "test_flaky.py").write_text(
+        _FLAKY.format(counter=str(tmp_path / "counter"), bad=bad), encoding="utf-8")
+    return tree
+
+
+def _flake(tree):
+    return subprocess.run([sys.executable, str(tree / "scripts" / "mutate.py"),
+                           "--flake-check", "3", "--fast-layer", "--jobs", "1"],
+                          capture_output=True, text=True, timeout=300)
+
+
+def test_c3_fast_layer_names_the_test_that_fails_one_run_in_three(tmp_path):
+    r = _flake(_tree(tmp_path, bad=2))
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "1/3" in out and "tests/test_flaky.py::test_sometimes" in out, out
+    assert "boom: the run that goes red" in out, out
+    assert "test_steady" not in out, out
+    assert (tmp_path / "load").exists(), "no unmutated suite ran alongside: there was no load"
+
+
+def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
+    r = _flake(_tree(tmp_path, bad=-1))
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "3/3" in out, out

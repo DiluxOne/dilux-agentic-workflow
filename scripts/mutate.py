@@ -36,9 +36,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 SELF = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SELF)
@@ -4865,6 +4867,9 @@ MUTATIONS = [
     ("the boot's local `git remote` spends the forge's network budget again",
      edit("daw/scripts/session-boot.py", "text=True, timeout=GIT_TIMEOUT)\n",
           "text=True, timeout=timeout)\n")),
+    ("the fast layer's flake check exits green with a test that failed one run in N",
+     edit("scripts/mutate.py", "'daw-flake-fast-<n>.log')}\")\n    return 1\n",
+          "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
 ]
 
 
@@ -5073,11 +5078,16 @@ def flake_check(rounds, jobs):
             # ✗…"), and searching for it at any position reported that green
             # check as noise in 24 of 24 runs. The very defect this mode exists
             # to measure, committed by the mode.
-            bad_lines = []
-            for ln in r.stdout.splitlines():
-                clean = re.sub(r"\x1b\[[0-9;]*m", "", ln)
-                if clean.lstrip().startswith("✗"):
-                    bad_lines.append(clean.strip().lstrip("✗").strip())
+            # `failure_report` keeps each ✗ with the lines under it, so the
+            # summary can say WHICH test as well as which check (#139).
+            bad_lines, details, current = [], {}, None
+            for ln in failure_report(r.stdout):
+                if ln.startswith("✗"):
+                    current = ln.lstrip("✗").strip()
+                    bad_lines.append(current)
+                    details[current] = []
+                elif current is not None:
+                    details[current].append(ln.strip())
             # Kept, not discarded: the check's name says WHICH one failed and
             # not why, and the tree is deleted on leaving the `with`. Without
             # this, every red has to be hunted down again.
@@ -5085,17 +5095,19 @@ def flake_check(rounds, jobs):
                 keep = os.path.join(tempfile.gettempdir(), "daw-flake-%d.log" % n)
                 with open(keep, "w", encoding="utf-8") as fh:
                     fh.write(r.stdout + "\n----- stderr -----\n" + r.stderr)
-            return n, r.returncode, bad_lines
+            return n, r.returncode, bad_lines, details
 
-    seen = {}
+    seen, said = {}, {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for fut in concurrent.futures.as_completed([pool.submit(once, n)
                                                     for n in range(1, rounds + 1)]):
-            n, rc, bad_lines = fut.result()
+            n, rc, bad_lines, details = fut.result()
             mark = "\033[32m✓\033[0m" if rc == 0 else "\033[31m✗\033[0m"
             print(f"  {mark} corrida {n}", file=sys.stderr, flush=True)
             for ln in bad_lines:
                 seen.setdefault(ln, []).append(n)
+                said.setdefault(ln, [d for d in details.get(ln, [])
+                                     if d.startswith(("FAILED ", "ERROR "))])
 
     print(f"\n{'─' * 60}")
     if not seen:
@@ -5106,8 +5118,105 @@ def flake_check(rounds, jobs):
           f"fault is about themselves:")
     for ln, rounds_hit in sorted(seen.items(), key=lambda kv: -len(kv[1])):
         print(f"  · {len(rounds_hit)}/{rounds}  {ln[:96]}")
+        for d in said.get(ln, [])[:5]:
+            print(f"        {d[:160]}")
     print(f"\nThe full output of every red run was kept at "
           f"{os.path.join(tempfile.gettempdir(), 'daw-flake-<n>.log')}")
+    return 1
+
+
+def pytest_failures(output):
+    """`(test id, line)` for each FAILED/ERROR line of a `pytest -q -rfE` run."""
+    named = []
+    for ln in output.splitlines():
+        if ln.startswith(("FAILED ", "ERROR ")):
+            named.append((ln.split(" ", 1)[1].split(" - ", 1)[0].strip(), ln.strip()))
+    return named
+
+
+def flake_check_fast(rounds, jobs):
+    """`tests/` alone, N times, under the load of a mutation shard (#139).
+
+    The fast layer failed now and then on an unchanged tree, inside a shard,
+    where several copies of the whole suite run at once, and passed minutes
+    later on the same tree. So it is measured where it failed: `jobs` workers
+    run `pytest tests/` on fresh unmutated copies, `rounds` times in all, while
+    one unmutated `verify_install.sh` per worker keeps the machine as busy as a
+    shard does. Every red run is named by its tests, and one red run in N is
+    enough to exit non-zero: a test that fails one time in fifty is the defect
+    this exists to find, never noise to round away.
+    """
+    print(f"Measuring the fast layer: {rounds} runs of tests/ on an unmutated tree, "
+          f"{jobs} at a time, with {jobs} unmutated suite(s) running alongside.\n")
+    done = threading.Event()
+
+    def load():
+        while not done.is_set():
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = os.path.join(tmp, "daw")
+                shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+                p = subprocess.Popen(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
+                                     cwd=repo, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                while p.poll() is None:
+                    if done.wait(1):
+                        try:
+                            os.killpg(p.pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                        p.wait()
+            done.wait(0.5)
+
+    def once(n):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "daw")
+            shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            r = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "-rfE",
+                                "-p", "no:cacheprovider"],
+                               capture_output=True, text=True, cwd=repo,
+                               stdin=subprocess.DEVNULL)
+            out = r.stdout + r.stderr
+            if r.returncode != 0:
+                keep = os.path.join(tempfile.gettempdir(), "daw-flake-fast-%d.log" % n)
+                with open(keep, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+            named = pytest_failures(r.stdout)
+            if r.returncode != 0 and not named:
+                tail = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
+                named = [("tests/ (exit %d, no test named)" % r.returncode, tail[0].strip())]
+            return n, r.returncode, named
+
+    loaders = [threading.Thread(target=load, daemon=True) for _ in range(jobs)]
+    for t in loaders:
+        t.start()
+    seen, said, green = {}, {}, 0
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            for fut in concurrent.futures.as_completed([pool.submit(once, n)
+                                                        for n in range(1, rounds + 1)]):
+                n, rc, named = fut.result()
+                green += rc == 0
+                mark = "\033[32m✓\033[0m" if rc == 0 else "\033[31m✗\033[0m"
+                print(f"  {mark} run {n}", file=sys.stderr, flush=True)
+                for test, line in named:
+                    seen.setdefault(test, []).append(n)
+                    said.setdefault(test, line)
+    finally:
+        done.set()
+        for t in loaders:
+            t.join()
+
+    print(f"\n{'─' * 60}")
+    print(f"{green}/{rounds} green runs of tests/ under the load of {jobs} unmutated suite(s).")
+    if not seen and green == rounds:
+        return 0
+    print(f"{len(seen)} test(s) failed on an UNMUTATED tree:")
+    for test, runs in sorted(seen.items(), key=lambda kv: -len(kv[1])):
+        print(f"  · {len(runs)}/{rounds}  {test}")
+        print(f"        {said[test][:200]}")
+    print(f"\nThe full output of every red run was kept at "
+          f"{os.path.join(tempfile.gettempdir(), 'daw-flake-fast-<n>.log')}")
     return 1
 
 
@@ -5488,6 +5597,10 @@ def main():
                     help="run the suite UNMUTATED N times at the concurrency of --jobs and "
                          "name every check that fails: a spurious red does not get lost, it "
                          "turns into a kill")
+    ap.add_argument("--fast-layer", action="store_true",
+                    help="with --flake-check: run tests/ alone N times, with one unmutated "
+                         "suite per job running alongside for a shard's load, and name "
+                         "every test that fails")
     ap.add_argument("--no-fast", action="store_true",
                     help="do not ask tests/ first: every fault pays for the entire suite. "
                          "Needed for the kill map, which asks WHICH check kills each one "
@@ -5530,9 +5643,13 @@ def main():
     if args.plan_shards:
         return plan_shards(len(MUTATIONS))
 
+    if args.fast_layer and not args.flake_check:
+        raise SystemExit("--fast-layer is a way to run --flake-check; give it with --flake-check N")
     if args.flake_check:
-        return flake_check(args.flake_check,
-                           args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2)))
+        jobs = args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2))
+        if args.fast_layer:
+            return flake_check_fast(args.flake_check, jobs)
+        return flake_check(args.flake_check, jobs)
 
     if args.only and args.shard:
         raise SystemExit("--only and --shard both pick what runs; use one")
