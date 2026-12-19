@@ -330,3 +330,40 @@ def test_c3_the_go_back_gate_takes_the_journaled_approval_of_those_bytes(tmp_pat
     # Another question is not approved by that approval.
     (repo / ".daw-work" / "goback-proposal.txt").write_text(text + " And AC-04?\n")
     assert "has not been in front of the user" in vt.goback_gate(str(repo), old, new, graph)
+
+
+# ── C4: an unpark of gate-limit starts the counter at zero ───────────────────
+
+def test_c4_after_a_gate_limit_unpark_the_counter_starts_at_zero(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path)
+    spec = failing_spec(repo)
+    key = "docs/daw/specs/spec-FEAT-007.md"
+    for _ in range(3):
+        validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo)["parked"]["reason"] == "gate-limit"
+    assert daw_park.failures(str(repo), TICKET, "gate", key) == 3
+    r = daw(repo, "unpark", TICKET, "--answer", "drop the threat section, it is a FIX")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert daw_park.failures(str(repo), TICKET, "gate", key) == 0
+    validate(VALIDATE_SPEC, repo, spec)
+    assert daw_park.failures(str(repo), TICKET, "gate", key) == 1
+    validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo).get("parked") is None
+    validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo)["parked"]["reason"] == "gate-limit"
+    # Nothing was deleted: the journal keeps all six failures.
+    assert len([j for j in journal(repo) if j.get("scope") == "gate"]) == 6
+
+
+def test_c4_another_reason_unparked_does_not_reset_the_gate_counter(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path)
+    spec = failing_spec(repo)
+    for _ in range(2):
+        validate(VALIDATE_SPEC, repo, spec)
+    daw(repo, "park", TICKET, "--question", "Which currency?")
+    daw(repo, "unpark", TICKET, "--answer", "ARS")
+    assert daw_park.failures(str(repo), TICKET, "gate", "docs/daw/specs/spec-FEAT-007.md") == 2
+    validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo)["parked"]["reason"] == "gate-limit"
