@@ -1970,8 +1970,9 @@ def test_c6_without_check_the_same_run_writes_what_check_does_not(ticket_repo):
     repo, walk = ticket_repo
     spec = os.path.join(ROOT, "daw", "scripts", "validate_spec.py")
     checked = walk.run(repo, spec, walk.SPEC, "--tier", "FEATURE", "--check")
-    computed = json.loads(next(ln for ln in checked.stdout.splitlines()
-                               if ln.startswith("Receipt-check: "))[len("Receipt-check: "):])
+    found = [ln for ln in checked.stdout.splitlines() if ln.startswith("Receipt-check: ")]
+    assert len(found) == 1, "--check printed no receipt: " + checked.stderr[-500:]
+    computed = json.loads(found[0][len("Receipt-check: "):])
     before = _tree(repo)
     walk.ok(walk.run(repo, spec, walk.SPEC, "--tier", "FEATURE"))
     after = _tree(repo)

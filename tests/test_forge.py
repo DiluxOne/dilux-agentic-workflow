@@ -842,6 +842,11 @@ _AZ_AT = ("devops invoke --area git --resource items --route-parameters project=
           "includeContent=true --org https://dev.azure.com/acme --detect false -o json" % _SHA_A)
 
 
+def need_at():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert hasattr(forge, "file_at_commit"), "forge.file_at_commit is missing"
+
+
 def _gh_at(commit=None, contents=None):
     import base64
     return {"api repos/acme/ws/commits/%s --jq .sha" % _SHA_A:
@@ -853,6 +858,7 @@ def _gh_at(commit=None, contents=None):
 
 
 def test_file_at_commit_reads_github_at_that_commit(tmp_path, monkeypatch):
+    need_at()
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at()).add("az", {})
     got = forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
     assert got == {"text": _TEXT, "sha": _SHA_A}
@@ -864,6 +870,7 @@ def test_file_at_commit_reads_github_at_that_commit(tmp_path, monkeypatch):
 @pytest.mark.parametrize("err", ["gh: No commit found for SHA: %s (HTTP 422)\n" % _SHA_A,
                                  "gh: Not Found (HTTP 404)\n"])
 def test_a_commit_github_does_not_have_is_no_commit(tmp_path, monkeypatch, err):
+    need_at()
     FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit={"err": err, "rc": 1}))
     assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
         is forge.NO_COMMIT
@@ -879,6 +886,7 @@ def test_a_github_that_cannot_say_is_no_verdict(tmp_path, monkeypatch, commit):
 
 
 def test_file_at_commit_reads_azure_at_that_commit(tmp_path, monkeypatch):
+    need_at()
     fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: {"out": json.dumps(
         {"content": _TEXT, "commitId": _SHA_A})}}).add("gh", {})
     got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
@@ -896,6 +904,7 @@ def test_file_at_commit_reads_azure_at_that_commit(tmp_path, monkeypatch):
 ])
 def test_azure_at_a_commit_tells_no_commit_absent_and_no_verdict_apart(
         tmp_path, monkeypatch, answer, expected):
+    need_at()
     FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: answer})
     got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
     want = {"no-commit": forge.NO_COMMIT, "no-verdict": forge.NO_VERDICT}.get(expected)
@@ -912,6 +921,7 @@ def test_azure_at_a_commit_tells_no_commit_absent_and_no_verdict_apart(
 ])
 def test_a_sha_slug_or_path_of_the_wrong_shape_asks_nothing_at_a_commit(
         tmp_path, monkeypatch, slug, path, sha):
+    need_at()
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
     assert forge.file_at_commit(slug, path, sha, str(tmp_path)) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
