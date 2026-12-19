@@ -36,6 +36,18 @@
                 "pid": {"description": "The session's harness process on that host.", "type": "integer"},
                 "pid_started": {"description": "That process's start time, so a reused process id is told apart.", "type": "string"},
                 "taken_at": {"description": "When it was taken, UTC.", "type": "string"}}},
+    "parked": {"description": "Why the ticket waits (#109), or null: written by `daw park`, a validator or hook at its limit, and the end of a run (daw/scripts/daw_park.py); cleared by `daw unpark` and the closeout. While it is set, every forward transition is refused naming the reason. `corrupt-state` is never written: it is what a reader reports for a state that fails this schema.",
+               "type": ["object", "null"], "additionalProperties": false,
+               "required": ["reason", "detail", "at", "by", "needs"],
+               "properties": {
+                 "reason": {"description": "Why it waits.", "type": "string",
+                            "enum": ["question", "approval", "gate-limit", "review-limit", "go-back",
+                                     "waiting-ci", "time-limit", "no-progress", "stopped",
+                                     "lost-reservation", "corrupt-state", "error"]},
+                 "detail": {"description": "What it waits on, readable: the question, the last failure, the block; at most 500 characters.", "type": "string"},
+                 "at": {"description": "When it was parked, UTC.", "type": "string"},
+                 "by": {"description": "The git identity that parked it: recorded, never trusted.", "type": "string"},
+                 "needs": {"description": "Who may unpark it: `owner`, or the approver role the edge names.", "type": "string"}}},
     "history": {
       "description": "Append-only: one entry per transition or claim of this ticket.",
       "type": "array",

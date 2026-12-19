@@ -5911,7 +5911,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -7064,11 +7064,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **73** | **18** | **91** |", "| **Total** | **77** | **18** | **95** |")
+        "| **Total** | **74** | **18** | **92** |", "| **Total** | **78** | **18** | **96** |")
 code, out = lint()
-assert code != 0 and "73" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "74" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **77** | **18** | **95** |", "| **Total** | **73** | **18** | **91** |")
+        "| **Total** | **78** | **18** | **96** |", "| **Total** | **74** | **18** | **92** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
@@ -7156,10 +7156,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 91 validation rules", "The 94 validation rules")
+rewrite("daw/rules/README.md", "The 92 validation rules", "The 95 validation rules")
 code, out = lint()
-assert code != 0 and "91" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 94 validation rules", "The 91 validation rules")
+assert code != 0 and "92" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 95 validation rules", "The 92 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]

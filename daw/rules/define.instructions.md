@@ -72,6 +72,12 @@ to** — and it will surface in CODE, when changing it is expensive.
    which of the two wins?" Silently picking one is the worst option available.
 6. **Stop when it is enough.** Socratic does not mean interrogating. The moment you can write ACs
    that are binary and testable, stop asking and write the PRD.
+7. **A question that waits on a person is recorded through DAW.** When the open question has to
+   wait for someone (the user is away, or the run has no one to ask), park the ticket with it:
+   `python3 .daw/scripts/daw.py park <ID> --question "<the question>"`. That writes `parked` in the
+   ticket's state, pushes it, and refuses every forward transition until
+   `daw.py unpark <ID> --answer "<the answer>"` journals the answer; the next session reads it at
+   its start. Interactive or headless, the stop is the same one (#109).
 
 Two signals that you skipped this protocol: the PRD came out on the first try with no back and
 forth, or `daw-validate-prd` returns FAILs about ambiguity. Both mean you were writing what you

@@ -18,7 +18,7 @@ spec. A blocking gate.
   `gates.spec` is true).
 - The implemented code.
 - The tests, and their results.
-- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-06, W-VER-01 to
+- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-07, W-VER-01 to
   W-VER-03) — the single source of truth.
 - The `tier` from `daw/tickets/<ID>/state.json`.
 
@@ -89,12 +89,15 @@ VERBATIM** — every row, every rule ID, on **every** run, including a re-valida
 has not changed. A PASSED run writes the content-hashed receipt the `verify` gate demands; without it
 the VERIFY→CLOSEOUT transition refuses.
 
-**What that receipt does and does not say.** DAW does not run your suite — it does not know your
-runner, your directory or your environment, and a gate that cannot be satisfied honestly gets
-satisfied dishonestly (`docs/RATIONALE.md` decisions 2 and 16). The script checks that the verdict is
+**What that receipt does and does not say.** One rule rests on runs DAW made itself: F-VER-07 asks
+every block of the spec for the green receipt `daw test green <block>` wrote with the project's
+`tests.local.command`, and refuses one a production file changed after (stale: run
+`python3 .daw/scripts/daw.py test green <block>` again). With no `tests.local`, or a run that could
+not start (`skipped`), it reports the tests as not proven, and refuses under
+`tests.local.required: true`. Everything else the script checks is that the verdict is
 **complete**: that no acceptance criterion is missing from it, no block is unaccounted for, the three
 coverage numbers are stated and clear the minimum, and lint and the sad paths have an answer instead
-of a silence. The numbers themselves remain your report of what you ran. Say that plainly to the
+of a silence. Those numbers remain your report of what you ran. Say that plainly to the
 user rather than letting the receipt imply more.
 
 **Every ❌ from the script is a mandatory loop** — but the loop is on the *report*, not the code:
@@ -181,7 +184,8 @@ Result: PASSED
 
 Every AC by its **identifier** (`AC-01`, not "the first criterion"), every block by its **number**,
 every test the spec promised by **name**, the three coverage numbers, and the floor quoted from the
-project. Those are what F-VER-01 to F-VER-06 look for, one rule each.
+project. Those are what F-VER-01 to F-VER-07 look for, one rule each, except F-VER-07, which reads
+no report: it reads the green receipts `daw test green <block>` wrote.
 
 For a FIX, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
 step by its number as `Step N`, each test by its `test_x` name or, when the plan only describes it,

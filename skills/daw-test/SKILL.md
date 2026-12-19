@@ -70,8 +70,9 @@ Runs the project's tests. Generates missing tests where needed. A blocking gate.
 > unchanged. A PASSED run writes the receipt the `tests` gate demands; without it, CODE→VERIFY
 > refuses.
 >
-> **DAW does not run your suite, and that receipt does not say it did.** It says the account of the
-> run is complete: reproducible, arithmetically possible, named where it failed, measured against a
+> **That receipt is about your report, not about a run DAW made.** DAW runs your tests itself only
+> through `daw test red|green <block>` (the command `tests.local` names; those receipts are the
+> pre hook's and F-VER-07's). This one says the account of the run is complete: reproducible, arithmetically possible, named where it failed, measured against a
 > floor the project set rather than one the report chose. The numbers stay yours. What they can no
 > longer be is absent.
 
