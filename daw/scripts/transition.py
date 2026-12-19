@@ -42,6 +42,7 @@ _REPO = os.path.dirname(_DAW)                        # <repo>        (the root)
 _VALIDATOR = os.path.join(_HERE, "validate-transition.py")
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import daw_lease  # noqa: E402  (the push, the owner and the lease, #104)
 import daw_receipt  # noqa: E402  (the one clock, and the author)
 import daw_state  # noqa: E402  (where the state is, #102)
 import subprocess  # noqa: E402
@@ -141,6 +142,37 @@ def _commit_folder(root, ticket, frm, to):
         _git(root, "reset", "--quiet", "--", rel)
         return err or "git commit failed"
     return None
+
+
+def _head(root):
+    code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    return out if code == 0 else None
+
+
+def _commit_and_push(root, ticket, frm, to):
+    """Commit the folder and push the ticket branch to origin (#104). None, or
+    the reason it did not land; a push origin rejected leaves no commit behind."""
+    before = _head(root)
+    reason = _commit_folder(root, ticket, frm, to)
+    if reason:
+        return reason
+    after = _head(root)
+    if after is None or after == before:
+        return None                      # nothing committed, nothing to push
+    note = daw_lease.no_origin(root)
+    if note:
+        print(note, file=sys.stderr)
+        return None
+    branch = daw_state.current_branch(root)
+    reason = daw_lease.push(root, branch, after) if branch else None
+    if reason is None:
+        return None
+    # Rejected: the commit is undone, so the folder is what it held before.
+    rel = "%s/%s/" % (daw_state.TICKETS, ticket)
+    if before:
+        _git(root, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)
+        _git(root, "reset", "--quiet", "--", rel)
+    return "the push to origin was rejected: " + reason
 
 
 def _settle_closed_folders(root):
@@ -655,7 +687,7 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
                     undo()
                 _restore(dest, previous)
                 print("daw-transition: the state was not changed, because DAW's commit of its "
-                      "folder failed: %s" % reason, file=sys.stderr)
+                      "folder did not land: %s" % reason, file=sys.stderr)
                 sys.exit(2)
             after("done")
     print(emitted)
@@ -848,7 +880,7 @@ def _destination(args, root, kind, old_state, new_state):
             if step == "prepare":
                 return _open_branch(root, branch)
             if step == "commit":
-                return _commit_folder(root, ticket, frm, to)
+                return _commit_and_push(root, ticket, frm, to)
             _drop_classify(args.state)
             return None
         return daw_state.ticket_path(root, ticket), leave
@@ -860,7 +892,7 @@ def _destination(args, root, kind, old_state, new_state):
 
     def record(step):
         if step == "commit":
-            return _commit_folder(root, ticket, frm, to)
+            return _commit_and_push(root, ticket, frm, to)
         if step == "done" and pausing:
             # The state stays on the branch; the checkout goes back to the default.
             _, name = _default_branch(root)

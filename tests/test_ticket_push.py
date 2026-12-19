@@ -1,0 +1,132 @@
+"""#104: every folder commit DAW makes is pushed to origin, without force.
+
+Each test runs against a local bare repository standing in for origin and,
+where two machines matter, two clones of it. `transition.py` runs as the model
+runs it. No model, no network.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+BRANCH = "feat/FEAT-007-product-catalog"
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
+
+
+def make_origin(tmp_path):
+    """A bare origin with `main`, and the first clone."""
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "-q", "-b", "main")
+    (seed / "README.md").write_text("# project\n")
+    (seed / ".gitignore").write_text(".daw-sessions/\n.daw-work/\n.daw-journal.jsonl\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "init")
+    git(seed, "remote", "add", "origin", str(origin))
+    git(seed, "push", "-q", "origin", "main")
+    return origin
+
+
+def clone(tmp_path, origin, name):
+    path = tmp_path / name
+    git(tmp_path, "clone", "-q", str(origin), str(path))
+    return path
+
+
+def transition(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def open_ticket(repo, ticket="FEAT-007", short="product-catalog"):
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % ticket)).write_text("Nothing to report.\n")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", ticket,
+                   "--title", "the ticket", "--branch-name", short,
+                   "--action", "classified: a feature", "--write")
+    assert r.returncode == 0, r.stderr
+    return r
+
+
+def _proof():
+    """The walk to PLAN the #103 suite already carries, read rather than copied."""
+    spec = importlib.util.spec_from_file_location(
+        "ticket_proof_walk", os.path.join(ROOT, "tests", "test_ticket_proof.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def origin_tip(origin, branch=BRANCH):
+    return git(origin, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch, check=False)
+
+
+# ── C1: the folder commit is on origin's ticket branch ───────────────────────
+
+def test_c1_a_transition_from_define_to_plan_lands_its_commit_on_origin(tmp_path, env):
+    proof = _proof()
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "a")
+    proof.to_plan(repo)
+    branch = proof.BRANCH
+    head = git(repo, "rev-parse", "HEAD")
+    assert git(repo, "log", "-1", "--format=%s") == (
+        "\U0001f527 chore(daw): DEFINE \u2192 PLAN (%s)" % proof.TICKET)
+    assert origin_tip(origin, branch) == head
+    on_origin = json.loads(git(origin, "show", "%s:daw/tickets/%s/state.json"
+                               % (branch, proof.TICKET)))
+    assert on_origin["phase"] == "PLAN"
+    # Pushed, never forced: origin's branch is the local one, commit for commit.
+    assert git(origin, "rev-list", "--count", branch) == git(repo, "rev-list", "--count", "HEAD")
+
+
+def test_c1_the_push_never_forces(tmp_path, env):
+    sys.path.insert(0, SCRIPTS)
+    import daw_lease
+    argv = daw_lease.push_argv("feat/FEAT-007-x")
+    assert argv[:2] == ["push", "origin"]
+    assert not any(a in ("-f", "--force", "--force-with-lease") or a.startswith("+")
+                   or a.startswith("--force") for a in argv), argv
+    assert argv[-1] == "HEAD:refs/heads/feat/FEAT-007-x"
+
+
+def test_c1_a_repository_with_no_origin_does_not_push_and_says_so(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "a")
+    open_ticket(repo)
+    git(repo, "remote", "remove", "origin")
+    head = git(repo, "rev-parse", "HEAD")
+    r = transition(repo, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    assert "no remote `origin`" in r.stderr
+    assert git(repo, "rev-parse", BRANCH) != head          # committed, locally
