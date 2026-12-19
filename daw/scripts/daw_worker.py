@@ -57,6 +57,16 @@ def identity(repo):
     return found, None
 
 
+def may_start(repo):
+    """`(True, None)` when a worker may start in `repo`, `(False, sentence)`
+    when it may not: no `worker.identity`, one without a `name` or an `email`,
+    or settings that cannot be read. `daw worker` (#113) asks this first."""
+    found, why = identity(repo)
+    if found is None:
+        return False, "the worker cannot start: %s" % why
+    return True, None
+
+
 def git_env(identity, base=None):
     """A copy of `base` (the process's environment by default) whose git
     commands commit as `identity`, the `{name, email}` of `worker.identity`:

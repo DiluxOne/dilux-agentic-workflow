@@ -113,3 +113,49 @@ def test_c1_git_env_leaves_the_base_untouched():
     assert base == {"PATH": "/bin"}
     assert env["GIT_COMMITTER_EMAIL"] == WORKER["email"]
     assert env["GIT_AUTHOR_EMAIL"] == WORKER["email"]
+
+
+# ── C2: no worker.identity, no worker ─────────────────────────────────────────
+
+def test_c2_a_worker_without_identity_refuses_naming_the_key(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    ok, why = daw_worker.may_start(str(repo))
+    assert ok is False
+    assert "worker.identity" in why
+
+    write_config(repo, "forge: github\n")
+    ok, why = daw_worker.may_start(str(repo))
+    assert ok is False and "worker.identity" in why
+
+
+def test_c2_an_identity_without_email_refuses(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    write_config(repo, "worker:\n  identity:\n    name: DAW Worker\n    email: \"\"\n")
+    ok, why = daw_worker.may_start(str(repo))
+    assert ok is False and "worker.identity.email" in why
+
+
+def test_c2_an_invalid_config_refuses_with_a_sentence(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    write_config(repo, "worker:\n  identity:\n    name: DAW Worker\n")
+    ok, why = daw_worker.may_start(str(repo))
+    assert ok is False and "worker.identity" in why
+
+
+def test_c2_a_worker_with_its_identity_may_start(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    worker_config(repo)
+    assert daw_worker.may_start(str(repo)) == (True, None)
+
+
+def test_c2_a_repository_level_cannot_set_the_identity(tmp_path, home):
+    """`fixed`: only the organization says who the worker is."""
+    import daw_config
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    write_config(ws, "forge: github\n")
+    _, repo = make_repo(tmp_path)
+    worker_config(repo)
+    with pytest.raises(daw_config.Invalid) as err:
+        daw_config.resolve(daw_config.levels_for(str(repo), workspace=str(ws)))
+    assert "`worker`" in str(err.value) and "organization" in str(err.value)
