@@ -1947,6 +1947,66 @@ def quickfix_scope_denied(target, root, state):
     return None
 
 
+def red_receipt_missing(target, root, state):
+    """A write to a production file of the block in progress before its red
+    receipt exists (#114). Returns the reason to refuse, or None to allow.
+
+    In CODE, with `tests.local.command` set, the block in progress
+    (`daw_tests.block_in_progress`: the journal's last `block` record) owns the
+    files its spec lists, and those that do not match `tests.local.paths` are
+    production. Writing one waits for `daw test red <N>` to have shown the
+    block's tests exist and fail, witnessed in the journal. A `skipped` receipt
+    (the command could not start) is let through with a notice, unless
+    `tests.local.required` is true. The hook only READS here; running the tests
+    is the CLI's job.
+    """
+    if (state.get("phase") or IDLE) != "CODE":
+        return None
+    ticket = (state.get("ticket") or "").strip()
+    if not ticket or _outside_repo(target, root):
+        return None
+    try:
+        daw_tests = _daw_module("daw_tests")
+        local = daw_tests.settings(root)
+    except Exception:                                         # noqa: BLE001
+        return None      # an unreadable config is refused where the config is read
+    if local is None:
+        return None
+    rel = os.path.relpath(target, root).replace(os.sep, "/")
+    paths = local.get("paths") or []
+    number = daw_tests.block_in_progress(root, state)
+    if number is None:
+        return None
+    try:
+        block = daw_tests.find_block(daw_tests.read_blocks(root, ticket), number)
+    except daw_tests.Refused:
+        return None
+    if rel not in daw_tests.production_files(block, paths):
+        return None
+    got = daw_tests.read_receipt(root, ticket, "red", number)
+    earn = "`python3 .daw/scripts/daw.py test red %d`" % number
+    if got is None:
+        return ("`%s` is a production file of Block %d, and Block %d has no red receipt yet. "
+                "Write the block's Required tests first, then run %s: it runs them with "
+                "`tests.local.command` and records that each exists and fails. A receipt "
+                "written by hand is not one: the journal witnesses the runs."
+                % (rel, number, number, earn))
+    if got.get("result") == "skipped":
+        if daw_tests.required(root):
+            return ("`%s` is a production file of Block %d, and its red receipt says the "
+                    "tests were skipped (%s). `tests.local.required` is true, so a skipped run "
+                    "proves nothing: make the command start, then run %s again."
+                    % (rel, number, got.get("reason") or "the command could not start", earn))
+        print("DAW notice: Block %d's red receipt says its tests were skipped (%s); the write "
+              "goes on, not proven." % (number, got.get("reason") or "the command could not "
+                                                                     "start"), file=sys.stderr)
+        return None
+    if got.get("result") != "red":
+        return ("`%s` is a production file of Block %d, and its red receipt does not record a "
+                "red run. Run %s." % (rel, number, earn))
+    return None
+
+
 # The artifacts a standing gate rests on, and the phase that owns each. The
 # graph already clears these gates on the way back — `CODE->PLAN` clears `spec`
 # and `threat` — so the seal and the release are the same fact read twice.
@@ -3584,6 +3644,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
         if reason:
             return reason
         reason = quickfix_scope_denied(target, root, disk)
+        if reason:
+            return reason
+        reason = red_receipt_missing(target, root, disk)
         if reason:
             return reason
         reason = sealed_artifact_denied(target, root, disk)

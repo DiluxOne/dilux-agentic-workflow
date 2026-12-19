@@ -225,3 +225,84 @@ def test_c2_a_test_id_that_reads_as_an_option_is_refused(project):
     assert r.returncode == 2
     assert "--collect-only" in r.stderr
     assert not (receipts(project) / "test-red-1.json").exists()
+
+
+# ── C3: no red receipt, no write to the block's production files ─────────────
+
+def _vt():
+    spec = importlib.util.spec_from_file_location(
+        "daw_vt_local_tests", os.path.join(SCRIPTS, "validate-transition.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pre(repo, rel):
+    """The pre hook's verdict on a Write of `rel`: the reason, or None."""
+    vt = _vt()
+    path = os.path.join(str(repo), rel)
+    state = os.path.join(str(repo), "daw", "tickets", TICKET, "state.json")
+    try:
+        return vt.decide_pre(state, GRAPH, "Write", {"file_path": path, "content": "x = 1\n"},
+                             [path], repo=str(repo))
+    except vt.Block as exc:
+        return str(exc)
+
+
+def mark_block(repo, value):
+    """The `block` record the journal keeps when the marker moves."""
+    path = repo / "daw" / "tickets" / TICKET / "journal.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "block", "block": value, "ticket": TICKET,
+                             "phase": "CODE"}) + "\n")
+
+
+def test_c3_the_pre_hook_refuses_production_code_before_the_red_receipt(project):
+    why = pre(project, "src/parser.py")
+    assert why, "a production file was written with no red receipt"
+    assert "Block 1" in why
+    assert "daw.py test red 1" in why
+
+
+def test_c3_test_files_are_written_freely(project):
+    assert pre(project, "tests/test_parser.py") is None
+
+
+def test_c3_the_red_receipt_opens_the_block(project):
+    failing_parser_test(project)
+    assert daw(project, "test", "red", "1").returncode == 0
+    assert pre(project, "src/parser.py") is None
+
+
+def test_c3_a_red_receipt_no_run_witnessed_opens_nothing(project):
+    failing_parser_test(project)
+    assert daw(project, "test", "red", "1").returncode == 0
+    path = receipts(project) / "test-red-1.json"
+    body = json.loads(path.read_text())
+    body["failing"] = []
+    path.write_text(json.dumps(body))
+    assert pre(project, "src/parser.py")
+
+
+def test_c3_the_block_in_progress_is_read_from_the_journal(project):
+    failing_parser_test(project)
+    assert daw(project, "test", "red", "1").returncode == 0
+    mark_block(project, "1/2")
+    why = pre(project, "src/printer.py")
+    assert why and "Block 2" in why and "daw.py test red 2" in why
+    # Block 1 is done: its files are not the block in progress's.
+    assert pre(project, "src/parser.py") is None
+
+
+def test_c3_without_tests_local_nothing_is_asked(project):
+    write(project, ".daw/config.yml", "version: 2\n")
+    assert pre(project, "src/parser.py") is None
+
+
+def test_c3_outside_code_the_rule_does_not_apply(project):
+    vt = _vt()
+    root = os.path.realpath(str(project))
+    target = os.path.join(root, "src", "parser.py")
+    assert vt.red_receipt_missing(target, root, {"phase": "VERIFY", "ticket": TICKET}) is None
+    assert vt.red_receipt_missing(target, root, {"phase": "CODE", "ticket": TICKET})
