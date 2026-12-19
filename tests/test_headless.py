@@ -190,3 +190,40 @@ def test_c3_the_timeout_is_the_organizations_run_timeout_minutes(tmp_path):
     (tmp_path / ".daw").mkdir()
     (tmp_path / ".daw" / "config.yml").write_text("version: 2\nrun:\n  timeout-minutes: 7\n")
     assert headless.timeout_minutes(str(tmp_path)) == 7
+
+
+# ── C4: an exit 0 without a transition is no progress ────────────────────────
+
+def ticket_state(root, history):
+    path = root / "daw" / "tickets" / "FEAT-007" / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"ticket": "FEAT-007", "phase": "CODE", "history": history}))
+    return path
+
+
+def test_c4_a_tool_that_exits_0_without_a_transition_made_no_progress(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    ticket_state(tmp_path, [{"from": "PLAN", "to": "CODE"}])
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log), argv0=stub)
+    assert got["outcome"] == "no_progress", got
+    assert got["exit_code"] == 0 and "FEAT-007" in got["reason"], got
+
+
+def test_c4_a_transition_during_the_run_is_complete(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    state = ticket_state(tmp_path, [{"from": "PLAN", "to": "CODE"}])
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log, FAKE_TOOL_STATE=state), argv0=stub)
+    assert got["outcome"] == "complete", got
+
+
+def test_c4_a_tool_that_fails_is_failed_with_its_exit_code(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    state = ticket_state(tmp_path, [])
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log, FAKE_TOOL_EXIT=3, FAKE_TOOL_STATE=state), argv0=stub)
+    assert got["outcome"] == "failed" and got["exit_code"] == 3, got
