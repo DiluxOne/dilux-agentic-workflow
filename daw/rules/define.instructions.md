@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.18.0
+version: 2.18.1
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
