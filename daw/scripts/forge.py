@@ -761,6 +761,33 @@ def _gh_merged_for(slug, ticket, cwd, why):
     return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)
 
 
+def _az_merged_for(slug, ticket, cwd, why):
+    # `--source-branch` matches a whole ref, never a prefix, so the completed
+    # pull requests are listed and filtered here: a merge that succeeded, from
+    # a branch the matcher says names the ticket.
+    org, project, repo = slug.split("/")
+    if not _az_safe(org, project, repo, ticket):
+        return _say(why, "`%s` cannot be handed to az" % slug)
+    out, err = _az_call(["az", "repos", "pr", "list", "--org", _az_org({"org": org}),
+                         "--project", project, "--repository", repo, "--status", "completed",
+                         "--top", "1000", "--detect", "false", "-o", "json"], cwd, TIMEOUT)
+    if err:
+        return _say(why, err)
+    try:
+        prs = json.loads(out or "")
+    except ValueError:
+        return _say(why, "az answered something that is not JSON.")
+    if not isinstance(prs, list):
+        return _say(why, "az answered something that is not a list of pull requests.")
+    for pr in prs:
+        norm = _az_pr(pr)
+        if norm is None:
+            return _say(why, "az answered a pull request of a shape it should not.")
+        if norm["state"] == "MERGED" and _names(ticket, norm["head"]):
+            return norm["number"]
+    return None
+
+
 def merged_pr_for(slug, ticket, cwd=None, why=None):
     """The number of a merged pull request in repository `slug` whose branch
     names `ticket` (`daw_branch.ticket_names_branch`), None when the forge
@@ -776,7 +803,7 @@ def merged_pr_for(slug, ticket, cwd=None, why=None):
     cwd = cwd or os.getcwd()
     if len(slug.split("/")) == 2:
         return _gh_merged_for(slug, ticket, cwd, why)
-    return _say(why, "Azure DevOps is not asked yet")
+    return _az_merged_for(slug, ticket, cwd, why)
 
 
 def open_prs_by_me(root, limit=30, timeout=5):
