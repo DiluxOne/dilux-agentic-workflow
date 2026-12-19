@@ -40,12 +40,15 @@ sys.exit(int(r.get("rc", 0)))
 # `git` passes through to the real one, except `fetch`, which is recorded
 # and answered from its route: no test reaches a network.
 _GIT = r'''#!{py}
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 args = sys.argv[1:]
 with open({calls!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
 if "fetch" in args:
     sys.exit(int(os.environ.get("FAKE_GIT_FETCH_RC", "0")))
+for word, seconds in {sleep!r}.items():
+    if word in args:
+        time.sleep(seconds)
 sys.exit(subprocess.call([{real!r}] + args))
 '''
 
@@ -82,11 +85,14 @@ class FakeCLI:
         self._write(name, _STUB.format(py=sys.executable, calls=self._calls(name), routes=rpath))
         return self
 
-    def git(self):
-        """A recording `git` whose `fetch` never leaves the machine."""
+    def git(self, sleep=None):
+        """A recording `git` whose `fetch` never leaves the machine.
+
+        `sleep` maps a word of the argv (`"remote"`) to the seconds the call
+        waits before passing through: a machine under load, forced."""
         open(self._calls("git"), "a").close()
         self._write("git", _GIT.format(py=sys.executable, calls=self._calls("git"),
-                                       real=self.real_git))
+                                       real=self.real_git, sleep=dict(sleep or {})))
         return self
 
     def calls(self, name):

@@ -4862,6 +4862,9 @@ MUTATIONS = [
      edit("scripts/verify_install.sh",
           "    printf '%s\\n' \"$PYTEST_OUT\" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'\n",
           "")),
+    ("the boot's local `git remote` spends the forge's network budget again",
+     edit("daw/scripts/session-boot.py", "text=True, timeout=GIT_TIMEOUT)\n",
+          "text=True, timeout=timeout)\n")),
 ]
 
 
