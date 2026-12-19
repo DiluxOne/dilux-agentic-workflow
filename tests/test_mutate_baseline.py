@@ -133,3 +133,37 @@ def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "3/3" in out, out
+
+
+# ── C3: the 50 runs in CI, split across shards, inside the job's time limit ──
+
+def _flake_step():
+    import yaml
+    with open(os.path.join(ROOT, ".github", "workflows", "mutations.yml"), encoding="utf-8") as fh:
+        job = yaml.safe_load(fh)["jobs"]["mutations"]
+    steps = [s for s in job["steps"] if "--fast-layer" in str(s.get("run", ""))]
+    return job, steps
+
+
+def test_c3_ci_runs_the_fast_layer_50_times_in_all_split_across_shards():
+    """50 runs in all, never 50 in each shard, and the job keeps its limit."""
+    import re
+    job, steps = _flake_step()
+    assert len(steps) == 1, "the mutations job has %d --fast-layer steps, not one" % len(steps)
+    step = steps[0]
+    runs = re.findall(r"--flake-check\s+(\d+)", step["run"])
+    assert len(runs) == 1, step["run"]
+    per_shard = int(runs[0])
+    cond = str(step.get("if", ""))
+    shards = re.findall(r"matrix\.shard\s*<=\s*(\d+)", cond)
+    assert shards, "the step runs in every shard, not a few: if: %r" % cond
+    assert "pull_request" in cond, "the step runs outside a pull request: if: %r" % cond
+    assert int(shards[0]) * per_shard == 50, (shards, per_shard)
+    mutate = _mutate()
+    assert int(shards[0]) <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
+    assert job["timeout-minutes"] == 75, "the job's time limit moved"
+    # Two at a time (the default --jobs on a 4-core runner), each run of
+    # tests/ well under five minutes even under load, on top of the shard's
+    # own target: it has to fit the 75 minutes, or it is split further.
+    waves = -(-per_shard // 2)
+    assert mutate.SHARD_TARGET_MINUTES["mutations"] + waves * 5 <= 75 - 15

@@ -4986,6 +4986,10 @@ MUTATIONS = [
     ("the fast layer's flake check exits green with a test that failed one run in N",
      edit("scripts/mutate.py", "'daw-flake-fast-<n>.log')}\")\n    return 1\n",
           "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
+    ("the fast layer's 50 runs in CI go back to 50 in every shard",
+     edit(".github/workflows/mutations.yml",
+          "if: github.event_name == 'pull_request' && matrix.shard <= 10",
+          "if: github.event_name == 'pull_request'")),
 ]
 
 
