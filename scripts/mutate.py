@@ -4391,8 +4391,8 @@ MUTATIONS = [
     ("reading the family needs a working tree on disk again, so a look at a "
      "thousand repos costs a thousand clones",
      edit("daw/scripts/family_impact.py",
-          "    sha = _forge_head(slug)\n    if sha:",
-          "    sha = None\n    if sha:")),
+          "    sha, files = _forge_read(slug, paths)\n    if sha:",
+          "    sha, files = None, \"mutated\"\n    if sha:")),
     ("the report stops saying HOW each member was read, so a stale disk and the "
      "forge make the same claim",
      edit("daw/scripts/family_impact.py",

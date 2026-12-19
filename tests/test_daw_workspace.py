@@ -120,11 +120,10 @@ def test_an_invalid_section_is_refused(tmp_path, agents, words):
     assert words in str(exc.value)
 
 
-def test_the_family_scripts_refuse_an_azure_workspace_naming_90(tmp_path):
+def test_the_catalog_and_the_index_refuse_an_azure_workspace_naming_90(tmp_path):
     need()
     root = _repo(tmp_path, FAMILY % "acme/Shop/ws")
-    for script, args in (("family_impact.py", ["--ticket", "T-1", "--root", str(root)]),
-                         ("family_catalog.py", ["--root", str(root)])):
+    for script, args in (("family_catalog.py", ["--root", str(root)]),):
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args],
                            capture_output=True, text=True, cwd=str(root))
         assert r.returncode == 2, script + r.stderr
@@ -136,3 +135,19 @@ def test_the_family_scripts_refuse_an_azure_workspace_naming_90(tmp_path):
     root2.mkdir()
     (root2 / "AGENTS.md").write_text(FAMILY % "acme/ws")
     assert family_index_pr._ws_slug(str(root2)) == "acme/ws"
+
+
+def test_family_impact_no_longer_refuses_an_azure_workspace(tmp_path, monkeypatch):
+    # #90: the impact read goes through the forge layer, which asks az. With
+    # no az that answers, the workspace is unreachable, never refused.
+    need()
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from fakecli import FakeCLI
+    FakeCLI(tmp_path, monkeypatch).git().add("gh", {}).add("az", {})
+    root = _repo(tmp_path, FAMILY % "acme/Shop/ws")
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "family_impact.py"),
+                        "--ticket", "T-1", "--root", str(root)],
+                       capture_output=True, text=True, cwd=str(root))
+    assert r.returncode == 2, r.stderr
+    assert "#90" not in r.stderr and "acme/Shop/ws" in r.stderr, r.stderr
+    assert "cannot reach the workspace" in r.stderr, r.stderr
