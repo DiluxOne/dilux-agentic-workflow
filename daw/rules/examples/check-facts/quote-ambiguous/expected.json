@@ -1,0 +1,35 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-AMBIGUOUS",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: the text is not at line 2 of app/twice.py, and is at 2 other lines"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-AMBIGUOUS",
+      "found": [
+        {
+          "file": "app/twice.py",
+          "line": 1
+        },
+        {
+          "file": "app/twice.py",
+          "line": 5
+        }
+      ],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "refuted",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

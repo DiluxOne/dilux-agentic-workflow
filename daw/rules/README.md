@@ -150,6 +150,7 @@ what it is doing and the current phase, it stops and reports.
     validate_tests.py                 Writes the receipt the `tests` gate asks for
     validate_sast.py                  Writes the receipt the `sast` gate asks for
     validate_verify.py                Writes the receipt the `verify` gate asks for
+    check_facts.py                    Checks a text's facts about the code against HEAD
 
 .claude/                     ← THE WIRING (one of these per tool)
   settings.json                     Which hooks run and when

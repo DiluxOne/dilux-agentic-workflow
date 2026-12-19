@@ -1,0 +1,26 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-QUOTE",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: `text` is not one line of 1 to 200 characters"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-QUOTE",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "unverified",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

@@ -1,0 +1,32 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-FORMAT",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: `line` is not a positive integer"
+    },
+    {
+      "code": "E-FORMAT",
+      "id": "FACT-02",
+      "line": 11,
+      "message": "FACT-02: the kind is not one of quote, absent, writers"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-FORMAT",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "unverified",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

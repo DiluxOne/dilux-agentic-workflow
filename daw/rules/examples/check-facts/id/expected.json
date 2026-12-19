@@ -1,0 +1,32 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-ID",
+      "id": null,
+      "line": 7,
+      "message": "the item's ID is neither FACT-NN nor ASSUME-NN"
+    },
+    {
+      "code": "E-ID",
+      "id": "FACT-02",
+      "line": 15,
+      "message": "FACT-02 is written twice in the section"
+    }
+  ],
+  "facts": [
+    {
+      "code": null,
+      "found": [],
+      "id": "FACT-02",
+      "kind": "quote",
+      "state": "unverified",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}
