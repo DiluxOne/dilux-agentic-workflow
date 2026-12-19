@@ -1,0 +1,10 @@
+# #173: the suite's two slow checks run in parts, each part a unit of its own, so each can fall in a different shard.
+checks corrupt-state -1 "the fast layer over the enforcement core passes": run in parts, as units tests-1 … tests-4
+checks blocked-phase -1 "the suite's own guards against measuring nothing are still in place": run in parts, as units guards-1 … guards-3
+checks tests-1 +1
+checks tests-2 +1
+checks tests-3 +1
+checks tests-4 +1
+checks guards-1 +1
+checks guards-2 +1
+checks guards-3 +1

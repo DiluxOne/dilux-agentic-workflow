@@ -169,18 +169,21 @@ for _u in $RUN_UNITS; do
 done
 CUR_UNIT=""
 CUR_START=0
+CUR_T0=0
 RAN=""
+UNIT_SECONDS=""
 # `if unit <id>; then … fi` around every unit: true when this run owes it.
 unit() {
   unit_close
   pin_of "$1" >/dev/null || { printf 'verify_install.sh: unit %s has no pin: declare it in scripts/totals.d/<issue>.txt (checks %s +<n>)\n' "$1" "$1" >&2; exit 2; }
   case " $RUN_UNITS " in
-    *" $1 "*) CUR_UNIT="$1"; CUR_START=$CHECKS; return 0 ;;
+    *" $1 "*) CUR_UNIT="$1"; CUR_START=$CHECKS; CUR_T0=$SECONDS; return 0 ;;
   esac
   return 1
 }
 unit_close() {
-  [ -n "$CUR_UNIT" ] && RAN="$RAN $CUR_UNIT=$((CHECKS - CUR_START))"
+  [ -n "$CUR_UNIT" ] && RAN="$RAN $CUR_UNIT=$((CHECKS - CUR_START))" \
+    && UNIT_SECONDS="$UNIT_SECONDS $CUR_UNIT=$((SECONDS - CUR_T0))"
   CUR_UNIT=""
 }
 # Every unit this run owes ran, with the checks it is pinned to; a shard's total
@@ -203,10 +206,436 @@ settle_units() {
     printf '\nshard %s ran%s\n' "$SHARD" "$RAN"
   fi
   if [ -n "$REPORT" ]; then
-    printf 'shard: %s\nunits ran:%s\n' "${SHARD:-whole}" "$RAN" > "$REPORT"
+    # What each unit took, what each part of tests/ and of the guards ran, and
+    # what the job took since its first step (`SHARD_STARTED`, CI) or since
+    # this suite started: the gate warns from it, and measures from it (#173).
+    {
+      printf 'shard: %s\nunits ran:%s\nunit seconds:%s\n' "${SHARD:-whole}" "$RAN" "$UNIT_SECONDS"
+      [ -n "${WORK:-}" ] && [ -f "$WORK/parts.txt" ] && cat "$WORK/parts.txt"
+      if [ -n "${SHARD_STARTED:-}" ]; then
+        printf 'job seconds: %s\n' "$(( $(date +%s) - SHARD_STARTED ))"
+      else
+        printf 'job seconds: %s\n' "$SECONDS"
+      fi
+    } > "$REPORT"
   fi
 }
 # ── units: end ──
+
+# ── parts: begin ──
+# The two checks that outgrew a shard run in parts, each part a unit of its own
+# (#173): `tests/` in four, its files assigned by `suite_shards.py` from what
+# each one costs (nobody lists them, so a new file is in a part the moment it
+# exists), and the suite's own guards in three. What each part ran goes into
+# the report, and `suite_shards.py --cover` proves every file and every guard
+# ran in exactly one part.
+suite_tests() {
+  if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import pytest" 2>/dev/null; then
+    skip "pytest is not installed, so the fast layer was not run (the suite above is the measurement)"
+    return 0
+  fi
+  local PYTEST_OUT PYTEST_RC PYTEST_PASSED
+  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"
+  PYTEST_RC=$?
+  # Every file of the part ran a test and none failed: the count is the
+  # part's own, and a part that collects nothing is not one that passes.
+  PYTEST_PASSED="$(printf '%s\n' "$PYTEST_OUT" | sed -n 's/^part .* of tests\/ ran \([0-9][0-9]*\) tests in .*/\1/p' | tail -1)"
+  if [ "$PYTEST_RC" -eq 0 ] && [ "${PYTEST_PASSED:-0}" -gt 0 ]; then
+    ok "the fast layer over the enforcement core passes, part $1 ($PYTEST_PASSED tests)"
+  else
+    bad "tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken (part $1)"
+    # Which test, first: pytest's own FAILED/ERROR lines, then the tail. With
+    # more than a dozen lines of summary the tail alone loses the test's name,
+    # and a failure that comes now and then cannot be hunted without it (#139).
+    printf '%s\n' "$PYTEST_OUT" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'
+    printf '%s\n' "$PYTEST_OUT" | tail -12 | sed 's/^/      /'
+  fi
+}
+# ── parts: end ──
+
+# The instrument, checked by the instrument. Three rules of this file's own —
+# the trust_note loop's non-empty guard, the derived list of validation skills,
+# and mutate.py's coverage arithmetic — can each be weakened without any check
+# going red, because weakening a CHECK does not make the suite fail. Read as
+# source, which is the only place the question can be asked.
+suite_guards() {
+python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --guards "$1" --record "${WORK:-}/parts.txt" -- "$SELF" <<'PYMETA'
+import importlib.util, os, re, shutil, signal, subprocess, sys, tempfile
+src = sys.argv[1]
+suite = open(os.path.join(src, "scripts/verify_install.sh"), encoding="utf-8").read()
+
+# ── guard: text-guards ──
+# A loop over recipes with no non-empty guard reports success when the field it
+# reads has been deleted from every recipe.
+assert re.search(r"^assert checked >= 2,", suite, re.M), \
+    "the trust_note check lost the guard that stops it iterating zero times"
+# The same shape one section down, and it was live: the check that every
+# validator prints the demand skipped any fixture not on disk and then guarded
+# itself with `assert cases` — a list literal three lines above it, true by
+# construction. Every fixture could be missing, every validator unasked, and the
+# check went green having run none of them.
+assert re.search(r"^assert not skipped, \(", suite, re.M), \
+    "the demand check lost the guard that stops it passing without asking a single validator"
+# The probe that drives an empty selection has to kill a process GROUP. Killing
+# the process is what `subprocess.run(timeout=)` does, and it leaves everything
+# that process started running — which for this probe means the run it launched,
+# the suite that run launched, and the probe that suite reached: a recursion
+# outliving every one of its ancestors. Found still spawning hours later, inside
+# temporary trees from a version of the list that no longer existed.
+# Built in pieces, like the other one: written whole, this assert finds itself
+# and the verification passes even when the code has lost it. It already
+# happened to me with `EXPECT_CHECKS` forty lines further up, in this same block.
+_group_kill = "start_new_" + "session=True"
+assert suite.count(_group_kill) >= 1 and "killpg" in suite, \
+    ("the empty-selection probe no longer kills the process group; a timeout that kills one "
+     "process leaves the tree it started alive, and this is the one probe whose child starts "
+     "another")
+# The pinned totals are constants of this file, not knobs. Read as source
+# because the run cannot see the difference: `EXPECT_CHECKS=${EXPECT_CHECKS:-N}`
+# behaves identically until someone sets it, and then a run of 43 of 523 checks
+# exits 0 while printing a green total. Both documents that tell contributors
+# never to soften this variable were describing a variable anyone could soften
+# from outside the file.
+# Every temporary directory this file makes has to be anchored to `$WORK`, the
+# one the trap deletes. `tempfile.mkdtemp()` registers no finaliser and removes
+# nothing — fifty-five of them ran per pass and every one was left behind. Alone
+# that is fifty stale directories nobody notices; under `mutate.py` it is this
+# file once per fault across ten shards, which put 38 GB and 36,000 entries into
+# /tmp in two hours and took the disk with it. The leak was never in the runner.
+#
+# Read as source, because a run cannot see its own litter: the directories
+# outlive the process that made them, which is the whole defect.
+assert re.search(r"^export WORK=", suite, re.M), \
+    "WORK is not exported, so the Python blocks cannot anchor to it and `os.environ[\"WORK\"]` " \
+    "raises KeyError in every one of them"
+# Comment lines are skipped: this rule is about calls, and the paragraph above
+# names the broken form in prose. A checker that reads its own explanation as a
+# violation is one somebody deletes.
+loose = [i + 1 for i, ln in enumerate(suite.splitlines())
+         if re.search(r"tempfile\.mkdtemp\((?!dir=)", ln) and not ln.lstrip().startswith("#")]
+assert not loose, (
+    "%d temporary-directory call(s) do not pass `dir=` (line %s), so they land in /tmp and "
+    "nothing ever removes them: the trap on WORK is the only cleanup this file has, and a "
+    "directory outside it is outside that" % (len(loose), ", ".join(map(str, loose[:6]))))
+# …and TemporaryDirectory is fine as it is: it cleans up on its own. Named here
+# so the next reader does not "fix" the seven that are already correct.
+assert "TemporaryDirectory" in suite, \
+    "the self-cleaning form is gone from the file, which makes the rule above the only one left"
+
+# The three are assigned once, unconditionally, from `suite_totals.py`'s output
+# (#144), and that reader reads no environment variable: a total the
+# environment can set is not a pinned total.
+_reader = '_TOTALS="$(python3 "$SELF/scripts/suite_totals.py")"'
+assert [ln for ln in suite.splitlines() if ln.startswith("_TOTALS=")] == [_reader + " \\"], \
+    "the totals are no longer read from scripts/suite_totals.py, once"
+for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS", "UNITS"):
+    found = re.findall(r"^%s=(.*)$" % pin, suite, re.M)
+    assert len(found) == 1, "%s is assigned %d times, not once" % (pin, len(found))
+    assert found[0].startswith('"$(printf \'%s\\n\' "$_TOTALS" | sed -n '), \
+        "%s is not assigned from suite_totals.py's output (%s)" % (pin, found[0])
+    code = [ln for ln in suite.splitlines() if not ln.lstrip().startswith("#")]
+    soft = [ln for ln in code if re.search(r"\$\{%s:?[-=+?]" % pin, ln)]
+    assert not soft, ("%s is read from the environment (%s): a total the environment can set "
+                      "is not a pinned total" % (pin, soft[0].strip()))
+_reader_src = open(os.path.join(src, "scripts", "suite_totals.py"), encoding="utf-8").read()
+assert not re.search(r"\benviron\b|getenv", _reader_src), \
+    "scripts/suite_totals.py reads the environment, so a variable can soften a total"
+# The six validation skills are DERIVED from the gate table; a hand-typed list
+# named four of them for months. Asked by RUNNING the derivation, not by looking
+# for its shape: a check that greps for its own assertion text is satisfied by
+# itself, which is how this very line first passed under the mutation it exists
+# to catch.
+block = re.search(r"<<'PYVRLIST'\n(.*?)\nPYVRLIST", suite, re.S)
+assert block, "the derivation of the validation skills is gone"
+derived = subprocess.run([sys.executable, "-c", block.group(1), src],
+                         capture_output=True, text=True).stdout.split()
+assert len(derived) == 6 and len(set(derived)) == 6, \
+    "the re-validation rule is checked for %d skills, and six gates rest on a receipt: %s" % (
+        len(set(derived)), derived)
+for name in derived:
+    assert os.path.isdir(os.path.join(src, "skills", name)), \
+        "the derivation named %r, which is not a skill" % name
+
+# ── guard: unparseable-mutation ──
+# A mutation that leaves the file unparseable measures the file not compiling.
+# Every check dies on the import, the run records a kill, and the defect the
+# entry names was never in the tree — so it reads as covered for as long as it
+# exists. One shipped, and lived through two audits. Driven by handing
+# --check-anchors a copy carrying exactly that shape.
+probe = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
+shutil.copytree(src, probe, symlinks=True,
+                ignore=shutil.ignore_patterns(".git", "__pycache__"))
+mut = os.path.join(probe, "scripts/mutate.py")
+text = open(mut, encoding="utf-8").read()
+anchor = "MUTATIONS = [\n"
+assert anchor in text, "the mutation list no longer starts where this check looks"
+text = text.replace(anchor, anchor + '    ("a mutation that only stops the file parsing",\n'
+                                     '     edit("daw/scripts/session-boot.py", "def safe_id(",\n'
+                                     '          "def safe_id_UNUSED(\\n    pass\\n\\n\\ndef safe_id(")),\n', 1)
+open(mut, "w", encoding="utf-8").write(text)
+r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
+assert r.returncode != 0 and "unparseable" in r.stdout, \
+    "--check-anchors accepted a mutation that leaves the file it edits unable to parse: " + \
+    (r.stdout + r.stderr)[-200:]
+
+# ── guard: duplicate-mutation ──
+# And a mutation duplicated in the list is one fault counted twice: two entries
+# injecting the same edit move the denominator and try nothing new. A pair
+# shipped that way, and neither run could see it — both were killed by the same
+# check, which is how a duplicate hides.
+dup = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
+shutil.copytree(src, dup, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+mut = os.path.join(dup, "scripts/mutate.py")
+text = open(mut, encoding="utf-8").read()
+anchor = "MUTATIONS = [\n"
+assert anchor in text, "the mutation list no longer starts where this check looks"
+twin = ('    ("one fault, written down twice",\n'
+        '     edit("daw/scripts/session-boot.py", "def safe_id(", "def safe_id_RENAMED(")),\n')
+open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + twin + twin, 1))
+r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
+assert r.returncode != 0 and "twice" in r.stdout, \
+    "--check-anchors accepted the same edit listed as two mutations: " + (r.stdout + r.stderr)[-200:]
+# …and the `exists` constructors that legitimately share a file are not reported
+# as duplicates: six groups in the shipped list name one file and change
+# different things inside it.
+#
+# Asked of the LIST, in memory, and never by running `--check-anchors` here.
+# That was the first version of this line and it fabricated the measurement it
+# was meant to protect: inside a mutation run, `src` is the MUTATED copy, where
+# the fault under test has just replaced its own anchor — so `--check-anchors`
+# failed, the suite went red, and the mutation was recorded as caught without a
+# single check having noticed the defect. 372 of 437 faults destroy their own
+# anchor by construction, so 372 of them were scoring the instrument's own
+# footprint. `mutate.py` carries this exact warning about the same check having
+# lived in this file for one afternoon and fabricated 180 kills; it is the same
+# mistake, made again, four hundred lines away from the comment describing it.
+_dupe_spec = importlib.util.spec_from_file_location("daw_mut_dupes",
+                                                    os.path.join(src, "scripts/mutate.py"))
+_dupe_mut = importlib.util.module_from_spec(_dupe_spec)
+_dupe_spec.loader.exec_module(_dupe_mut)
+_probes = [getattr(fn, "probe", None) for _, fn in _dupe_mut.MUTATIONS]
+_text_probes = [p for p in _probes if p and p[0] == "text"]
+assert len(_text_probes) == len(set(_text_probes)), \
+    "two text mutations inject the same edit — one fault counted twice in the list this file pins"
+
+# ── guard: already-red-suite ──
+# The same fabricated measurement one layer down: `run_one` reads a non-zero
+# exit as "the suite caught the fault", and a suite that was ALREADY red — a
+# tool the preflight refuses over, a signing config this machine cannot satisfy,
+# a half-applied edit — makes every fault report as caught without one check
+# having examined it. The run then prints 100%. Driven by handing the runner a
+# copy whose suite cannot pass: it has to refuse before injecting anything, and
+# say which of the two it was.
+# The suite is made to FAIL without being made to disappear, and the copy is
+# given a mutation list of ONE entry whose anchor is certainly present.
+#
+# Both halves are load-bearing, and the second one was missing. `src` here is
+# whatever tree this suite is running in — and inside a mutation run that is the
+# MUTATED copy, where the fault under test has already replaced its own anchor.
+# So `--check-anchors`, which `mutate.py` asks before anything else, failed for
+# a reason that has nothing to do with the guard being driven: the assertion
+# below went red, the suite went red, and the fault was recorded as caught
+# without a single check having noticed the defect. 372 of the 437 faults
+# destroy their own anchor by construction, so that is how many were scoring the
+# instrument's own footprint rather than the product's behaviour.
+#
+# `mutate.py` carries a comment about this exact check having lived in that file
+# for one afternoon and fabricated 180 kills. This is the same mistake in the
+# other direction: not the anchors check inside the copy, but a probe that
+# depends on it passing there.
+red = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
+shutil.copytree(src, red, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+_redmut = os.path.join(red, "scripts/mutate.py")
+_mtext = open(_redmut, encoding="utf-8").read()
+_start = _mtext.index("MUTATIONS = [")
+_end = _mtext.index("\n]\n", _start)
+open(_redmut, "w", encoding="utf-8").write(
+    _mtext[:_start]
+    + 'MUTATIONS = [\n    ("a fault whose anchor this copy is certain to have",\n'
+    + '     edit("scripts/mutate.py", "def baseline():", "def baseline_():")),'
+    + _mtext[_end:])
+redsuite = os.path.join(red, "scripts/verify_install.sh")
+redtext = open(redsuite, encoding="utf-8").read()
+open(redsuite, "w", encoding="utf-8").write(
+    "echo 'a check that has nothing to do with any mutation'\nexit 1\n" + redtext)
+r = subprocess.run([sys.executable, os.path.join(red, "scripts/mutate.py"), "--only", "1"],
+                   capture_output=True, text=True)
+assert r.returncode != 0 and "UNMUTATED" in r.stdout, \
+    "a run over an already-red suite reported its faults as caught: " + (r.stdout + r.stderr)[-200:]
+assert "Injecting" not in r.stdout, \
+    "the runner injected a fault into a tree whose suite was already failing: " + r.stdout[-200:]
+
+# ── guard: cover-refusals ──
+# --cover has to refuse a workflow whose mutation job cannot fail, and one that
+# injects the same mutation twice. Driven against doctored copies of the real
+# workflow, because that is what the number is about.
+work = tempfile.mkdtemp(dir=os.environ["WORK"])
+real = open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8").read()
+
+
+def cover(text, name):
+    path = os.path.join(work, name)
+    open(path, "w", encoding="utf-8").write(text)
+    return subprocess.run([sys.executable, os.path.join(src, "scripts/mutate.py"),
+                           "--cover", path], capture_output=True, text=True)
+
+
+assert cover(real, "ok.yml").returncode == 0, "the real workflow no longer covers its own list"
+skipped = real.replace("    strategy:", "    if: false\n    strategy:", 1)
+r = cover(skipped, "skipped.yml")
+assert r.returncode != 0 and "conditional" in r.stdout, \
+    "a mutation job that never runs was counted as full coverage: " + r.stdout[-200:]
+# The shard step's own shape, whatever it is: the anchor used to be the single
+# `- run:` line that carried the command, and when the step grew a body the
+# replacement quietly matched nothing — the probe built an identical file, the
+# cover check passed it, and this assertion was asking about a workflow that was
+# never modified. Anchored on the job instead, which is what the question is
+# about.
+_at = real.index("  mutations:")
+_run = real.index("      - run:", _at)
+swallowed = real[:_run] + "      - continue-on-error: true\n" + real[_run:]
+assert "continue-on-error" in swallowed, "the shard step no longer has a run step to swallow"
+r = cover(swallowed, "swallowed.yml")
+assert r.returncode != 0 and "continue-on-error" in r.stdout, \
+    "a shard whose failure is swallowed was counted as coverage: " + r.stdout[-200:]
+
+# A job that writes its own shard count is refused as a literal, whatever it
+# adds up to (#130): a count written in the workflow is one every pull request
+# that adds faults has to edit, in the file the autopilot cannot push.
+doubled = real.replace("jobs:\n", "jobs:\n  second:\n    runs-on: ubuntu-latest\n    strategy:\n"
+                       "      matrix:\n        shard: [1]\n    steps:\n"
+                       "      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/1\n", 1)
+r = cover(doubled, "doubled.yml")
+assert r.returncode != 0 and "literal" in r.stdout, \
+    "a job that writes its own shard count was not refused as a literal: " + r.stdout[-200:]
+
+# Two mutations injected twice is not "each exactly once", and the phrase was
+# printed without ever being measured. Two jobs sharding the same list is the
+# everyday way to get there — here both reading the plan, as the real one does.
+twice = real.replace("jobs:\n", "jobs:\n  second:\n    needs: plan\n    runs-on: ubuntu-latest\n"
+                     "    strategy:\n      matrix:\n"
+                     "        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}\n"
+                     "    steps:\n      - run: python3 scripts/mutate.py --shard "
+                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}\n", 1)
+r = cover(twice, "twice.yml")
+assert r.returncode != 0 and "more than once" in r.stdout, \
+    "the same mutations injected by two jobs still read as each exactly once: " + r.stdout[-200:]
+
+# ── guard: empty-selection ──
+# And a selection that names nothing has to be an error, not "0/0 (0%)". Three
+# ways to name nothing, and they are caught by three different guards — the one
+# that matters most is the LAST, where the arguments are individually valid and
+# the intersection is still empty.
+#
+# The empty shard is DERIVED, and that is not neatness. It was written as
+# `400/400` when the list held 393, and the day the list passed four hundred
+# that shard stopped naming nothing: this check ran a real mutation, the
+# mutation ran the suite, the suite reached this line again — a recursion that
+# forks until the machine gives up, from a check whose whole subject is a
+# selection that matches no mutation. Past the end of the list is a fact about
+# the list.
+_mspec = importlib.util.spec_from_file_location("daw_mut", os.path.join(src, "scripts/mutate.py"))
+_mut = importlib.util.module_from_spec(_mspec); _mspec.loader.exec_module(_mut)
+_past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
+
+# A shard has to FIT in its timeout, and that is arithmetic nobody was doing.
+# One fault is one full run of the suite, so the slice count is what keeps a
+# shard under the ceiling — and both sides of it grew. Three consecutive runs
+# of the mutation job died at exactly 45:00 and reported "cancelled", which is
+# the shape this repository already named as not an answer: the coverage number
+# CI publishes was unobtainable, on the pull request that carried the growth,
+# and every check on the branch was green. The budget below is measured, not
+# guessed: a suite run costs about ninety seconds on a GitHub runner, and two
+# minutes is that with room. A shard also pays for one unmutated baseline.
+import math
+import yaml
+_wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
+# Of EVERY job that shards the list, not of one named by hand. The arithmetic
+# was asked of `mutations` and of nothing else, so `kill-map` — which pays the
+# whole suite per fault instead of asking tests/ first — sat at twenty-eight
+# runs against a ceiling of forty-five for as long as it existed, and the check
+# written to catch exactly that was looking one job over. Measured before the
+# ceiling moved: the slowest shard took thirty-eight of its forty-five minutes.
+_sharded = {name: job for name, job in _wf["jobs"].items()
+            if "shard" in job.get("strategy", {}).get("matrix", {})}
+assert len(_sharded) > 1, (
+    "only %d job shards the list; this check was written because asking it of one job by name "
+    "is how the other one went unmeasured" % len(_sharded))
+# The count is the plan's (#130): the matrix reads `<job>-shards` from the plan
+# job, and the arithmetic asks `shard_plan`, the function that printed it.
+_plan = _mut.shard_plan(len(_mut.MUTATIONS))
+for _name, _job in sorted(_sharded.items()):
+    _which = re.search(r"outputs\.([\w-]+)-shards", str(_job["strategy"]["matrix"]["shard"]))
+    assert _which and _which.group(1) in _plan, (
+        "`%s` shards the list from %r, which is not a plan job's output: its count cannot be "
+        "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
+    _shards = _plan[_which.group(1)]
+    _ceiling = int(_job["timeout-minutes"])
+    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
+    assert _per_shard * 2 < _ceiling, (
+        "in `%s`, a shard runs %d suite runs (%d faults over %d shards, plus the baseline), "
+        "which is about %d minutes against a timeout of %d. It will be killed and reported as "
+        "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
+                                                         _shards, _per_shard * 2, _ceiling))
+
+# And no job that measures the list may be conditional. `--cover` already refuses
+# a conditional `mutations` job — a job that does not run is not coverage — and
+# the two jobs that produce and compare `docs/CHECKS-THAT-CANNOT-FAIL.md` carried
+# `if: github.event_name == 'workflow_dispatch'` for seventeen pull requests
+# under the argument that the suite does not change on every push. It changes on
+# almost every push here: a new `bad` and a new fault are half of what lands. The
+# book went untouched from PR #7 to PR #25, and the only job that could have said
+# so was the one switched off.
+#
+# `always()` is the one condition allowed, and only on the gate that reads the
+# shards (#130): it is what makes the gate run, and fail, when a shard failed,
+# instead of being skipped — a skipped required check reads as passed. It is
+# unconditional in effect; anything else is a job that may not run.
+for _name in ("kill-map", "kill-map-ledger"):
+    _cond = _wf["jobs"][_name].get("if")
+    if _name == "kill-map-ledger" and _cond is not None and \
+            re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", str(_cond).strip()):
+        _cond = None
+    assert _cond is None, (
+        "`%s` runs only when `%s`. The book it produces is an expectation the CI compares, and a "
+        "comparison that happens on request is one nobody makes: it is how the file aged eighteen "
+        "pull requests without a single red." % (_name, _cond))
+for argv in (["--only", "999999"], ["--only"], ["--shard", _past_end]):
+    # With a timeout, and it is load-bearing. Each of these is supposed to be
+    # refused in milliseconds, from the arguments alone. Take the guard away and
+    # the run reaches its baseline, the baseline runs the whole suite, the suite
+    # reaches this line and starts the same run again: a recursion with no
+    # bottom. The check that was meant to catch the missing guard never got to
+    # assert anything, the job sat until the runner killed it at its ceiling,
+    # and a killed job reports as cancelled — the shape this repository already
+    # named as not an answer, arriving this time through its own instrument.
+    # Measured: shard 17 of 24, 1h15m, on the commit that reshaped the shards.
+    # In its own process group, and killed as a group. `subprocess.run(timeout=)`
+    # kills the process it started and nothing that process started — so when
+    # this probe timed out, the run it had launched went on, reached the suite,
+    # reached THIS line again and launched another. A recursion that outlives
+    # every one of its ancestors: found hours later, still spawning, inside
+    # temporary trees from a version of the list that no longer existed, with
+    # four gigabytes of /tmp behind it. The timeout was real and it was killing
+    # the wrong thing.
+    proc = subprocess.Popen([sys.executable, os.path.join(src, "scripts/mutate.py"), *argv],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=180)
+        r = subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        proc.communicate()
+        raise AssertionError(
+            "%s did not answer in three minutes. A selection that names nothing is refused from "
+            "the arguments; anything that reaches the baseline from here runs the suite, which "
+            "runs this again. A hung measurement is not a measurement — and the whole process "
+            "group is killed, because the run this started has started others." % " ".join(argv))
+    assert r.returncode != 0, \
+        "%s injected nothing and reported success — 0/0 is not a measurement" % " ".join(argv)
+PYMETA
+}
 
 # A shard that does not own the preflight still needs what it asserts: a missing
 # tool turns checks into skips, and some into silent passes. Asked here, and
@@ -10298,28 +10727,6 @@ else
   skip "pyyaml is not installed, so the instruction evals were not run"
 fi
 
-if command -v python3 >/dev/null 2>&1 && python3 -c "import pytest" 2>/dev/null; then
-  PYTEST_OUT="$(python3 -m pytest "$SELF/tests" -q 2>&1)"
-  # Both halves of the summary. Counting only the passes reproduces the defect
-  # this check was written against: `1 failed, 38 passed` still reports 38, and
-  # a red layer went green because enough of it was green. Measured — two faults
-  # survived exactly here.
-  PYTEST_PASSED="$(printf '%s\n' "$PYTEST_OUT" | grep -oE '[0-9]+ passed' | head -1 | cut -d' ' -f1)"
-  PYTEST_BAD="$(printf '%s\n' "$PYTEST_OUT" | grep -coE '[0-9]+ (failed|error)')"
-  if [ -n "${PYTEST_PASSED:-}" ] && [ "$PYTEST_PASSED" -ge 30 ] 2>/dev/null && [ "$PYTEST_BAD" -eq 0 ]; then
-    ok "the fast layer over the enforcement core passes, and still compiles ($PYTEST_PASSED tests)"
-  else
-    bad "tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken"
-    # Which test, first: pytest's own FAILED/ERROR lines, then the tail. With
-    # more than a dozen lines of summary the tail alone loses the test's name,
-    # and a failure that comes now and then cannot be hunted without it (#139).
-    printf '%s\n' "$PYTEST_OUT" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'
-    printf '%s\n' "$PYTEST_OUT" | tail -12 | sed 's/^/      /'
-  fi
-else
-  skip "pytest is not installed, so the fast layer was not run (the suite above is the measurement)"
-fi
-
 python3 - "$SELF" <<'PYEOF' && ok "and it says the whole finding once, not on every tool call" || bad "the same corrupt state is re-reported in full forever — see above"
 import json, os, subprocess, sys, tempfile
 src = sys.argv[1]
@@ -10364,6 +10771,22 @@ PYEOF
 # the per-write housekeeping were syntax-checked and never executed — so any of
 # them could be turned into `exit 0` and every check stayed green. The post net
 # is the only thing that catches a state written with sed or jq.
+fi
+if unit tests-1; then
+section "The fast layer over the enforcement core, part 1 of 4"
+suite_tests 1/4
+fi
+if unit tests-2; then
+section "The fast layer over the enforcement core, part 2 of 4"
+suite_tests 2/4
+fi
+if unit tests-3; then
+section "The fast layer over the enforcement core, part 3 of 4"
+suite_tests 3/4
+fi
+if unit tests-4; then
+section "The fast layer over the enforcement core, part 4 of 4"
+suite_tests 4/4
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"
@@ -11941,382 +12364,6 @@ json.dump(d, open(state, "w", encoding="utf-8"))
 assert post().returncode == 2, "the compatibility window accepted a brand-new illegal edge"
 PYUPGRADE
 
-# The instrument, checked by the instrument. Three rules of this file's own —
-# the trust_note loop's non-empty guard, the derived list of validation skills,
-# and mutate.py's coverage arithmetic — can each be weakened without any check
-# going red, because weakening a CHECK does not make the suite fail. Read as
-# source, which is the only place the question can be asked.
-python3 - "$SELF" <<'PYMETA' && ok "the suite's own guards against measuring nothing are still in place, and --cover still refuses a job that cannot fail" || bad "a check that measures nothing, or a coverage number that counts a job which never runs"
-import importlib.util, os, re, shutil, signal, subprocess, sys, tempfile
-src = sys.argv[1]
-suite = open(os.path.join(src, "scripts/verify_install.sh"), encoding="utf-8").read()
-
-# A loop over recipes with no non-empty guard reports success when the field it
-# reads has been deleted from every recipe.
-assert re.search(r"^assert checked >= 2,", suite, re.M), \
-    "the trust_note check lost the guard that stops it iterating zero times"
-# The same shape one section down, and it was live: the check that every
-# validator prints the demand skipped any fixture not on disk and then guarded
-# itself with `assert cases` — a list literal three lines above it, true by
-# construction. Every fixture could be missing, every validator unasked, and the
-# check went green having run none of them.
-assert re.search(r"^assert not skipped, \(", suite, re.M), \
-    "the demand check lost the guard that stops it passing without asking a single validator"
-# The probe that drives an empty selection has to kill a process GROUP. Killing
-# the process is what `subprocess.run(timeout=)` does, and it leaves everything
-# that process started running — which for this probe means the run it launched,
-# the suite that run launched, and the probe that suite reached: a recursion
-# outliving every one of its ancestors. Found still spawning hours later, inside
-# temporary trees from a version of the list that no longer existed.
-# Built in pieces, like the other one: written whole, this assert finds itself
-# and the verification passes even when the code has lost it. It already
-# happened to me with `EXPECT_CHECKS` forty lines further up, in this same block.
-_group_kill = "start_new_" + "session=True"
-assert suite.count(_group_kill) >= 1 and "killpg" in suite, \
-    ("the empty-selection probe no longer kills the process group; a timeout that kills one "
-     "process leaves the tree it started alive, and this is the one probe whose child starts "
-     "another")
-# The pinned totals are constants of this file, not knobs. Read as source
-# because the run cannot see the difference: `EXPECT_CHECKS=${EXPECT_CHECKS:-N}`
-# behaves identically until someone sets it, and then a run of 43 of 523 checks
-# exits 0 while printing a green total. Both documents that tell contributors
-# never to soften this variable were describing a variable anyone could soften
-# from outside the file.
-# Every temporary directory this file makes has to be anchored to `$WORK`, the
-# one the trap deletes. `tempfile.mkdtemp()` registers no finaliser and removes
-# nothing — fifty-five of them ran per pass and every one was left behind. Alone
-# that is fifty stale directories nobody notices; under `mutate.py` it is this
-# file once per fault across ten shards, which put 38 GB and 36,000 entries into
-# /tmp in two hours and took the disk with it. The leak was never in the runner.
-#
-# Read as source, because a run cannot see its own litter: the directories
-# outlive the process that made them, which is the whole defect.
-assert re.search(r"^export WORK=", suite, re.M), \
-    "WORK is not exported, so the Python blocks cannot anchor to it and `os.environ[\"WORK\"]` " \
-    "raises KeyError in every one of them"
-# Comment lines are skipped: this rule is about calls, and the paragraph above
-# names the broken form in prose. A checker that reads its own explanation as a
-# violation is one somebody deletes.
-loose = [i + 1 for i, ln in enumerate(suite.splitlines())
-         if re.search(r"tempfile\.mkdtemp\((?!dir=)", ln) and not ln.lstrip().startswith("#")]
-assert not loose, (
-    "%d temporary-directory call(s) do not pass `dir=` (line %s), so they land in /tmp and "
-    "nothing ever removes them: the trap on WORK is the only cleanup this file has, and a "
-    "directory outside it is outside that" % (len(loose), ", ".join(map(str, loose[:6]))))
-# …and TemporaryDirectory is fine as it is: it cleans up on its own. Named here
-# so the next reader does not "fix" the seven that are already correct.
-assert "TemporaryDirectory" in suite, \
-    "the self-cleaning form is gone from the file, which makes the rule above the only one left"
-
-# The three are assigned once, unconditionally, from `suite_totals.py`'s output
-# (#144), and that reader reads no environment variable: a total the
-# environment can set is not a pinned total.
-_reader = '_TOTALS="$(python3 "$SELF/scripts/suite_totals.py")"'
-assert [ln for ln in suite.splitlines() if ln.startswith("_TOTALS=")] == [_reader + " \\"], \
-    "the totals are no longer read from scripts/suite_totals.py, once"
-for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS", "UNITS"):
-    found = re.findall(r"^%s=(.*)$" % pin, suite, re.M)
-    assert len(found) == 1, "%s is assigned %d times, not once" % (pin, len(found))
-    assert found[0].startswith('"$(printf \'%s\\n\' "$_TOTALS" | sed -n '), \
-        "%s is not assigned from suite_totals.py's output (%s)" % (pin, found[0])
-    code = [ln for ln in suite.splitlines() if not ln.lstrip().startswith("#")]
-    soft = [ln for ln in code if re.search(r"\$\{%s:?[-=+?]" % pin, ln)]
-    assert not soft, ("%s is read from the environment (%s): a total the environment can set "
-                      "is not a pinned total" % (pin, soft[0].strip()))
-_reader_src = open(os.path.join(src, "scripts", "suite_totals.py"), encoding="utf-8").read()
-assert not re.search(r"\benviron\b|getenv", _reader_src), \
-    "scripts/suite_totals.py reads the environment, so a variable can soften a total"
-# The six validation skills are DERIVED from the gate table; a hand-typed list
-# named four of them for months. Asked by RUNNING the derivation, not by looking
-# for its shape: a check that greps for its own assertion text is satisfied by
-# itself, which is how this very line first passed under the mutation it exists
-# to catch.
-block = re.search(r"<<'PYVRLIST'\n(.*?)\nPYVRLIST", suite, re.S)
-assert block, "the derivation of the validation skills is gone"
-derived = subprocess.run([sys.executable, "-c", block.group(1), src],
-                         capture_output=True, text=True).stdout.split()
-assert len(derived) == 6 and len(set(derived)) == 6, \
-    "the re-validation rule is checked for %d skills, and six gates rest on a receipt: %s" % (
-        len(set(derived)), derived)
-for name in derived:
-    assert os.path.isdir(os.path.join(src, "skills", name)), \
-        "the derivation named %r, which is not a skill" % name
-
-# A mutation that leaves the file unparseable measures the file not compiling.
-# Every check dies on the import, the run records a kill, and the defect the
-# entry names was never in the tree — so it reads as covered for as long as it
-# exists. One shipped, and lived through two audits. Driven by handing
-# --check-anchors a copy carrying exactly that shape.
-probe = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
-shutil.copytree(src, probe, symlinks=True,
-                ignore=shutil.ignore_patterns(".git", "__pycache__"))
-mut = os.path.join(probe, "scripts/mutate.py")
-text = open(mut, encoding="utf-8").read()
-anchor = "MUTATIONS = [\n"
-assert anchor in text, "the mutation list no longer starts where this check looks"
-text = text.replace(anchor, anchor + '    ("a mutation that only stops the file parsing",\n'
-                                     '     edit("daw/scripts/session-boot.py", "def safe_id(",\n'
-                                     '          "def safe_id_UNUSED(\\n    pass\\n\\n\\ndef safe_id(")),\n', 1)
-open(mut, "w", encoding="utf-8").write(text)
-r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
-assert r.returncode != 0 and "unparseable" in r.stdout, \
-    "--check-anchors accepted a mutation that leaves the file it edits unable to parse: " + \
-    (r.stdout + r.stderr)[-200:]
-
-# And a mutation duplicated in the list is one fault counted twice: two entries
-# injecting the same edit move the denominator and try nothing new. A pair
-# shipped that way, and neither run could see it — both were killed by the same
-# check, which is how a duplicate hides.
-dup = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
-shutil.copytree(src, dup, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-mut = os.path.join(dup, "scripts/mutate.py")
-text = open(mut, encoding="utf-8").read()
-anchor = "MUTATIONS = [\n"
-assert anchor in text, "the mutation list no longer starts where this check looks"
-twin = ('    ("one fault, written down twice",\n'
-        '     edit("daw/scripts/session-boot.py", "def safe_id(", "def safe_id_RENAMED(")),\n')
-open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + twin + twin, 1))
-r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
-assert r.returncode != 0 and "twice" in r.stdout, \
-    "--check-anchors accepted the same edit listed as two mutations: " + (r.stdout + r.stderr)[-200:]
-# …and the `exists` constructors that legitimately share a file are not reported
-# as duplicates: six groups in the shipped list name one file and change
-# different things inside it.
-#
-# Asked of the LIST, in memory, and never by running `--check-anchors` here.
-# That was the first version of this line and it fabricated the measurement it
-# was meant to protect: inside a mutation run, `src` is the MUTATED copy, where
-# the fault under test has just replaced its own anchor — so `--check-anchors`
-# failed, the suite went red, and the mutation was recorded as caught without a
-# single check having noticed the defect. 372 of 437 faults destroy their own
-# anchor by construction, so 372 of them were scoring the instrument's own
-# footprint. `mutate.py` carries this exact warning about the same check having
-# lived in this file for one afternoon and fabricated 180 kills; it is the same
-# mistake, made again, four hundred lines away from the comment describing it.
-_dupe_spec = importlib.util.spec_from_file_location("daw_mut_dupes",
-                                                    os.path.join(src, "scripts/mutate.py"))
-_dupe_mut = importlib.util.module_from_spec(_dupe_spec)
-_dupe_spec.loader.exec_module(_dupe_mut)
-_probes = [getattr(fn, "probe", None) for _, fn in _dupe_mut.MUTATIONS]
-_text_probes = [p for p in _probes if p and p[0] == "text"]
-assert len(_text_probes) == len(set(_text_probes)), \
-    "two text mutations inject the same edit — one fault counted twice in the list this file pins"
-
-# The same fabricated measurement one layer down: `run_one` reads a non-zero
-# exit as "the suite caught the fault", and a suite that was ALREADY red — a
-# tool the preflight refuses over, a signing config this machine cannot satisfy,
-# a half-applied edit — makes every fault report as caught without one check
-# having examined it. The run then prints 100%. Driven by handing the runner a
-# copy whose suite cannot pass: it has to refuse before injecting anything, and
-# say which of the two it was.
-# The suite is made to FAIL without being made to disappear, and the copy is
-# given a mutation list of ONE entry whose anchor is certainly present.
-#
-# Both halves are load-bearing, and the second one was missing. `src` here is
-# whatever tree this suite is running in — and inside a mutation run that is the
-# MUTATED copy, where the fault under test has already replaced its own anchor.
-# So `--check-anchors`, which `mutate.py` asks before anything else, failed for
-# a reason that has nothing to do with the guard being driven: the assertion
-# below went red, the suite went red, and the fault was recorded as caught
-# without a single check having noticed the defect. 372 of the 437 faults
-# destroy their own anchor by construction, so that is how many were scoring the
-# instrument's own footprint rather than the product's behaviour.
-#
-# `mutate.py` carries a comment about this exact check having lived in that file
-# for one afternoon and fabricated 180 kills. This is the same mistake in the
-# other direction: not the anchors check inside the copy, but a probe that
-# depends on it passing there.
-red = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
-shutil.copytree(src, red, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-_redmut = os.path.join(red, "scripts/mutate.py")
-_mtext = open(_redmut, encoding="utf-8").read()
-_start = _mtext.index("MUTATIONS = [")
-_end = _mtext.index("\n]\n", _start)
-open(_redmut, "w", encoding="utf-8").write(
-    _mtext[:_start]
-    + 'MUTATIONS = [\n    ("a fault whose anchor this copy is certain to have",\n'
-    + '     edit("scripts/mutate.py", "def baseline():", "def baseline_():")),'
-    + _mtext[_end:])
-redsuite = os.path.join(red, "scripts/verify_install.sh")
-redtext = open(redsuite, encoding="utf-8").read()
-open(redsuite, "w", encoding="utf-8").write(
-    "echo 'a check that has nothing to do with any mutation'\nexit 1\n" + redtext)
-r = subprocess.run([sys.executable, os.path.join(red, "scripts/mutate.py"), "--only", "1"],
-                   capture_output=True, text=True)
-assert r.returncode != 0 and "UNMUTATED" in r.stdout, \
-    "a run over an already-red suite reported its faults as caught: " + (r.stdout + r.stderr)[-200:]
-assert "Injecting" not in r.stdout, \
-    "the runner injected a fault into a tree whose suite was already failing: " + r.stdout[-200:]
-
-# --cover has to refuse a workflow whose mutation job cannot fail, and one that
-# injects the same mutation twice. Driven against doctored copies of the real
-# workflow, because that is what the number is about.
-work = tempfile.mkdtemp(dir=os.environ["WORK"])
-real = open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8").read()
-
-
-def cover(text, name):
-    path = os.path.join(work, name)
-    open(path, "w", encoding="utf-8").write(text)
-    return subprocess.run([sys.executable, os.path.join(src, "scripts/mutate.py"),
-                           "--cover", path], capture_output=True, text=True)
-
-
-assert cover(real, "ok.yml").returncode == 0, "the real workflow no longer covers its own list"
-skipped = real.replace("    strategy:", "    if: false\n    strategy:", 1)
-r = cover(skipped, "skipped.yml")
-assert r.returncode != 0 and "conditional" in r.stdout, \
-    "a mutation job that never runs was counted as full coverage: " + r.stdout[-200:]
-# The shard step's own shape, whatever it is: the anchor used to be the single
-# `- run:` line that carried the command, and when the step grew a body the
-# replacement quietly matched nothing — the probe built an identical file, the
-# cover check passed it, and this assertion was asking about a workflow that was
-# never modified. Anchored on the job instead, which is what the question is
-# about.
-_at = real.index("  mutations:")
-_run = real.index("      - run:", _at)
-swallowed = real[:_run] + "      - continue-on-error: true\n" + real[_run:]
-assert "continue-on-error" in swallowed, "the shard step no longer has a run step to swallow"
-r = cover(swallowed, "swallowed.yml")
-assert r.returncode != 0 and "continue-on-error" in r.stdout, \
-    "a shard whose failure is swallowed was counted as coverage: " + r.stdout[-200:]
-
-# A job that writes its own shard count is refused as a literal, whatever it
-# adds up to (#130): a count written in the workflow is one every pull request
-# that adds faults has to edit, in the file the autopilot cannot push.
-doubled = real.replace("jobs:\n", "jobs:\n  second:\n    runs-on: ubuntu-latest\n    strategy:\n"
-                       "      matrix:\n        shard: [1]\n    steps:\n"
-                       "      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/1\n", 1)
-r = cover(doubled, "doubled.yml")
-assert r.returncode != 0 and "literal" in r.stdout, \
-    "a job that writes its own shard count was not refused as a literal: " + r.stdout[-200:]
-
-# Two mutations injected twice is not "each exactly once", and the phrase was
-# printed without ever being measured. Two jobs sharding the same list is the
-# everyday way to get there — here both reading the plan, as the real one does.
-twice = real.replace("jobs:\n", "jobs:\n  second:\n    needs: plan\n    runs-on: ubuntu-latest\n"
-                     "    strategy:\n      matrix:\n"
-                     "        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}\n"
-                     "    steps:\n      - run: python3 scripts/mutate.py --shard "
-                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}\n", 1)
-r = cover(twice, "twice.yml")
-assert r.returncode != 0 and "more than once" in r.stdout, \
-    "the same mutations injected by two jobs still read as each exactly once: " + r.stdout[-200:]
-
-# And a selection that names nothing has to be an error, not "0/0 (0%)". Three
-# ways to name nothing, and they are caught by three different guards — the one
-# that matters most is the LAST, where the arguments are individually valid and
-# the intersection is still empty.
-#
-# The empty shard is DERIVED, and that is not neatness. It was written as
-# `400/400` when the list held 393, and the day the list passed four hundred
-# that shard stopped naming nothing: this check ran a real mutation, the
-# mutation ran the suite, the suite reached this line again — a recursion that
-# forks until the machine gives up, from a check whose whole subject is a
-# selection that matches no mutation. Past the end of the list is a fact about
-# the list.
-_mspec = importlib.util.spec_from_file_location("daw_mut", os.path.join(src, "scripts/mutate.py"))
-_mut = importlib.util.module_from_spec(_mspec); _mspec.loader.exec_module(_mut)
-_past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
-
-# A shard has to FIT in its timeout, and that is arithmetic nobody was doing.
-# One fault is one full run of the suite, so the slice count is what keeps a
-# shard under the ceiling — and both sides of it grew. Three consecutive runs
-# of the mutation job died at exactly 45:00 and reported "cancelled", which is
-# the shape this repository already named as not an answer: the coverage number
-# CI publishes was unobtainable, on the pull request that carried the growth,
-# and every check on the branch was green. The budget below is measured, not
-# guessed: a suite run costs about ninety seconds on a GitHub runner, and two
-# minutes is that with room. A shard also pays for one unmutated baseline.
-import math
-import yaml
-_wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
-# Of EVERY job that shards the list, not of one named by hand. The arithmetic
-# was asked of `mutations` and of nothing else, so `kill-map` — which pays the
-# whole suite per fault instead of asking tests/ first — sat at twenty-eight
-# runs against a ceiling of forty-five for as long as it existed, and the check
-# written to catch exactly that was looking one job over. Measured before the
-# ceiling moved: the slowest shard took thirty-eight of its forty-five minutes.
-_sharded = {name: job for name, job in _wf["jobs"].items()
-            if "shard" in job.get("strategy", {}).get("matrix", {})}
-assert len(_sharded) > 1, (
-    "only %d job shards the list; this check was written because asking it of one job by name "
-    "is how the other one went unmeasured" % len(_sharded))
-# The count is the plan's (#130): the matrix reads `<job>-shards` from the plan
-# job, and the arithmetic asks `shard_plan`, the function that printed it.
-_plan = _mut.shard_plan(len(_mut.MUTATIONS))
-for _name, _job in sorted(_sharded.items()):
-    _which = re.search(r"outputs\.([\w-]+)-shards", str(_job["strategy"]["matrix"]["shard"]))
-    assert _which and _which.group(1) in _plan, (
-        "`%s` shards the list from %r, which is not a plan job's output: its count cannot be "
-        "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
-    _shards = _plan[_which.group(1)]
-    _ceiling = int(_job["timeout-minutes"])
-    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
-    assert _per_shard * 2 < _ceiling, (
-        "in `%s`, a shard runs %d suite runs (%d faults over %d shards, plus the baseline), "
-        "which is about %d minutes against a timeout of %d. It will be killed and reported as "
-        "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                                         _shards, _per_shard * 2, _ceiling))
-
-# And no job that measures the list may be conditional. `--cover` already refuses
-# a conditional `mutations` job — a job that does not run is not coverage — and
-# the two jobs that produce and compare `docs/CHECKS-THAT-CANNOT-FAIL.md` carried
-# `if: github.event_name == 'workflow_dispatch'` for seventeen pull requests
-# under the argument that the suite does not change on every push. It changes on
-# almost every push here: a new `bad` and a new fault are half of what lands. The
-# book went untouched from PR #7 to PR #25, and the only job that could have said
-# so was the one switched off.
-#
-# `always()` is the one condition allowed, and only on the gate that reads the
-# shards (#130): it is what makes the gate run, and fail, when a shard failed,
-# instead of being skipped — a skipped required check reads as passed. It is
-# unconditional in effect; anything else is a job that may not run.
-for _name in ("kill-map", "kill-map-ledger"):
-    _cond = _wf["jobs"][_name].get("if")
-    if _name == "kill-map-ledger" and _cond is not None and \
-            re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", str(_cond).strip()):
-        _cond = None
-    assert _cond is None, (
-        "`%s` runs only when `%s`. The book it produces is an expectation the CI compares, and a "
-        "comparison that happens on request is one nobody makes: it is how the file aged eighteen "
-        "pull requests without a single red." % (_name, _cond))
-for argv in (["--only", "999999"], ["--only"], ["--shard", _past_end]):
-    # With a timeout, and it is load-bearing. Each of these is supposed to be
-    # refused in milliseconds, from the arguments alone. Take the guard away and
-    # the run reaches its baseline, the baseline runs the whole suite, the suite
-    # reaches this line and starts the same run again: a recursion with no
-    # bottom. The check that was meant to catch the missing guard never got to
-    # assert anything, the job sat until the runner killed it at its ceiling,
-    # and a killed job reports as cancelled — the shape this repository already
-    # named as not an answer, arriving this time through its own instrument.
-    # Measured: shard 17 of 24, 1h15m, on the commit that reshaped the shards.
-    # In its own process group, and killed as a group. `subprocess.run(timeout=)`
-    # kills the process it started and nothing that process started — so when
-    # this probe timed out, the run it had launched went on, reached the suite,
-    # reached THIS line again and launched another. A recursion that outlives
-    # every one of its ancestors: found hours later, still spawning, inside
-    # temporary trees from a version of the list that no longer existed, with
-    # four gigabytes of /tmp behind it. The timeout was real and it was killing
-    # the wrong thing.
-    proc = subprocess.Popen([sys.executable, os.path.join(src, "scripts/mutate.py"), *argv],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=True)
-    try:
-        out, err = proc.communicate(timeout=180)
-        r = subprocess.CompletedProcess(argv, proc.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        proc.communicate()
-        raise AssertionError(
-            "%s did not answer in three minutes. A selection that names nothing is refused from "
-            "the arguments; anything that reaches the baseline from here runs the suite, which "
-            "runs this again. A hung measurement is not a measurement — and the whole process "
-            "group is killed, because the run this started has started others." % " ".join(argv))
-    assert r.returncode != 0, \
-        "%s injected nothing and reported success — 0/0 is not a measurement" % " ".join(argv)
-PYMETA
-
 # The path a gate reads is hardcoded in validate-transition.py. The path the
 # model is TOLD to write to lives in the skill. Nothing joined the two — so a
 # copy-edit to a SKILL, or a renamed docs subdirectory, silently disarms a
@@ -13274,6 +13321,18 @@ printf '%s' "$IDLE_STATE" > "$GST"
 # of the checks above passed for the wrong one — a symlinked path was refused,
 # but by the source guard rather than by path resolution, so replacing realpath
 # with abspath changed nothing observable.
+fi
+if unit guards-1; then
+section "The suite's own guards, part 1 of 3"
+suite_guards 1/3 && ok "the suite's own guards against measuring nothing are still in place, and --cover still refuses a job that cannot fail (part 1 of 3)" || bad "a check that measures nothing, or a coverage number that counts a job which never runs (part 1 of 3)"
+fi
+if unit guards-2; then
+section "The suite's own guards, part 2 of 3"
+suite_guards 2/3 && ok "the suite's own guards against measuring nothing are still in place, and --cover still refuses a job that cannot fail (part 2 of 3)" || bad "a check that measures nothing, or a coverage number that counts a job which never runs (part 2 of 3)"
+fi
+if unit guards-3; then
+section "The suite's own guards, part 3 of 3"
+suite_guards 3/3 && ok "the suite's own guards against measuring nothing are still in place, and --cover still refuses a job that cannot fail (part 3 of 3)" || bad "a check that measures nothing, or a coverage number that counts a job which never runs (part 3 of 3)"
 fi
 if unit missed-faults; then need_fsm; need_all
 section "The faults the suite used to miss"

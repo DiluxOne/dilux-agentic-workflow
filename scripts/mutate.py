@@ -4039,7 +4039,7 @@ MUTATIONS = [
           r'rf"^\s*(?:[-*]\s*)?\|?\s*\*{{0,2}}{name}\*{{0,2}}\s*[:|]\s*(.+?)\s*\|?\s*$"')),
     ("the fast layer over the enforcement core stops being run, so it rots unnoticed",
      edit("scripts/verify_install.sh",
-          '  PYTEST_OUT="$(python3 -m pytest "$SELF/tests" -q 2>&1)"',
+          '  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
           '  PYTEST_OUT="$(true)"')),
     ("a run that owes evidence and names no ticket is read as owing nothing again",
      edit("daw/scripts/validate-transition.py",
@@ -5702,6 +5702,33 @@ def baseline():
         # which is a statement about every check — and the run that answers it
         # yes costs the same either way, because a passing run never reaches the
         # branch that stops.
+        r = subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
+                           capture_output=True, text=True, cwd=repo)
+        if r.returncode != 0:
+            print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
+                  "below would\nbe recorded as caught without being examined. Nothing was "
+                  "injected. The suite said:\n")
+            # Each ✗ FIRST, with the lines printed under it, and then the tail. The
+            # baseline does not stop at the first failure — it has to be able to
+            # say "the suite passes", which is a statement about every check — so
+            # what failed can sit four hundred lines from the end, and the tail
+            # alone says "something failed" without saying what. The bare ✗ line
+            # was not enough either: it names the check, and the check's own words
+            # (pytest's FAILED line, for the fast layer) are what say WHICH test.
+            report = failure_report(r.stdout)
+            for ln in report:
+                print("  " + ln)
+            if report:
+                print()
+            out = _ANSI.sub("", r.stdout + r.stderr)
+            tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
+            for ln in tail:
+                print("  " + ln)
+            return 1
+        # After the suite, and not before it (#173): a suite that is already red
+        # is refused from its first lines, and the fast layer, asked first, made
+        # that refusal pay a whole run of `tests/` (four minutes on Linux, in the
+        # suite's own guard that drives it). A green suite pays both either way.
         # The fast layer is asked here too, because `run_one` takes a kill from
         # it: red on an unmutated copy and every fault reports as caught without
         # being examined — the fabricated hundred percent, one layer further down
@@ -5722,30 +5749,7 @@ def baseline():
             for ln in [l for l in (fast.stdout + fast.stderr).splitlines() if l.strip()][-15:]:
                 print("  " + ln)
             return 1
-        r = subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
-                           capture_output=True, text=True, cwd=repo)
-        if r.returncode == 0:
-            return 0
-        print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
-              "below would\nbe recorded as caught without being examined. Nothing was "
-              "injected. The suite said:\n")
-        # Each ✗ FIRST, with the lines printed under it, and then the tail. The
-        # baseline does not stop at the first failure — it has to be able to
-        # say "the suite passes", which is a statement about every check — so
-        # what failed can sit four hundred lines from the end, and the tail
-        # alone says "something failed" without saying what. The bare ✗ line
-        # was not enough either: it names the check, and the check's own words
-        # (pytest's FAILED line, for the fast layer) are what say WHICH test.
-        report = failure_report(r.stdout)
-        for ln in report:
-            print("  " + ln)
-        if report:
-            print()
-        out = _ANSI.sub("", r.stdout + r.stderr)
-        tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
-        for ln in tail:
-            print("  " + ln)
-        return 1
+        return 0
 
 
 def run_one(index, label, mutate, skip_fast=False, want_all_failures=False):

@@ -129,6 +129,7 @@ def write_reports(tmp_path, n, drop=None, dup=None, off=None):
     ss = load_shards()
     table = ss.units()
     pins = dict(table)
+    items = ss.part_items(table)
     paths = []
     for i, units in enumerate(ss.assign(table, n), 1):
         ran = list(units)
@@ -136,9 +137,13 @@ def write_reports(tmp_path, n, drop=None, dup=None, off=None):
             ran.remove(drop)
         if dup and i == 1 and dup not in ran:
             ran.append(dup)
+        # What the parts of tests/ and of the guards ran, as the suite writes it (#173).
+        tests = [t for u in units if u.startswith("tests-") for t in items[u]]
+        guards = [g for u in units if u.startswith("guards-") for g in items[u]]
         p = tmp_path / ("r%d.txt" % i)
-        p.write_text("shard: %d/%d\nunits ran: %s\n" % (i, n, " ".join(
-            "%s=%d" % (u, pins[u] + (1 if u == off else 0)) for u in ran)))
+        p.write_text("shard: %d/%d\nunits ran: %s\ntests ran: %s\nguards ran: %s\n" % (
+            i, n, " ".join("%s=%d" % (u, pins[u] + (1 if u == off else 0)) for u in ran),
+            " ".join("%s=1" % t for t in tests), " ".join("%s=0.1" % g for g in guards)))
         paths.append(str(p))
     return paths
 
