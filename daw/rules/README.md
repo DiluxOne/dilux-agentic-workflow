@@ -151,6 +151,8 @@ what it is doing and the current phase, it stops and reports.
     validate_sast.py                  Writes the receipt the `sast` gate asks for
     validate_verify.py                Writes the receipt the `verify` gate asks for
     check_facts.py                    Checks a text's facts about the code against HEAD
+    daw_facts.py                      Checks a Spec's facts again once the branch takes main
+    impact_scan.py                    Validates the impact scanner's result before PLAN ends
 
 .claude/                     ← THE WIRING (one of these per tool)
   settings.json                     Which hooks run and when
@@ -200,7 +202,7 @@ rule and `scripts/check_versions.py` enforces it.
 - **Architecture conventions** — defined in the target project's `AGENTS.md` (not a DAW file; the
   user fills it in)
 - [state.instructions.md](state.instructions.md) — The `daw/tickets/<ID>/state.json` schema and how to write it
-- [validation-rules.instructions.md](validation-rules.instructions.md) — The 93 validation rules
+- [validation-rules.instructions.md](validation-rules.instructions.md) — The 100 validation rules
 - [testing.instructions.md](testing.instructions.md) — Testing and coverage conventions
 - [commits.instructions.md](commits.instructions.md) — Gitmoji + Conventional Commits and PRs
 - [security.instructions.md](security.instructions.md) — Security practices and SAST

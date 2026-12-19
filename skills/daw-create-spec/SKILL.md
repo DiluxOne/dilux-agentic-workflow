@@ -386,7 +386,7 @@ the receipt is written. One line, `None — <why>`, when it rests on none.]
 ```
 
 > The `FR-`/`NFR-`/`AC-` identifiers and these section names are what `daw-validate-spec` matches on
-> (rules F-SPEC-01 to F-SPEC-16, and F-SPEC-20 to F-SPEC-26 for the facts and the new pieces). Write the *content* in the user's language, but keep the
+> (rules F-SPEC-01 to F-SPEC-26; F-SPEC-20 to 26 are the facts and the new pieces). Write the *content* in the user's language, but keep the
 > identifiers and the structure as written here.
 
 ### The fix-plan, in the shape the validator reads
