@@ -65,8 +65,9 @@ against anything outside the model's own report — the PRD's — and the rest w
 that the model set. All eight rest on something now (decision 16 has the table), and the distinction
 did not disappear with them: it moved down a level. Six of the eight are receipts over documents the
 model wrote, so what is attested is that the *document* is complete, not that the work it describes
-was done. **Nothing here runs your test suite or scans your code**, a framework that implied
-otherwise would be doing the exact thing it was built to stop, and a complete report can still be a
+was done. **Nothing here scans your code, and your tests run only through the command your project
+declares** (`tests.local`, since #114: decision 16 says why that changed). A framework that implied
+more would be doing the exact thing it was built to stop, and a complete report can still be a
 false one.
 
 What that buys is narrower than it sounds and worth stating exactly: the claim has to be made before
@@ -97,6 +98,14 @@ nobody can check, including the person making it.
 **The cost.** It is slower, and it makes the implementer's report longer. It also cannot apply
 retroactively: a test written for an error path that already works documents the status quo. That
 limitation is exactly why the next entry exists.
+
+**Amended (#114).** The failure was the implementer's report of it, read from a document. With
+`tests.local` set, DAW observes it: `daw test red <block>` runs the block's Required tests with the
+project's own command and requires each to exist and fail, and the pre hook refuses a write to the
+block's production files until that red receipt exists. `daw test green <block>` then requires the
+block's tests and the whole suite to pass. The evidence stops being the implementer's word where
+the project has told DAW how its tests run; where it has not, it stays the report, and VERIFY says
+so (F-VER-07: "not proven").
 
 ---
 
@@ -403,9 +412,9 @@ where the gate runs; the other receipts carry no date a gate reads and are judge
 over those exact bytes and found zero FAILs against the catalog's rules for that artifact — that the
 spec covers every FR and every AC has a test, that every component got all six STRIDE categories and
 every threat a treatment, that the verdict accounts for every criterion and states its coverage, that the SAST report judges every catalogued category and locates what it found. None
-of them attests that the analysis is *right*. `validate_verify.py` in particular does not run your
-suite: it checks that the verdict is complete, and the numbers in it remain the model's report of
-what it ran. Every one of these scripts prints, on every run, which rules it answered and which it
+of them attests that the analysis is *right*. `validate_verify.py` in particular runs nothing: it
+checks that the verdict is complete, and the numbers in it remain the model's report of what it
+ran; its one rule about runs, F-VER-07, reads the receipts `daw test green` left (below). Every one of these scripts prints, on every run, which rules it answered and which it
 left to the model — because a receipt whose scope is unstated is read as covering everything.
 
 This is not DAW's invention and the vocabulary is not ours. Software supply chain calls the artifact
@@ -467,6 +476,21 @@ counts, no names, nothing reproducible. `validate_tests.py` refuses that: the ru
 command, counts that add up, every failure named, three coverage numbers against a floor quoted from
 the project rather than chosen by the report, every skip explained. The numbers stay the model's
 account of a run it did. What they can no longer be is absent.
+
+**Amended (#114): DAW runs the suite, through the command the project declares.** The refusal
+above rested on DAW having to *guess* the runner, the directory and the environment. It does not
+guess any more: `tests.local` in `.daw/config.yml` names the command (`/daw-init` proposes one
+from the repository's files and the person confirms it), so being right about somebody else's
+repository is the repository's own statement, the same trust as the code under test. What DAW
+runs is `daw test red <block>` (each Required test exists and fails, before the code) and
+`daw test green <block>` (the block's tests and then the whole suite pass), as an argument list
+with no shell and a timeout, and the receipts record the command, the selection, the exit code,
+the duration and the failing tests, witnessed in the journal like every receipt. The pre hook
+reads the red one; VERIFY's F-VER-07 reads the green ones, and a production file whose bytes
+changed after the run makes it stale. Setting up environments or services stays out (the same line
+as decision 2), so a command that cannot start is recorded as `skipped`, not proven: refused
+under `tests.local.required: true`, reported otherwise. Coverage and the counts stay the model's
+report, judged by `validate_tests.py` as above.
 
 `pr` went the other way and is now the strongest of the eight: it asks the forge (`gh`, or `az` on
 Azure DevOps), and that is evidence the model cannot produce by writing a file. Three states,

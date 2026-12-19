@@ -457,6 +457,35 @@ gets no verdict, and the session start says why: there is nothing to hand to `az
 Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
 only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
 
+## Running your tests: `tests.local`
+
+DAW runs your project's tests itself only through the command you declare. `/daw-init` proposes one
+from your files (pytest for `pyproject.toml`, `pytest.ini`, `setup.cfg` or `conftest.py`; `go test`
+for `go.mod`; `npm test -- --testNamePattern=…`, which jest and vitest read as names, for a
+`package.json` with a `test` script) and writes it when you confirm (`daw_init.py --tests yes`):
+
+```yaml
+version: 2
+tests:
+  local:
+    command: "python3 -m pytest"        # the whole suite, run as an argument list, never a shell
+    select: "{tests}"                   # added to run some tests: {tests} is their identifiers
+    paths: ["tests/**", "**/test_*.py"] # test files; every other file a block lists is production
+    timeout-minutes: 10                 # the default; a run killed is a failure
+    required: false                     # true: a run that could not start is refused, not reported
+```
+
+All five are set at the `organization` and `repository` levels; `required` only moves towards
+`true` (`stricter-enum`), and the rest are `own`. A block's Required tests are named by the first
+token in backticks of each bullet (`` `tests/test_x.py::test_y` ``). Then
+`python3 .daw/scripts/daw.py test red <block>` (before the block's code: each test exists and
+fails) and `python3 .daw/scripts/daw.py test green <block>` (after: the block's tests and the whole
+suite pass) leave receipts in `daw/tickets/<ID>/receipts/`. In CODE the pre hook refuses a write
+to a block's production files before its red receipt, and VERIFY (F-VER-07) refuses a block with
+no green receipt or one a production file changed after. Without `tests.local`, VERIFY reports the
+tests as not proven. DAW does not set up environments or services for the tests: a command that
+cannot start is recorded as `skipped`.
+
 ## A required pull request check: `daw verify`
 
 A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes
@@ -510,6 +539,32 @@ tickets:
   the ticket's `state.json`. No secrets and no paths.
 - **No `origin`**: DAW commits locally, says so, and `daw.py take` refuses: there is nothing to
   reserve against.
+
+## Where a ticket stops on its own: the limits
+
+A ticket that keeps failing, or runs too long, is **parked** (#109): `parked` in its state names the
+reason, every forward transition is refused naming it, and `daw.py unpark <ID> --answer "…"` (or
+`--approve` for a go-back) lets it go on, starting that limit's count again. Three settings, set by
+the organization or the repository level of `.daw/config.yml` (a `version: 2` file), each of which
+a lower level may only lower:
+
+```yaml
+version: 2
+limits:
+  gate-attempts: 3     # failed validations of one artifact; also F-PRD-LOOP's and F-SPEC-LOOP's ceiling
+  review-rounds: 3     # failed review rounds of one block
+  ticket-minutes: 180  # minutes of headless runs (`daw run`); an interactive session never counts
+```
+
+`daw.py park <ID> --question "…"` parks a question for a person, `daw.py report <ID>` shows why a
+ticket is parked, and the ticket record's row says `parked: <reason>`
+([`docs/TICKET-RECORDS.md`](TICKET-RECORDS.md)).
+
+`unpark` is a person's command: the hook refuses it in the agent's shell, so a stop waits for
+someone. That refusal reads the command's text (`daw unpark`, `daw.py unpark`, `unpark(`, an
+import of it), so it is a guard, not a sandbox: a script file written first and then run, or a
+spelling split across variables, is not matched. A `parked` cleared or set by hand, with no
+`daw unpark` or `daw park` in the journal, is still reported by the post hook.
 
 ## Working in parallel
 

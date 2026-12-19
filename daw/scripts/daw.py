@@ -3,12 +3,21 @@
 
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
+    python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
                                      [--tier T] [--json] [--repos A,B,C] [--repo .]
+    python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
+    python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
+
+`test red <BLOCK>` runs the block's Required tests with the command
+`tests.local` names and requires each to exist and fail; `test green <BLOCK>`
+runs them and then the whole suite, and requires both to pass. Each writes its
+receipt in the ticket's `receipts/` (`daw_tests`, #114). Exit: 0 = the receipt
+is written · 2 = refused · 3 = skipped, the command could not start.
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
@@ -20,6 +29,16 @@ number under `tickets.id-source: counter`, the issue it opens on the forge
 under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
 The work is `daw_tickets`'s, the one writer of a record.
+
+`park` records why a ticket waits on a person (#109): a DEFINE question, or the
+go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
+ticket's state and a journal record, commits only the ticket's folder and
+pushes it. While it is parked, every forward transition is refused naming the
+reason. `unpark` journals the answer (or the approval of the go-back), clears
+`parked`, commits and pushes; the next session reads the answer from the
+journal. `unpark` is a person's command: the hook refuses it in the agent's
+shell. The rules are `daw_park.py`'s. Exit: 0 = done · 2 = refused, with the
+reason on stderr.
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -371,6 +390,10 @@ def render(rep):
     lines.append("%d records untimed, left out" % rep["untimed"])
     models = rep["models"]
     lines.append("model: " + (models if isinstance(models, str) else ", ".join(models)))
+    if rep.get("parked"):
+        detail = rep["parked"].get("detail")
+        lines.append("parked: %s%s" % (rep["parked"].get("reason"),
+                                       (" — " + str(detail)[:300]) if detail else ""))
     if rep["not_measured"]:
         lines += ["", "Not measured on this tool"]
         lines += ["  - " + WHY[m] for m in rep["not_measured"]]
@@ -385,10 +408,22 @@ def report(repo, ticket, as_json):
         print("daw report: no ticket %s in %s" % (ticket, _state_file(repo, ticket)),
               file=sys.stderr)
         return 2
+    rep["parked"] = parked(repo, ticket)
     sys.path.insert(0, _HERE)
     import daw_worker
     print(daw_worker.scrub(json.dumps(rep, indent=2) if as_json else render(rep)))
     return 0
+
+
+def parked(repo, ticket):
+    """Why the ticket waits (#109), from `daw_park.parked_of`, the one reader;
+    None when it does not, or when this checkout has no state of it."""
+    sys.path.insert(0, _HERE)
+    import daw_park
+    try:
+        return daw_park.parked_of(repo, ticket)
+    except Exception:                                         # noqa: BLE001
+        return None
 
 
 def lease(args):
@@ -414,6 +449,35 @@ def lease(args):
     return 0
 
 
+def parking(args):
+    """`daw park` and `daw unpark`: the rules are `daw_park`'s (#109)."""
+    sys.path.insert(0, _HERE)
+    import daw_park
+    import daw_state
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        if args.cmd == "park":
+            if args.go_back:
+                said = daw_park.park_go_back(root, args.ticket)
+            else:
+                question = daw_park._clean(args.question)
+                if not question:
+                    raise daw_park.Refused("--question takes the question, in words")
+                said = daw_park.park(root, args.ticket, "question", question)
+        else:
+            said = daw_park.unpark(root, args.ticket, answer=args.answer, approve=args.approve)
+    except daw_park.Refused as why:
+        print("daw %s: %s" % (args.cmd, why), file=sys.stderr)
+        return 2
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw %s: could not finish (%s: %s); check the ticket's state on origin before "
+              "going on." % (args.cmd, type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    print(said)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="daw")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -428,6 +492,10 @@ def main(argv=None):
     show.add_argument("--repo", default=".", help="the repository (default: .)")
     show.add_argument("--workspace", default=None,
                       help="the workspace whose .daw/config.yml is the organization level")
+    test = sub.add_parser("test", help="run a block's tests: red before its code, green after")
+    test.add_argument("kind", choices=("red", "green"))
+    test.add_argument("block", type=int)
+    test.add_argument("--repo", default=".", help="the repository (default: .)")
     take = sub.add_parser("take", help="make a ticket this session's, on origin (#104)")
     take.add_argument("ticket")
     take.add_argument("--session", required=True,
@@ -472,11 +540,28 @@ def main(argv=None):
                               "registries: local clones, by path or by a name next to this "
                               "one; it writes nothing")
     listing.add_argument("--repo", default=".", help="the repository (default: .)")
+    park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")
+    park.add_argument("ticket")
+    why = park.add_mutually_exclusive_group(required=True)
+    why.add_argument("--question", default=None,
+                     help="the question a person must answer before the ticket goes on")
+    why.add_argument("--go-back", action="store_true",
+                     help="the go-back proposal in .daw-work/goback-proposal.txt waits on "
+                          "its approval")
+    park.add_argument("--repo", default=".")
+    unpark = sub.add_parser("unpark", help="answer a parked ticket and clear it (#109)")
+    unpark.add_argument("ticket")
+    how = unpark.add_mutually_exclusive_group(required=True)
+    how.add_argument("--answer", default=None, help="the answer, journaled for the next run")
+    how.add_argument("--approve", action="store_true", help="approve the parked go-back")
+    unpark.add_argument("--repo", default=".")
     args = ap.parse_args(argv)
     if args.cmd == "list":
         sys.path.insert(0, _HERE)
         import daw_list  # same directory
         return daw_list.main(args)
+    if args.cmd in ("park", "unpark"):
+        return parking(args)
     if args.cmd in ("take", "release"):
         return lease(args)
     if args.cmd == "verify":
@@ -489,6 +574,10 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+    sys.path.insert(0, _HERE)
+    if args.cmd == "test":
+        import daw_tests  # same directory
+        return daw_tests.main_test(args.kind, args.block, args.repo)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)
