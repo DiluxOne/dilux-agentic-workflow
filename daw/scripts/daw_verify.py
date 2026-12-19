@@ -378,7 +378,11 @@ def verify(root, branch, as_json=False, today=None):
         # The validators, and the resolver here, read the ticket from the
         # branch; a CI checkout is detached and names none of its own.
         os.environ[daw_state.DETACHED_BRANCH_ENV] = branch
-    if daw_state._legacy_open(root):
+    ticket = daw_state.branch_ticket(root, branch) if branch else None
+    # A branch that names a ticket with a folder is verified, whatever else
+    # the checkout holds: an open legacy state beside it must not turn the
+    # check into "not verifiable" and let the folder through unread.
+    if not ticket and daw_state._legacy_open(root):
         try:
             allowed = _setting(_live_settings(root), "verify.allow-legacy")
         except daw_config.Invalid as why:
@@ -390,7 +394,6 @@ def verify(root, branch, as_json=False, today=None):
                 % (" (allowed by verify.allow-legacy)" if allowed is True
                    else ", and verify.allow-legacy is false"))
         return run.finish(None)
-    ticket = daw_state.branch_ticket(root, branch) if branch else None
     if not ticket:
         try:
             allowed = _setting(_live_settings(root), "verify.allow-no-ticket")

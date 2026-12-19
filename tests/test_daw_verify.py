@@ -489,7 +489,7 @@ def test_c10_a_legacy_ticket_is_not_verifiable_and_passes_only_where_allowed(rep
     if allow is not None:
         P.write(repo, ".daw/config.yml", "version: 2\nverify:\n  allow-legacy: %s\n" % allow)
     commit_all(repo, "chore: a legacy ticket")
-    r = verify(repo)
+    r = verify(repo, branch="fix/OLD-1-old-bug")
     verdict = "PASS" if allow is None else "FAIL"
     assert r.returncode == (0 if allow is None else 1), r.stdout[-3000:]
     got = [ln for ln in lines(r, verdict) if ln.startswith(verdict + " V5-legacy")]
@@ -503,3 +503,18 @@ def test_c10_every_verify_test_runs_on_temporary_repositories_and_fake_forges():
     assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src)
     assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "AZURE" + "_DEVOPS")), src)
     assert "FakeCLI(tmp_path, monkeypatch)" in src and "tmp_path_factory.mktemp(" in src
+
+
+def test_c10_an_open_legacy_state_does_not_excuse_the_ticket_the_branch_names(repo):
+    """V5 is for a ticket with no folder. A pull request that adds an open
+    legacy state beside its ticket's folder has that folder verified anyway."""
+    P.write(repo, ".daw-state.json", json.dumps({"phase": "CODE", "tier": "FIX",
+                                                 "ticket": "OLD-1", "history": []}))
+    with open(repo / P.SPEC, "a", encoding="utf-8") as fh:
+        fh.write("\nOne more sentence nobody validated.\n")
+    commit_all(repo, "chore: a legacy state, and the spec edited")
+    r = verify(repo)
+    assert r.returncode != 0, r.stdout[-3000:]
+    assert not any("V5-legacy" in ln and "not verifiable" in ln for ln in r.stdout.splitlines())
+    assert any("V1-receipt" in ln and "spec-validated-" in ln for ln in lines(r, "FAIL")), \
+        r.stdout[-2000:]
