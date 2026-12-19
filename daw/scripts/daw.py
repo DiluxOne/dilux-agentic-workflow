@@ -391,7 +391,9 @@ def report(repo, ticket, as_json):
               file=sys.stderr)
         return 2
     rep["parked"] = parked(repo, ticket)
-    print(json.dumps(rep, indent=2) if as_json else render(rep))
+    sys.path.insert(0, _HERE)
+    import daw_worker
+    print(daw_worker.scrub(json.dumps(rep, indent=2) if as_json else render(rep)))
     return 0
 
 

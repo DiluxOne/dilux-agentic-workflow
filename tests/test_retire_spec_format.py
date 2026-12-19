@@ -404,7 +404,7 @@ def test_c3_the_effective_config_has_no_spec_format(tmp_path, monkeypatch, capsy
     (repo / ".daw" / "config.yml").write_text("version: 2\nspec-format: daw\nforge: azure\n")
     mod = config_module()
     data = mod.load(str(repo))
-    assert {k: v for k, v in data.items() if k not in ("tickets", "verify", "limits")} == {"version": 2, "forge": "azure"}, data
+    assert {k: v for k, v in data.items() if k not in ("tickets", "verify", "limits", "run")} == {"version": 2, "forge": "azure"}, data
     assert "spec-format" in capsys.readouterr().err
     assert not hasattr(mod, "spec_format"), "daw_config.spec_format() is still there to read"
 
@@ -479,7 +479,7 @@ def test_c4_init_writes_only_the_version_and_lays_out_openspec(tmp_path):
     assert (repo / "openspec" / "project.md").is_file()
     assert (repo / "openspec" / "specs").is_dir() and (repo / "openspec" / "changes").is_dir()
     assert "openspec init" in out.stdout, "init does not suggest `openspec init`: " + out.stdout
-    assert {k: v for k, v in config_module().load(str(repo)).items() if k not in ("tickets", "verify", "limits")} == {
+    assert {k: v for k, v in config_module().load(str(repo)).items() if k not in ("tickets", "verify", "limits", "run")} == {
         "version": 1}
 
 
