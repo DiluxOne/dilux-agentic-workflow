@@ -308,3 +308,31 @@ def test_c1_an_azure_family_is_read_from_the_forge_and_never_cloned(tmp_path, mo
     assert fakes.calls("gh") == [], "an Azure family asked gh: %s" % fakes.calls("gh")
     assert not any("clone" in c for c in fakes.calls("git")), fakes.calls("git")
     assert not list(siblings.iterdir()), list(siblings.iterdir())
+
+
+def test_c2_github_reads_the_default_branch_the_forge_names(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).git().add("az", {}).add("gh", _gh_family({
+        "ws": (SHA_WS, {"daw-family.md": MAP}),
+        "beta": (SHA_BETA, {"AGENTS.md": "# beta\n\n" + _fam_section()}),
+    }, branch="trunk"))
+    r, data, _ = _run_gather(tmp_path, "acme/ws")
+    assert r.returncode == 0, r.stdout + r.stderr
+    beta = [m for m in data["members"] if m["name"] == "beta"][0]
+    assert beta["sha"] == SHA_BETA[:7] and beta["state"] == "forge", beta
+    calls = [" ".join(c) for c in fakes.calls("gh")]
+    assert "api repos/acme/beta/commits/trunk --jq .sha" in calls, calls
+    assert not any("/commits/main" in c or "per_page" in c for c in calls), calls
+
+
+def test_c2_azure_reads_the_default_branch_the_forge_names(tmp_path, monkeypatch):
+    fakes = FakeCLI(tmp_path, monkeypatch).git().add("gh", {}).add("az", _az_family({
+        "ws": (SHA_WS, {"daw-family.md": MAP}),
+        "beta": (SHA_BETA, {"AGENTS.md": "# beta\n\n" + _fam_section("acme/Shop/ws")}),
+    }, branch="trunk"))
+    r, data, _ = _run_gather(tmp_path, "acme/Shop/ws")
+    assert r.returncode == 0, r.stdout + r.stderr
+    beta = [m for m in data["members"] if m["name"] == "beta"][0]
+    assert beta["sha"] == SHA_BETA[:7] and beta["state"] == "forge", beta
+    refs = [" ".join(c) for c in fakes.calls("az") if c[:3] == ["repos", "ref", "list"]]
+    assert any("--repository beta" in c and "--filter heads/trunk" in c for c in refs), refs
+    assert not any("heads/main" in c for c in refs), refs
