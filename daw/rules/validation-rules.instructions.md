@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.20.0
+version: 1.21.0
 ---
 
 # Validation Rules — Central Catalog
@@ -354,6 +354,7 @@ To suppress a Medium finding as a false positive or an accepted risk:
 | F-VER-04 | No sad-path tests | **Every endpoint or function accepting input must have at least one test with invalid input.** If there are only happy-path tests → FAIL. | The worst bugs live in edge cases and sad paths. Testing only the happy path tests only 20% of the real behavior. |
 | F-VER-05 | Lint/type checker fails | If the project has a linter or type checker configured and there are errors → FAIL. | Lint/type errors indicate code that can fail at runtime. You cannot verify code that does not compile or pass lint. |
 | F-VER-06 | Spec tests not implemented | **Every test listed in the spec must exist and pass.** If the spec says "test: creating a product with an empty name returns 400" and that test does not exist → FAIL. The names are read **only from the spec's `Required tests`**, and only names: a path is not a test. Reading the whole document counted `tests/fakes.py` — which holds no test — among the promises, and round 6 watched the FAIL be closed by adding the file names to the report, which is what the rule had misread. **On FIX** the tests are the bullets under the fix-plan's `## Tests`: one that opens with a `test_x` name is held to that name, and one that is only a description is held to its position, `Test N` (`Test 1` is the regression test the template lists first), not on a failing line. A sentence has no stable name, and matching its words would break on any rewording. A missing or failing test is a FAIL that names it. | The spec's tests are quality commitments the user approved. Not implementing them is breaching the spec. |
+| F-VER-07 | Block tests not proven by a run | **Every block of the spec needs a green receipt that `daw test green <block>` wrote** (`daw/tickets/<ID>/receipts/test-green-<N>.json`, witnessed in the ticket's journal): it ran the block's Required tests and then the whole suite with `tests.local.command`, and both passed. The receipt records the sha256 of every production file of every block; a file whose bytes changed since makes it **stale** → FAIL naming the file, until `daw test green` runs again. A block with no receipt, or one the journal does not witness → FAIL. A `skipped` receipt (the command could not start) or no `tests.local.command` at all is **not proven**: FAIL under `tests.local.required: true`, a warning otherwise. | The other rules read the model's report of its run; this one reads a run DAW made with the command the project declared. Bytes rather than times, so a write through the shell, which the pre hook cannot stop (`docs/RATIONALE.md` decision 11), still makes the receipt stale. |
 
 ### WARNING rules
 
@@ -369,14 +370,42 @@ To suppress a Medium finding as a false positive or an accepted risk:
 **Applies in:** the CODE phase, before the `tests` gate is claimed.
 **Artifact:** `docs/daw/reports/tests-{ticket}.md`.
 
-**DAW does not run your suite, and this section does not pretend otherwise.** It does not know
-whether this is pytest or jest or a monorepo with five runners, in what directory, with which
-environment; being wrong about that in somebody else's repository is what `docs/RATIONALE.md`
-decision 2 refuses. The numbers below are the model's account of a run it did.
+**This section judges the model's report, not a run DAW made.** DAW runs the project's tests itself
+only through the command the project declares (`tests.local`: `daw test red|green <block>`, read by
+the pre hook and by F-VER-07 in §5). The numbers below, coverage and the counts, are still the
+model's account of a run it did: guessing a runner, a directory or an environment in somebody
+else's repository is what `docs/RATIONALE.md` decision 2 refuses.
 
 What stops being optional is the account. `tests: true` used to be a sentence — no runner, no
 command, no numbers, no names, nothing anyone could reproduce or act on. These rules make the report
 a document; whether it is a true document remains the reader's judgement, and every run says so.
+
+### The runs DAW makes (`daw test`, #114)
+
+With `tests.local.command` set in `.daw/config.yml`, DAW runs the tests itself, as an argument list
+with no shell and `tests.local.timeout-minutes` as its limit:
+
+- **`daw test red <N>`**, before Block N's code: every test the block's **Required tests** names
+  (the bullet's first token in backticks, e.g. `` `tests/test_x.py::test_y` ``) must exist (its
+  file matches `tests.local.paths`, is on disk and holds the test's name) and, run alone, must
+  fail. A missing test exits 2 naming it and writes no receipt; a test that already passes, or
+  one that times out, is refused. A bare name (`` `test_y` ``) is looked for in the block's test
+  files and, when `select` hands `{tests}` over as positional arguments (pytest's `{tests}`, not
+  go's `-run {tests}`), is passed as `path::name` of the file that holds it, so the runner never
+  reads it as a path it cannot find. Under an option (`-run {tests}`, or the npm proposal's
+  `--testNamePattern={tests}`) the runner selects by name, so `path::name` reaches it as the name
+  alone. The receipt `test-red-<N>.json` records the command, the selection, the exit code,
+  the duration and the failing tests.
+- **The pre hook**, in CODE: a write to a production file of the block in progress (a file the
+  block lists that does not match `tests.local.paths`; the block after the last `block` record of
+  the journal) is refused, naming the block and `daw test red <N>`, until that red receipt
+  exists and the journal witnesses it.
+- **`daw test green <N>`**, before the block is marked done: the block's tests together, then the
+  whole command with no selection, must pass; a failure exits 2 quoting the runner's lines that
+  name it. Its receipt is what F-VER-07 reads.
+- **Skipped**: a command that cannot start (not found, not executable, exit 126 or 127) leaves a
+  `skipped` receipt and exit 3. It is not proven: the pre hook and F-VER-07 refuse it under
+  `tests.local.required: true` and report it otherwise.
 
 ### FAIL rules
 
@@ -446,9 +475,9 @@ orders instead — a document no gate reads, competing with the spec for authori
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
-| Module Verify | 6 | 3 | 9 |
+| Module Verify | 7 | 3 | 10 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **73** | **18** | **91** |
+| **Total** | **74** | **18** | **92** |
 
 ---
 

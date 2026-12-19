@@ -132,8 +132,12 @@ forged by the party doing the work. A required status check is the same idea in 
 uses daily: you cannot merge until CI reports the check, and you cannot report it for CI.
 
 **What none of them attest is that the work is right, and the distinction is the whole design.**
-DAW does not run your suite and does not scan your code. The `tests` receipt says the account of the
-run is complete — the runner and the exact command named, the counts adding up, every failure
+DAW does not scan your code. It runs your tests only through the command your project declares
+(`tests.local` in `.daw/config.yml`): `daw test red <block>` shows a block's tests exist and fail
+before its code is written, which the pre hook asks for, and `daw test green <block>` shows they and
+the whole suite pass, which VERIFY asks for (F-VER-07) and calls stale once a production file
+changes after it. Coverage and the counts are still the model's report: the `tests` receipt says
+the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
 identified, three coverage numbers against a floor quoted from your project, every skip explained.
 The `sast` receipt says the report judged every catalogued category, located what it found, and did
 not declare PASSED above a Critical. The `verify` receipt says the verdict accounts for every

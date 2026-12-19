@@ -3,10 +3,17 @@
 
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
+    python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+
+`test red <BLOCK>` runs the block's Required tests with the command
+`tests.local` names and requires each to exist and fail; `test green <BLOCK>`
+runs them and then the whole suite, and requires both to pass. Each writes its
+receipt in the ticket's `receipts/` (`daw_tests`, #114). Exit: 0 = the receipt
+is written · 2 = refused · 3 = skipped, the command could not start.
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
@@ -418,6 +425,10 @@ def main(argv=None):
     show.add_argument("--repo", default=".", help="the repository (default: .)")
     show.add_argument("--workspace", default=None,
                       help="the workspace whose .daw/config.yml is the organization level")
+    test = sub.add_parser("test", help="run a block's tests: red before its code, green after")
+    test.add_argument("kind", choices=("red", "green"))
+    test.add_argument("block", type=int)
+    test.add_argument("--repo", default=".", help="the repository (default: .)")
     take = sub.add_parser("take", help="make a ticket this session's, on origin (#104)")
     take.add_argument("ticket")
     take.add_argument("--session", required=True,
@@ -459,6 +470,10 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+    sys.path.insert(0, _HERE)
+    if args.cmd == "test":
+        import daw_tests  # same directory
+        return daw_tests.main_test(args.kind, args.block, args.repo)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)

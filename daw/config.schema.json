@@ -19,6 +19,56 @@
       "x-daw-levels": ["organization", "repository"],
       "x-daw-merge": "own"
     },
+    "tests": {
+      "description": "The project's own tests, which DAW runs (#114): `daw test red <block>` before a block's code and `daw test green <block>` after it, each leaving a receipt in the ticket's `receipts/`.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own",
+      "properties": {
+        "local": {
+          "description": "How the tests run on this machine. Unset `command`: DAW runs nothing, the pre hook does not ask for red receipts, and VERIFY reports the tests as not proven (a refusal under `required: true`).",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "own",
+          "properties": {
+            "command": {
+              "description": "The command that runs the whole suite, run as an argument list (split like a shell would, never through a shell) from the repository's root, e.g. `python3 -m pytest`.",
+              "type": "string",
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "select": {
+              "description": "What is added to `command` to run only some tests: `{tests}` is replaced by the test identifiers the spec's Required tests name, each its own argument, e.g. `{tests}` for pytest or `-run {tests}` for go.",
+              "type": "string",
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "timeout-minutes": {
+              "description": "How long one run may take, in minutes, before DAW kills it (10 when unset); a run killed is a failure, never a skip.",
+              "type": "integer",
+              "minimum": 1,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "paths": {
+              "description": "Globs (`**` is any number of folders) of the test files: a file a block lists that matches one is a test file, and every other file it lists is production, which the pre hook guards until the block's red receipt exists.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "required": {
+              "description": "true: a test run that could not start (`skipped`), or no `command` at all, is not proven, and the pre hook and VERIFY refuse it. false, or unset: it is reported. Loosest first, so a repository may only make it stricter.",
+              "enum": [false, true],
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "stricter-enum"
+            }
+          }
+        }
+      }
+    },
     "verify": {
       "description": "What `daw verify`, the pull request check of a target repository, lets through (docs/CI.md).",
       "type": "object",

@@ -121,7 +121,8 @@ hand does not get around it. Edit the document after validating and its receipt 
 hash is of the bytes, not of the filename.
 
 **What they do not attest is that the work is right, and that distinction is the whole design.** DAW
-does not run your suite and does not scan your code. The `tests` receipt says the account of the run
+does not scan your code, and runs your tests only through the command `tests.local` declares
+(`daw test red|green <block>`, read by the pre hook and VERIFY's F-VER-07). The `tests` receipt says the account of the run
 is complete — runner, exact command, counts that add up, failures named, three coverage numbers
 against a floor quoted from your project, skips explained. The `sast` receipt says the report judged
 every catalogued category and did not declare PASSED above a Critical. **A complete report can still

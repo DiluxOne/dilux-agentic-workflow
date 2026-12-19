@@ -498,6 +498,11 @@ refusing to ship.
 - **FIRST action:** `/daw-validate-arch` BEFORE writing code.
 - **Per block:** dispatch `daw-implementer`, then review in two stages (`daw-module-verifier` for
   spec compliance, `daw-arch-auditor` for quality). Details in `.daw/rules/code.instructions.md`.
+  With `tests.local` set, the block's tests are written first and
+  `python3 .daw/scripts/daw.py test red <N>` runs them before any production file of the block is
+  written (the pre hook refuses that write until the red receipt exists), and
+  `python3 .daw/scripts/daw.py test green <N>` passes before the block is marked done. Before
+  `/daw-verify-module`, run `test green` again for any block whose receipt went stale (F-VER-07).
 - **On finishing:** `/daw-test` → PASS + `/daw-security-sast` → PASS (BLOCKING GATE).
 - **Exit:** `tests` and `sast` gates present + user confirms (not under `minimal` — see § Autonomy) → `phase`→`VERIFY`.
 

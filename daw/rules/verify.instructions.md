@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.1.0
+version: 2.2.0
 ---
 
 # Phase 4: VERIFY
@@ -14,7 +14,7 @@ Read the state's `tier` to determine your behavior.
 ## Step 1: Module Verification
 
 1. Run `daw-verify-module`, applying **every rule in section 5 of
-   `.daw/rules/validation-rules.instructions.md`** (F-VER-01 to F-VER-06, W-VER-01 to W-VER-03).
+   `.daw/rules/validation-rules.instructions.md`** (F-VER-01 to F-VER-07, W-VER-01 to W-VER-03).
    This skill verifies:
    - Every AC in the PRD has a passing test (F-VER-01 — FAIL if missing). On FIX with no PRD for
      the ticket, the fix-plan's steps and tests are the contract, and F-VER-01 says so; a PRD that
@@ -60,9 +60,10 @@ Then run `.daw/scripts/validate_verify.py` over it. A PASSED run writes
 `.daw-sessions/verify-validated-<hash>` and **the `verify` gate asks for it**, so VERIFY→CLOSEOUT no
 longer rests on the boolean alone. What that receipt attests is that the verdict is **complete** —
 no acceptance criterion missing, no block unaccounted for, the three coverage numbers stated and
-above the floor, lint and the sad paths answered. It does not attest that the tests pass: DAW does
-not run your suite (`docs/RATIONALE.md` decisions 2 and 16), and the numbers stay your report of
-what you ran. Say that to the user rather than letting the receipt imply more.
+above the floor, lint and the sad paths answered. The tests passing is attested only by F-VER-07,
+which reads the green receipts `daw test green <block>` wrote by running `tests.local.command`, and
+refuses one a production file changed after; the coverage numbers and counts stay your report of
+what you ran (`docs/RATIONALE.md` decisions 2 and 16). Say that to the user rather than letting the receipt imply more.
 
 A gate whose only trace is `true` in the state cannot be read six months later. This is the
 phase whose verdict is worth the most in writing, because it is the one that says whether what

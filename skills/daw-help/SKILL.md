@@ -84,8 +84,9 @@ current bytes (the PRD, the spec, the threat model, the SAST report, the test ru
 verification verdict); `commit` asks git; `pr` asks the forge. Editing the document after validating
 it stops the receipt matching.
 
-**What that does not say:** DAW does not run your suite and does not scan your code. The receipts
-attest that the *report* is complete — not that the work it describes was done right. A complete
+**What that does not say:** DAW does not scan your code, and it runs your tests only through the
+command `tests.local` declares (`daw test red|green <block>`, whose receipts the pre hook and
+VERIFY's F-VER-07 read). The other receipts attest that the *report* is complete — not that the work it describes was done right. A complete
 report can still be a false one; what it can no longer be is absent or vague.
 
 ## 2c. Who works a ticket
