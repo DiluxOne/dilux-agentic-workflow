@@ -3,8 +3,9 @@
 `find` reads the `## Repo family` section of the committed AGENTS.md and says
 the workspace (in the forge's own form), that the repository has no family
 (standalone, or the workspace itself), or that the section is invalid (not a
-slug, or two families). The three family scripts use the same parser, and an
-Azure DevOps workspace is refused there, naming #90, instead of reaching `gh`.
+slug, or two families). The family scripts use the same parser. The catalog
+and the legacy index refuse an Azure DevOps workspace, naming #90, instead of
+reaching `gh`; the impact read asks the forge layer, on either forge (#90).
 """
 import os
 import subprocess
