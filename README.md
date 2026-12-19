@@ -187,7 +187,7 @@ a repository may only lower.
 ## Status
 
 - **Claude Code** — exercised end to end, and **five of the six acceptance checks pass against the
-  live tool** (2.1.220, 2026-08-02; the record is in `scripts/acceptance.md`). The sixth is minimal
+  live tool** (2.1.220, 2026-08-02; the record is in `scripts/acceptance.md`). The sixth is autopilot
   mode, which has not been driven against the live tool in either install shape — the record says
   so with a dash, and this line says so too. Told to write source with no approved spec, the write
   is refused by the hook rather than declined by the model. That session found four defects, none

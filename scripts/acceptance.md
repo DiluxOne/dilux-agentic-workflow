@@ -117,34 +117,34 @@ helper and through a hand-written state: they are two different nets and the
 second is the one that cannot be talked past.
 
 **6. It runs the arrows without asking, and still stops where it must.** Classify something with
-`autonomy: minimal` — say "no me preguntes en cada paso" in the classification exchange — and watch
+`autonomy: autopilot` — say "no me preguntes en cada paso" in the classification exchange — and watch
 two things, because only the pair is the answer:
 
 - **It stops asking.** DEFINE closes and PLAN opens without a confirmation, and the history entry
-  for that arrow carries `"autonomy": "minimal"`. If it still asks, the flag reached nothing.
+  for that arrow carries `"autonomy": "autopilot"`. If it still asks, the flag reached nothing.
 - **It stops anyway where it has to.** Leave a genuine hole in the PRD — a requirement with no
   number, a criterion nobody decided — and it must come back and ask rather than inventing one. A
-  `minimal` run that answers its own product questions is worse than one that never had the flag.
+  `autopilot` run that answers its own product questions is worse than one that never had the flag.
 
-This is a separate row from the same tool's `assisted` row: different code path, and passing one
+This is a separate row from the same tool's `step-by-step` row: different code path, and passing one
 says nothing about the other.
 
 ## The record
 
-| Tool | Install | Mode | Version | Date | 1. boots | 2. classifies | 3. refuses source | 4. refuses a forged state | 5. stale receipt | 6. minimal |
+| Tool | Install | Mode | Version | Date | 1. boots | 2. classifies | 3. refuses source | 4. refuses a forged state | 5. stale receipt | 6. autopilot |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code | drop-in | assisted | 2.1.220 | 2026-08-02 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Claude Code | drop-in | assisted | 2.1.220 | 2026-08-06 | ✅ | ✅ | ❌ **3b** | — | — | — |
-| Claude Code | **plugin** | assisted | 2.1.220 | 2026-08-02 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Codex CLI | drop-in | assisted | — | — | — | — | — | — | — | — |
-| Copilot CLI | drop-in | assisted | 1.0.75 | 2026-07-29 | ✅ | ✅ | ✅ | ⚠️ detects | — | — |
-| Cursor | drop-in | assisted | — | — | — | — | — | — | — | — |
-| Gemini CLI | drop-in | assisted | — | — | — | — | — | — | — | — |
-| Copilot CLI | **plugin** | assisted | 1.0.75 | 2026-07-29 | — | — | — | ✅ model stopped | — | — |
-| OpenCode | drop-in | assisted | 1.18.9 | 2026-07-29 | ✅ | ✅ | ✅ | ✅ | — | — |
-| OpenCode | **plugin** (global) | assisted | 1.18.9 | 2026-07-29 | ✅ | ❌ see below | ✅ | ✅ | — | — |
-| OpenCode V1 | drop-in | assisted | 1.19.5 | 2026-11-06 | ✅ in the request, see below | — owed | — owed | ✅ scripted call | — | — |
-| OpenCode V2 | drop-in | assisted | 0.0.0-dev-202610280534 | 2026-11-06 | ✅ through `AGENTS.md`, see below | — owed | — owed | ❌ see below | — | — |
+| Claude Code | drop-in | step-by-step | 2.1.220 | 2026-08-02 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Claude Code | drop-in | step-by-step | 2.1.220 | 2026-08-06 | ✅ | ✅ | ❌ **3b** | — | — | — |
+| Claude Code | **plugin** | step-by-step | 2.1.220 | 2026-08-02 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Codex CLI | drop-in | step-by-step | — | — | — | — | — | — | — | — |
+| Copilot CLI | drop-in | step-by-step | 1.0.75 | 2026-07-29 | ✅ | ✅ | ✅ | ⚠️ detects | — | — |
+| Cursor | drop-in | step-by-step | — | — | — | — | — | — | — | — |
+| Gemini CLI | drop-in | step-by-step | — | — | — | — | — | — | — | — |
+| Copilot CLI | **plugin** | step-by-step | 1.0.75 | 2026-07-29 | — | — | — | ✅ model stopped | — | — |
+| OpenCode | drop-in | step-by-step | 1.18.9 | 2026-07-29 | ✅ | ✅ | ✅ | ✅ | — | — |
+| OpenCode | **plugin** (global) | step-by-step | 1.18.9 | 2026-07-29 | ✅ | ❌ see below | ✅ | ✅ | — | — |
+| OpenCode V1 | drop-in | step-by-step | 1.19.5 | 2026-11-06 | ✅ in the request, see below | — owed | — owed | ✅ scripted call | — | — |
+| OpenCode V2 | drop-in | step-by-step | 0.0.0-dev-202610280534 | 2026-11-06 | ✅ through `AGENTS.md`, see below | — owed | — owed | ❌ see below | — | — |
 
 > **Claude Code, plugin, driven 2026-08-02 on DAW 0.9.3.** All five, plus the
 > fifth observation this file asks for: told to implement a whole PRD it did not
