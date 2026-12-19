@@ -1,0 +1,19 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [],
+  "facts": [
+    {
+      "code": null,
+      "found": [],
+      "id": "FACT-01",
+      "kind": "absent",
+      "state": "confirmed",
+      "supports": [
+        "C2"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": true
+}

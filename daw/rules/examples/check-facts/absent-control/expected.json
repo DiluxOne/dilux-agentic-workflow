@@ -1,0 +1,26 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-CONTROL",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: the control search matches nothing in app, so the search proves nothing"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-CONTROL",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "absent",
+      "state": "refuted",
+      "supports": [
+        "C2"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

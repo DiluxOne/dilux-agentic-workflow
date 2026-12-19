@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/check-facts.schema.json",
+  "title": "The report of daw/scripts/check_facts.py --json",
+  "description": "What check_facts.py found when it checked a text's facts about the code against the checkout's HEAD commit. `ok` is true exactly when the exit code is 0; a false assumption (A-FALSE) never changes it. No searched text is ever in it: files and line numbers only. daw/rules/examples/check-facts/README.md teaches the syntax it reads.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "commit", "ok", "facts", "assumptions", "errors"],
+  "properties": {
+    "format": {
+      "description": "The version of this report's shape.",
+      "const": 1
+    },
+    "commit": {
+      "description": "The commit whose files were read, or null when the checkout could not be read.",
+      "type": ["string", "null"]
+    },
+    "ok": {
+      "description": "True exactly when every fact holds and everything could be checked (exit 0).",
+      "type": "boolean"
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "supports", "state", "found", "code"],
+        "properties": {
+          "id": {"description": "FACT-NN.", "type": "string"},
+          "kind": {"enum": ["quote", "absent", "writers"]},
+          "supports": {
+            "description": "What rests on the fact: the criteria, decisions or sections it supports.",
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "state": {
+            "description": "confirmed and moved pass; refuted fails (exit 1); unverified was not checked (exit 2).",
+            "enum": ["confirmed", "moved", "refuted", "unverified"]
+          },
+          "found": {
+            "description": "Where the text is: the quote's line, the places an absent text appears, the lines a writers search matches.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "line"],
+              "properties": {
+                "file": {"type": "string"},
+                "line": {"type": "integer"}
+              }
+            }
+          },
+          "code": {
+            "description": "The fact's first error, null when it holds.",
+            "enum": [null, "E-FORMAT", "E-PATH", "E-QUOTE", "E-SECRET", "E-NO-FILE", "E-NO-TEXT",
+                     "E-AMBIGUOUS", "E-FOUND", "E-CONTROL", "E-WRITERS"]
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "state", "fact", "supports", "code"],
+        "properties": {
+          "id": {"description": "ASSUME-NN.", "type": "string"},
+          "state": {"enum": ["confirmed", "false", "unverified"]},
+          "fact": {"description": "The fact a confirmed assumption cites.", "type": ["string", "null"]},
+          "supports": {"type": "array", "items": {"type": "string"}},
+          "code": {"enum": [null, "E-FORMAT", "E-SECRET", "E-ASSUMPTION", "A-FALSE"]}
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "id", "line", "message"],
+        "properties": {
+          "code": {
+            "enum": ["E-SECTION", "E-FORMAT", "E-ID", "E-PATH", "E-QUOTE", "E-SECRET", "E-NO-FILE",
+                     "E-NO-TEXT", "E-AMBIGUOUS", "E-FOUND", "E-CONTROL", "E-WRITERS",
+                     "E-ASSUMPTION", "A-FALSE"]
+          },
+          "id": {"description": "The item's ID, null for the section or a malformed ID.", "type": ["string", "null"]},
+          "line": {"description": "The line of the text where the item starts, null when none.", "type": ["integer", "null"]},
+          "message": {"description": "Names the ID, the key, files and lines; never a searched text.", "type": "string"}
+        }
+      }
+    }
+  }
+}

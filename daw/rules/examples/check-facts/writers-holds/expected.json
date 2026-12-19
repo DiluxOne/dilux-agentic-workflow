@@ -1,0 +1,28 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [],
+  "facts": [
+    {
+      "code": null,
+      "found": [
+        {
+          "file": "app/report.py",
+          "line": 5
+        },
+        {
+          "file": "app/store.py",
+          "line": 6
+        }
+      ],
+      "id": "FACT-01",
+      "kind": "writers",
+      "state": "confirmed",
+      "supports": [
+        "C3"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": true
+}

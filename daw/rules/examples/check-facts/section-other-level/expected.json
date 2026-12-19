@@ -1,0 +1,34 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [],
+  "facts": [
+    {
+      "code": null,
+      "found": [
+        {
+          "file": "app/main.py",
+          "line": 6
+        }
+      ],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "confirmed",
+      "supports": [
+        "C1"
+      ]
+    },
+    {
+      "code": null,
+      "found": [],
+      "id": "FACT-02",
+      "kind": "absent",
+      "state": "confirmed",
+      "supports": [
+        "C2"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": true
+}

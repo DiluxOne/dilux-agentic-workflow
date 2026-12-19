@@ -1,0 +1,59 @@
+{
+  "assumptions": [
+    {
+      "code": null,
+      "fact": "FACT-01",
+      "id": "ASSUME-01",
+      "state": "confirmed",
+      "supports": [
+        "C5"
+      ]
+    },
+    {
+      "code": "A-FALSE",
+      "fact": null,
+      "id": "ASSUME-02",
+      "state": "false",
+      "supports": [
+        "C5"
+      ]
+    },
+    {
+      "code": null,
+      "fact": null,
+      "id": "ASSUME-03",
+      "state": "unverified",
+      "supports": [
+        "C5"
+      ]
+    }
+  ],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "A-FALSE",
+      "id": "ASSUME-02",
+      "line": 13,
+      "message": "ASSUME-02: written as false"
+    }
+  ],
+  "facts": [
+    {
+      "code": null,
+      "found": [
+        {
+          "file": "app/main.py",
+          "line": 6
+        }
+      ],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "confirmed",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": true
+}
