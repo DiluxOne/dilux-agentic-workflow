@@ -1443,10 +1443,10 @@ MUTATIONS = [
     # this injects.
     ("CLASSIFY appends its entry without being told to stamp the ticket",
      edit("daw/rules/classify.instructions.md",
-          "(or → DISCOVERY, or → FREE), **stamped\n     with `ticket` and `tier`** "
+          "(or → FREE), **stamped\n     with `ticket` and `tier`** "
           "(see `.daw/rules/state.instructions.md`). This is the first entry\n"
           "     that can carry a ticket — the one before it left IDLE, where there was none yet.",
-          "(or → DISCOVERY, or → FREE).")),
+          "(or → FREE).")),
     ("a phase appends to history without being told what to stamp on the entry",
      edit("daw/rules/verify.instructions.md",
           "transition VERIFY \u2192 CLOSEOUT, **stamped with `ticket` and `tier`** "

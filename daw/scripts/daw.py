@@ -518,7 +518,8 @@ def main(argv=None):
     check.add_argument("--today", default=None, help=argparse.SUPPRESS)
     new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
     new.add_argument("--tier", required=True,
-                     help="FEATURE, FIX, QUICK-FIX or DISCOVERY (FREE takes no ID)")
+                     help="FEATURE, FIX or QUICK-FIX (FREE takes no ID; to think about "
+                          "something rather than change it, /daw-explore)")
     new.add_argument("--title", required=True, help="the ticket's one-line name")
     new.add_argument("--issue", default=None,
                      help="the number of an issue already opened: its record is written "

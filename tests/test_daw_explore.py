@@ -365,3 +365,71 @@ def test_c4_inside_a_ticket_explore_prints_the_ticket_s_notes(tmp_path, env):
     r = daw(repo, "explore")
     assert r.returncode == 0, r.stderr
     assert "# found" in r.stdout
+
+
+# ── C5: DISCOVERY is refused for a new ticket, naming /daw-explore ───────────
+
+@pytest.mark.parametrize("extra", [[], ["--issue", "5"]])
+def test_c5_daw_new_refuses_discovery_naming_the_skill(tmp_path, env, extra):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    r = daw(repo, "new", "--tier", "DISCOVERY", "--title", "a question", *extra)
+    assert r.returncode == 2
+    assert "/daw-explore" in r.stderr, r.stderr
+    assert records(origin) == []
+    assert git(origin, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+def test_c5_the_graph_has_no_way_into_discovery_and_keeps_its_close():
+    with open(GRAPH) as fh:
+        graph = json.load(fh)
+    tier = graph["tiers"]["DISCOVERY"]
+    assert "CLASSIFY->DISCOVERY" not in tier
+    assert tier["DISCOVERY->IDLE"]["gates"] == ["commit", "pr"]
+    for name, edges in graph["tiers"].items():
+        assert not any(k.endswith("->DISCOVERY") for k in edges), name
+
+
+def test_c5_the_validator_refuses_entering_discovery_naming_the_skill():
+    vt = _vt()
+    with open(GRAPH) as fh:
+        graph = json.load(fh)
+    stamp = "2026-01-01T00:00:00Z"
+    old = {"phase": "CLASSIFY", "tier": None, "ticket": None, "gates": {},
+           "history": [{"from": "IDLE", "to": "CLASSIFY", "timestamp": stamp,
+                        "action": "classify: a question"}]}
+    new = json.loads(json.dumps(old))
+    new.update({"phase": "DISCOVERY", "tier": "DISCOVERY", "ticket": "DISC-001",
+                "title": "a question"})
+    new["history"].append({"from": "CLASSIFY", "to": "DISCOVERY", "timestamp": stamp,
+                           "action": "classified: an idea", "tier": "DISCOVERY",
+                           "ticket": "DISC-001"})
+    with pytest.raises(vt.Block) as exc:
+        vt.validate(old, new, graph)
+    assert "/daw-explore" in str(exc.value), str(exc.value)
+
+
+def test_c5_transition_to_discovery_is_refused_naming_the_skill(tmp_path, env):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from registry_seed import seed
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    seed(repo, "DISC-001")
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    r = transition(repo, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", "DISC-001",
+                   "--title", "a question", "--branch-name", "a-question",
+                   "--action", "classified: an idea", "--write")
+    assert r.returncode != 0
+    assert "/daw-explore" in r.stderr + r.stdout, r.stderr
+    assert not (repo / "daw" / "tickets" / "DISC-001").exists()
+
+
+def test_c5_classify_offers_the_skill_and_has_no_discovery_tier():
+    with open(os.path.join(ROOT, "daw", "rules", "classify.instructions.md")) as fh:
+        text = fh.read()
+    assert "/daw-explore" in text
+    rows = [l for l in text.splitlines() if l.startswith("|") and "DISCOVERY" in l
+            and "/daw-explore" not in l]
+    assert rows == [], rows
+    assert os.path.isfile(os.path.join(ROOT, "skills", "daw-explore", "SKILL.md"))

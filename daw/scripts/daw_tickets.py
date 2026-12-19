@@ -64,6 +64,11 @@ TIMEOUT = 60
 
 # The ID's prefix for each tier. FREE takes no ID.
 PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DISC"}
+# DISCOVERY keeps its prefix, so its records still read and its IDs are never
+# given out again; no new ticket is born in it (#160).
+RETIRED = {"DISCOVERY": "DISCOVERY is no longer a tier for a new ticket: to think about "
+                        "something rather than change it, run `/daw-explore`; it ends with "
+                        "the tickets the user approves, created as FEATURE, FIX or QUICK-FIX"}
 ID_SOURCES = ("issue", "counter")
 STATUSES = ("pending", "active", "done")
 TABLE_HEAD = "| Repo | Depends on | Status |"
@@ -650,8 +655,10 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None):
     root = os.path.abspath(root)
     if tier == "FREE":
         raise Failed("FREE takes no ticket ID: a FREE request has no record")
+    if tier in RETIRED:
+        raise Failed(RETIRED[tier])
     if tier not in PREFIX:
-        raise Failed("the tier %r is not FEATURE, FIX, QUICK-FIX or DISCOVERY" % (tier,))
+        raise Failed("the tier %r is not FEATURE, FIX or QUICK-FIX" % (tier,))
     why = title_problem(title)
     if why:
         raise Failed(why)

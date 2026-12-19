@@ -1009,7 +1009,7 @@ def _drop_classify(path):
 
 def main():
     ap = argparse.ArgumentParser(description="Emit (and with --write, land) the next state for an FSM transition.")
-    ap.add_argument("--to", default=None, help="Destination phase (CLASSIFY, DEFINE, PLAN, CODE, VERIFY, CLOSEOUT, IDLE, DISCOVERY). Omit only with --claim.")
+    ap.add_argument("--to", default=None, help="Destination phase (CLASSIFY, DEFINE, PLAN, CODE, VERIFY, CLOSEOUT, IDLE; DISCOVERY only for a ticket opened before /daw-explore replaced it). Omit only with --claim.")
     ap.add_argument("--action", default=None, help="Description of the transition, for the history entry.")
     ap.add_argument("--claim", action="append", default=[],
                     help="Mark a gate true WITHOUT moving phase (repeatable). This is how a gate is "
@@ -1496,7 +1496,7 @@ def main():
         elif new_state.get("tier") is None and args.tier is None:
             hint = (
                 "The tier is missing: pass --tier <" + "|".join(_tiers(graph)) + "> (it is set on the "
-                "CLASSIFY→DEFINE/DISCOVERY transition)."
+                "CLASSIFY→DEFINE transition)."
             )
         elif str(exc).startswith("gate "):
             # The validator's own message already names the gate, the validator
