@@ -300,3 +300,51 @@ def test_c3_a_test_part_with_a_file_that_runs_no_test_fails(tmp_path):
             for i in (1, 2)]
     assert sum(o.returncode != 0 for o in outs) == 1
     assert any("tests/test_a.py ran no test" in o.stdout for o in outs)
+
+
+# ── C4: a new test file is in one part, with no list edited by hand ─────────
+
+def parts_cli(suite, script, p):
+    return [shards_cli("--suite", str(suite), "--tests", "%d/%d" % (i, p),
+                       script=str(script)).stdout.split() for i in range(1, p + 1)]
+
+
+def test_c4_every_test_file_of_the_tree_is_in_exactly_one_part():
+    ss = load_shards()
+    parts = parts_cli(SUITE, SHARDS, 4)
+    flat = [f for part in parts for f in part]
+    assert sorted(flat) == ss.test_files(), "the parts drop or repeat a test file"
+    assert len(flat) == len(set(flat))
+    assert all(parts), "a part of tests/ holds no file"
+    found = sorted(os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, "/")
+                   for d, _dirs, files in os.walk(os.path.join(ROOT, "tests"))
+                   if "__pycache__" not in d
+                   for f in files if re.fullmatch(r"test_.*\.py|.*_test\.py", f))
+    assert flat and sorted(flat) == found
+
+
+def test_c4_a_new_test_file_lands_in_one_part_by_itself(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path)
+    before = parts_cli(suite, script, 2)
+    new = tmp_path / "tests" / "deeper" / "test_new.py"
+    new.parent.mkdir(parents=True)
+    new.write_text("def test_it():\n    assert True\n")
+    after = parts_cli(suite, script, 2)
+    holding = [p for p in after if "tests/deeper/test_new.py" in p]
+    assert len(holding) == 1, after
+    assert sorted(f for p in after for f in p) == sorted(
+        [f for p in before for f in p] + ["tests/deeper/test_new.py"])
+    assert "test_new" not in suite.read_text()
+
+
+def test_c4_the_suite_lists_no_test_file():
+    text = open(SUITE, encoding="utf-8").read()
+    block = text[text.index("# ── parts: begin ──"):text.index("# ── parts: end ──")]
+    assert "--run-tests" in block
+    assert not re.search(r"tests/test_\w+\.py", block), "the parts list test files by hand"
+
+
+def test_c4_a_test_file_whose_name_could_carry_a_command_is_refused(tmp_path):
+    suite, script, _ = fixture_tree(tmp_path, tests=FIXTURE_TESTS + ["tests/test_x::y.py"])
+    out = shards_cli("--suite", str(suite), "--tests", "1/2", script=str(script))
+    assert out.returncode != 0 and "test_x::y.py" in out.stdout + out.stderr
