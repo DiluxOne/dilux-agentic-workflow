@@ -340,6 +340,9 @@ def test_c5_an_org_project_repo_slug_parses_and_renders():
     (["| owner/api | - | active |", "| owner/-web | - | pending |"], 10, "-web"),
     (["| owner/api | - | active |", "| o/p/r/s | - | pending |"], 10, "o/p/r/s"),
     (["| owner/api | - | active |", "| owner/.hidden | - | pending |"], 10, ".hidden"),
+    # forge.py refuses a segment that starts with `_`: the record must too, or
+    # a part could be split whose `done` no forge question could ever confirm.
+    (["| owner/api | - | active |", "| owner/_web | - | pending |"], 10, "_web"),
 ])
 def test_c5_an_unknown_dependency_a_cycle_or_a_bad_slug_is_refused_by_line(rows, line, said):
     import daw_tickets

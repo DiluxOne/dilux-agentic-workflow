@@ -27,9 +27,9 @@ It prints every validator's table in full, then one line per check, `PASS`, `FAI
 | `V3-journal` | The transitions in `journal.jsonl` are the state's history, entry by entry, from the ticket's first record on: a removed or added transition is named by its index and `from → to`. The run then replays through `validate()` as post mode replays it, and `history.md` must be what the journal renders. |
 | `V4-config` | `config.json` is the config the state recorded when the ticket left CLASSIFY (its digest, its texts and what they resolve to). When it names a workspace, the forge is asked for that commit: a commit the forge says it does not have fails naming the SHA, an organization file that differs there fails, and a forge that cannot be asked is `NO VERDICT`, which fails. The user level is not checked: it holds no key a gate reads. |
 | `V5-legacy` | A ticket whose state is outside its folder (a legacy ticket, opened before #102: [`LEGACY-STATE.md`](LEGACY-STATE.md)) is reported as not verifiable. It passes while `verify.allow-legacy` is true, the default until the legacy path is removed, and fails where the organization or the repository sets it to false. |
-| `V6-family` | Each part a split ticket's record (#107) says is `done` has a merged pull request at the forge whose branch names the ticket, asked through `forge.merged_pr_for`. The record is read from the registry branch `daw/tickets` after a fetch: a record pushed by hand that claims a merge fails here. A record with no split passes (not a family), a repository with no registry remote passes as not applicable, and a registry or forge that cannot be asked is `NO VERDICT`. |
+| `V6-family` | Each part a split ticket's record (#107) says is `done` has a merged pull request at the forge whose branch names the ticket, asked through `forge.merged_pr_for`. The record is read from the registry branch `daw/tickets` after a fetch: a record pushed by hand that claims a merge fails here. A record with no split passes (not a family). A repository with no registry remote passes as not applicable: one with no `origin`, or a family member with no clone of its workspace beside the checkout, which is what a CI checkout is unless the workflow clones it (see [A family member](#a-family-member)). A registry or forge that cannot be asked is `NO VERDICT`. |
 
-It only reads. The validators run with `--check`, which runs the same rules and prints the same
+It only reads the ticket. Nothing in the working tree is written; the one write is `V6-family`'s `git fetch` of the registry branch `daw/tickets` into its tracking ref, which adds refs and objects under `.git` and nothing else. The validators run with `--check`, which runs the same rules and prints the same
 table and writes no receipt, no journal line and no report. It asks nothing beyond the forge's
 CLI (`gh`, or `az` on Azure DevOps) for the workspace commit, and runs no model and no tool CLI.
 Anything it cannot judge (a forge that does not answer, a validator that crashes, a file it cannot
@@ -85,6 +85,10 @@ for whoever administers the repository.
 2. Require it with a **build validation** branch policy on the default branch (Repos → Branches →
    the branch's policies → Build validation), or
    `az repos policy build create --branch main --build-definition-id <id> --blocking true …`.
+
+### A family member
+
+In a repository that declares `## Repo family` in its AGENTS.md, the ticket records live on the workspace's branch `daw/tickets`, and `daw verify` names that remote through a clone of the workspace beside the checkout (`../<workspace repository>`, the same clone `daw new` uses). A CI checkout has none, so there `V6-family` passes as not applicable, saying so, and the parts a record says are `done` are not asked of the forge. To have them checked, add a step before `daw verify` that clones the workspace beside the checkout, for example `git clone --filter=blob:none --no-checkout https://github.com/<workspace>.git ../<workspace repository>`, with a token that can read it when it is private. `daw verify` then fetches `daw/tickets` from it, and a registry it cannot fetch is `NO VERDICT`.
 
 In both, the branch name comes from the pull request and reaches the script through an environment
 variable, never interpolated into it.

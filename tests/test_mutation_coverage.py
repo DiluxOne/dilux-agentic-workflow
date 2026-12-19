@@ -82,6 +82,7 @@ REGISTRY_RULES = (
 FAMILY_RULES_107 = (
     "a split's rows may be names that are not slugs",
     "a slug segment may start with `-`",
+    "a slug segment may start with `_`, which the forge refuses",
     "a slug may have four segments",
     "a dependency cycle is written into the record",
     "daw split rewrites a record already split",
@@ -97,6 +98,8 @@ FAMILY_RULES_107 = (
     "the family walk ignores the record and reads only the index",
     "verify passes a done part with no merge",
     "verify passes a done part when the forge cannot be asked",
+    "verify reads a family member with no workspace clone as no verdict",
+    "verify passes a family section it cannot read",
     "verify passes a registry that cannot be fetched",
 )
 

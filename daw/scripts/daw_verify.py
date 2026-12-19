@@ -25,9 +25,12 @@ asked when it was written, with the same code:
 - `V6-family`: each `done` part of a split ticket's record (#107) has a merged
   pull request at the forge whose branch names the ticket. The record is read
   from the registry branch after a fetch; a repository with no registry
-  remote is not applicable, and one that cannot be fetched is no verdict.
+  remote (no `origin`, or a family member with no clone of its workspace
+  beside it) is not applicable, and one that cannot be fetched is no verdict.
 
-It only reads: nothing in the checkout is written, the validators run with
+It only reads the ticket: nothing in the working tree is written, the only
+write is V6's `git fetch` of the registry branch into its tracking ref (refs
+and objects under `.git`), the validators run with
 `--check`, and the forge is asked through `forge.py`. A question nobody could
 answer is NO VERDICT, which fails: nothing defaults to pass. Exit: 0 passed,
 1 failed, 2 no verdict or unusable input. docs/CI.md says how to make it a
@@ -388,6 +391,13 @@ def _check_family(run, root, ticket):
     import daw_tickets
     try:
         remote, ref = daw_tickets.registry(root)
+    except daw_tickets.NoClone as why:
+        # A family member's checkout with no workspace clone beside it (CI, as
+        # a rule) has no registry remote to read: as with no remote at all, V6
+        # does not apply, rather than failing every ticket of every member.
+        # docs/CI.md says how to clone the workspace there to have it checked.
+        run.add("V6-family", PASS, ticket, "no registry remote: not applicable (%s)" % why)
+        return
     except daw_tickets.Failed as why:
         run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)
         return

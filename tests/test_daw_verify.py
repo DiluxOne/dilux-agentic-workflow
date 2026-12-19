@@ -638,3 +638,36 @@ def test_107_a_registry_that_cannot_be_fetched_is_no_verdict(repo, tmp_path):
     assert r.returncode == 2, r.stdout[-3000:]
     assert any("gone.git" in ln or "cannot be reached" in ln for ln in _v6(r, "NO VERDICT")), \
         r.stdout[-2000:]
+
+
+def test_107_a_family_member_with_no_workspace_clone_is_not_applicable(member):
+    """A CI checkout of a family member has no clone of the workspace beside
+    it: V6 cannot name the registry, and says it does not apply, rather than
+    turning every ticket of every member into NO VERDICT."""
+    repo, fakes = member
+    P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY)
+    P.git(repo, "add", "AGENTS.md")
+    P.git(repo, "commit", "-q", "-m", "docs: the family")
+    shutil.rmtree(str(repo.parent / "ws"))
+    fakes.add("gh", {"api repos/%s" % WS: WS_REPO,
+                     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+                     "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
+                         _contents(WS_TEXT)})
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    passed = _v6(r, "PASS")
+    assert passed and "not applicable" in passed[0] and "clone it there" in passed[0], \
+        r.stdout[-2000:]
+    assert not _v6(r, "NO VERDICT"), r.stdout[-2000:]
+    assert not [c for c in fakes.calls("gh") if c[:2] == ["pr", "list"]], fakes.calls("gh")
+
+
+def test_107_a_family_section_that_cannot_be_read_is_no_verdict(member):
+    repo, _ = member
+    P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY.replace("| Workspace | %s |" % WS,
+                                                               "| Workspace | not a slug |"))
+    P.git(repo, "add", "AGENTS.md")
+    P.git(repo, "commit", "-q", "-m", "docs: a broken family")
+    r = verify(repo)
+    assert any("the registry cannot be named" in ln for ln in _v6(r, "NO VERDICT")), \
+        r.stdout[-3000:] + r.stderr[-2000:]

@@ -70,7 +70,9 @@ _PARKED = re.compile(r"^parked: ([a-z][a-z-]{0,39})$")
 
 _ID = re.compile(r"^(FEAT|FIX|DISC)-([0-9]+)$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+# A slug segment: what forge.py accepts of an owner or repository name, so a
+# part the record takes is one `merged_pr_for` can ask about.
+_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SEP = re.compile(r"^\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|$")
 _SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -100,6 +102,11 @@ class Invalid(ValueError):
 
 class Failed(Exception):
     """`daw new` could not allocate or write a ticket: the reason, for a person."""
+
+
+class NoClone(Failed):
+    """A family member with no clone of its workspace beside it: the registry
+    has no remote this checkout can name (a CI checkout, as a rule)."""
 
 
 # ── The record ───────────────────────────────────────────────────────────────
@@ -142,15 +149,15 @@ def _check_id(ticket, tier, where):
 def slug_problem(name):
     """Why `name` is not a forge slug (`owner/repo` on GitHub,
     `org/project/repo` on Azure DevOps), or None. Each segment is
-    `[A-Za-z0-9._-]+`, never starting with `-` (a flag to a CLI) or `.`, and
-    never holding `..`."""
+    `[A-Za-z0-9._-]+` starting with a letter or a digit (never `-`, a flag to
+    a CLI, nor `.` or `_`, which forge.py refuses), and never holding `..`."""
     segs = name.split("/") if isinstance(name, str) else []
     if len(segs) not in (2, 3) or len(name) > 200:
         return "`%s` is not a repository slug (owner/repo or org/project/repo)" % (name,)
     for seg in segs:
         if not _SEGMENT.match(seg) or ".." in seg:
             return ("`%s` is not a repository slug: its segment `%s` is not `[A-Za-z0-9._-]+` "
-                    "starting with neither `-` nor `.`, with no `..`" % (name, seg))
+                    "starting with a letter or a digit, with no `..`" % (name, seg))
     return None
 
 
@@ -381,7 +388,7 @@ def _workspace_clone(root):
     sibling = os.path.join(os.path.dirname(os.path.abspath(root)), ws["slug"].rsplit("/", 1)[-1])
     code, url, err = _git(sibling, "remote", "get-url", "origin")
     if code != 0 or not url:
-        raise Failed("the ticket registry is the workspace %s's branch `%s`, and there is no "
+        raise NoClone("the ticket registry is the workspace %s's branch `%s`, and there is no "
                      "clone of the workspace at %s to name its remote: clone it there"
                      % (ws["slug"], BRANCH, sibling))
     return sibling, url
