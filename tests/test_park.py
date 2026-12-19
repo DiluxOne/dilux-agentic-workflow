@@ -29,6 +29,7 @@ JOURNAL = "daw/tickets/FEAT-007/journal.jsonl"
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from registry_seed import seed  # noqa: E402
+import daw_park  # noqa: E402
 
 
 def git(cwd, *args, check=True):
@@ -166,7 +167,19 @@ def test_c1_a_parked_ticket_can_still_be_set_aside(tmp_path, env):
     r = transition(repo, "--to", "IDLE", "--action", "pause: waiting on a person", "--write")
     assert r.returncode == 0, r.stdout + r.stderr
     paused = json.loads(git(repo, "show", "%s:%s" % (BRANCH, STATE)))
-    assert paused["phase"] == "IDLE" and paused.get("parked") is None, paused
+    # A pause sets the ticket aside and answers nothing: it stays parked, so
+    # a pause and a resume is no way past the limit.
+    assert paused["phase"] == "IDLE", paused
+    assert paused["parked"]["reason"] == "gate-limit", paused
+    # …and the resume that picks it up is refused until it is unparked.
+    r = transition(repo, "--resume", TICKET, "--write")
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert "FEAT-007 is parked: gate-limit" in r.stdout + r.stderr, r.stdout + r.stderr
+    r = daw(repo, "unpark", TICKET, "--answer", "the spec is fixed")
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = transition(repo, "--resume", TICKET, "--write")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert state(repo)["phase"] == "DEFINE" and state(repo).get("parked") is None
 
 
 def test_c1_check_mode_records_no_attempt(tmp_path, env):
@@ -466,6 +479,41 @@ def test_c6_a_repository_cannot_raise_a_limit_above_the_organizations(tmp_path, 
     assert json.loads(r.stdout)["limits.%s" % key] == {"value": 2, "level": "repository"}
 
 
+def test_c6_a_refused_config_does_not_raise_the_limit(tmp_path, env):
+    # The repository sets 2; the user's file sets a key only the organization
+    # and the repository may set, so the config is refused. The validators
+    # and the hook do not fall back to the schema's 3: no level is looser.
+    repo = _plain_repo(tmp_path / "repo", "version: 2\nlimits:\n  gate-attempts: 2\n")
+    (env / ".daw").mkdir()
+    (env / ".daw" / "config.yml").write_text(
+        "version: 2\nlimits:\n  gate-attempts: 9\n  review-rounds: 9\n")
+    import daw_config
+    with pytest.raises(daw_config.Invalid):
+        daw_config.load(str(repo))
+    got = daw_park.limits(str(repo))
+    assert got["gate-attempts"] == 2, got
+    assert got["review-rounds"] == 3 and got["ticket-minutes"] == 180, got
+    row = _loop_row(validate(VALIDATE_PRD, repo, _prd(repo, 2)).stdout)
+    assert "❌" in row and "the ceiling is 2" in row, row
+
+
+def test_c6_a_tampered_record_does_not_raise_the_limit(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, config="version: 2\nlimits:\n  gate-attempts: 2\n")
+    import daw_config
+    import daw_state
+    path = daw_state.config_path(str(repo), TICKET)
+    rec = json.load(open(path, encoding="utf-8"))
+    rec["effective"]["limits"]["gate-attempts"] = 7
+    json.dump(rec, open(path, "w", encoding="utf-8"))
+    with pytest.raises(daw_config.Tampered):
+        daw_config.load(str(repo))
+    assert daw_park.limits(str(repo))["gate-attempts"] == 2
+    spec = failing_spec(repo)
+    for _ in range(2):
+        validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo)["parked"]["reason"] == "gate-limit"
+
+
 def test_c6_a_limit_of_zero_is_refused(tmp_path, env):
     repo = _plain_repo(tmp_path / "repo", "version: 2\nlimits:\n  gate-attempts: 0\n")
     r = daw(repo, "config", "show")
@@ -632,6 +680,49 @@ def test_c8_validate_itself_refuses_a_parked_tickets_forward_edge():
         vt.validate(free, _edge(free, "DEFINE", "PLAN", "defined"), graph)
     except vt.Block as exc:
         assert "parked" not in str(exc)
+
+
+def _parked_define():
+    return {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {},
+            "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "CLASSIFY",
+                         "to": "DEFINE", "action": "classified", "ticket": TICKET,
+                         "tier": "FEATURE"}], "parked": PARKED}
+
+
+@pytest.mark.parametrize("parked", [None, dict(PARKED, detail="answered, honest")])
+def test_c1_a_write_of_the_state_cannot_clear_or_change_parked(parked):
+    # An in-phase write appends no history entry, and returned before any
+    # check about `parked`: clearing it by hand made the stop a suggestion.
+    vt = _vt()
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    old = _parked_define()
+    with pytest.raises(vt.Block) as why:
+        vt.validate(old, dict(old, parked=parked), graph, tool_name="Write")
+    said = str(why.value)
+    assert "parked" in said and "daw unpark FEAT-007" in said, said
+    # Nor can a write park a ticket by hand: `daw park` is the one writer.
+    free = dict(old, parked=None)
+    with pytest.raises(vt.Block):
+        vt.validate(free, dict(free, parked=PARKED), graph, tool_name="Edit")
+    # Post mode's replay judges edges already taken, and `daw unpark` cleared it.
+    vt.validate(old, dict(old, parked=None), graph, max_appended=None)
+
+
+def test_c1_a_pause_keeps_parked_and_only_the_closeout_or_an_abandon_clears_it():
+    import transition as tr
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    vt = _vt()
+    old = _parked_define()
+    paused = tr.build_next_state(old, "IDLE", "pause: waiting", {}, None)
+    assert paused["parked"] == PARKED, paused
+    vt.validate(old, paused, graph)
+    # A pause that clears it is refused: a resume would walk past the limit.
+    with pytest.raises(vt.Block) as why:
+        vt.validate(old, dict(paused, parked=None), graph)
+    assert "parked" in str(why.value)
+    abandoned = tr.build_next_state(old, "IDLE", "abandon: wrong idea", {}, None)
+    assert abandoned["parked"] is None
+    vt.validate(old, abandoned, graph)
 
 
 def test_c8_going_back_from_a_parked_ticket_stays_open():

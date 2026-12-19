@@ -82,13 +82,24 @@ def needs_for(reason, role=None):
 
 # ── Settings ─────────────────────────────────────────────────────────────────
 
-def limits(root):
-    """`limits.*` as `daw_config`, the one reader, resolves them for `root`."""
+def limits(root, err=None):
+    """`limits.*` as `daw_config`, the one reader, resolves them for `root`.
+
+    A config the reader refuses (a level that raises a limit it may not, a
+    recorded config edited after it was written) is not the schema's
+    defaults: each limit is then the lowest that the default or any level
+    that can still be read sets, so no failure leaves a looser limit than
+    one above it, and stderr says so."""
     import daw_config
     try:
         data = daw_config.load(root)
-    except Exception:                       # noqa: BLE001 — the reader names it elsewhere
-        data = None
+    except Exception as why:                # noqa: BLE001 — the strictest readable value
+        out = _strictest(root, daw_config)
+        print("daw: the config of %s was refused (%s); the limits are the lowest any level "
+              "sets: %s" % (root, _clean(why, 300),
+                            ", ".join("%s %d" % kv for kv in sorted(out.items()))),
+              file=err or sys.stderr)
+        return out
     if data is None:
         try:
             defaults = daw_config._defaults(daw_config.load_schema(), "", {})
@@ -96,14 +107,54 @@ def limits(root):
             defaults = {}
         data = {"limits": {k[len("limits."):]: v for k, v in defaults.items()
                            if k.startswith("limits.")}}
-    got = data.get("limits") if isinstance(data, dict) else None
+    return _limits_of([data.get("limits") if isinstance(data, dict) else None])
+
+
+def _limits_of(sets, lowest=False):
+    """LIMIT_DEFAULTS, each replaced by the value `sets` give it (the last
+    valid one), or with `lowest` by the lowest of the default and them all."""
     out = dict(LIMIT_DEFAULTS)
-    if isinstance(got, dict):
+    for got in sets:
+        if not isinstance(got, dict):
+            continue
         for key in LIMIT_DEFAULTS:
             value = got.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
-                out[key] = value
+                out[key] = min(out[key], value) if lowest else value
     return out
+
+
+def _strictest(root, daw_config):
+    """The lowest limits the schema's defaults and every level that can be
+    read set: the live files and, inside a ticket, its recorded config's
+    texts. A file is read without the schema, so a refused key still counts
+    when it is lower."""
+    texts = []
+    try:
+        texts.extend(t for _, _, t in daw_config.level_texts(root))
+    except Exception:                       # noqa: BLE001 — a level out of reach sets nothing
+        pass
+    try:
+        held = daw_config._ticket_config(root)
+        if held is not None:
+            with open(daw_config.record_path(root, held[0]), encoding="utf-8") as fh:
+                rec = json.load(fh)
+            for level in ("organization", "repository", "user"):
+                entry = rec.get(level) if isinstance(rec, dict) else None
+                if isinstance(entry, dict):
+                    texts.append(entry.get("text"))
+    except Exception:                       # noqa: BLE001
+        pass
+    sets = []
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        try:
+            data = daw_config.parse(text)
+        except Exception:                   # noqa: BLE001 — unreadable, so it sets nothing
+            continue
+        sets.append(data.get("limits") if isinstance(data, dict) else None)
+    return _limits_of(sets, lowest=True)
 
 
 # ── The journal ──────────────────────────────────────────────────────────────

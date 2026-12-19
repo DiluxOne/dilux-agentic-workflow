@@ -324,8 +324,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # …and so does its owner (#104): a pause and the closeout release it.
         if new_state.get("owner") is not None:
             new_state["owner"] = None
-        # …and why it waited (#109): set aside or closed, it waits on nothing.
-        if new_state.get("parked") is not None:
+        # …and why it waited (#109): closed or abandoned, it waits on nothing.
+        # A pause keeps it: setting a ticket aside answers nothing, so a
+        # pause and a resume is no way past a limit or a question.
+        _pause = isinstance(action, str) and action.strip().lower().split(":", 1)[0].strip() in (
+            "pause", "paused")
+        if new_state.get("parked") is not None and not _pause:
             new_state["parked"] = None
         new_state["gates"] = {}
     else:

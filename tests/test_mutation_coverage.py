@@ -261,6 +261,11 @@ REFUSALS_109 = (
     "a corrupt state reads as not parked",
     "the hook's corrupt-state finding does not say the ticket is parked",
     "a park leaves the ticket record's row as it was",
+    "a pause clears parked",
+    "a write of the state clears parked",
+    "validate() lets a pause clear parked",
+    "a refused config falls back to the schema's limits",
+    "a refused config takes a level's limits.gate-attempts over a lower one",
 )
 # Each limit of `limits.*` named by at least one fault.
 LIMITS_109 = ("gate-attempts", "review-rounds", "ticket-minutes")

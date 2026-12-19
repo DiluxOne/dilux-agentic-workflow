@@ -1234,6 +1234,31 @@ def _check_not_parked(old_state, new_state, appended, graph):
                        daw_park.remedy(ticket, parked)))
 
 
+def _check_parked_unchanged(old_state, new_state, appended):
+    """`parked` is written by `daw park` and `daw unpark` alone (#109).
+
+    A write that appends no history entry returns before the refusal of a
+    forward edge, so without this an Edit of the state clearing `parked` was
+    the way past the stop, the answer never journaled. A write may carry it
+    unchanged; the one edge that clears it is the end of the ticket, a
+    closeout or an abandon, never a pause (a resume would walk past it)."""
+    before, after = old_state.get("parked"), new_state.get("parked")
+    if before == after:
+        return
+    last = appended[-1] if appended else None
+    if (after is None and isinstance(last, dict) and last.get("to") == IDLE
+            and not _is_pause(last)):
+        return
+    import daw_park
+    ticket = old_state.get("ticket") or new_state.get("ticket") or "the ticket"
+    if isinstance(before, dict):
+        raise Block("%s, and a write of the state cannot change that: `parked` is written by "
+                    "`daw park` and `daw unpark` alone, which journal why. %s"
+                    % (daw_park.describe(ticket, before), daw_park.remedy(ticket, before)))
+    raise Block("`parked` is written by `daw park %s` alone, which journals why and pushes it; "
+                "a write of the state cannot park a ticket." % ticket)
+
+
 def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
              gates_scope="all", skip_edges=0, state_path=None):
     old_h, new_h = _check_append_only(old_state, new_state)
@@ -1259,6 +1284,11 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
+    # Before the early return too (#109): an in-phase write is how `parked`
+    # would be cleared by hand. Not in post mode's replay: `daw park` and
+    # `daw unpark` write it, and the replay sees what they wrote.
+    if not _replaying:
+        _check_parked_unchanged(old_state, new_state, appended)
     # Also before the early return: an in-phase write is exactly how a gate is
     # claimed, so the phase it is claimed from has to be judged here or nowhere.
     _check_gate_owner(old_state, new_state, graph, appended)

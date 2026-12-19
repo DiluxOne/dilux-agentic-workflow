@@ -213,6 +213,10 @@ go-back` with its digest in the journal, and every forward transition waits. Who
 it runs `daw.py unpark <ID> --approve`; the go-back gate then takes that exact proposal (an
 approval of one question never passes another), as it takes the turn's seal.
 
+**`parked` is written by `daw park` and `daw unpark` alone.** A write of the state that clears,
+sets or changes it is refused, in-phase or not: the answer has to be journaled. A pause keeps it
+(the resume waits for the unpark); only the closeout and an abandon clear it.
+
 **A claim is an event.** `--claim` appends its own history entry — `from == to`, `action:
 "claim: <gates>"` — so the audit trail records where every gate was (re-)earned, and after a
 corrective edge the replay reads the claim event instead of re-litigating the backward edge. Two
