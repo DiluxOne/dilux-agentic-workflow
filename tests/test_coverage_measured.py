@@ -323,3 +323,52 @@ def test_c2_uncovered_lines_outside_the_change_do_not_count_against_it(project):
     got = receipt(project)
     assert got["change"]["covered"] == 5 and got["change"]["coverable"] == 5
     assert got["change"]["uncovered"] == {}
+
+
+# ── C3: a change that lowers the total against the merge base is refused ─────
+
+def test_c3_a_lower_total_than_the_merge_base_is_refused_with_both_numbers(project):
+    # Every changed line is covered, and line 2, covered at the base, no longer is.
+    head_report(project, uncovered=(2,))
+    green(project)
+    code, rows, _ = verify(project)
+    assert code == 2
+    down = [r for r in rows if "❌" in r and "goes down" in r]
+    assert down, rows
+    assert "100% there" in down[0] and "85.71% now" in down[0], rows
+    base = receipt(project, "test-coverage-base.json")
+    assert base["line"] == 100.0 and base["sha"] == receipt(project)["change"]["base"]
+
+
+def test_c3_the_merge_base_is_measured_once_and_its_worktree_removed(project):
+    head_report(project)
+    green(project)
+    first = receipt(project, "test-coverage-base.json")
+    green(project)
+    assert receipt(project, "test-coverage-base.json") == first
+    listed = git(project, "worktree", "list", "--porcelain")
+    assert listed.count("worktree ") == 1, listed
+
+
+def test_c3_a_base_that_cannot_be_measured_is_said_and_the_change_still_judged(project):
+    # The command is a file the merge base does not have, so it fails there.
+    write(project, "runner2.py", RUNNER)
+    write(project, ".daw/config.yml",
+          config_text(command="%s runner2.py" % sys.executable))
+    head_report(project, uncovered=(9, 10))
+    green(project)
+    base = receipt(project)["base"]
+    assert base.get("line") is None
+    assert "failed at the merge base" in base["not_measured"]
+    _, rows, _ = verify(project)
+    assert any("⚠" in r and "merge base was not measured" in r for r in rows), rows
+    assert any("❌" in r and "src/parser.py: 9-10" in r for r in rows), rows
+    assert not any("goes down" in r for r in rows), rows
+
+
+def test_c3_a_floor_lowered_against_the_merge_base_is_refused(project):
+    head_report(project)
+    write(project, ".daw/config.yml", config_text(floor=80))
+    green(project)
+    _, rows, _ = verify(project)
+    assert any("❌" in r and "80% here and 90% at the merge base" in r for r in rows), rows
