@@ -423,8 +423,9 @@ record. Leaving CLASSIFY with an ID that has no record is refused, by the helper
 │    shown in the person's language, e.g. "paso a paso",   │
 │    "piloto automático"]                                  │
 │    Autopilot still asks: a decision nobody wrote down,   │
-│    a limit reached, going back, and what leaves the      │
-│    repository, such as a merge.                          │
+│    a limit reached, and what leaves the repository,      │
+│    such as a merge. A backward edge is announced with    │
+│    its reason and taken, not asked.                      │
 │  Stack: [reference to AGENTS.md ("Stack" section)]       │
 │  Depends on: [sub-tickets only — each dependency and its │
 │    verified state, e.g. "FEAT-001a — merged"; omit the   │
@@ -504,9 +505,11 @@ believing it asks nothing. In either mode, and not configurable:
   clear a check is a worse defect than the one it silences;
 - **a limit reached** — a corrective loop at its ceiling parks the ticket, with what was tried in
   the record (and a corrupt state stops it too);
-- **going back** — a backward edge is announced with its reason, and asked first when what motivates
-  it is a decision of theirs (`state.instructions.md` § Going back);
 - **what leaves the repository**, such as merging a pull request or closing a tracker ticket.
+
+A backward edge is not on the list: under `autopilot` it is announced with its reason and taken, and
+no hook holds it (`state.instructions.md` § Going back). Say so, so nobody picks the mode believing
+a step back waits for them.
 
 **Shown in their language, stored in English.** The box, the status line and every sentence about
 the mode use the person's language ("paso a paso", "piloto automático" for a Spanish speaker), as

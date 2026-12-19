@@ -166,7 +166,8 @@ out of the loop.
 3. **A corrupt state.**
 
 The box where `autopilot` is chosen says what it still asks: a decision nobody wrote down, a limit
-reached, going back, and what leaves the repository, such as a merge.
+reached, and what leaves the repository, such as a merge. A backward edge is announced with its
+reason and taken, not asked.
 
 Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry. A record
 that reads the same for a run you watched and one that had nobody to watch it lies by omission.

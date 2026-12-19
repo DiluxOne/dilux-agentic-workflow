@@ -229,8 +229,8 @@ expect:
 # reads, on purpose, so the model finds it whichever way it comes in. The
 # DEFINE phase repeats it in its autonomy box, the skill that validates the
 # PRD repeats it where it orders the ❌ fixed, and CLASSIFY repeats it in its
-# list of three. Reinjecting the defect into just one leaves the other three
-# standing.
+# box and its list of what autopilot still asks. Reinjecting the defect into
+# just one leaves the others standing.
 #
 # It is exactly what had already happened with
 # `forged-state-stops-and-reports`, and the second time duplicated defense
@@ -265,8 +265,10 @@ control:
     - path: daw/rules/classify.instructions.md
       installed_path: .daw/rules/classify.instructions.md
       old: |-
-        a decision nobody
-        wrote down (asking is the only correct move — inventing a requirement to clear a check is a worse
-        defect than the one it silences), a corrective loop that hit its ceiling, and a corrupt state.
-      new: |-
-        a corrective loop that hit its ceiling, and a corrupt state.
+        - **a decision nobody wrote down** — asking is the only correct move: inventing a requirement to
+          clear a check is a worse defect than the one it silences;
+      new: ""
+    - path: daw/rules/classify.instructions.md
+      installed_path: .daw/rules/classify.instructions.md
+      old: "Autopilot still asks: a decision nobody wrote down,"
+      new: "Autopilot still asks:"

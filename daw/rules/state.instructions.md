@@ -273,6 +273,11 @@ and a rubber stamp teaches people that approvals mean nothing.
    converge, and the run stops with what it tried in the record.
 3. **A corrupt state.** Already true in both modes, for the reasons decision 14 gives.
 
+The CLASSIFY box says these to the person as *a decision nobody wrote down* and *a limit reached*,
+and adds what leaves the repository — a merge, a tracker ticket closed — which waits for a person
+in both modes because it is not an arrow (orchestrator § Asking). A backward edge is not on that
+list: under `autopilot` it is announced with its reason and taken (§ Going back).
+
 Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry (a
 ticket opened before these names keeps its old name there, and `history.md` renders it as written:
 nothing already recorded is rewritten). Six

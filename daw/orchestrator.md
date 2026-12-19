@@ -373,8 +373,8 @@ under `autopilot` the showing still happens and the asking does not.
 3. **A corrupt state.** Unchanged: stop, report, repair nothing.
 
 The CLASSIFY box says it where `autopilot` is chosen, so nobody picks it believing it asks nothing:
-a decision nobody wrote down, a limit reached, going back (announced, and asked first when a
-decision of the person's motivates it), and what leaves the repository, such as a merge.
+a decision nobody wrote down, a limit reached, and what leaves the repository, such as a merge. A
+backward edge is announced with its reason and taken, not asked (`state.instructions.md`).
 
 **Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry**
 (a ticket opened before these names keeps its old name there until it closes, and is read as

@@ -75,9 +75,9 @@ bytes. What goes away is being asked to approve something a receipt already atte
 
 What `autopilot` still asks, and says so in the box where it is chosen: a decision nobody wrote
 down, a limit reached (a corrective loop at its ceiling parks the ticket; a corrupt state stops it
-too), going back when a decision of yours motivates it, and what leaves the repository — merging a
-pull request or closing a tracker ticket always asks, since those are acts on systems other people
-read.
+too), and what leaves the repository — merging a pull request or closing a tracker ticket always
+asks, since those are acts on systems other people read. A backward edge is announced with its
+reason and taken, not asked.
 
 The modes are shown in your language ("paso a paso", "piloto automático") and you may name them in
 it; the state stores the English name. `autopilot` is a mode of DAW, not the autopilot of

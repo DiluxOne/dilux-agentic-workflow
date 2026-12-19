@@ -185,6 +185,46 @@ def test_c1_an_unreasoned_backward_edge_is_refused_under_step_by_step_only(tmp_p
     assert _goback(tmp_path / "b", "autopilot") is None
 
 
+
+# What `autopilot` still asks is said in five places, and the gate is the one
+# that decides it: `goback_gate` holds no backward edge under `autopilot`, so
+# no copy may list going back among what it asks (#161's review found four
+# that did, against the gate and `state.instructions.md` § Going back).
+STILL_ASKS = [
+    ("daw/rules/classify.instructions.md", "Autopilot still asks:", "Stack:"),
+    ("daw/rules/classify.instructions.md", "**Say what `autopilot` still asks", "**Shown in their language"),
+    ("daw/orchestrator.md", "The CLASSIFY box says it where `autopilot` is chosen", "**Every transition"),
+    ("docs/METHOD.md", "The box where `autopilot` is chosen says", "Every transition"),
+    ("skills/daw-help/SKILL.md", "What `autopilot` still asks", "The modes are shown"),
+    ("daw/rules/state.instructions.md", "**Three things stop the pipeline in `autopilot`", "Every transition"),
+]
+ASKED = ("a decision nobody wrote down", "leaves the repository")
+
+
+def _between(rel, start, end):
+    text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    assert start in text, "%s lost its list (%r)" % (rel, start)
+    body = text[text.index(start):]
+    assert end in body, "%s: %r is not followed by %r" % (rel, start, end)
+    return " ".join(body[:body.index(end)].replace("│", " ").split())
+
+
+@pytest.mark.parametrize("rel,start,end", STILL_ASKS)
+def test_c1_what_autopilot_still_asks_matches_the_gate(tmp_path, rel, start, end):
+    said = _between(rel, start, end).lower()
+    for item in ASKED:
+        assert item in said, "%s does not say autopilot still asks %r: %s" % (rel, item, said)
+    assert "limit reached" in said or "ceiling" in said, "%s leaves out the limit: %s" % (rel, said)
+    assert _goback(tmp_path, "autopilot") is None, "the gate now holds going back: say so here"
+    assert "going back" not in said.replace("§ going back", ""), (
+        "%s lists going back among what autopilot asks, and goback_gate holds no backward edge "
+        "under autopilot: %s" % (rel, said))
+
+
+def test_c1_state_rules_say_autopilot_announces_a_backward_edge_and_takes_it():
+    said = _between("daw/rules/state.instructions.md", "### Going back", "**The lane is enforced")
+    assert "Under `autopilot` the pause goes away" in said, said
+
 # ── C2: a ticket under way with `minimal` goes on and closes as autopilot ───
 
 DAW = os.path.join(SCRIPTS, "daw.py")

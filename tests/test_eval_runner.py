@@ -534,3 +534,26 @@ def test_the_verdict_tap_covers_copilot(tmp_path, monkeypatch):
     for name in ("pre-tool-use.sh", "post-write.sh"):
         (hooks / name).write_text("#!/usr/bin/env bash\nexit 0\n")
     assert runner.install_verdict_tap(tmp_path) == 2
+
+
+def test_every_substitute_control_still_finds_its_anchor():
+    # A control whose `old:` is gone from its file raises in the runner, and
+    # only the paid `behavioral` run reaches it: a rename that rewrote the
+    # anchored paragraph left a scenario unable to show it detects its own
+    # regression (#161). Read every scenario's anchors offline.
+    import glob
+    import yaml
+    offenders = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "evals/scenarios/*.yaml"))):
+        ctl = (yaml.safe_load(open(p, encoding="utf-8")) or {}).get("control") or {}
+        if ctl.get("type") != "substitute":
+            continue
+        edits = ctl.get("edits") or ([ctl] if "old" in ctl else [])
+        for edit in edits:
+            path = os.path.join(ROOT, edit["path"])
+            if not os.path.exists(path):
+                offenders.append(f"{os.path.basename(p)}: {edit['path']} does not exist")
+                continue
+            if edit["old"] not in open(path, encoding="utf-8").read():
+                offenders.append(f"{os.path.basename(p)}: the anchor is gone from {edit['path']}")
+    assert not offenders, "; ".join(offenders)
