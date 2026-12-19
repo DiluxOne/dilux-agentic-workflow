@@ -81,6 +81,49 @@
           "x-daw-merge": "fixed"
         }
       }
+    },
+    "worker": {
+      "description": "DAW's unattended worker (`daw worker` and `daw run`, which come in later versions): who it is. docs/worker.md says how to create the identity on each forge.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "own",
+      "properties": {
+        "identity": {
+          "description": "The worker's own identity: the `name` and `email` its commits carry as author and committer, and the account it acts as on each forge (`github`: a GitHub App or a machine user; `azure`: a service principal or a dedicated account). Its credentials come only from the environment (`DAW_GITHUB_TOKEN`, `DAW_AZURE_TOKEN`) or from the forge CLI's login of the operating-system account. A worker refuses to start without it. Only the organization sets it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "email"],
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed",
+          "properties": {
+            "name": {
+              "description": "The name the worker's commits carry, as author and committer.",
+              "type": "string",
+              "x-daw-levels": ["organization"],
+              "x-daw-merge": "fixed"
+            },
+            "email": {
+              "description": "The e-mail the worker's commits carry, as author and committer.",
+              "type": "string",
+              "x-daw-levels": ["organization"],
+              "x-daw-merge": "fixed"
+            },
+            "github": {
+              "description": "The GitHub account the worker acts as: a GitHub App or a machine user.",
+              "type": "string",
+              "x-daw-levels": ["organization"],
+              "x-daw-merge": "fixed"
+            },
+            "azure": {
+              "description": "The Azure DevOps account the worker acts as: a service principal or a dedicated account.",
+              "type": "string",
+              "x-daw-levels": ["organization"],
+              "x-daw-merge": "fixed"
+            }
+          }
+        }
+      }
     }
   }
 }
