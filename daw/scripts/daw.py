@@ -3,6 +3,13 @@
 
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
+    python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
+
+`test red <BLOCK>` runs the block's Required tests with the command
+`tests.local` names and requires each to exist and fail; `test green <BLOCK>`
+runs them and then the whole suite, and requires both to pass. Each writes its
+receipt in the ticket's `receipts/` (`daw_tests`, #114). Exit: 0 = the receipt
+is written · 2 = refused · 3 = skipped, the command could not start.
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -372,9 +379,17 @@ def main(argv=None):
     show.add_argument("--repo", default=".", help="the repository (default: .)")
     show.add_argument("--workspace", default=None,
                       help="the workspace whose .daw/config.yml is the organization level")
+    test = sub.add_parser("test", help="run a block's tests: red before its code, green after")
+    test.add_argument("kind", choices=("red", "green"))
+    test.add_argument("block", type=int)
+    test.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd == "report":
         return report(args.repo, args.ticket, args.json)
+    sys.path.insert(0, _HERE)
+    if args.cmd == "test":
+        import daw_tests  # same directory
+        return daw_tests.main_test(args.kind, args.block, args.repo)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)
