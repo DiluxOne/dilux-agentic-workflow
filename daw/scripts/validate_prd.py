@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the change model, beside it
+import daw_park  # noqa: E402 — the counters and the limits (#109)
 
 
 def _familia_members(mapa_path):
@@ -254,7 +255,10 @@ def _section_body(text, names):
 # past it means editing the artifact with them, which is the point: three rounds
 # of the model correcting its own document without converging is the signal that
 # what is missing is a decision, not another pass.
-LOOP_CEILING = 3
+#
+# The ceiling is `limits.gate-attempts` of the config (#109), the same number
+# that parks the ticket after that many failed validations: one ceiling, not
+# two. Its default, 3, is the ceiling this rule always had.
 
 
 def _loop_count(text, label):
@@ -493,8 +497,9 @@ def _change_target(path):
     return (root, change) if change else None
 
 
-def _loop_rule(text, fail, ok, label="PRD loops"):
-    """F-PRD-LOOP, on whichever header carries the counters."""
+def _loop_rule(text, fail, ok, label="PRD loops", ceiling=3):
+    """F-PRD-LOOP, on whichever header carries the counters, held to
+    `ceiling`: `limits.gate-attempts` of the config (#109)."""
     total_loops = _loop_count(text, label)
     since = _loops_since_human(text)
     loops = total_loops if since is None else since
@@ -506,9 +511,9 @@ def _loop_rule(text, fail, ok, label="PRD loops"):
         fail("F-PRD-LOOP", f"the header says {since} loop(s) since the last human decision but only "
              f"{total_loops} in total. The total counts every round and is never reset, so it "
              "cannot be the smaller of the two: one of the counters was not incremented.")
-    if loops >= LOOP_CEILING:
+    if loops >= ceiling:
         fail("F-PRD-LOOP", f"this artifact has been through {loops} corrective loops "
-                       f"(the ceiling is {LOOP_CEILING}). Three rounds of correcting a document "
+                       f"(the ceiling is {ceiling}, `limits.gate-attempts`). Rounds of correcting a document "
                        "without converging is the signal that what is missing is a decision, not "
                        "another pass. Stop and put the open question to the user; getting past this "
                        "means editing it with them and resetting the counter with their answer "
@@ -516,7 +521,7 @@ def _loop_rule(text, fail, ok, label="PRD loops"):
                        "not have a mode.")
     else:
         ok("F-PRD-LOOP", f"{loops} loop(s) since a human decided, under the ceiling of "
-                     f"{LOOP_CEILING}; {total_loops} in total for this document")
+                     f"{ceiling}; {total_loops} in total for this document")
 
 
 
@@ -551,7 +556,7 @@ def _main_change(args, root, change):
     # read, so a header carried over from a PRD keeps counting.
     label = "Define loops" if re.search(r"^[ \t]*\|\s*Define loops\s*\|", parsed["proposal"],
                                          re.IGNORECASE | re.MULTILINE) else "PRD loops"
-    _loop_rule(parsed["proposal"], fail, ok, label)
+    _loop_rule(parsed["proposal"], fail, ok, label, daw_park.gate_limit(proposal_path))
 
     fails, warns = counts["fail"], counts["warn"]
     verdict = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
@@ -574,6 +579,8 @@ def _main_change(args, root, change):
             print(f"Report: {change}/proposal.validation.md")
         except OSError:
             pass
+    # One attempt of the `gate` counter (#109), keyed by the change.
+    daw_park.record_validation(proposal_path, rows, fails > 0, check=args.check, key=change)
     if fails == 0:
         # One receipt for the whole change, under the `prd-` prefix the define
         # gate reads, naming the change it seals.
@@ -978,7 +985,7 @@ def main():
         rows.append("      MANUAL: judge them and say so explicitly in your report.")
         rows.append("      A rule the script names and never prints is one nobody judges.")
 
-    _loop_rule(text, fail, ok)
+    _loop_rule(text, fail, ok, ceiling=daw_park.gate_limit(args.prd))
 
     verdict = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     report = [f"/daw-validate-prd {args.prd} — {verdict}", "─" * 64]
@@ -1005,6 +1012,10 @@ def main():
             print(f"Report: {_repo_relative(report_path)}")
         except OSError:
             pass
+
+    # One attempt of the `gate` counter (#109): at `limits.gate-attempts`
+    # failures the ticket is parked. Never under --check.
+    daw_park.record_validation(args.prd, rows, fails > 0, check=args.check)
 
     if fails == 0:
         # The receipt is what makes "validated" a fact instead of a claim: it

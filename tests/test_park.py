@@ -1,0 +1,189 @@
+"""#109: the stops are machine-readable: `parked`, the counters, and retry limits.
+
+Every test runs on a temporary repository with a local bare repository
+standing in for origin. The scripts run as subprocesses (the validators, the
+hooks, `daw park` and `daw unpark`) or as module calls (`daw_park.record_run`,
+which `daw run` will call). No model, no network.
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+TRANSITION = os.path.join(SCRIPTS, "transition.py")
+DAW = os.path.join(SCRIPTS, "daw.py")
+HOOK = os.path.join(SCRIPTS, "hook-gate.py")
+VALIDATE_SPEC = os.path.join(SCRIPTS, "validate_spec.py")
+VALIDATE_PRD = os.path.join(SCRIPTS, "validate_prd.py")
+GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+TICKET = "FEAT-007"
+BRANCH = "feat/FEAT-007-product-catalog"
+STATE = "daw/tickets/FEAT-007/state.json"
+JOURNAL = "daw/tickets/FEAT-007/journal.jsonl"
+
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from registry_seed import seed  # noqa: E402
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check:
+        assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
+
+
+def make_origin(tmp_path):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    work = tmp_path / "seed"
+    work.mkdir()
+    git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("# project\n")
+    (work / ".gitignore").write_text(".daw-sessions/\n.daw-work/\n.daw-journal.jsonl\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-q", "-m", "init")
+    git(work, "remote", "add", "origin", str(origin))
+    git(work, "push", "-q", "origin", "main")
+    return origin
+
+
+def transition(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def daw(repo, *args):
+    return subprocess.run([sys.executable, DAW, *args, "--repo", str(repo)],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def open_ticket(tmp_path, config=None):
+    """FEAT-007 in DEFINE on its branch, pushed to a bare origin."""
+    origin = make_origin(tmp_path)
+    repo = tmp_path / "repo"
+    git(tmp_path, "clone", "-q", str(origin), str(repo))
+    if config is not None:
+        (repo / ".daw").mkdir(exist_ok=True)
+        (repo / ".daw" / "config.yml").write_text(config)
+        git(repo, "add", ".daw/config.yml")
+        git(repo, "commit", "-q", "-m", "config")
+        git(repo, "push", "-q", "origin", "main")
+    seed(repo, TICKET)
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
+    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                   "--title", "the ticket", "--branch-name", "product-catalog",
+                   "--action", "classified: a feature", "--write")
+    assert r.returncode == 0, r.stderr
+    return origin, repo
+
+
+def state(repo):
+    return json.loads((repo / STATE).read_text())
+
+
+def origin_state(origin):
+    return json.loads(git(origin, "show", "%s:%s" % (BRANCH, STATE)))
+
+
+def journal(repo):
+    path = repo / JOURNAL
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+
+
+def failing_spec(repo):
+    path = repo / "docs" / "daw" / "specs" / "spec-FEAT-007.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# Spec\n\nnothing a validator would pass.\n")
+    return path
+
+
+def validate(script, repo, path, *extra):
+    return subprocess.run([sys.executable, script, str(path), "--tier", "FEATURE", *extra],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+# ── C1: a spec that fails three times parks the ticket ───────────────────────
+
+def test_c1_the_third_failure_parks_gate_limit_and_refuses_the_next_edge(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    spec = failing_spec(repo)
+    for n in range(1, 4):
+        r = validate(VALIDATE_SPEC, repo, spec)
+        assert r.returncode == 2, r.stdout + r.stderr
+        if n < 3:
+            assert state(repo).get("parked") is None, n
+    first_fail = next(l for l in r.stdout.splitlines() if "❌" in l).strip()
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "gate-limit", parked
+    assert first_fail[:80] in parked["detail"], (first_fail, parked)
+    assert parked["needs"] == "owner" and parked["by"] and parked["at"]
+    # The park is pushed: origin's copy is the one that counts.
+    assert origin_state(origin)["parked"]["reason"] == "gate-limit"
+    attempts = [j for j in journal(repo) if j.get("record") == "attempt"
+                and j.get("scope") == "gate"]
+    assert [a["outcome"] for a in attempts] == ["failed"] * 3, attempts
+    assert any(j.get("record") == "park" and j.get("reason") == "gate-limit"
+               for j in journal(repo))
+    # The next forward transition is refused, naming the reason.
+    r = transition(repo, "--to", "PLAN", "--action", "defined", "--write")
+    assert r.returncode != 0
+    said = r.stdout + r.stderr
+    assert "FEAT-007 is parked: gate-limit" in said, said
+    assert "daw unpark FEAT-007" in said, said
+    assert state(repo)["phase"] == "DEFINE"
+
+
+def test_c1_a_parked_ticket_can_still_be_set_aside(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    spec = failing_spec(repo)
+    for _ in range(3):
+        validate(VALIDATE_SPEC, repo, spec)
+    assert state(repo)["parked"]["reason"] == "gate-limit"
+    r = transition(repo, "--to", "IDLE", "--action", "pause: waiting on a person", "--write")
+    assert r.returncode == 0, r.stdout + r.stderr
+    paused = json.loads(git(repo, "show", "%s:%s" % (BRANCH, STATE)))
+    assert paused["phase"] == "IDLE" and paused.get("parked") is None, paused
+
+
+def test_c1_check_mode_records_no_attempt(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    spec = failing_spec(repo)
+    for _ in range(4):
+        validate(VALIDATE_SPEC, repo, spec, "--check")
+    assert not [j for j in journal(repo) if j.get("record") == "attempt"]
+    assert state(repo).get("parked") is None
+
+
+def test_c1_a_state_without_parked_stays_valid():
+    import daw_state
+    base = {"phase": "DEFINE", "history": []}
+    assert daw_state.validate_schema(base) == []
+    assert daw_state.validate_schema(dict(base, parked=None)) == []
+    good = {"reason": "question", "detail": "Which currency?", "at": "2026-01-01T00:00:00Z",
+            "by": "t <t@t>", "needs": "owner"}
+    assert daw_state.validate_schema(dict(base, parked=good)) == []
+    assert daw_state.validate_schema(dict(base, parked=dict(good, reason="bored")))

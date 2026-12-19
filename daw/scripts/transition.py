@@ -324,6 +324,9 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # …and so does its owner (#104): a pause and the closeout release it.
         if new_state.get("owner") is not None:
             new_state["owner"] = None
+        # …and why it waited (#109): set aside or closed, it waits on nothing.
+        if new_state.get("parked") is not None:
+            new_state["parked"] = None
         new_state["gates"] = {}
     else:
         if tier is not None:
@@ -1296,6 +1299,17 @@ def main():
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker)
+
+    # A parked ticket waits (#109): said first, before any gate asks for its
+    # evidence, because no evidence moves it. `validate()` below refuses the
+    # same edge with the same words; this only says it before the rest.
+    try:
+        vt._check_not_parked(old_state, new_state,
+                             (new_state.get("history") or [])[len(old_state.get("history") or []):],
+                             graph)
+    except vt.Block as exc:
+        print("daw-transition: %s" % exc, file=sys.stderr)
+        sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header
     # its branch committed last in the phase it was paused in (C6).

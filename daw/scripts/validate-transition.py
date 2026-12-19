@@ -1210,6 +1210,30 @@ def _check_gate_owner(old_state, new_state, graph, appended):
         )
 
 
+def _check_not_parked(old_state, new_state, appended, graph):
+    """Refuse a forward edge out of a parked state, naming the reason (#109)."""
+    parked = old_state.get("parked")
+    if not isinstance(parked, dict):
+        return
+    tier = new_state.get("tier") or old_state.get("tier")
+    try:
+        edges = _effective_edges(graph, tier) if isinstance(tier, (str, type(None))) else {}
+    except Block:
+        edges = {}
+    for entry in appended:
+        src, dst = entry.get("from"), entry.get("to")
+        if src == dst or (dst == IDLE and _is_walkaway(entry)):
+            continue
+        cfg = edges.get("%s->%s" % (src, dst))
+        if isinstance(cfg, dict) and cfg.get("clears"):
+            continue                    # going back is how a parked ticket is corrected
+        import daw_park
+        ticket = old_state.get("ticket") or new_state.get("ticket") or "the ticket"
+        raise Block("%s. %s->%s is a forward transition and waits until it is unparked. %s"
+                    % (daw_park.describe(ticket, parked), src, dst,
+                       daw_park.remedy(ticket, parked)))
+
+
 def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
              gates_scope="all", skip_edges=0, state_path=None):
     old_h, new_h = _check_append_only(old_state, new_state)
@@ -1312,6 +1336,14 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
                 % (entry["timestamp"], _last)
             )
         _last = entry["timestamp"]
+
+    # A parked ticket waits (#109): every forward edge is refused naming why,
+    # in the function the hook and `transition.py --write` both call. Going
+    # back, a pause, an abandon and a claim event stay open, so a parked
+    # ticket can still be set aside. Never in post mode's replay, which judges
+    # edges already taken.
+    if not _replaying:
+        _check_not_parked(old_state, new_state, appended, graph)
 
     # Internal contiguity.
     for a, b in zip(appended, appended[1:]):
