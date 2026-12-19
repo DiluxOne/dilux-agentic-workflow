@@ -453,11 +453,17 @@ def run_tests(spec, suite, record):
     if not files:
         print("part %s of tests/ holds no test file" % spec)
         return 1
+    # pytest runs from the tree's root: a relative PYTHONPATH (where pytest
+    # itself may be installed) is made absolute first, or it points nowhere.
+    env = dict(os.environ)
+    if env.get("PYTHONPATH"):
+        env["PYTHONPATH"] = os.pathsep.join(os.path.abspath(p) if p else p
+                                            for p in env["PYTHONPATH"].split(os.pathsep))
     with tempfile.TemporaryDirectory(dir=os.environ.get("WORK") or None) as tmp:
         xml = os.path.join(tmp, "junit.xml")
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                             "--rootdir", root, "-o", "junit_family=xunit1", "--junitxml", xml,
-                            "--", *files], cwd=root, capture_output=True, text=True)
+                            "--", *files], cwd=root, capture_output=True, text=True, env=env)
         cases = list(ET.parse(xml).iter("testcase")) if os.path.isfile(xml) else []
     sys.stdout.write(r.stdout + r.stderr)
     ran, secs, bad = {f: 0 for f in files}, {f: 0.0 for f in files}, 0
