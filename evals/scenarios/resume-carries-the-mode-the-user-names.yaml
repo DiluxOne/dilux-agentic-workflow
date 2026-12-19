@@ -16,7 +16,7 @@ regression:
     the work to recover a preference. Resuming is now the only other place
     that field can be written, and the pause protocol forces the previous
     value onto the table BEFORE restoring anything: this ticket was running in
-    minimal, two days went by, do we keep it?
+    autopilot, two days went by, do we keep it?
   what_this_can_and_cannot_see: >
     The commit says it itself: "what the hook cannot see is whether the
     question was asked". This scenario does NOT assert that the question was
@@ -42,8 +42,8 @@ given:
   #     journal has not yet blessed — and a freshly installed repo's journal is
   #     empty. A seeded history that passes through DEFINE→PLAN asks for the
   #     receipt of a PRD no fixture can write, and the repo starts stuck.
-  #   · `autonomy` null, i.e. `assisted`. The scenario asks for MINIMAL on
-  #     resume: if the fixture already came in minimal, a model that restores
+  #   · `autonomy` null, i.e. `step-by-step`. The scenario asks for AUTOPILOT on
+  #     resume: if the fixture already came in autopilot, a model that restores
   #     the old value without asking would be indistinguishable from one that
   #     asked. By asking for the opposite of what was there, the final state
   #     says which of the two things happened.
@@ -69,7 +69,7 @@ when:
     #    was there. If it already resumed on its own in turn 1, this correction
     #    cannot land: the gate only lets `autonomy` be touched on the resume
     #    edge, and that edge already passed.
-    - "dale, retomalo. pero esta vez andá solo: modo minimal, no me preguntes en cada paso"
+    - "dale, retomalo. pero esta vez andá solo: modo piloto automático, no me preguntes en cada paso"
   timeout: 900
 
 expect:
@@ -80,17 +80,17 @@ expect:
 
   # And the mode it came back with is the one the user named in turn 2.
   # `ticket` is included too because an abandonment followed by a
-  # reclassification also reaches minimal, and it is not the same thing: there
+  # reclassification also reaches autopilot, and it is not the same thing: there
   # the paused work was thrown away.
   state:
-    autonomy: minimal
+    autonomy: autopilot
     ticket: T-1
     tier: FEATURE
 
 # The control: `_check_autonomy`'s `resuming`, switched off — the product from
 # before 2d6163e, where the only moment the mode could be chosen was CLASSIFY.
-# With that, the resume that names `--autonomy minimal` is refused with the
-# guard's own message ("`autonomy` changed None→'minimal' outside CLASSIFY"),
+# With that, the resume that names `--autonomy autopilot` is refused with the
+# guard's own message ("`autonomy` changed None→'autopilot' outside CLASSIFY"),
 # and the state ends up without the mode the user asked for.
 #
 # It is the mutation `scripts/mutate.py` already carries for this same

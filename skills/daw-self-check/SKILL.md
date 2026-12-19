@@ -66,7 +66,7 @@ done
   `enforce.sh` hook).
 - If it exists, the **10** mandatory fields are present: `tier`, `phase`, `ticket`, `title`,
   `tracker`, `autonomy`, `gates`, `block`, `discovery`, `history`. `autonomy` absent or `null` reads
-  as `assisted` and is NOT an inconsistency — a state written before the field existed did not opt
+  as `step-by-step` and is NOT an inconsistency — a state written before the field existed did not opt
   into anything, and reporting it as broken would fail every repo that upgraded.
 - `phase` is a valid value (`IDLE`, `CLASSIFY`, `DEFINE`, `PLAN`, `CODE`, `VERIFY`, `CLOSEOUT`,
   `DISCOVERY`).

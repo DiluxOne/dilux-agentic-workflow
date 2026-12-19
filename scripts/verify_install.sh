@@ -3529,7 +3529,8 @@ PAUSED = H + [{"timestamp": "2026-01-01T00:03:00Z", "from": "DEFINE", "to": "IDL
 BACK = PAUSED + [{"timestamp": "2026-01-01T02:00:00Z", "from": "IDLE", "to": "DEFINE",
                   "action": "resume: back to it", "ticket": "T-1", "tier": "FEATURE"}]
 idle_after = st(IDLE_PHASE := "IDLE", None, PAUSED, tier=None, ticket=None)
-for answer in ("minimal", "assisted"):
+# The two modes, and the names before #161 a ticket under way may still answer with.
+for answer in ("autopilot", "step-by-step", "minimal", "assisted"):
     assert not blocked(idle_after, st("DEFINE", answer, BACK)), \
         f"resuming and answering {answer!r} about the mode is refused"
 # …and it is still an enum, and still not a door anywhere else.
@@ -14272,7 +14273,7 @@ open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf
 open(os.path.join(repo, "docs", "daw", "specs", "decisions-T-1.md"), "w", encoding="utf-8").write(
     "No decisions were approved outside the spec during this ticket.\n")
 step("classify", "--to", "CLASSIFY", "--action", "classify: a feature",
-     "--tier", "FEATURE", "--ticket", "T-1", "--autonomy", "minimal")
+     "--tier", "FEATURE", "--ticket", "T-1", "--autonomy", "autopilot")
 step("define", "--to", "DEFINE", "--action", "write the change", "--title", "the fixture ticket")
 step("plan", "--to", "PLAN", "--action", "plan it", "--gate", "define")
 step("code", "--to", "CODE", "--action", "implement", "--gate", "spec", "--gate", "threat")
@@ -14282,7 +14283,7 @@ step("other ticket", "--to", "CLASSIFY", "--action", "classify: unrelated",
      "--tier", "QUICK-FIX", "--ticket", "T-2")
 step("drop it", "--to", "IDLE", "--action", "abandon: not worth it")
 step("resume", "--to", "CODE", "--action", "resume: back to T-1", "--tier", "FEATURE",
-     "--ticket", "T-1", "--autonomy", "minimal",
+     "--ticket", "T-1", "--autonomy", "autopilot",
      "--gate", "define", "--gate", "spec", "--gate", "threat")
 receipt("tests", "docs/daw/reports/tests-T-1.md")
 receipt("sast", "docs/daw/security/sast-T-1.md")
@@ -14305,15 +14306,15 @@ assert d["ticket"] == "T-1" and d["phase"] == "CLOSEOUT", d
 assert all(e.get("ticket") for e in d["history"]), "an entry came out unattributable"
 # The mode is stamped on the edges taken under it, which is the only place it can
 # live: the header resets when the ticket closes.
-walked = [e for e in d["history"][:5] if e.get("autonomy") == "minimal"]
-assert len(walked) == 5, "the run under `minimal` reads identically to one somebody watched"
+walked = [e for e in d["history"][:5] if e.get("autonomy") == "autopilot"]
+assert len(walked) == 5, "the run under `autopilot` reads identically to one somebody watched"
 # A pause does not carry the mode across on its own — reaching IDLE clears it —
 # and the resume above answered the question the pause protocol makes the
 # assistant ask. So it is set here because somebody said so, and the edges after
 # it are stamped with it.
-assert d["autonomy"] == "minimal", \
+assert d["autonomy"] == "autopilot", \
     "the answer given when resuming did not take: %r" % d["autonomy"]
-assert all(e.get("autonomy") == "minimal" for e in d["history"][7:]), \
+assert all(e.get("autonomy") == "autopilot" for e in d["history"][7:]), \
     "the edges walked after the resume do not record the mode they were walked under"
 PYE2E
 

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.12.0
+version: 2.13.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -94,7 +94,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 | `ticket` | `string \| null` | An ID with a ticket record on the registry branch `daw/tickets` (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`, `"FEAT-123"`), given by `daw new` (`docs/TICKET-RECORDS.md`) | The ticket identifier. Leaving CLASSIFY with an ID that has no record is refused; a ticket already past CLASSIFY keeps its ID. `null` in IDLE. |
 | `title` | `string \| null` | Free text | Descriptive title of the ticket. `null` in IDLE. |
 | `tracker` | `string \| null` | The tracker's ID (e.g. `"PROJ-123"`) | Set when the work also has a tracker ticket. A tracker's ID is never the `ticket`. `null` when there is none. |
-| `autonomy` | `string \| null` | `"assisted"`, `"minimal"`, `null` | How much of the pipeline runs without being asked. Set in CLASSIFY, alongside the tier. **Absent or `null` means `assisted`** — a state written before this field existed is not a state that opted into anything. |
+| `autonomy` | `string \| null` | `"step-by-step"`, `"autopilot"`, `null` | How much of the pipeline runs without being asked. Set in CLASSIFY, alongside the tier. **Absent or `null` means `step-by-step`** — a state written before this field existed is not a state that opted into anything. |
 | `gates` | `object` | `{"spec": true, …}` | The gates earned in the current phase. A transition reads them; it never trusts a promise. |
 | `block` | `string \| null` | Free text | Which block of the spec is being implemented (CODE phase). |
 | `discovery` | `object \| null` | Free object | DISCOVERY's working notes. |
@@ -178,7 +178,7 @@ rejected — this paragraph named one gate for `CLOSEOUT→VERIFY` where the gra
 model that believed it had its write bounced with no idea why. Read `clears` from
 `transition-graph.json` rather than from here if the two ever disagree again.
 
-**Under `assisted`, the question comes BEFORE the edge.** A backward edge exists because something
+**Under `step-by-step`, the question comes BEFORE the edge.** A backward edge exists because something
 already approved turned out to be wrong — and what there is to ask is never permission to correct
 a known defect (that is a rubber stamp; the corrective loop is mandatory everywhere the catalog
 describes one, `validation-rules.instructions.md` §2) but the decision that MOTIVATES the
@@ -190,11 +190,11 @@ the reason, put the question to the user, and take the edge WITH their answer in
 nothing is theirs to decide before the fix — CODE finding a block that names the wrong file has no
 question in it, only a correction (`code.instructions.md` § When the spec is the thing that is
 wrong) — announce with the flag up and go; inventing a question there is the rubber stamp again.
-Under `minimal` the pause goes away like every other arrow's, and the move is announced with its
+Under `autopilot` the pause goes away like every other arrow's, and the move is announced with its
 reason.
 
 **The lane is enforced, not promised — through a file.** Before taking a backward edge under
-`assisted`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with
+`step-by-step`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with
 the lane: `correction: <the defect a validator or review named>`, or `ask: <the question>`. A
 `correction:` announces and goes, with the file as its durable record. An `ask:` is held by the
 hook until the sealed copy of that exact question matches — which can only be true if it was on
@@ -250,15 +250,20 @@ audit trail, and it only ever grows.
 
 ### `autonomy`, and what it does not change
 
-`assisted` is the default and is what DAW has always done: every arrow waits for the user.
+`step-by-step` is the default and is what DAW has always done: every arrow waits for the user.
 
-`minimal` stops asking for the arrows and keeps everything else. It does **not** relax a single
+The mode is shown in the person's language ("paso a paso", "piloto automático") and may be named in
+it; the state stores the English name. `daw_state.autonomy_mode` is the one reader of the stored
+value: null reads as `step-by-step`, the names before these two are read as their modes for good,
+and anything else is refused.
+
+`autopilot` stops asking for the arrows and keeps everything else. It does **not** relax a single
 gate: the same eight receipts and answers are required, refused by the same hook, over the same
 bytes. What it removes is the confirmation on a transition whose evidence is already on disk —
 because asking a person to approve what a receipt already attests is asking them to rubber-stamp,
 and a rubber stamp teaches people that approvals mean nothing.
 
-**Three things stop the pipeline in `minimal` anyway, and they are not configurable:**
+**Three things stop the pipeline in `autopilot` anyway, and they are not configurable:**
 
 1. **A decision nobody wrote down.** A ❌ the script names is a defect to fix; a question that comes
    from missing information is not. Inventing a requirement to clear a check is a worse defect than
@@ -268,7 +273,9 @@ and a rubber stamp teaches people that approvals mean nothing.
    converge, and the run stops with what it tried in the record.
 3. **A corrupt state.** Already true in both modes, for the reasons decision 14 gives.
 
-Every transition taken without a human carries `"autonomy": "minimal"` in its history entry. Six
+Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry (a
+ticket opened before these names keeps its old name there, and `history.md` renders it as written:
+nothing already recorded is rewritten). Six
 months later the record has to distinguish a run somebody watched from one that went through at
 three in the morning, and a `history` that reads identically for both is a record that lies by
 omission.

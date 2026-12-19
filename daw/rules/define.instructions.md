@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.17.0
+version: 2.18.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -497,7 +497,7 @@ The index (`docs/daw/prd/prd-{TICKET}.md`):
 The parent ticket is finished as a unit of work — it became an index. So it is **left**, not
 edited into something else.
 
-Two writes, and under `assisted` each one is A TURN — one arrow per response is the hook's rule,
+Two writes, and under `step-by-step` each one is A TURN — one arrow per response is the hook's rule,
 so the banner that closes each turn promises exactly the one arrow the next ok will take, never
 the chain. Measured before this sentence existed: one banner promised "commit + close + open in
 DEFINE", the hook (correctly) landed the first arrow, and the user paid two extra oks for a
@@ -619,7 +619,7 @@ For FIX (no new PRD, or a PRD with no changes):
 ```
 
 Wait for the user's explicit confirmation.
-> **Under `autonomy: "minimal"` this arrow does not wait.** The state is still
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The state is still
 > written, the gates are still owed and still refused by the hook, and the
 > closing box is still shown — what goes away is the pause for a confirmation of
 > something a receipt already attests. Three things stop the run anyway, in
