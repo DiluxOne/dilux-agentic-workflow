@@ -7125,11 +7125,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **75** | **18** | **93** |", "| **Total** | **79** | **18** | **97** |")
+        "| **Total** | **82** | **18** | **100** |", "| **Total** | **86** | **18** | **104** |")
 code, out = lint()
-assert code != 0 and "75" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "82" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **79** | **18** | **97** |", "| **Total** | **75** | **18** | **93** |")
+        "| **Total** | **86** | **18** | **104** |", "| **Total** | **82** | **18** | **100** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
@@ -7217,10 +7217,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 93 validation rules", "The 95 validation rules")
+rewrite("daw/rules/README.md", "The 100 validation rules", "The 102 validation rules")
 code, out = lint()
-assert code != 0 and "93" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 95 validation rules", "The 93 validation rules")
+assert code != 0 and "100" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 102 validation rules", "The 100 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]
