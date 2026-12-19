@@ -275,12 +275,11 @@ def _holder_parts(holder):
     return parts if parts and len(parts) in (2, 3) else None
 
 
-def _item_lines(text, key_line, count):
+def _item_lines(rows, key_line, count):
     """The line of each item of a block list whose key is on `key_line`: the
     parser accepted it, so the next `count` lines that are not blank or a
     comment are its items, in order. A flow list's items are all on its key's
-    line."""
-    rows = text.splitlines()
+    line. `rows` are the file's lines, split once for the whole file."""
     if re.search(r":\s*\[", rows[key_line - 1]):
         return [key_line] * count
     out = []
@@ -313,6 +312,7 @@ def read(text, holder=None):
         return None, [_error("not-yaml-subset", lineno, why)]
 
     errors = []
+    rows = text.splitlines()
 
     def line_of(dotted, default=1):
         return lines.get(dotted, default)
@@ -415,7 +415,7 @@ def read(text, holder=None):
                                      "name" % name, family=name))
                 continue
             full = []
-            for repo, lineno in zip(repos, _item_lines(text, rline, len(repos))):
+            for repo, lineno in zip(repos, _item_lines(rows, rline, len(repos))):
                 normal = resolve(repo, lineno, "the repository")
                 if normal is None:
                     continue
