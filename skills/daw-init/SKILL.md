@@ -42,6 +42,19 @@ file by hand from this skill: the script is what the schema holds to.
 3. **Suggest `openspec init`** when it created `openspec/`: the OpenSpec CLI writes its own agent
    files that way. It is the user's step to run, never this skill's.
 
+   **Ask the user to confirm the test command.** The output ends with the `tests.local` DAW
+   proposes from the repository's files (pytest, `go test` or `npm test`: the command, the
+   `select` that runs only some tests, and the `paths` of the test files), or says it found none.
+   Show it and ask whether DAW should run the tests that way (`daw test red|green <block>`, whose
+   receipts the pre hook and VERIFY read). Only on a yes:
+
+   ```bash
+   python3 .daw/scripts/daw_init.py --repo . --tests yes
+   ```
+
+   On a no, or with nothing proposed, write nothing: the user can set `tests.local` by hand later,
+   and until then VERIFY reports the tests as not proven.
+
 4. **Ask whether this repository works alone or in a family.** In a family, the organization's
    rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket
    leaves CLASSIFY; alone, this repository's own file is the organization level.
@@ -71,6 +84,7 @@ project's `AGENTS.md`, and the session boot stops offering it.
 
 ## What this skill does NOT do
 
+- It writes `tests.local` only after the user confirmed the proposal (`--tests yes`).
 - It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one) and the
   `## Repo family` section of `AGENTS.md`, and nothing outside the repository.
 - It does not run `openspec init` or anything else that reaches the network.

@@ -3657,7 +3657,7 @@ MUTATIONS = [
      edit("daw/rules/validation-rules.instructions.md",
           "| SAST | 19 | 1 | 20 |", "| Static Analysis | 19 | 1 | 20 |")),
     ("the rules README restates a total the catalog does not define",
-     edit("daw/rules/README.md", "The 91 validation rules", "The 93 validation rules")),
+     edit("daw/rules/README.md", "The 92 validation rules", "The 94 validation rules")),
     ("F-PRD-02 teaches Given/When/Then again, beside F-PRD-09's EARS (#85)",
      edit("daw/rules/validation-rules.instructions.md",
           "its response names an observable, measurable result. Its shape is EARS (F-PRD-09); this rule judges what the shape holds.",

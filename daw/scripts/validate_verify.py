@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """daw-verify-module, the mechanical half — run by the skill, never re-derived.
 
-**Read this before assuming what the receipt means.** DAW does not run your test
-suite: it does not know whether this is pytest or jest or a monorepo with five
-runners, and a gate that cannot be satisfied honestly gets satisfied dishonestly
-(docs/RATIONALE.md decisions 2 and 16). So this script does NOT verify that the
-tests pass. It verifies that **the verdict was written and is complete** — that
+**Read this before assuming what the receipt means.** This script runs nothing.
+The one rule about runs, F-VER-07, reads the receipts `daw test green <block>`
+left when it ran the project's declared command (`tests.local`, #114): every
+block has one, and no production file changed after it. Without `tests.local`,
+or with a run that could not start, the tests are "not proven" (a refusal under
+`tests.local.required: true`). Everything else verifies that **the verdict was
+written and is complete** — that
 every AC in the PRD is accounted for, every block of the spec (on FIX, every
 step and test of the fix-plan) is accounted for,
 the three coverage numbers are stated and meet the minimum the rules set, and
@@ -478,8 +480,8 @@ def main():
     except Exception as exc:                                  # noqa: BLE001
         fail("F-VER-07", "the test runs could not be judged (%s)" % type(exc).__name__)
 
-    rows.append("  👁  DAW does not run your suite: the numbers above are the report's, not this")
-    rows.append("      script's. What is checked is that the verdict is COMPLETE — see the header.")
+    rows.append("  👁  Only F-VER-07 rests on runs DAW made (`daw test green`); the numbers above are")
+    rows.append("      the report's. What else is checked is that the verdict is COMPLETE — see the header.")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     out = [f"/daw-verify-module {args.report} — {result}", "─" * 64]

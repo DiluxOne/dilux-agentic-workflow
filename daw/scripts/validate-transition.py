@@ -2079,8 +2079,9 @@ def sealed_artifact_denied(target, root, state):
 #
 #   six of them  resolve a content-hashed receipt over the document the phase
 #                produced, so what is attested is that the DOCUMENT is complete —
-#                never that the work it describes was done. DAW does not run your
-#                suite and does not scan your code.
+#                never that the work it describes was done. DAW does not scan
+#                your code, and runs your tests only through `tests.local`
+#                (`daw test red|green`, read by `red_receipt_missing` and F-VER-07).
 #   `commit`     asks git.
 #   `pr`         asks the forge, through `forge.py`: `gh` on GitHub, `az` on
 #                Azure DevOps.
@@ -2565,12 +2566,14 @@ def ticket_folder_write_denied(target, root):
 def _tests_receipt_missing(root, state):
     """The tests gate.
 
-    DAW does not run your suite and this receipt does not claim it did. What it
-    attests is the REPORT of the run: the runner and the exact command named, the
+    This receipt does not claim DAW ran the suite. DAW runs it only through
+    `tests.local` (`daw test red|green <block>`, #114), whose receipts
+    `red_receipt_missing` and F-VER-07 read. What this one attests is the REPORT
+    of the model's run: the runner and the exact command named, the
     counts adding up, every failure identified, three coverage numbers against a
     floor quoted from the project rather than chosen by the report, every skip
-    explained. `docs/RATIONALE.md` decision 16 refused a receipt that would mean
-    DAW running the suite — it still refuses that, because it is still true.
+    explained. `docs/RATIONALE.md` decision 16 records why this receipt is about
+    the report, and how #114 added the runs beside it rather than in it.
 
     What the refusal covered for was the sentence underneath: `tests: true`, on a
     run nobody could reproduce, with no numbers and no names. That is what this

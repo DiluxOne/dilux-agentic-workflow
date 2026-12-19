@@ -371,7 +371,7 @@ def verify(repo):
     write(repo, REPORT, "# Verify %s\n\nBlock 1: pass. Block 2: pass.\n" % TICKET)
     r = subprocess.run([sys.executable, VERIFY, str(repo / REPORT), "--tier", "FEATURE"],
                        capture_output=True, text=True, cwd=str(repo))
-    rows = [ln for ln in r.stdout.splitlines() if "F-VER-07" in ln]
+    rows = [ln for ln in r.stdout.splitlines() if "F-VER-07:" in ln]
     return r.returncode, rows
 
 

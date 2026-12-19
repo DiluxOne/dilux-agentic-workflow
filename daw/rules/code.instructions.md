@@ -108,6 +108,13 @@ start):
    passing it: the spec, **which block is theirs** (number, name and description), and the
    conventions from `AGENTS.md`. One subagent **per block** — not one for all of them.
 
+   **With `tests.local` set** (`.daw/config.yml`), the implementer writes the block's Required
+   tests first and runs `python3 .daw/scripts/daw.py test red <N>`: DAW runs each with the
+   project's command and records that it exists and fails. Until that red receipt exists, the pre
+   hook refuses a write to the block's production files (the files it lists that do not match
+   `tests.local.paths`). A command that cannot start leaves a `skipped` receipt: let through with a
+   notice, refused under `tests.local.required: true`.
+
 3. **Receive its report** and read it. It carries the status, the files touched, the tests, **the
    assumptions it made** and findings outside its scope. If it returned `BLOCKED`, do not push:
    resolve whatever stopped it (this may require a corrective loop back to PLAN) and dispatch again.
@@ -164,6 +171,12 @@ start):
    the `daw-create-adr` skill (`docs/adr/adr-NNN-title.md`) before committing, so the commit carries
    the decision and its reasons together. PLAN asks the same question about its own design; this is
    the half that only shows up once the code is being written.
+
+   **Then, with `tests.local` set, run `python3 .daw/scripts/daw.py test green <N>`:** the block's
+   tests and then the whole suite have to pass, and the receipt records the production files'
+   bytes, which VERIFY's F-VER-07 compares. A failure names the failing test; fix it before the
+   commit. Any later change to a production file makes the receipt stale: run `test green` again
+   for every block F-VER-07 names before VERIFY.
 
 7. **Commit the block** with `Skill(skill="daw-commit")`: its code and its tests, in one commit, with
    the tier's gitmoji. **One block = one commit** — the same rule
@@ -286,9 +299,9 @@ Invoke `Skill(skill="daw-test")` (the whole suite, not just the new tests).
   add up, every failure named, three coverage numbers against a floor quoted from the project, every
   skip explained, one run per report, and zero failures. A PASSED run writes the receipt the `tests`
   gate demands.
-- `gates.tests` = `true` only with that receipt on disk. DAW does not run your suite and the receipt
-  does not say it did — it says the report of the run you did is complete enough to be read and
-  re-run by someone else.
+- `gates.tests` = `true` only with that receipt on disk. That receipt is about your report, not a
+  run DAW made — it says the report of the run you did is complete enough to be read and re-run by
+  someone else. The runs DAW makes itself are `daw test red|green <block>` (with `tests.local`).
 - **Re-closeout after a fix:** if you corrected something and need to revalidate the suite,
   **invoke `Skill(skill="daw-test")` again** — do NOT run `npm run test:all`/`npx jest` directly.
   The re-closeout is NOT an exception to the rule.
