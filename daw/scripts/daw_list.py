@@ -239,12 +239,12 @@ def _cell(row, key):
     return row[key]
 
 
-_WHO = re.compile(r"^\s*(.*?)\s*<([^<>]*)>\s*$")
+_WHO = re.compile(r"(.*?)\s*<([^<>]*)>$")
 
 
 def identity(who):
     """(name, email) of a recorded `Name <email>`; the email empty without one."""
-    m = _WHO.match(who or "")
+    m = _WHO.match((who or "").strip())
     return (m.group(1), m.group(2).strip()) if m else ((who or "").strip(), "")
 
 

@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=738
+EXPECT_CHECKS=739
 
 # The suite in units, each with the checks it owes. A unit is a `section` of
 # this file (two or three, where they share a fixture that is built while it is
@@ -40,7 +40,7 @@ EXPECT_CHECKS=738
 UNITS='
 preflight:7
 inventory:5
-source-integrity:75
+source-integrity:76
 install:78
 fsm:29
 identical:28
