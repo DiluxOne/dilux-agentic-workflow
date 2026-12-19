@@ -156,3 +156,20 @@ def test_c1_json_says_the_same_for_machines(repo):
     assert data["ticket"] == TICKET and data["result"] == "PASSED"
     assert {c["verdict"] for c in data["checks"]} == {"PASS"}
     assert all({"rule", "verdict", "subject", "reason"} <= set(c) for c in data["checks"])
+
+
+# ── C2: the spec edited after its receipt, and committed ─────────────────────
+
+def test_c2_a_spec_edited_after_its_receipt_fails_naming_the_spec_receipt(repo):
+    spec_receipt = receipt(repo, "spec-validated")
+    rel = "daw/tickets/%s/receipts/%s" % (TICKET, spec_receipt.name)
+    with open(repo / P.SPEC, "a", encoding="utf-8") as fh:
+        fh.write("\nOne more sentence nobody validated.\n")
+    commit_all(repo, "docs: the spec, edited after its approval")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    assert r.stdout.rstrip().splitlines()[-1].startswith("FAILED ("), r.stdout[-1500:]
+    failed = [ln for ln in lines(r, "FAIL") if "V1-receipt" in ln]
+    assert any(rel in ln and P.SPEC in ln for ln in failed), "\n".join(lines(r, "FAIL"))
+    # The other receipts still pass: the failure is the spec's, and only it.
+    assert any("prd-validated-" in ln for ln in lines(r, "PASS")), r.stdout[-2000:]
