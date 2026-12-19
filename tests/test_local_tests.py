@@ -306,3 +306,54 @@ def test_c3_outside_code_the_rule_does_not_apply(project):
     target = os.path.join(root, "src", "parser.py")
     assert vt.red_receipt_missing(target, root, {"phase": "VERIFY", "ticket": TICKET}) is None
     assert vt.red_receipt_missing(target, root, {"phase": "CODE", "ticket": TICKET})
+
+
+# ── C4: green runs the whole suite, and names the test that breaks it ────────
+
+def passing_block_one(repo):
+    write(repo, "tests/test_parser.py", "def test_parses():\n    assert True\n")
+    write(repo, "src/parser.py", "def parse(x):\n    return x\n")
+
+
+def test_c4_green_fails_naming_another_failing_test(project):
+    passing_block_one(project)
+    write(project, "tests/test_legacy.py", "def test_old_behaviour():\n    assert False\n")
+    write(project, "outcomes.json",
+          json.dumps({"tests/test_legacy.py::test_old_behaviour": "fail"}))
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "tests/test_legacy.py::test_old_behaviour" in r.stderr
+    assert "whole suite" in r.stderr
+    assert not (receipts(project) / "test-green-1.json").exists()
+
+
+def test_c4_green_fails_when_the_block_test_fails(project):
+    failing_parser_test(project)
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 2
+    assert "tests/test_parser.py::test_parses" in r.stderr
+    assert "block's tests" in r.stderr
+
+
+def test_c4_green_records_both_runs_and_the_production_files(project):
+    passing_block_one(project)
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = receipt(project, "test-green-1.json")
+    assert got["result"] == "green"
+    assert got["block_run"]["exit_code"] == 0 and got["full_run"]["exit_code"] == 0
+    assert got["block_run"]["argv"][-1] == "tests/test_parser.py::test_parses"
+    assert got["full_run"]["argv"][-1] == "runner.py"
+    want = hashlib.sha256((project / "src" / "parser.py").read_bytes()).hexdigest()
+    assert got["production"] == {"src/parser.py": want, "src/printer.py": None}
+
+
+def test_c4_the_failure_tail_is_capped(project):
+    passing_block_one(project)
+    noisy = "".join("def test_n%d():\n    assert False\n" % i for i in range(400))
+    write(project, "tests/test_noisy.py", noisy)
+    write(project, "outcomes.json", json.dumps(
+        {"tests/test_noisy.py::test_n%d" % i: "fail" for i in range(400)}))
+    r = daw(project, "test", "green", "1")
+    assert r.returncode == 2
+    assert len(r.stderr.encode("utf-8")) < 4096 + 512
