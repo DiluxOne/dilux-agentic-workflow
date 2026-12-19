@@ -306,8 +306,10 @@ def test_c3_outside_code_the_rule_does_not_apply(project):
     vt = _vt()
     root = os.path.realpath(str(project))
     target = os.path.join(root, "src", "parser.py")
-    assert vt.red_receipt_missing(target, root, {"phase": "VERIFY", "ticket": TICKET}) is None
-    assert vt.red_receipt_missing(target, root, {"phase": "CODE", "ticket": TICKET})
+    rule = getattr(vt, "red_receipt_missing", None)
+    assert callable(rule), "the pre hook has no red_receipt_missing rule"
+    assert rule(target, root, {"phase": "VERIFY", "ticket": TICKET}) is None
+    assert rule(target, root, {"phase": "CODE", "ticket": TICKET})
 
 
 # ── C4: green runs the whole suite, and names the test that breaks it ────────
