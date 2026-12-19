@@ -130,3 +130,60 @@ def test_c1_a_repository_with_no_origin_does_not_push_and_says_so(tmp_path, env)
     assert r.returncode == 0, r.stderr
     assert "no remote `origin`" in r.stderr
     assert git(repo, "rev-parse", BRANCH) != head          # committed, locally
+
+
+# ── C7: a push origin rejects stops the transition, the folder unchanged ─────
+
+def snapshot(repo):
+    folder = repo / "daw" / "tickets" / "FEAT-007"
+    return {str(p.relative_to(repo)): p.read_bytes() for p in sorted(folder.rglob("*"))
+            if p.is_file()}
+
+
+def test_c7_a_rejected_push_stops_with_the_reason_and_the_folder_unchanged(tmp_path, env):
+    origin = make_origin(tmp_path)
+    a = clone(tmp_path, origin, "a")
+    open_ticket(a)
+    # Another machine moves origin's ticket branch.
+    b = clone(tmp_path, origin, "b")
+    git(b, "checkout", "-q", "-b", BRANCH, "origin/" + BRANCH)
+    (b / "notes.md").write_text("from b\n")
+    git(b, "add", "notes.md")
+    git(b, "-c", "user.name=Bea", "-c", "user.email=bea@b", "commit", "-q", "-m",
+        "docs: notes from the other machine")
+    git(b, "push", "-q", "origin", BRANCH)
+    moved = git(b, "rev-parse", "HEAD")
+
+    before = snapshot(a)
+    head = git(a, "rev-parse", "HEAD")
+    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "the push to origin was rejected" in r.stderr, r.stderr
+    assert "origin's %s moved to %s" % (BRANCH, moved[:12]) in r.stderr, r.stderr
+    assert '"docs: notes from the other machine", by Bea <bea@b>' in r.stderr, r.stderr
+    assert "nothing was retried" in r.stderr
+    # Nothing of the step is left: the commit, the folder, the index, the checkout.
+    assert git(a, "rev-parse", "HEAD") == head
+    assert git(a, "symbolic-ref", "--short", "HEAD") == BRANCH
+    assert snapshot(a) == before
+    assert git(a, "status", "--porcelain", "--", "daw/") == ""
+    assert origin_tip(origin) == moved
+    assert r.stdout == ""
+
+
+def test_c7_a_failed_push_that_landed_is_not_a_rejection(tmp_path, env):
+    """The exit status says the push failed; origin says it landed: the
+    transition stands (a post-receive hook that fails, say)."""
+    origin = make_origin(tmp_path)
+    a = clone(tmp_path, origin, "a")
+    open_ticket(a)
+    hook = a / ".git" / "hooks" / "pre-push"
+    # Lands the push itself, then reports failure: origin has the commit.
+    hook.write_text("#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n"
+                    "[ -f '%(m)s' ] && exit 0\ntouch '%(m)s'\n"
+                    "git -C '%(a)s' push -q --no-verify origin HEAD:refs/heads/%(b)s\nexit 1\n"
+                    % {"m": tmp_path / "once", "a": a, "b": BRANCH})
+    hook.chmod(0o755)
+    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    assert origin_tip(origin) == git(a, "rev-parse", BRANCH)
