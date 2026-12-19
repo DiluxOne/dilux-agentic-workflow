@@ -105,8 +105,13 @@ def test_c3_a_new_base_where_the_fact_still_holds_passes(tmp_path, gitenv):
 
 
 def test_c3_the_same_base_is_not_checked_again(tmp_path, gitenv):
+    """A line the branch's own commits moved is the branch's business: with
+    no new merge base, nothing is checked again."""
     repo = approved(tmp_path)
     main_moves_on(repo, SF.CODE.replace("def main(argv=None):", "def run(argv):"), merge=False)
+    (repo / "app" / "main.py").write_text(SF.CODE.replace("def main(argv=None):", "def go():"),
+                                          encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "the branch's own change")
     assert vt.facts_recheck_missing(str(repo), *edge("CODE", "VERIFY")) is None
 
 
@@ -149,3 +154,21 @@ def test_c3_daw_verify_reads_the_same_answer(tmp_path, gitenv):
 def test_c3_a_ticket_with_no_facts_receipt_is_not_asked(tmp_path, gitenv):
     repo = SF.make_repo(tmp_path)
     assert vt.facts_recheck_missing(str(repo), *edge("CODE", "VERIFY")) is None
+
+
+def test_c3_the_hook_refuses_the_write_that_leaves_code(tmp_path, gitenv, monkeypatch):
+    repo = approved(tmp_path)
+    main_moves_on(repo, SF.CODE.replace("def main(argv=None):", "def run(argv):"))
+    decisions = repo / "docs" / "daw" / "specs" / "decisions-T-1.md"
+    decisions.write_text("No decisions were approved outside the spec.\n", encoding="utf-8")
+    why = SF.hook_refusal(vt, repo, "CODE", "VERIFY", monkeypatch)
+    assert why and "FACT-01" in why, why
+
+
+def test_c3_the_helper_refuses_to_leave_code(tmp_path, gitenv, monkeypatch, capsys):
+    repo = approved(tmp_path)
+    main_moves_on(repo, SF.CODE.replace("def main(argv=None):", "def run(argv):"))
+    decisions = repo / "docs" / "daw" / "specs" / "decisions-T-1.md"
+    decisions.write_text("No decisions were approved outside the spec.\n", encoding="utf-8")
+    why = SF.helper_refusal(repo, "CODE", "VERIFY", monkeypatch, capsys)
+    assert why and "FACT-01" in why, why

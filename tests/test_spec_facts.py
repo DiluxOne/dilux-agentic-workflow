@@ -478,3 +478,84 @@ def test_w_spec_03_a_going_back_section_answers_it(tmp_path, gitenv):
             "the receiver ignores a repeated id, so the revert is enough.\n")
     r, refused = validate(repo, spec(QUOTE_OK, tail=tail))
     assert r.returncode == 0 and "W-SPEC-03" not in r.stdout, r.stdout[-1500:]
+
+
+def test_c6_a_new_spec_validated_again_is_still_new(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    assert validate(repo, spec(QUOTE_OK))[0].returncode == 0
+    r, refused = validate(repo, spec(None, cites="no fact"))
+    assert r.returncode == 2 and refused_by(refused, "F-SPEC-20"), r.stdout[-1500:]
+
+
+# ── Through the hook: the state written as a plain Write, judged by decide_pre ──
+
+LADDER = [("IDLE", "CLASSIFY", []), ("CLASSIFY", "DEFINE", []), ("DEFINE", "PLAN", ["define"]),
+          ("PLAN", "CODE", ["spec", "threat"]), ("CODE", "VERIFY", ["tests", "sast"]),
+          ("VERIFY", "CLOSEOUT", ["verify"])]
+
+
+def ladder_state(upto, ticket="T-1"):
+    hist, gates = [], {}
+    for i, (src, dst, owed) in enumerate(LADDER):
+        entry = {"timestamp": "2026-07-29T20:0%d:00Z" % i, "from": src, "to": dst, "action": "s"}
+        if i:
+            entry.update(tier="FEATURE", ticket=ticket)
+        hist.append(entry)
+        gates.update({g: True for g in owed})
+        if dst == upto:
+            break
+    return {"tier": "FEATURE", "phase": upto, "ticket": ticket, "title": None, "tracker": None,
+            "gates": gates, "block": None, "discovery": None, "history": hist}
+
+
+def hook_refusal(vt, repo, src, dst, monkeypatch):
+    """What the pre-write hook says of a plain Write that takes `src -> dst`.
+
+    The receipt gates of the edge (spec, threat, tests…) are judged before the
+    edge gates and have their own tests; they are stood aside here so the
+    answer is the edge gates'."""
+    monkeypatch.setattr(vt, "gate_evidence_missing", lambda *a, **k: None)
+    path = os.path.join(str(repo), ".daw-state.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(__import__("json").dumps(ladder_state(src)))
+    graph = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+    try:
+        return vt.decide_pre(path, graph, "Write", {"file_path": path, "content":
+                                                   __import__("json").dumps(ladder_state(dst))},
+                             [path], repo=str(repo))
+    except vt.Block as exc:
+        return str(exc)
+
+
+def helper_refusal(repo, src, dst, monkeypatch, capsys):
+    """What the sanctioned helper, `transition.py --write`, says of `src -> dst`,
+    with the same receipt gates stood aside as in `hook_refusal`."""
+    import importlib.util
+    import json as _json
+    path = os.path.join(ROOT, "daw", "scripts", "transition.py")
+    spec_ = importlib.util.spec_from_file_location("transition_t152", path)
+    tr = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(tr)
+    real = tr._load_validator
+
+    def validator():
+        vt = real()
+        vt.gate_evidence_missing = lambda *a, **k: None
+        return vt
+    monkeypatch.setattr(tr, "_load_validator", validator)
+    state_path = os.path.join(str(repo), ".daw-state.json")
+    with open(state_path, "w", encoding="utf-8") as fh:
+        fh.write(_json.dumps(ladder_state(src)))
+    monkeypatch.chdir(str(repo))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    monkeypatch.setattr(sys, "argv", ["transition.py", "--state", state_path, "--graph",
+                                      os.path.join(ROOT, "daw", "rules", "transition-graph.json"),
+                                      "--to", dst, "--action", "x", "--write"])
+    capsys.readouterr()
+    try:
+        tr.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    err = capsys.readouterr().err
+    return err if code else None

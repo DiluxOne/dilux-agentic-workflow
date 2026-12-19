@@ -167,6 +167,8 @@ def test_c4_every_writers_search_is_judged(tmp_path, gitenv):
 
 def test_c4_a_path_outside_the_repository_is_refused(tmp_path, gitenv):
     repo = approved(tmp_path)
+    (tmp_path / "outside.md").write_text("Spec: %s sha256:%s\nFACT-01: holds — x\n"
+                                         % (SPEC_REL, digest(repo)), encoding="utf-8")
     r = subprocess.run([sys.executable, SCRIPT, "--validate", "../outside.md", "--spec", SPEC_REL,
                         "--root", str(repo)], capture_output=True, text=True, cwd=str(repo))
     assert r.returncode == 2, r.stdout + r.stderr
@@ -178,3 +180,32 @@ def test_c4_other_edges_are_not_asked(tmp_path, gitenv):
     new["phase"] = "DEFINE"
     new["history"][-1]["to"] = "DEFINE"
     assert vt.impact_scan_receipt_missing(str(repo), old, new) is None
+
+
+def test_c4_the_hook_refuses_the_write_that_leaves_plan_with_no_scan(tmp_path, gitenv, monkeypatch):
+    repo = approved(tmp_path)
+    why = SF.hook_refusal(vt, repo, "PLAN", "CODE", monkeypatch)
+    assert why and "impact_scan.py --validate" in why, why
+    scan(repo)
+    assert validate(repo).returncode == 0
+    assert SF.hook_refusal(vt, repo, "PLAN", "CODE", monkeypatch) is None
+
+
+def test_c4_daw_verify_recomputes_the_scan_receipt_from_the_evidence(tmp_path, gitenv):
+    dv = _load("daw_verify_scan", "daw/scripts/daw_verify.py")
+    repo = tmp_path / "repo"
+    evidence = repo / "daw" / "tickets" / "T-1" / "evidence"
+    evidence.mkdir(parents=True)
+    content = "Spec: docs/daw/specs/spec-T-1.md sha256:%s\nUndeclared:\n- none\n" % ("a" * 64)
+    (evidence / "impact-scan-T-1.md").write_text(content, encoding="utf-8")
+    good = "impact-scan-validated-" + hashlib.sha256(content.encode()).hexdigest()[:12]
+    run = dv.Run(True)
+    dv._check_scan_receipt(run, str(repo), "T-1", good, "r/" + good)
+    dv._check_scan_receipt(run, str(repo), "T-1", "impact-scan-validated-000000000000", "r/bad")
+    assert [c["verdict"] for c in run.checks] == [dv.PASS, dv.FAIL], run.checks
+
+
+def test_c4_the_helper_refuses_to_leave_plan_with_no_scan(tmp_path, gitenv, monkeypatch, capsys):
+    repo = approved(tmp_path)
+    why = SF.helper_refusal(repo, "PLAN", "CODE", monkeypatch, capsys)
+    assert why and "impact_scan.py --validate" in why, why
