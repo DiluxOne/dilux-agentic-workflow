@@ -4855,6 +4855,13 @@ MUTATIONS = [
      edit("daw/scripts/transition.py",
           "        atexit.register(_drop_unborn_folder, _cfg_root, _cfg_ticket)\n",
           "        pass\n")),
+    ("the baseline keeps a ✗ without the lines that say which test failed",
+     edit("scripts/mutate.py", "        report.append(ln[depth:].rstrip())\n",
+          "        pass\n", last=True)),
+    ("the fast layer's ✗ no longer prints pytest's FAILED lines before its tail",
+     edit("scripts/verify_install.sh",
+          "    printf '%s\\n' \"$PYTEST_OUT\" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'\n",
+          "")),
 ]
 
 
@@ -4864,6 +4871,41 @@ MUTATIONS = [
 # slower run as a different run.
 HAVE_PYTEST = subprocess.run([sys.executable, "-c", "import pytest"],
                              capture_output=True).returncode == 0
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_MARKS = ("✓", "✗", "–", "—")
+
+
+def failure_report(stdout):
+    """Each `✗` of a `verify_install.sh` run, with the lines printed under it.
+
+    A check that fails prints its details indented beneath its mark (the fast
+    layer prints pytest's FAILED/ERROR lines and its tail there). The block of
+    a `✗` runs until the next mark or a line no deeper than the mark itself.
+    ANSI colours are stripped; the mark line comes out stripped, its details
+    keep their indentation relative to it.
+    """
+    report, depth = [], None
+    for raw in stdout.splitlines():
+        ln = _ANSI.sub("", raw)
+        body = ln.lstrip()
+        indent = len(ln) - len(body)
+        if body.startswith(_MARKS):
+            depth = None
+            if body.startswith("✗"):
+                report.append(body.rstrip())
+                depth = indent
+            continue
+        if depth is None:
+            continue
+        if not body:
+            continue
+        if indent <= depth:
+            depth = None
+            continue
+        report.append(ln[depth:].rstrip())
+    return report
 
 
 def baseline():
@@ -4903,6 +4945,8 @@ def baseline():
         if fast is not None and fast.returncode != 0:
             print("`tests/` does not pass on an UNMUTATED copy of this tree, and the runner "
                   "takes a kill\nfrom it. Nothing was injected. pytest said:\n")
+            for ln in [l for l in fast.stdout.splitlines() if l.startswith(("FAILED ", "ERROR "))]:
+                print("  " + ln)
             for ln in [l for l in (fast.stdout + fast.stderr).splitlines() if l.strip()][-15:]:
                 print("  " + ln)
             return 1
@@ -4913,20 +4957,19 @@ def baseline():
         print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
               "below would\nbe recorded as caught without being examined. Nothing was "
               "injected. The suite said:\n")
-        # The ✗ lines FIRST, and then the tail. The baseline does not stop at
-        # the first failure — it has to be able to say "the suite passes",
-        # which is a statement about every check — so what failed can sit four
-        # hundred lines from the end, and the tail alone says "something
-        # failed" without saying what. That is exactly what this whole file is
-        # trying to prevent.
-        out = r.stdout + r.stderr
-        marks = [re.sub(r"\x1b\[[0-9;]*m", "", ln).strip()
-                 for ln in r.stdout.splitlines()
-                 if re.sub(r"\x1b\[[0-9;]*m", "", ln).lstrip().startswith("✗")]
-        for ln in marks:
+        # Each ✗ FIRST, with the lines printed under it, and then the tail. The
+        # baseline does not stop at the first failure — it has to be able to
+        # say "the suite passes", which is a statement about every check — so
+        # what failed can sit four hundred lines from the end, and the tail
+        # alone says "something failed" without saying what. The bare ✗ line
+        # was not enough either: it names the check, and the check's own words
+        # (pytest's FAILED line, for the fast layer) are what say WHICH test.
+        report = failure_report(r.stdout)
+        for ln in report:
             print("  " + ln)
-        if marks:
+        if report:
             print()
+        out = _ANSI.sub("", r.stdout + r.stderr)
         tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
         for ln in tail:
             print("  " + ln)
