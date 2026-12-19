@@ -181,7 +181,8 @@ first ticket.
 .daw/                      THE METHOD — identical for every tool
 ├── orchestrator.md          the state machine and the phase router
 ├── rules/                   per-phase instructions + transition-graph.json
-└── scripts/                 the transition validator and the shared hook gate
+├── scripts/                 the transition validator and the shared hook gate
+└── ci/                      the `daw verify` pull request check, for GitHub and Azure DevOps
 
 .claude/  .codex/  …       THE WIRING — one per tool you install
 ├── skills/                  the actions: create-spec, test, security-sast, commit…
@@ -431,6 +432,15 @@ gets no verdict, and the session start says why: there is nothing to hand to `az
 
 Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
 only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
+
+## A required pull request check: `daw verify`
+
+A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes
+every receipt with its validator on the committed artifacts, replays the journal and checks the
+recorded config, and fails naming what was edited after DAW wrote it. The install ships a GitHub
+Actions workflow and an Azure Pipelines definition in `.daw/ci/`; DAW changes no forge setting, and
+[`CI.md`](CI.md) says what each rule checks and how to make the check required (a ruleset or branch
+protection on GitHub, a build validation policy on Azure DevOps).
 
 ## The file you have to write
 

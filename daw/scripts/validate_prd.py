@@ -564,19 +564,20 @@ def _main_change(args, root, change):
     passed = sum(1 for r in rows if r.strip().startswith("✅"))
     print(f"Total: {passed} passed, {fails} failed, {warns} warnings")
     print(f"Result: {verdict}")
-    try:
-        report_path = os.path.join(folder, "proposal.validation.md")
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(report) + "\n"
-                     + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
-                     + f"Result: {verdict}\n```\n")
-        print(f"Report: {change}/proposal.validation.md")
-    except OSError:
-        pass
+    if not args.check:
+        try:
+            report_path = os.path.join(folder, "proposal.validation.md")
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(report) + "\n"
+                         + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
+                         + f"Result: {verdict}\n```\n")
+            print(f"Report: {change}/proposal.validation.md")
+        except OSError:
+            pass
     if fails == 0:
         # One receipt for the whole change, under the `prd-` prefix the define
         # gate reads, naming the change it seals.
-        print("Receipt: " + daw_receipt.shown(
+        print(daw_receipt.receipt_line(
             proposal_path, "prd", sealed, args.tier, openspec=change, root=root))
         print("Seals: " + change)
     print("Show the user this table IN FULL — every rule ID, every ✅ / ⚠️ / ❌ — "
@@ -592,7 +593,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prd")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
+    ap.add_argument("--check", action="store_true",
+                    help="run the same rules and print the same table and the receipt it would "
+                         "write, writing nothing (no receipt, no journal line, no report): "
+                         "what `daw verify` runs")
     args = ap.parse_args()
+    daw_receipt.CHECK = args.check
     # The change DEFINE writes for a FEATURE: judged by the same rules, with
     # the same ids, on the elements that now carry them.
     try:
@@ -791,7 +797,7 @@ def main():
         if not fails:
             # The receipt, like every artifact that earns a gate: the family
             # gate trusts rows only from an index a validator vouched for.
-            print("Receipt: " + daw_receipt.shown(args.prd, "prd", text, args.tier))
+            print(daw_receipt.receipt_line(args.prd, "prd", text, args.tier))
         sys.exit(2 if fails else 0)
 
     if args.tier == "QUICK-FIX":
@@ -989,15 +995,16 @@ def main():
     # summarized the checklist away. Persisted next to the PRD, the result
     # exists whether or not the model deigns to paste it, and the approval can
     # point at a file instead of a claim.
-    try:
-        report_path = re.sub(r"\.md$", "", os.path.abspath(args.prd)) + ".validation.md"
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(report) + "\n"
-                     + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
-                     + f"Result: {verdict}\n```\n")
-        print(f"Report: {_repo_relative(report_path)}")
-    except OSError:
-        pass
+    if not args.check:
+        try:
+            report_path = re.sub(r"\.md$", "", os.path.abspath(args.prd)) + ".validation.md"
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(report) + "\n"
+                         + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
+                         + f"Result: {verdict}\n```\n")
+            print(f"Report: {_repo_relative(report_path)}")
+        except OSError:
+            pass
 
     if fails == 0:
         # The receipt is what makes "validated" a fact instead of a claim: it
@@ -1005,7 +1012,7 @@ def main():
         # PRD after validating and the hash no longer matches — validate again.
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: " + daw_receipt.shown(args.prd, "prd", text, args.tier))
+        print(daw_receipt.receipt_line(args.prd, "prd", text, args.tier))
 
     # The table above is for the USER, and it does not reach them by itself.
     #

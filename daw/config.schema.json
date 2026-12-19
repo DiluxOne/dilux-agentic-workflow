@@ -19,6 +19,29 @@
       "x-daw-levels": ["organization", "repository"],
       "x-daw-merge": "own"
     },
+    "verify": {
+      "description": "What `daw verify`, the pull request check of a target repository, lets through (docs/CI.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own",
+      "properties": {
+        "allow-no-ticket": {
+          "description": "A branch that names no ticket passes `daw verify` (rule V0-no-ticket) instead of failing it. Only the organization decides it.",
+          "type": "boolean",
+          "default": false,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        },
+        "allow-legacy": {
+          "description": "A legacy ticket, whose state is outside `daw/tickets/<ID>/`, is reported as not verifiable and passes `daw verify` (rule V5-legacy); `false` fails it. A repository may only make it stricter: `true` is the loose end. True by default until the legacy path is removed.",
+          "enum": [true, false],
+          "default": true,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "stricter-enum"
+        }
+      }
+    },
     "tickets": {
       "description": "How tickets are born (#106): `daw new` allocates the ID and pushes the ticket record to the registry branch `daw/tickets` (docs/TICKET-RECORDS.md).",
       "type": "object",
