@@ -371,3 +371,19 @@ def test_c5_unreadable_settings_refuse_full_access(tmp_path, home):
     write_config(repo, "run:\n  full-access: maybe\n")
     ok, why = daw_worker.full_access_allowed(str(repo), env={"DAW_ISOLATED": "1"})
     assert ok is False and "run.full-access" in why
+
+
+# ── C6: an interactive session pushes as the person, as today ────────────────
+
+def test_c6_an_interactive_transition_pushes_as_the_person(tmp_path, home, monkeypatch):
+    push = _module("push_worker_identity", "tests/test_ticket_push.py")
+    origin = push.make_origin(tmp_path)
+    repo = push.clone(tmp_path, origin, "a")
+    worker_config(repo)
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    push.open_ticket(repo)
+    tip = push.origin_tip(origin)
+    assert tip, "the transition pushed the ticket's branch"
+    who = git(origin, "log", "-1", "--format=%an|%ae|%cn|%ce", tip)
+    assert who == "%s|%s|%s|%s" % (PERSON + PERSON)
+    assert WORKER["email"] not in git(origin, "log", "--format=%ae %ce", tip)
