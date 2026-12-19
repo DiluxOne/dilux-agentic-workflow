@@ -452,3 +452,42 @@ def test_c6_measure_writes_the_costs_from_the_slower_report(tmp_path):
     lines = [ln for ln in out.stdout.splitlines() if not ln.startswith("#")]
     assert lines == ["run https://github.com/o/r/actions/runs/1", "unit x 2.00",
                      "test tests/t.py 0.50", "guard g 0.10"], out.stdout
+
+
+# ── C8: each rule has a mutation the suite catches, offline ─────────────────
+
+RULES_173 = [
+    "a test file is left out of every part of tests/",
+    "a test file is put in two parts of tests/",
+    "a guard is left out of every part of the guards",
+    "the estimate of an unmeasured unit goes under what its checks cost today",
+    "an unmeasured unit is weighed and nobody is told",
+    "the measured costs are ignored, and every unit weighs its checks again",
+    "the warning waits for a shard to reach the job's limit",
+    "a shard past two thirds of its limit fails the run",
+    "the suite's cover reads past a test file that ran in no part",
+    "the suite's cover reads past a guard that ran in two parts",
+    "a part of tests/ passes with a file that ran no test",
+    "the slow-shard warning loses the shard's slowest unit",
+]
+
+
+def test_c8_each_rule_has_a_mutation_whose_anchor_is_in_the_tree():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("daw_mutate_173", os.path.join(SCRIPTS, "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    listed = {label: fn for label, fn in mutate.MUTATIONS}
+    for rule in RULES_173:
+        assert rule in listed, "no mutation for the rule: %s" % rule
+        probe = getattr(listed[rule], "probe", None)
+        assert probe and probe[0] == "text", rule
+        _kind, rel, old, new, last, _ = probe
+        text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        assert old in text and old != new, "the mutation for %r finds nothing in %s" % (rule, rel)
+
+
+def test_c8_nothing_here_reaches_the_network_or_a_model():
+    text = open(os.path.join(SCRIPTS, "suite_shards.py"), encoding="utf-8").read()
+    for word in ("urllib", "http.client", "requests", "socket", "anthropic", "opencode"):
+        assert word not in text, word
