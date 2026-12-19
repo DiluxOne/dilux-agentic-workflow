@@ -195,6 +195,53 @@ def _cell(row, key):
     return row[key]
 
 
+_WHO = re.compile(r"^\s*(.*?)\s*<([^<>]*)>\s*$")
+
+
+def identity(who):
+    """(name, email) of a recorded `Name <email>`; the email empty without one."""
+    m = _WHO.match(who or "")
+    return (m.group(1), m.group(2).strip()) if m else ((who or "").strip(), "")
+
+
+def owned_by(row, wanted):
+    """Does the row's owner answer to `wanted`: its whole name, its whole email
+    or the email's part before the `@`, ignoring case. Never a substring, and
+    never an empty or unknown owner. A filter on a recorded identity: it
+    grants nothing."""
+    holder = row["owner"]
+    wanted = (wanted or "").strip().lower()
+    if holder is None or row["unknown"] or not wanted:
+        return False
+    name, email = identity(holder["who"])
+    return wanted in {name.lower(), email.lower(), email.split("@", 1)[0].lower()} - {""}
+
+
+def mine(row, email):
+    """Is the row's owner's email `email`, ignoring case."""
+    holder = row["owner"]
+    if holder is None or row["unknown"] or not email:
+        return False
+    return identity(holder["who"])[1].lower() == email.strip().lower()
+
+
+def filter_rows(listed, owner=None, email=None, phase=None, status=None, tier=None):
+    """The rows every filter given keeps: `phase`, `status` and `tier` exact,
+    ignoring case; `owner` by `owned_by`; `email` (`--mine`) by `mine`."""
+    exact = (("phase", phase), ("status", status), ("tier", tier))
+    kept = []
+    for row in listed:
+        if any(want is not None and row[key].lower() != want.strip().lower()
+               for key, want in exact):
+            continue
+        if owner is not None and not owned_by(row, owner):
+            continue
+        if email is not None and not mine(row, email):
+            continue
+        kept.append(row)
+    return kept
+
+
 def owner_cell(row):
     """`who (until <expiry>)`, `orphaned`, `unknown`, or empty."""
     holder = row["owner"]
@@ -223,11 +270,20 @@ def main(args, out=None, err=None):
     err = err or sys.stderr
     root = os.path.abspath(args.repo) if args.repo != "." else (
         daw_state.find_root() or os.path.abspath("."))
+    email = None
+    if args.mine:
+        email = daw_lease._git(root, "config", "user.email")[1].strip()
+        if not email:
+            print("daw list: --mine compares each owner with `git config user.email`, and "
+                  "this repository has none: set it, or use --owner.", file=err)
+            return 2
     try:
         listed = rows(root)
     except Failed as why:
         print("daw list: %s" % why, file=err)
         return 2
+    listed = filter_rows(listed, owner=args.owner, email=email, phase=args.phase,
+                         status=args.status, tier=args.tier)
     if args.json:
         out.write(json.dumps(listed, indent=2) + "\n")
     else:

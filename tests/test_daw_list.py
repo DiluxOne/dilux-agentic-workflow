@@ -297,3 +297,78 @@ def test_c2_no_owner_is_an_empty_column(family):
     branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
     [row] = rows(ws, now=Clock(NOW))
     assert row["owner"] is None and row["orphaned"] is False and row["unknown"] is None
+
+
+# ── C3: the filters, and --json ──────────────────────────────────────────────
+
+@pytest.fixture()
+def owned(family):
+    """Alice owns FEAT-1, Mariana FEAT-2 in api, nobody FEAT-2 in web, Bob FIX-3."""
+    import daw_lease
+    ws, api, web = family
+    taken = daw_lease.real_clock() - 60
+    record(ws, "FEAT-1", "catalog", [("api", "active")])
+    record(ws, "FEAT-2", "checkout", [("api", "active"), ("web", "pending")])
+    record(ws, "FIX-3", "typo", [("web", "active")])
+    branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE", owner=owner(taken_at=taken))
+    branch(api, "feat/FEAT-2-checkout", "FEAT-2", "PLAN",
+           owner=owner("Mariana M <mariana@example.test>", taken_at=taken))
+    branch(web, "feat/FEAT-2-checkout", "FEAT-2", "VERIFY")
+    branch(web, "fix/FIX-3-typo", "FIX-3", "DEFINE",
+           owner=owner("Bob B <bob@example.test>", taken_at=taken))
+    return ws, api, web
+
+
+def listed(ws, *args):
+    r = daw_list(ws, "--json", *args)
+    assert r.returncode == 0, r.stderr
+    return sorted((row["id"], row["repo"]) for row in json.loads(r.stdout))
+
+
+def test_c3_owner_alice_json_prints_only_alices_rows_as_json(owned):
+    ws, api, web = owned
+    r = daw_list(ws, "--owner", "alice", "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert [(row["id"], row["repo"]) for row in got] == [("FEAT-1", "api")]
+    assert got[0]["owner"]["who"] == "Alice A <alice@example.test>"
+    assert got[0]["owner"]["expires_at"]
+
+
+@pytest.mark.parametrize("who", ["Alice A", "alice a", "ALICE@example.test", "Alice"])
+def test_c3_owner_matches_the_whole_name_the_email_or_its_local_part(owned, who):
+    ws, api, web = owned
+    assert listed(ws, "--owner", who) == [("FEAT-1", "api")]
+
+
+@pytest.mark.parametrize("who", ["ana", "ali", "example.test", "Alice A <alice@example.test", ""])
+def test_c3_owner_is_never_a_substring(owned, who):
+    ws, api, web = owned
+    assert listed(ws, "--owner", who) == []
+
+
+def test_c3_mine_is_this_repositorys_user_email(owned):
+    ws, api, web = owned
+    git(ws, "config", "user.email", "BOB@example.test")
+    assert listed(ws, "--mine") == [("FIX-3", "web")]
+
+
+def test_c3_mine_with_no_email_fails_and_says_so(owned, tmp_path, monkeypatch):
+    ws, api, web = owned
+    bare = tmp_path / "no-identity.gitconfig"
+    bare.write_text("[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bare))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    r = daw_list(ws, "--mine")
+    assert r.returncode == 2
+    assert "user.email" in r.stderr and r.stdout == ""
+
+
+def test_c3_phase_status_and_tier_are_exact_ignoring_case(owned):
+    ws, api, web = owned
+    assert listed(ws, "--phase", "code") == [("FEAT-1", "api")]
+    assert listed(ws, "--phase", "COD") == []
+    assert listed(ws, "--status", "PENDING") == [("FEAT-2", "web")]
+    assert listed(ws, "--tier", "fix") == [("FIX-3", "web")]
+    assert listed(ws, "--tier", "feature", "--phase", "verify") == \
+        [("FEAT-2", "web")]

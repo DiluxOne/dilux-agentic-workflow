@@ -7,7 +7,8 @@
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
-    python3 .daw/scripts/daw.py list [--json] [--repo .]
+    python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
+                                     [--tier T] [--json] [--repo .]
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
@@ -454,6 +455,14 @@ def main(argv=None):
     new.add_argument("--repo", default=".", help="the repository (default: .)")
     listing = sub.add_parser("list", help="every ticket of the workspace, one row per part, "
                                           "read from origin (#108)")
+    listing.add_argument("--mine", action="store_true",
+                         help="only the rows whose owner's email is `git config user.email`")
+    listing.add_argument("--owner", default=None,
+                         help="only the rows whose owner's whole name, email or the email's "
+                              "part before the @ is this, ignoring case")
+    listing.add_argument("--phase", default=None, help="only the rows at this phase")
+    listing.add_argument("--status", default=None, help="only the parts with this status")
+    listing.add_argument("--tier", default=None, help="only the tickets of this tier")
     listing.add_argument("--json", action="store_true", help="print the rows as JSON")
     listing.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
