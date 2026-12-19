@@ -401,3 +401,42 @@ def test_c5_a_run_that_moved_parks_nothing_and_each_outcome_parks_its_reason(tmp
         assert daw(repo, "unpark", TICKET, "--answer", "go on").returncode == 0
     with pytest.raises(ValueError):
         daw_park.record_run(str(repo), TICKET, "running", 1, "DEFINE", "DEFINE")
+
+
+# ── C9: the ticket's minutes are the runs' minutes ───────────────────────────
+
+def test_c9_runs_that_add_up_to_the_limit_park_time_limit(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path, config="version: 2\nlimits:\n  ticket-minutes: 180\n")
+    phases = ("DEFINE", "PLAN", "CODE", "VERIFY")
+    for n in range(2):
+        got = daw_park.record_run(str(repo), TICKET, "complete", 60 * 60, phases[n],
+                                  phases[n + 1])
+        assert got["parked"] is None, (n, got)
+    got = daw_park.record_run(str(repo), TICKET, "complete", 60 * 60, "CODE", "VERIFY")
+    assert got == {"outcome": "complete", "parked": "time-limit"}, got
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "time-limit" and "180" in parked["detail"], parked
+    # An unpark from time-limit starts the minutes again.
+    assert daw(repo, "unpark", TICKET, "--answer", "one more hour").returncode == 0
+    assert daw_park.run_seconds(str(repo), TICKET) == 0
+    got = daw_park.record_run(str(repo), TICKET, "complete", 60 * 60, "VERIFY", "CLOSEOUT")
+    assert got["parked"] is None
+
+
+def test_c9_an_interactive_session_is_never_parked_by_time(tmp_path, env):
+    import daw_park
+    origin, repo = open_ticket(tmp_path, config="version: 2\nlimits:\n  ticket-minutes: 1\n")
+    # Hours of turns and stops: the hooks of an interactive session record
+    # them, and none is a run.
+    for mode in ("turn", "stop", "turn", "stop"):
+        r = subprocess.run([sys.executable, HOOK, "--mode", mode, "--graph", GRAPH,
+                            "--repo", str(repo)], capture_output=True, text=True,
+                           cwd=str(repo), stdin=subprocess.DEVNULL)
+        assert r.returncode == 0, r.stderr
+    with open(repo / JOURNAL, "a") as fh:
+        fh.write(json.dumps({"record": "turn", "ticket": TICKET, "at": "2026-01-01T03:00:00Z",
+                             "idle_since": "2026-01-01T00:00:00Z"}) + "\n")
+    assert daw_park.run_seconds(str(repo), TICKET) == 0
+    assert not [j for j in journal(repo) if j.get("scope") == "run"]
+    assert state(repo).get("parked") is None
