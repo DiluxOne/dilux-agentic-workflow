@@ -2593,14 +2593,16 @@ MUTATIONS = [
     # table, a pin that moved, a unit nothing reaches, a report the cover reads
     # past, a shard that does not settle what it ran.
     ("a unit drops out of the suite's table, and its checks out of every shard",
-     edit_re("scripts/verify_install.sh", r"^whole-ticket:\d+\n", "",
-             "the whole-ticket unit's pin in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks whole-ticket \d+\n", "",
+             "the whole-ticket unit's pin in totals.d/base.txt")),
     ("two units' pins trade places, and the total still adds up",
-     edit_re("scripts/verify_install.sh", r"^writes-only:(\d+)\npost-write:(\d+)$",
-             r"writes-only:\2\npost-write:\1", "the writes-only and post-write pins in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks writes-only (\d+)\nchecks post-write (\d+)$",
+             r"checks writes-only \2\nchecks post-write \1",
+             "the writes-only and post-write pins in totals.d/base.txt")),
     ("a unit is pinned that no boundary in the suite ever reaches",
-     edit_re("scripts/verify_install.sh", r"^ran-in-full:(\d+)$", r"ghost:0\nran-in-full:\1",
-             "the ran-in-full unit's pin in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks ran-in-full (\d+)$",
+             r"checks ghost 0\nchecks ran-in-full \1",
+             "the ran-in-full unit's pin in totals.d/base.txt")),
     ("a shard stops settling its units against their pins",
      edit("scripts/verify_install.sh",
           '    elif [ "$got" != "$want" ]; then', '    elif false; then')),
@@ -3803,20 +3805,48 @@ MUTATIONS = [
      # Anchored to the COMPARISON, not the number: anchored to the number,
      # adding a fault breaks this fault, and what breaks is precisely the
      # verification that no faults were deleted. The only line that has to be
-     # touched when adding one is `EXPECT_MUTATIONS`, and no other.
+     # written when adding one is its declaration in `scripts/totals.d/`.
      # With `edit_re`, over the PIN. Re-anchoring it to the comparison was a
      # mistake and the run said so: making the comparison trivially true turns
      # the check OFF, and a check turned off puts nothing in red — the fault
      # survived. What has to break is the number, so the check speaks.
-     edit_re("scripts/verify_install.sh", r"^EXPECT_MUTATIONS=\d+$", "EXPECT_MUTATIONS=0",
-             "the line that pins the total of mutations")),
+     # Since #144 the number is declared in `scripts/totals.d/`, so the pin
+     # is the base's `mutations` line.
+     edit_re("scripts/totals.d/base.txt", r"^mutations \d+$", "mutations 0",
+             "the line of totals.d/base.txt that declares the total of mutations")),
     ("the check total goes back to being unpinned, which used to print as a pass",
-     edit_re("scripts/verify_install.sh", r"^EXPECT_CHECKS=\d+$", "EXPECT_CHECKS=0",
-             "the line that pins the total of checks")),
+     edit_re("scripts/verify_install.sh", r'^EXPECT_CHECKS="\$\(.*\)"$', "EXPECT_CHECKS=0",
+             "the line that assigns the total of checks from suite_totals.py")),
     ("the check total becomes a knob the environment can turn again",
-     edit_re("scripts/verify_install.sh", r"^EXPECT_CHECKS=(\d+)$",
-             r"EXPECT_CHECKS=${EXPECT_CHECKS:-\1}",
-             "the line that pins the total of checks")),
+     edit_re("scripts/verify_install.sh", r'^EXPECT_CHECKS="\$\((.*)\)"$',
+             r'EXPECT_CHECKS="${EXPECT_CHECKS:-$(\1)}"',
+             "the line that assigns the total of checks from suite_totals.py")),
+    # #144: the totals are declared in `scripts/totals.d/` and added up by
+    # `scripts/suite_totals.py`. Each rule of that reader, and each of the
+    # suite's assignments from it, has its fault here, and
+    # `tests/test_declared_totals.py` names the one that catches it.
+    ("the mutation total becomes a knob the environment can turn",
+     edit_re("scripts/verify_install.sh", r'^EXPECT_MUTATIONS="\$\((.*)\)"$',
+             r'EXPECT_MUTATIONS="${EXPECT_MUTATIONS:-$(\1)}"',
+             "the line that assigns the total of mutations from suite_totals.py")),
+    ("the unit pins become a knob the environment can turn",
+     edit_re("scripts/verify_install.sh", r'^UNITS="\$\((.*)\)"$', r'UNITS="${UNITS:-$(\1)}"',
+             "the line that assigns the unit pins from suite_totals.py")),
+    ("the declared totals take a number from the environment again",
+     edit("scripts/suite_totals.py", '    print("mutations %d" % mutations)\n',
+          '    print("mutations %s" % __import__("os").environ.get("EXPECT_MUTATIONS", mutations))\n')),
+    ("a declared removal is accepted without its reason",
+     edit("scripts/suite_totals.py", "                if not why:\n", "                if False:\n")),
+    ("a declared removal is accepted without its name",
+     edit("scripts/suite_totals.py", "                if not what:\n", "                if False:\n")),
+    ("a file in totals.d named other than base.txt or <issue>.txt is read",
+     edit("scripts/suite_totals.py", "    if stray:\n", "    if False:\n")),
+    ("the issues' declarations are ignored, and only base.txt is summed",
+     edit("scripts/suite_totals.py", '    return ["base.txt"] + issues\n', '    return ["base.txt"]\n')),
+    ("a unit's pin is accepted below zero",
+     edit("scripts/suite_totals.py", "        if pins[unit] < 0:\n", "        if False:\n")),
+    ("a mutation declared removed is accepted while still in the list",
+     edit("scripts/suite_totals.py", "            if what in listed:\n", "            if False:\n")),
     ("the sealed names are judged only after symlinks are followed again",
      edit("daw/scripts/validate-transition.py",
           "        if lexical != target:\n            reason = enforcement_write_denied(lexical, root, phase)\n"
@@ -5394,6 +5424,57 @@ MUTATIONS = [
      edit("daw/scripts/daw_park.py",
           "    if record_row:\n        _record_row(wt, ticket, reason)\n",
           "    if False:\n        _record_row(wt, ticket, reason)\n")),
+    # #151: the family file's one reader, daw/scripts/families.py. Each rule
+    # it holds has its fault here, and `tests/test_families.py` (`FAULTS`)
+    # names the rules each one breaks and shows that the suite catches it.
+    ("the family reader parses before it reads the version",
+     edit("daw/scripts/families.py", "    wrong = _version(text)\n    if wrong:\n        return None, [wrong]\n"
+             "    try:\n        root, lines = _parse(text)\n",
+          "    try:\n        root, lines = _parse(text)\n        wrong = _version(text)\n"
+          "        if wrong:\n            return None, [wrong]\n")),
+    ("the family reader takes any version for version 1",
+     edit("daw/scripts/families.py", "    wrong = _version(text)\n    if wrong:\n", "    wrong = _version(text)\n    if False:\n")),
+    ("the family reader takes `version: true` for version 1",
+     edit("daw/scripts/families.py", "        if type(value) is int and value == VERSION:\n", "        if value == VERSION:\n")),
+    ("the family reader calls YAML it does not read a bad shape",
+     edit("daw/scripts/families.py", 'return None, [_error("not-yaml-subset", lineno, why)]',
+          'return None, [_error("bad-shape", lineno, why)]')),
+    ("the family reader takes an unknown top-level key",
+     edit("daw/scripts/families.py", "        if key not in TOP_KEYS:\n", "        if False:\n")),
+    ("the family reader takes an unknown key in a family",
+     edit("daw/scripts/families.py", "                if key not in FAMILY_KEYS:\n", "                if False:\n")),
+    ("the family reader calls a family's bad name YAML it does not read",
+     edit("daw/scripts/families.py", "        name = _bad_family_name(text, lineno)\n", "        name = None\n")),
+    ("the family reader takes `..` as part of a repository's name",
+     edit("daw/scripts/families.py", ' or part in (".", ".."):\n', ":\n")),
+    ("the family reader takes a name that starts with `-`",
+     edit("daw/scripts/families.py", ' or part.startswith("-") or', " or")),
+    ("the family reader takes a full name in the other forge's shape",
+     edit("daw/scripts/families.py", "        if len(parts) != len(hparts):\n", "        if False:\n")),
+    ("the family reader takes a repository in two families",
+     edit("daw/scripts/families.py", "                if first is not None:\n", "                if False:\n")),
+    ("the family reader compares repositories with their case",
+     edit("daw/scripts/families.py", "                first = seen.get(normal.lower())\n", "                first = seen.get(normal)\n")),
+    ("the family reader takes a file with no version",
+     edit("daw/scripts/families.py", '    if "version" not in root:\n', "    if False:\n")),
+    ("the family reader takes a family with no repositories",
+     edit("daw/scripts/families.py", "            if (not isinstance(repos, list) or not repos\n",
+          "            if (not isinstance(repos, list)\n")),
+    ("the family reader says nothing of a bare name with no holder",
+     edit("daw/scripts/families.py", "    if unresolved:\n", "    if False:\n")),
+    ("the family reader leaves a bare name bare",
+     edit("daw/scripts/families.py", '            return "/".join(hparts[:-1] + parts)\n', "            return name\n")),
+    ("the family reader prints the families in the file's order",
+     edit("daw/scripts/families.py", '"families": sorted(out, key=lambda f: f["name"]),', '"families": out,')),
+    ("a family without tickets takes the holder, not the file's tickets",
+     edit("daw/scripts/families.py", "            own = top_tickets\n", '            own = "/".join(hparts) if hparts else None\n')),
+    ("the family reader exits 0 on an invalid file",
+     edit("daw/scripts/families.py", "        print(json.dumps({\"errors\": errors}, indent=2, ensure_ascii=False))\n        return 1\n",
+          "        print(json.dumps({\"errors\": errors}, indent=2, ensure_ascii=False))\n        return 0\n")),
+    ("the family reader exits 1 on a file it cannot read",
+     edit("daw/scripts/families.py", "        print(exc, file=sys.stderr)\n        return 2\n", "        print(exc, file=sys.stderr)\n        return 1\n")),
+    ("the family reader reads a file over 64 KiB",
+     edit("daw/scripts/families.py", "    if len(raw) > MAX_BYTES:\n", "    if False:\n")),
 ]
 
 

@@ -1,0 +1,6 @@
+version: 1
+families:
+  shop:
+    description: Catalogue and checkout
+  blog:
+    repos: []

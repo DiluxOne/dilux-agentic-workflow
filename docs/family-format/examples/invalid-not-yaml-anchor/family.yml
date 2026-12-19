@@ -1,0 +1,6 @@
+version: 1
+families:
+  shop:
+    repos: &shop [shop-api]
+  blog:
+    repos: *shop

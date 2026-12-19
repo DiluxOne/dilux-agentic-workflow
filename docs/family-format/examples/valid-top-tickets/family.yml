@@ -1,0 +1,10 @@
+version: 1
+tickets: acme/factory
+families:
+  shop:
+    repos:
+      - shop-api
+      - shop-web
+  blog:
+    description: The company blog
+    repos: [blog]

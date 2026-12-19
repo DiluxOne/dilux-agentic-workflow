@@ -1,0 +1,5 @@
+# A file written for a later version of the format.
+version: 2
+families:
+  shop:
+    repos: [shop-api]

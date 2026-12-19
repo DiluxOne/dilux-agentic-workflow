@@ -1,0 +1,42 @@
+# The suite's totals on the day they left verify_install.sh (#144). Written once:
+# never edit this file. What an issue adds or removes goes in <issue>.txt beside it.
+mutations 1136
+checks preflight 7
+checks inventory 5
+checks source-integrity 74
+checks install 78
+checks fsm 29
+checks identical 28
+checks gate 170
+checks writes-only 2
+checks post-write 5
+checks copilot-user-hooks 14
+checks plugin-or-repo 5
+checks manifests 19
+checks front-door 3
+checks versions 3
+checks attribution 15
+checks claims 1
+checks shell-writes 8
+checks uninstall 49
+checks stale-base 10
+checks upgrade 21
+checks own-tooling 5
+checks error-paths 10
+checks openspec 18
+checks split-prd 5
+checks installer-own 4
+checks session-bookkeeping 3
+checks tier-idle 1
+checks recipes 1
+checks compaction 4
+checks entry-point 5
+checks corrupt-state 17
+checks unexecuted-hooks 12
+checks refusal-words 9
+checks quick-fix 6
+checks blocked-phase 38
+checks missed-faults 12
+checks legal-run 33
+checks whole-ticket 6
+checks ran-in-full 2
