@@ -307,3 +307,50 @@ def test_c4_a_clean_worktree_takes_over_with_no_checkpoint(tmp_path, env, monkey
                    host="host-b", spawn=None)
     log = git(origin, "log", "--format=%s", BRANCH).splitlines()
     assert not any("checkpoint" in s for s in log), log
+
+
+# ── C5: on the owner's own host, a dead process frees it at once ─────────────
+
+@pytest.mark.parametrize("table, why", [
+    ({}, "no longer exists"),                       # the process is gone
+    ({4242: "999"}, "now names another process"),   # its pid was reused
+])
+def test_c5_a_dead_local_owner_is_orphaned_without_waiting(tmp_path, env, table, why):
+    origin, a, _ = two_machines(tmp_path)
+    clock = Clock()
+    live(a, "session-a", pid=4242, started="100")
+    daw_lease.take(str(a), TICKET, "session-a", now=clock() - 60, proc=Procs({4242: "100"}),
+                   host="host-a", spawn=None)
+    live(a, "session-c", pid=5151, started="200")
+    procs = Procs({**table, 5151: "200"})
+    # A heartbeat one minute old: far inside the lease.
+    said = daw_lease.take(str(a), TICKET, "session-c", now=clock(), proc=procs, host="host-a",
+                          spawn=None)
+    assert "taken over" in said and why in said, said
+    assert origin_state(origin)["owner"]["session"] == "session-c"
+    attempt = [r for r in journal_on_origin(origin) if r.get("kind") == "attempt"][-1]
+    assert why in attempt["reason"]
+
+
+def test_c5_a_live_local_owner_with_its_own_start_time_keeps_it(tmp_path, env):
+    origin, a, _ = two_machines(tmp_path)
+    clock = Clock()
+    live(a, "session-a", pid=4242, started="100")
+    daw_lease.take(str(a), TICKET, "session-a", now=clock() - 60, proc=Procs({4242: "100"}),
+                   host="host-a", spawn=None)
+    live(a, "session-c", pid=5151, started="200")
+    with pytest.raises(daw_lease.Refused, match="taken by"):
+        daw_lease.take(str(a), TICKET, "session-c", now=clock(),
+                       proc=Procs({4242: "100", 5151: "200"}), host="host-a", spawn=None)
+    # Another host cannot see that process, so it waits for the lease.
+    assert daw_lease.local_death(origin_state(origin)["owner"], Procs(), "host-b") is None
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+
+
+def test_c5_the_real_process_table_knows_this_process_and_not_a_finished_one():
+    procs = daw_lease.ProcessTable()
+    mine = procs.started(os.getpid())
+    assert mine and procs.started(os.getpid()) == mine
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    assert procs.started(done.pid) is None
