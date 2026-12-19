@@ -141,8 +141,9 @@ still lists the local worktrees of one repository; `daw list` is the view across
   row that names it and how to fix it (clone it, or give its path), and the other entries still
   list. Nothing is stored: no commit, no branch, no file, no list.
 
-Exit: 0 when the list is printed, unknown rows included; 2 when the registry cannot be read, or
-`--mine` finds no email.
+Exit: 0 when the list is printed, unknown rows included; 2 when the registry cannot be read,
+when `--mine` finds no email, or when `--repos` names no repository (`--repos ","`). A registry
+branch that does not exist yet is no error: the list is empty, and it exits 0.
 
 ## Leaving CLASSIFY
 
