@@ -1,0 +1,70 @@
+"""#167: a session that does not own a ticket cannot write it, hook or no hook.
+
+`transition.py --write` checks the ticket's owner on origin itself, with the
+session the command names (`--session`), so a second clone with no hook is
+held the same as one under the hooks. Every test runs against a local bare
+repository standing in for origin and two clones standing in for two
+machines, with the fake clock and process table of `test_ticket_lease.py`.
+No hook runs unless a test calls it, and no model.
+"""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_ticket_lease import (  # noqa: E402,F401  (`env` is a fixture)
+    BRANCH, DAW, GRAPH, ROOT, STATE, TICKET, TRANSITION, Clock, Procs, daw_lease, env, git,
+    live, origin_state, two_machines)
+
+
+def run(repo, *args):
+    return subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH, *args],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def origin_refs(origin):
+    """What origin holds of the ticket: its branch's tip and its heartbeat."""
+    return (git(origin, "rev-parse", "refs/heads/" + BRANCH),
+            git(origin, "for-each-ref", "--format=%(objectname)",
+                "refs/daw/heartbeat/" + TICKET))
+
+
+def taken_by_a(tmp_path, b_fresh=True):
+    """FEAT-007 owned by session A; clone B on its branch, as of before the
+    take (a stale HEAD that names no owner) or after it."""
+    origin, a, b = two_machines(tmp_path)
+    if not b_fresh:
+        git(b, "checkout", "-q", "-b", BRANCH, "origin/" + BRANCH)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", now=Clock()(), proc=Procs(), host="host-a",
+                   spawn=None)
+    if b_fresh:
+        git(b, "fetch", "-q", "origin")
+        git(b, "checkout", "-q", "-b", BRANCH, "origin/" + BRANCH)
+    return origin, a, b
+
+
+PAUSE = ("--to", "IDLE", "--action", "pause: later", "--write")
+
+
+# ── C1: another session is refused, naming the owner, and origin is untouched ─
+
+@pytest.mark.parametrize("b_fresh", [True, False], ids=["fetched", "stale-head"])
+def test_c1_another_session_is_refused_naming_the_owner(tmp_path, env, b_fresh):
+    origin, _, b = taken_by_a(tmp_path, b_fresh)
+    before = origin_refs(origin)
+    state_before = (b / STATE).read_text()
+    r = run(b, *PAUSE, "--session", "session-b")
+    assert r.returncode == 2, r.stdout + r.stderr
+    said = r.stderr
+    assert said.startswith("daw-transition: "), said
+    assert "taken by t <t@t> (session session-a, on host-a)" in said, said
+    assert "daw take --orphan FEAT-007" in said, said
+    assert origin_refs(origin) == before
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+    # Nothing was written here either: not the state, not a commit.
+    assert (b / STATE).read_text() == state_before
+    assert git(b, "status", "--porcelain", "--", "daw/") == ""

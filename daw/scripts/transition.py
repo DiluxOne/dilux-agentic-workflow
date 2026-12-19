@@ -1056,6 +1056,10 @@ def main():
     ap.add_argument("--resume", default=None, metavar="ID",
                     help="Check out the paused ticket's branch and append the `resume:` entry to "
                          "the state committed there (the phase it was paused in).")
+    ap.add_argument("--session", default=None, metavar="ID",
+                    help="This session's id, as the session start printed it: the same flag "
+                         "`daw take` and `daw release` take. A ticket somebody owns is written "
+                         "only by its owner's session (#167); a ticket nobody owns needs none.")
     ap.add_argument("--graph", default=_DEFAULT_GRAPH, help="Path of transition-graph.json.")
     ap.add_argument("--write", action="store_true",
                     help="Write the validated state to --state atomically (temp file + rename) "
@@ -1137,6 +1141,16 @@ def main():
         args.to = args.to or _at
         args.action = args.action or "resume: %s" % args.resume
         args.ticket = args.ticket or args.resume
+
+    # Only the owner's session writes a taken ticket (#167): checked here, by
+    # the script itself, so it holds with or without the hooks and whatever the
+    # shell line looked like, before any file, commit or push.
+    if args.write and _kind == "ticket":
+        _owned = daw_lease.write_refusal(daw_state.root_of(args.state),
+                                         daw_state.kind_of(args.state)[1], args.session)
+        if _owned:
+            print("daw-transition: " + _owned, file=sys.stderr)
+            sys.exit(2)
 
     # A run (#110) moves only its own ticket, and only out of its own phase;
     # outside a run this asks nothing.
