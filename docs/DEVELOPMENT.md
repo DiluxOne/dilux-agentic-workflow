@@ -469,7 +469,11 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   part I. A new guard gets its own marker, unless it reads a variable of the guard above it.
 - **The costs are written from a run, never by hand.** The `suite` gate prints
   `suite_shards.py --measure` over its reports, in the form of `suite_costs.txt` with the run it
-  came from; the macOS gate's output is the file. An item it has never measured takes the
+  came from. Each gate sees one system and one Python, so the file is written by
+  `suite_shards.py --measure --run <url>` over the reports of both macOS gates of one run (the
+  `suite-report-macos-*` artifacts), which keeps the slower of the two Pythons for each item.
+  Until a run is measured so, the file is a seed (a Linux whole run, each time doubled), and its
+  `run` line says `seed:`. `make verify` prints the same measurement of a local run. An item it has never measured takes the
   largest measured cost of its kind (half a minute when there is none), and is named.
 - **Every shard settles its own account**: each of its units ran the checks pinned to it, or the
   shard is red. `--report FILE` writes what ran (`units ran: id=count …`), what each unit took
