@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.2.0
+version: 1.3.0
 ---
 
 # Testing Conventions
@@ -108,7 +108,13 @@ describe('<module>/<function>')
 | Function coverage | 80% |
 
 - Business logic should aim for 90%+.
-- NEVER lower coverage with a new change.
+- NEVER lower coverage with a new change. With `tests.coverage` set in `.daw/config.yml` (the
+  report `tests.local.command` writes, LCOV or Cobertura), DAW checks it: `daw test green` reads
+  the report, and VERIFY's F-VER-08 refuses a total line coverage lower than the merge base's.
+- **The lines a change adds or changes reach 90%** (`tests.coverage.floor`, which a project may
+  only raise), measured from the same report by F-VER-08. Lines the report does not list
+  (comments, blank lines) are not counted, and a change with none to cover passes and says so.
+- Without `tests.coverage`, these numbers are the model's report, not measured, and VERIFY says so.
 
 ## Mocking
 

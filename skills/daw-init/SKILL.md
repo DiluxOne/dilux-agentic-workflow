@@ -52,8 +52,16 @@ file by hand from this skill: the script is what the schema holds to.
    python3 .daw/scripts/daw_init.py --repo . --tests yes
    ```
 
+   When it recognises the coverage tool (pytest-cov, `@vitest/coverage-*`, jest's
+   `collectCoverage`, c8, nyc), the proposal also carries `tests.coverage`: the coverage flags added
+   to the command, the report it then writes (`coverage.xml` in Cobertura, or `coverage/lcov.info`
+   in LCOV) and `floor: 90`. Say that VERIFY then measures coverage from that report (F-VER-08)
+   instead of taking the model's numbers, and that DAW installs no coverage tool. The same yes
+   writes both.
+
    On a no, or with nothing proposed, write nothing: the user can set `tests.local` by hand later,
-   and until then VERIFY reports the tests as not proven.
+   and until then VERIFY reports the tests as not proven (and the coverage as the model's report,
+   not measured).
 
 4. **Ask whether this repository works alone or in a family.** In a family, the organization's
    rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket

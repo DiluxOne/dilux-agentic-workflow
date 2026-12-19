@@ -66,6 +66,35 @@
               "x-daw-merge": "stricter-enum"
             }
           }
+        },
+        "coverage": {
+          "description": "The coverage report `tests.local.command` writes, which `daw test green <block>` reads after the whole suite (#155): the lines the change adds or changes against its merge base must reach `floor`, and the total line coverage may not go down against the merge base's own run. VERIFY's F-VER-08 judges it, and F-VER-03 and F-TEST-04 use its numbers instead of the report's. Unset: coverage stays the model's report, not measured.",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "own",
+          "properties": {
+            "report": {
+              "description": "The path, relative to the repository's root, of the file the command writes, e.g. `coverage.xml` or `coverage/lcov.info`. An absolute path, one holding `..` or a symlink is refused as not measured.",
+              "type": "string",
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "format": {
+              "description": "The report's format: `lcov` or `cobertura` (XML). Cobertura carries no function figure, so functions are not measured with it.",
+              "enum": ["lcov", "cobertura"],
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own"
+            },
+            "floor": {
+              "description": "The percentage of the lines the change adds or changes that must be covered (90 when unset). A lower level may only raise it, and VERIFY refuses a change that lowers it against the merge base's `.daw/config.yml`.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "higher"
+            }
+          }
         }
       }
     },
