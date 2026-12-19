@@ -264,3 +264,68 @@ def test_c1_the_copied_parser_is_the_same_code():
     assert reader.KEY.pattern == config.KEY.pattern
     assert reader.MAX_DEPTH == config.MAX_DEPTH
     assert reader.MAX_BYTES == config.MAX_BYTES
+
+
+# ── C2: a repository in two families ──────────────────────────────────────────
+
+
+def read_file(tmp_path, text, holder=DEFAULT_HOLDER):
+    path = tmp_path / "families.yml"
+    path.write_text(text, encoding="utf-8")
+    r = run([sys.executable, READER] + (["--holder", holder] if holder else []) + [str(path)])
+    return r.returncode, json.loads(r.stdout) if r.stdout.strip() else None
+
+
+def test_c2_a_repository_in_two_families_is_refused_naming_both(tmp_path):
+    code, out = read_file(tmp_path, (
+        "version: 1\n"
+        "families:\n"
+        "  shop:\n"
+        "    repos:\n"
+        "      - shop-api\n"
+        "      - shop-web\n"
+        "  blog:\n"
+        "    repos:\n"
+        "      - blog-api\n"
+        "      - acme/SHOP-api\n"))
+    assert code == 1
+    [err] = out["errors"]
+    assert err["code"] == "duplicate-repo"
+    assert err["line"] == 10
+    assert err["repo"].lower() == "acme/shop-api"
+    assert err["families"] == ["shop", "blog"]
+    assert err["lines"] == [5, 10]
+    for word in ("shop", "blog", "SHOP-api", "10"):
+        assert word in err["message"]
+
+
+def test_c2_a_repository_twice_in_one_family_is_refused(tmp_path):
+    code, out = read_file(tmp_path, (
+        "version: 1\n"
+        "families:\n"
+        "  shop:\n"
+        "    repos:\n"
+        "      - shop-api\n"
+        "      # the same one, spelled in full\n"
+        "      - acme/shop-api\n"))
+    assert code == 1
+    [err] = out["errors"]
+    assert (err["code"], err["line"]) == ("duplicate-repo", 7)
+    assert err["repo"] == "acme/shop-api"
+    assert err["families"] == ["shop", "shop"]
+    assert err["lines"] == [5, 7]
+
+
+def test_c2_every_duplicate_is_reported_and_distinct_repos_are_not(tmp_path):
+    code, out = read_file(tmp_path, (
+        "version: 1\n"
+        "families:\n"
+        "  a:\n"
+        "    repos: [one, two]\n"
+        "  b:\n"
+        "    repos: [one]\n"
+        "  c:\n"
+        "    repos: [two, other/one]\n"))
+    assert code == 1
+    assert [(e["code"], e["line"], e["repo"]) for e in out["errors"]] == [
+        ("duplicate-repo", 6, "acme/one"), ("duplicate-repo", 8, "acme/two")]
