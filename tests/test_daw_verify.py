@@ -383,3 +383,30 @@ def test_c7_a_forge_that_cannot_be_asked_is_no_verdict_and_never_passes(member, 
     assert any("V4-config" in ln and WS_SHA in ln for ln in lines(r, "NO VERDICT")), \
         r.stdout[-2000:]
     assert r.stdout.rstrip().splitlines()[-1].startswith("FAILED ("), r.stdout[-500:]
+
+
+# ── C9: a branch that names no ticket ────────────────────────────────────────
+
+def test_c9_a_branch_that_names_no_ticket_fails_by_default_saying_so(repo):
+    r = verify(repo, branch="chore/tidy-up")
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    failed = lines(r, "FAIL")
+    assert len(failed) == 1 and failed[0].startswith("FAIL V0-no-ticket `chore/tidy-up`"), failed
+    assert "names no ticket" in failed[0] and "verify.allow-no-ticket" in failed[0], failed[0]
+    assert r.stdout.rstrip().splitlines()[-1] == "FAILED (1)", r.stdout[-500:]
+
+
+def test_c9_a_detached_head_with_no_branch_named_fails_saying_so(repo):
+    r = verify(repo, branch=None)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any(ln.startswith("FAIL V0-no-ticket") and "--branch" in ln
+               for ln in lines(r, "FAIL")), r.stdout[-1000:]
+
+
+def test_c9_the_organization_may_let_a_branch_with_no_ticket_pass(repo):
+    P.write(repo, ".daw/config.yml", "version: 2\nverify:\n  allow-no-ticket: true\n")
+    commit_all(repo, "chore: branches with no ticket pass")
+    r = verify(repo, branch="chore/tidy-up")
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any(ln.startswith("PASS V0-no-ticket") and "allow-no-ticket" in ln
+               for ln in lines(r, "PASS")), r.stdout[-1000:]
