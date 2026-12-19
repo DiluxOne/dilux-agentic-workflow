@@ -81,6 +81,9 @@ The what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name
 
 Write **no `tasks.md`**: the how stays in DAW's spec, written in PLAN. Ask the questions before
 writing (the Socratic protocol in `.daw/rules/define.instructions.md`) and keep to Scope Control.
+A question that has to wait on a person is parked through DAW, never left in the conversation:
+`python3 .daw/scripts/daw.py park <ID> --question "<the question>"`, answered with
+`daw.py unpark <ID> --answer "<the answer>"`, which the next session reads from the journal.
 The change is the only what a ticket with `what: openspec` in its state has: a PRD beside
 it opens nothing. A ticket whose state has no `what` was classified before 0.58.0 and keeps its
 PRD, written from `.daw/LEGACY-PRD.md`, until its CLOSEOUT.

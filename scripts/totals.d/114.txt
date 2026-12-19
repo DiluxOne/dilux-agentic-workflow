@@ -1,0 +1,4 @@
+# #114: test-first proven by DAW's own runs. The faults of daw_tests.py and of the red/green receipts, the pre hook's block and VERIFY's checks on them.
+mutations +16
+# The suite checks that every script compiles, one check each: daw/scripts/daw_tests.py is one more.
+checks source-integrity +1

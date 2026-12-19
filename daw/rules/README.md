@@ -200,7 +200,7 @@ rule and `scripts/check_versions.py` enforces it.
 - **Architecture conventions** — defined in the target project's `AGENTS.md` (not a DAW file; the
   user fills it in)
 - [state.instructions.md](state.instructions.md) — The `daw/tickets/<ID>/state.json` schema and how to write it
-- [validation-rules.instructions.md](validation-rules.instructions.md) — The 91 validation rules
+- [validation-rules.instructions.md](validation-rules.instructions.md) — The 92 validation rules
 - [testing.instructions.md](testing.instructions.md) — Testing and coverage conventions
 - [commits.instructions.md](commits.instructions.md) — Gitmoji + Conventional Commits and PRs
 - [security.instructions.md](security.instructions.md) — Security practices and SAST

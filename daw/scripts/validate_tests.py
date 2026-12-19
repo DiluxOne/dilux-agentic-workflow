@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """daw-test, the mechanical half — run by the skill, never re-derived.
 
-**What this attests, and what it cannot.** DAW does not run your suite. It does
-not know whether this is pytest or jest or a monorepo with five runners, in what
-directory, with which environment — and being wrong about that in somebody else's
-repository is the failure `docs/RATIONALE.md` decision 2 refuses. The numbers in
-the report are the model's account of a run it did.
+**What this attests, and what it cannot.** This script runs nothing. Since #114
+DAW runs the project's tests itself through the command the project declares
+(`tests.local`, `daw_tests.py`: `daw test red|green <block>`), and those receipts
+are what the pre hook and F-VER-07 read. This one attests the model's REPORT of
+its run: coverage, the counts and the failures named stay the model's account,
+because guessing a runner, a directory or an environment in somebody else's
+repository is the failure `docs/RATIONALE.md` decision 2 refuses.
 
 What stops being optional is the account itself: which runner, the exact command,
 how many tests ran and how many passed, every failure named, coverage stated as
