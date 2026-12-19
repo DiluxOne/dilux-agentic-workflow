@@ -182,3 +182,46 @@ def test_c1_a_test_outside_the_test_paths_is_missing(project):
     r = daw(project, "test", "red", "1")
     assert r.returncode == 2, r.stdout + r.stderr
     assert "src/check.py::test_parses" in r.stdout + r.stderr
+
+
+# ── C2: a test that exists and fails earns the red receipt ───────────────────
+
+def failing_parser_test(repo):
+    write(repo, "tests/test_parser.py", "def test_parses():\n    assert False\n")
+    write(repo, "outcomes.json", json.dumps({"tests/test_parser.py::test_parses": "fail"}))
+
+
+def test_c2_red_records_the_failing_test_and_the_exit_code(project):
+    failing_parser_test(project)
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = receipt(project, "test-red-1.json")
+    assert got["result"] == "red"
+    assert got["block"] == 1
+    assert got["failing"] == ["tests/test_parser.py::test_parses"]
+    assert got["exit_code"] == 1
+    assert got["selection"] == ["tests/test_parser.py::test_parses"]
+    assert "runner.py" in got["command"]
+    assert isinstance(got["duration_s"], (int, float)) and got["at"]
+    # Witnessed in the ticket's journal, naming the receipt's bytes.
+    data = (receipts(project) / "test-red-1.json").read_bytes()
+    seen = [e for e in journal(project) if e.get("name") == "test-red-1.json"]
+    assert seen and seen[-1]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_c2_red_refuses_a_test_that_already_passes(project):
+    write(project, "tests/test_parser.py", "def test_parses():\n    assert True\n")
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "tests/test_parser.py::test_parses" in r.stderr
+    assert "already pass" in r.stderr
+    assert not (receipts(project) / "test-red-1.json").exists()
+
+
+def test_c2_a_test_id_that_reads_as_an_option_is_refused(project):
+    spec = SPEC.replace("`tests/test_parser.py::test_parses`", "`--collect-only`")
+    write(project, "docs/daw/specs/spec-%s.md" % TICKET, spec)
+    r = daw(project, "test", "red", "1")
+    assert r.returncode == 2
+    assert "--collect-only" in r.stderr
+    assert not (receipts(project) / "test-red-1.json").exists()
