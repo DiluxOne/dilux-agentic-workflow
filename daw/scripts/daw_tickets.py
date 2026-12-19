@@ -818,3 +818,71 @@ def main_split(root, ticket, specs, out=None, err=None):
         out.write("  %s  depends on: %s  %s\n"
                   % (p["repo"], ", ".join(p["depends"]) or "-", p["status"]))
     return 0
+
+
+def _status_problem(status):
+    if status in STATUSES or (status.startswith("dropped: ")
+                              and status[len("dropped: "):].strip()):
+        if "|" in status or "\n" in status or "\r" in status:
+            return "the status cannot carry `|` or a newline: it is a table cell"
+        return None
+    return "the status `%s` is not pending, active, done or `dropped: <why>`" % status
+
+
+def part(root, ticket, repo, status):
+    """Set the status of `repo`'s row in `ticket`'s record, and nothing else:
+    no row is added or deleted. `done` is written only when the forge names
+    the merged pull request (`forge.merged_pr_for`); a row that is `done`
+    never goes back to `pending` or `active`. Returns `(record, pr or None)`.
+    Raises `Failed` with the reason."""
+    status = (status or "").strip()
+    why = _status_problem(status)
+    if why:
+        raise Failed(why)
+    asked = {}
+
+    def change(rec):
+        rows = [p for p in rec["parts"] if p["repo"] == repo]
+        if not rows:
+            raise Failed("%s has no part `%s`: its parts are %s"
+                         % (ticket, repo, ", ".join(p["repo"] for p in rec["parts"])))
+        if rows[0]["status"] == "done" and status in ("pending", "active"):
+            raise Failed("`%s` is done in %s, and a done part does not go back to `%s`; "
+                         "`dropped: <why>` is the way out" % (repo, ticket, status))
+        if status == "done" and "pr" not in asked:
+            asked["pr"] = _merged(root, ticket, repo)
+        return dict(rec, parts=[dict(p, status=status) if p["repo"] == repo else p
+                                for p in rec["parts"]])
+
+    rec = _rewrite(root, ticket, change, "daw: %s %s -> %s" % (ticket, repo, status))
+    return rec, asked.get("pr")
+
+
+def _merged(root, ticket, repo):
+    """The merged pull request's number, or `Failed` naming why not."""
+    import forge
+    why = []
+    pr = forge.merged_pr_for(repo, ticket, cwd=root, why=why)
+    if pr is forge.NO_VERDICT:
+        raise Failed("`done` is refused, no verdict: the forge could not say whether a pull "
+                     "request naming %s merged in %s: %s"
+                     % (ticket, repo, (why[0] if why else "no reason given")[:300]))
+    if pr is None:
+        raise Failed("`done` is refused: no merged pull request names %s in %s"
+                     % (ticket, repo))
+    return pr
+
+
+def main_part(root, ticket, repo, status, out=None, err=None):
+    """`daw part`: exit 0 once the row's status is pushed, or 2 with the reason."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    try:
+        _, pr = part(root, ticket, repo, status)
+    except (Failed, Invalid) as why:
+        print("daw part: %s" % why, file=err)
+        return 2
+    out.write("daw part: %s's part %s is `%s` on `%s`%s.\n"
+              % (ticket, repo, status.strip(), BRANCH,
+                 " (the forge names its merged pull request #%s)" % pr if pr else ""))
+    return 0

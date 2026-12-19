@@ -6,6 +6,7 @@
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
+    python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
 
 `new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
 the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
@@ -19,6 +20,11 @@ row per `--part`, in their order, the first `active` and the others `pending`,
 with the dependencies after `:`. No index file is written. It is refused when
 the record is already split. Exit: 0 = written · 2 = refused (the reason on
 stderr).
+
+`part` sets one part's status in the record: `pending`, `active`, `dropped:
+<why>`, or `done`, written only when the forge names a merged pull request of
+that repository whose branch names the ticket. Exit: 0 = written · 2 =
+refused (the reason on stderr).
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -414,6 +420,13 @@ def main(argv=None):
     spl.add_argument("--part", action="append", required=True,
                      help="<slug>[:<dep>,<dep>], once per part, in their order")
     spl.add_argument("--root", default=".", help="the repository (default: .)")
+    prt = sub.add_parser("part", help="set the status of one part of a split ticket")
+    prt.add_argument("ticket")
+    prt.add_argument("part_repo", metavar="repo", help="the part's slug, as its row names it")
+    prt.add_argument("--status", required=True,
+                     help="pending, active, done (once the forge confirms the merge) or "
+                          "\"dropped: <why>\"")
+    prt.add_argument("--root", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
@@ -429,6 +442,10 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_split(args.root, args.ticket, args.part)
+    if args.cmd == "part":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_part(args.root, args.ticket, args.part_repo, args.status)
     sys.path.insert(0, _HERE)
     import daw_config  # same directory
     return daw_config.show(args.repo, args.json, args.workspace)

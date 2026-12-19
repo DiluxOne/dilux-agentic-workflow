@@ -703,6 +703,82 @@ def file_at_commit(slug, path, sha, cwd=None):
     return NO_VERDICT
 
 
+# ── a merged pull request of another repository (#107) ───────────────────────
+#
+# A family's part is `done` only once the forge says a pull request whose
+# branch names the ticket merged in that part's repository. Three answers: its
+# number, None when the forge answered and none did, or NO_VERDICT (the CLI's
+# reason appended to `why`). A failure is never read as "none".
+
+_TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _say(why, reason):
+    if why is not None:
+        why.append(reason)
+    return NO_VERDICT
+
+
+def _slug_ok(slug):
+    parts = slug.split("/") if isinstance(slug, str) else []
+    return len(parts) in (2, 3) and all(_GH_PART.match(p) and ".." not in p for p in parts)
+
+
+def _names(ticket, head):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_branch
+    return daw_branch.ticket_names_branch(ticket, head)
+
+
+def _gh_merged_page(slug, ticket, narrowing, cwd, why):
+    out, err = _gh_call(["gh", "pr", "list", "--repo", slug, "--state", "merged", *narrowing,
+                         "--json", "number,headRefName,state"], cwd, TIMEOUT)
+    if err:
+        return _say(why, err)
+    try:
+        prs = json.loads(out or "[]")
+    except ValueError:
+        return _say(why, "gh answered something that is not JSON.")
+    if not isinstance(prs, list) or not all(isinstance(p, dict) for p in prs):
+        return _say(why, "gh answered something that is not a list of pull requests.")
+    for pr in prs:
+        if str(pr.get("state") or "").upper() == "MERGED" \
+                and _names(ticket, pr.get("headRefName")):
+            if not isinstance(pr.get("number"), int):
+                return _say(why, "gh answered a pull request with no number.")
+            return pr["number"]
+    return None
+
+
+def _gh_merged_for(slug, ticket, cwd, why):
+    # Narrowed by `head:` first; GitHub does not promise that `head:` matches a
+    # prefix of the branch, so a search that finds none is asked once more over
+    # the last 1000 merged pull requests. The matcher has the last word.
+    got = _gh_merged_page(slug, ticket, ["--search", "head:%s" % ticket, "--limit", "100"],
+                          cwd, why)
+    if got is not None:
+        return got
+    return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)
+
+
+def merged_pr_for(slug, ticket, cwd=None, why=None):
+    """The number of a merged pull request in repository `slug` whose branch
+    names `ticket` (`daw_branch.ticket_names_branch`), None when the forge
+    says there is none, or NO_VERDICT, with the reason appended to `why`.
+
+    `slug` picks the forge, as `file_at_default` does: `owner/repo` is GitHub
+    (`gh pr list --repo`), `org/project/repo` is Azure DevOps (`az repos pr
+    list`)."""
+    if not _slug_ok(slug):
+        return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
+    if not (isinstance(ticket, str) and _TICKET.match(ticket)):
+        return _say(why, "`%s` is not a ticket ID" % (ticket,))
+    cwd = cwd or os.getcwd()
+    if len(slug.split("/")) == 2:
+        return _gh_merged_for(slug, ticket, cwd, why)
+    return _say(why, "Azure DevOps is not asked yet")
+
+
 def open_prs_by_me(root, limit=30, timeout=5):
     """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
     `reviewDecision`, or `(None, why)` when the forge could not be asked."""

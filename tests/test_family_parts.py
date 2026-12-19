@@ -172,3 +172,82 @@ def test_c1_a_ticket_with_no_record_is_refused(tmp_path, env):
     repo, origin = make_repo(tmp_path)
     r = daw(repo, "split", "FEAT-010", "--part", "owner/api")
     assert r.returncode == 2 and "FEAT-010" in r.stderr and "no record" in r.stderr
+
+
+# ── C2: `daw part … --status done` writes `done` once the forge confirms ─────
+
+GH_SEARCH = "pr list --repo owner/api --state merged --search head:FEAT-009 --limit 100"
+GH_ALL = "pr list --repo owner/api --state merged --limit 1000"
+
+
+def gh_merged(*heads, number=12):
+    """The fake `gh`'s answer: a merged PR per head, numbered from `number`."""
+    return json.dumps([{"number": number + i, "headRefName": h, "state": "MERGED"}
+                       for i, h in enumerate(heads)])
+
+
+def split_repo(tmp_path):
+    repo, origin = make_repo(tmp_path)
+    r = daw(repo, "split", TICKET, "--part", "owner/api", "--part", "owner/web:owner/api")
+    assert r.returncode == 0, r.stderr
+    return repo, origin
+
+
+def test_c2_done_is_written_and_pushed_when_gh_confirms_the_merge(tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        GH_SEARCH: {"out": gh_merged("feat/FEAT-009-x")}}).add("az", {})
+
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "done")
+    assert r.returncode == 0, r.stderr
+    assert "#12" in r.stdout
+    assert parts_on(origin) == [
+        {"repo": "owner/api", "depends": [], "status": "done"},
+        {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}]
+    calls = fakes.calls("gh")
+    assert calls and calls[0][:4] == ["pr", "list", "--repo", "owner/api"]
+    assert "head:FEAT-009" in calls[0] and fakes.calls("az") == []
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert log[0] == "daw: %s owner/api -> done" % TICKET
+
+
+def test_c2_a_status_that_needs_no_forge_is_written_without_asking_it(
+        tmp_path, env, monkeypatch):
+    repo, origin = split_repo(tmp_path)
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    r = daw(repo, "part", TICKET, "owner/web", "--status", "active")
+    assert r.returncode == 0, r.stderr
+    assert parts_on(origin)[1]["status"] == "active"
+    r = daw(repo, "part", TICKET, "owner/web", "--status", "dropped: the web part moved")
+    assert r.returncode == 0, r.stderr
+    assert parts_on(origin)[1]["status"] == "dropped: the web part moved"
+    assert fakes.calls("gh") == []
+
+
+def test_c2_a_racing_push_is_fetched_and_the_change_reapplied(tmp_path, env, monkeypatch):
+    """Another clone pushes to the registry between `daw part`'s fetch and its
+    push: the push is refused, fetched again, and the one change re-applied
+    on the new tip. Never forced: the other commit stays."""
+    repo, origin = split_repo(tmp_path)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {GH_SEARCH: {"out": gh_merged("feat/FEAT-009-x")}})
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", "-b", "daw/tickets", str(origin), str(other))
+    count = repo / ".git" / "moved-count"
+    hook = repo / ".git" / "hooks" / "reference-transaction"
+    hook.write_text(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\n"
+        "grep -q refs/remotes/origin/daw/tickets || exit 0\n"
+        "[ -f %s ] && exit 0\necho 1 > %s\n"
+        "unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_QUARANTINE_PATH\n"
+        "git -C %s commit -q --allow-empty -m 'moved under it' && "
+        "git -C %s push -q origin daw/tickets\nexit 0\n" % (count, count, other, other))
+    hook.chmod(0o755)
+    # The fetch writes the tracking ref, which is what fires the hook.
+    git(repo, "update-ref", "-d", "refs/remotes/origin/daw/tickets")
+
+    r = daw(repo, "part", TICKET, "owner/api", "--status", "done")
+    assert r.returncode == 0, r.stderr
+    assert count.is_file()
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert log[:2] == ["daw: %s owner/api -> done" % TICKET, "moved under it"]
+    assert parts_on(origin)[0]["status"] == "done"
