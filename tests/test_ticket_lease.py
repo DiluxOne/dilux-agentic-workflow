@@ -485,6 +485,26 @@ def test_c6_every_part_of_a_compound_command_is_judged(tmp_path, env, command):
     assert hook(a, MOVE + " 2>&1", "session-a").returncode == 0
 
 
+@pytest.mark.parametrize("argument", [
+    "--action 'plan done (all green)'",
+    "--action 'a; b'",
+    "--title 'a|b'",
+    "--action \"x & y\"",
+    "--action 'see `notes`'",
+    "--action 'one\ntwo'",
+])
+def test_c6_a_quoted_separator_does_not_hide_a_write(tmp_path, env, argument):
+    """A separator inside a quoted argument before --write must not split the
+    program from its flag, so that neither part reads as a write (#142 review)."""
+    _, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    command = "python3 .daw/scripts/transition.py --to PLAN %s --write" % argument
+    r = hook(a, command, "session-b")
+    assert r.returncode == 2 and "does not own the ticket" in r.stderr, (command, r.stderr)
+    assert hook(a, command, "session-a").returncode == 0
+
+
 def test_c6_take_with_another_sessions_id_is_refused(tmp_path, env):
     _, a, _ = two_machines(tmp_path)
     r = hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --session session-a", "session-b")
@@ -634,6 +654,7 @@ RULES_104 = (
     "the hooks take a flag's value for the ticket a release names",
     "a clock tolerance of 0 falls back to the default",
     "the hooks judge only the first command of a compound line",
+    "a quoted separator before --write hides a transition write from the hooks",
     "an unread heartbeat is taken as none, and a live owner as orphaned",
     "a failed fetch of the heartbeat reads the stale ref an earlier one left",
 )

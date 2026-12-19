@@ -3610,15 +3610,21 @@ def owner_refusal(repo, command, session_id, now=None):
         reason = _owner_refusal_one(repo, part, session_id, now)
         if reason:
             return reason
-    return None
+    # The split does not read quotes, so a separator inside a quoted argument
+    # (`--action 'done (all green)' --write`) puts `transition.py` and its
+    # `--write` in different parts. The whole line is judged for a write too.
+    return _owner_refusal_one(repo, command, session_id, now, writes_only=True)
 
 
-def _owner_refusal_one(repo, command, session_id, now):
-    """owner_refusal for one simple command, no `;`, `&&`, `||` or pipe in it."""
+def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
+    """owner_refusal for one simple command, no `;`, `&&`, `||` or pipe in it.
+
+    `writes_only` judges only a `transition.py --write`, for the whole line.
+    """
     import daw_lease
     session = daw_lease.safe_session(session_id)
     ticket, verb = None, None
-    lease = _LEASE_CMD.search(command)
+    lease = None if writes_only else _LEASE_CMD.search(command)
     if lease:
         verb = lease.group(1)
         words, values = _lease_args(lease.group(2).split())
