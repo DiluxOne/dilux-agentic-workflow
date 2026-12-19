@@ -206,6 +206,13 @@ the corrected artifact re-earning the gate the edge just cleared, from a banner 
 came back from — an approval
 that does not know it is a re-approval is the same rubber stamp one document later.
 
+**An `ask:` that has to wait is parked (#109).** When the question cannot be answered in this
+turn (nobody is there, or the run is headless), record it with
+`python3 .daw/scripts/daw.py park <ID> --go-back`: the proposal becomes the ticket's `parked:
+go-back` with its digest in the journal, and every forward transition waits. Whoever may approve
+it runs `daw.py unpark <ID> --approve`; the go-back gate then takes that exact proposal (an
+approval of one question never passes another), as it takes the turn's seal.
+
 **A claim is an event.** `--claim` appends its own history entry — `from == to`, `action:
 "claim: <gates>"` — so the audit trail records where every gate was (re-)earned, and after a
 corrective edge the replay reads the claim event instead of re-litigating the backward edge. Two
