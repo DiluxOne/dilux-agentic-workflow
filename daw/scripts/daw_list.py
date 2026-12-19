@@ -54,6 +54,17 @@ def _c(text):
     return daw_lease._clean("" if text is None else text)
 
 
+_OUTSIDE = 120
+
+
+def _o(text):
+    """A part of a reason that comes from outside (a path, a name, git's
+    error): cleaned, and when long cut from its start, so its end stays. The
+    words DAW writes around it are never cut."""
+    text = daw_lease._clean("" if text is None else text, None)
+    return text if len(text) <= _OUTSIDE else "..." + text[-(_OUTSIDE - 3):]
+
+
 def _row(ticket, rec, repo, status):
     return {"id": _c(ticket), "title": _c(rec.get("title")), "tier": _c(rec.get("tier")),
             "repo": _c(repo), "phase": "", "owner": None, "orphaned": False,
@@ -62,7 +73,7 @@ def _row(ticket, rec, repo, status):
 
 def _unknown(row, reason):
     row["phase"] = UNKNOWN
-    row["unknown"] = _c(reason)
+    row["unknown"] = daw_lease._clean(reason, None)    # its outside parts went through _o
     return row
 
 
@@ -70,14 +81,14 @@ def clone_of(root, repo):
     """(the local clone of the part's repository, None) or (None, the reason)."""
     name = (repo or "").rsplit("/", 1)[-1]
     if not _SEGMENT.match(name) or name in (".", ".."):
-        return None, "`%s` is not a repository name DAW can look for next to this one" % repo
+        return None, "`%s` is not a repository name DAW can look for next to this one" % _o(repo)
     if name == daw_tickets.repo_name(root):
         return root, None
     path = os.path.join(os.path.dirname(os.path.abspath(root)), name)
     if not os.path.isdir(path) or daw_lease._git(path, "rev-parse", "--git-dir")[0] != 0:
-        return None, "there is no clone of %s at %s to read it from" % (repo, path)
+        return None, "there is no clone of %s at %s to read it from" % (_o(repo), _o(path))
     if not daw_lease.has_origin(path):
-        return None, "the clone of %s at %s has no remote `origin`" % (repo, path)
+        return None, "the clone of %s at %s has no remote `origin`" % (_o(repo), _o(path))
     return path, None
 
 
@@ -104,7 +115,7 @@ class _Repos:
             if path is not None:
                 names, err = daw_lease.remote_heads(path)
                 if names is None:
-                    why = "origin of %s cannot be read: %s" % (repo, err)
+                    why = "origin of %s cannot be read: %s" % (_o(repo), _o(err))
                     path = None
             self.seen[repo] = (path, names, why)
         return self.seen[repo]
@@ -120,15 +131,15 @@ def _part(repos, ticket, rec, part):
         return row                    # not started, or merged: no phase, no owner
     if len(found) > 1:
         return _unknown(row, "%d branches on origin name %s (%s): none is picked"
-                        % (len(found), ticket, ", ".join(sorted(found))))
+                        % (len(found), _o(ticket), _o(", ".join(sorted(found)))))
     tip = daw_lease.fetch_branch(clone, found[0])
     if not tip:
-        return _unknown(row, "origin's %s could not be read" % found[0])
+        return _unknown(row, "origin's %s could not be read" % _o(found[0]))
     state = daw_lease.state_at(clone, tip, ticket)
     phase = state.get("phase") if state else None
     if not isinstance(phase, str) or not phase:
         return _unknown(row, "%s on origin has no readable %s/%s/%s"
-                        % (found[0], daw_state.TICKETS, ticket, daw_state.STATE_FILE))
+                        % (_o(found[0]), daw_state.TICKETS, _o(ticket), daw_state.STATE_FILE))
     row["phase"] = _c(phase)
     holder = state.get("owner")
     if isinstance(holder, dict):
@@ -143,7 +154,7 @@ def _owner(repos, clone, ticket, holder, row):
     hb_sha, hb_time = daw_lease.fetch_heartbeat(clone, ticket)
     if hb_sha is None:
         row["unknown"] = ("origin's heartbeat of %s could not be read, so whether its owner "
-                          "is still working it is unknown" % ticket)
+                          "is still working it is unknown" % _o(ticket))
         return
     cfg = repos.settings(clone)
     lease, tolerance = cfg["lease-minutes"], cfg["clock-tolerance-minutes"]
@@ -172,7 +183,7 @@ def _records(root, own=False):
     for reason in broken:
         m = _BROKEN.match(reason)
         bad.append(_unknown(_row(m.group(1) if m else "?", {}, "", ""),
-                            "the record breaks its schema: %s" % reason))
+                            "the record breaks its schema: %s" % _o(reason)))
     return records, bad
 
 
@@ -208,9 +219,9 @@ def entry_clone(root, entry):
     else:
         path = os.path.abspath(os.path.expanduser(entry))
     if not os.path.isdir(path) or daw_lease._git(path, "rev-parse", "--git-dir")[0] != 0:
-        return None, "there is no clone of %s at %s: %s" % (entry, path, _FIX)
+        return None, "there is no clone of %s at %s: %s" % (_o(entry), _o(path), _FIX)
     if not daw_lease.has_origin(path):
-        return None, "the clone of %s at %s has no remote `origin`" % (entry, path)
+        return None, "the clone of %s at %s has no remote `origin`" % (_o(entry), _o(path))
     return path, None
 
 
@@ -226,7 +237,7 @@ def rows_of_repos(root, entries, now=None, proc=None, host=None):
                 listed += rows(path, now=now, proc=proc, host=host, own=True)
                 continue
             except Failed as failed:
-                why = "the registry of %s cannot be read: %s" % (entry, failed)
+                why = "the registry of %s cannot be read: %s" % (_o(entry), _o(failed))
         listed.append(_unknown(_row("", {}, entry, ""), why))
     return listed
 

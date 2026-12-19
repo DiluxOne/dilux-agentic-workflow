@@ -5196,7 +5196,10 @@ MUTATIONS = [
           "        listed.append(_unknown(_row(\"\", {}, entry, \"\"), why))\n",
           "        raise Failed(why)\n")),
     ("daw list --repos reads an entry's workspace registry, not its own",
-     edit("daw/scripts/daw_list.py", "        if own:\n", "        if False:\n")),
+     edit("daw/scripts/daw_list.py", "        if own:\n", "        if False:\n")),    ("daw list cuts an unknown row's reason, remedy and all, at 200 characters",
+     edit("daw/scripts/daw_list.py",
+          '    row["unknown"] = daw_lease._clean(reason, None)',
+          '    row["unknown"] = daw_lease._clean(reason)')),
 ]
 
 

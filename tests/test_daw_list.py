@@ -526,6 +526,31 @@ def test_c5_an_entry_with_no_clone_is_one_unknown_row_and_the_rest_still_list(
         assert "clone it" in row["unknown"] and "path" in row["unknown"]
 
 
+def test_c5_a_path_over_200_characters_keeps_the_remedy_and_the_paths_end(standalone, tmp_path):
+    a, b = standalone
+    deep = tmp_path.joinpath(*(["d" * 60] * 4), "the-missing-clone")
+    assert len(str(deep)) > 200
+    r = daw_list(a, "--repos", "a,%s" % deep, "--json")
+    assert r.returncode == 0, r.stderr
+    [row] = [row for row in json.loads(r.stdout) if row["unknown"]]
+    assert row["phase"] == "unknown"
+    assert row["unknown"].endswith(module()._FIX), row["unknown"]
+    assert "the-missing-clone" in row["unknown"]
+
+
+def test_c4_every_reason_keeps_daws_words_whole_with_a_long_name(tmp_path):
+    dl = module()
+    long = "x" * 300
+    _, why = dl.clone_of(str(tmp_path / "root"), long + "/..")
+    assert why.endswith("is not a repository name DAW can look for next to this one"), why
+    deep = tmp_path.joinpath(*(["d" * 60] * 4), "root")
+    _, why = dl.clone_of(str(deep), "the-missing-part")
+    assert why.endswith("/the-missing-part to read it from"), why
+    row = dl._unknown(dl._row("FEAT-1", {}, "r", ""), "said: " + dl._o("e" * 400 + " the end"))
+    assert row["unknown"].startswith("said: ") and row["unknown"].endswith(" the end")
+    assert len(row["unknown"]) < 200
+
+
 def test_c5_an_entry_whose_registry_cannot_be_read_is_one_unknown_row(standalone, tmp_path):
     a, b = standalone
     shutil.rmtree(str(tmp_path / "origins" / "b.git"))
@@ -550,6 +575,7 @@ RULES_108 = (
     "daw list drops a record that breaks its schema",
     "daw list --repos stops at an entry with no clone",
     "daw list --repos reads an entry's workspace registry, not its own",
+    "daw list cuts an unknown row's reason, remedy and all, at 200 characters",
 )
 
 
