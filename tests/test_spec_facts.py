@@ -211,3 +211,98 @@ def test_c1_a_spec_that_rests_on_no_fact_says_so_in_one_line(tmp_path, gitenv, l
     assert r.returncode == 0 and not refused, r.stdout[-1500:]
     got = receipts(repo)
     assert len(got) == 1 and "facts: none\n" in open(got[0], encoding="utf-8").read()
+
+
+# ── C2: false and unverified assumptions, mitigations, and citations ────────
+
+def assume(aid, state, text="the caller passes argv", fact=None, supports="Block-1"):
+    head = "- %s %s%s supports: %s" % (aid, state, " fact: %s" % fact if fact else "", supports)
+    return head + "\n  text: `%s`" % text
+
+
+def test_c2_a_false_assumption_with_no_decision_fails_naming_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "false")
+    r, refused = validate(repo, spec(facts, cites="FACT-01, ASSUME-01"))
+    rows = refused_by(refused, "F-SPEC-22")
+    assert r.returncode == 2 and rows and "ASSUME-01" in rows[0], r.stdout[-1500:]
+    assert receipts(repo) == []
+
+
+def test_c2_a_false_assumption_with_its_decision_passes(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "false")
+    tail = "\n## Decisions\n- ASSUME-01 → decision: the entry reads its argument itself.\n"
+    r, refused = validate(repo, spec(facts, cites="FACT-01, ASSUME-01", tail=tail))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert "✅ F-SPEC-22" in r.stdout
+
+
+def test_c2_a_false_assumption_that_changes_the_prd_sends_the_ticket_back(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "false")
+    tail = "\n## Decisions\n- ASSUME-01 → changes the PRD\n"
+    r, refused = validate(repo, spec(facts, cites="FACT-01, ASSUME-01", tail=tail))
+    rows = refused_by(refused, "F-SPEC-22")
+    assert r.returncode == 2 and rows, r.stdout[-1500:]
+    assert "ASSUME-01" in rows[0] and "DEFINE" in rows[0] and "go-back" in rows[0], rows
+
+
+def test_c2_a_confirmed_assumption_on_a_refuted_fact_is_false_and_owes_a_decision(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_GONE + "\n" + assume("ASSUME-01", "confirmed", fact="FACT-01")
+    r, refused = validate(repo, spec(facts, cites="FACT-01, ASSUME-01"))
+    rows = refused_by(refused, "F-SPEC-22")
+    assert rows and "ASSUME-01" in rows[0], r.stdout[-1500:]
+
+
+def test_c2_an_unverified_assumption_no_test_settles_fails_naming_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "unverified")
+    r, refused = validate(repo, spec(facts, cites="FACT-01, ASSUME-01"))
+    rows = refused_by(refused, "F-SPEC-23")
+    assert r.returncode == 2 and rows and "ASSUME-01" in rows[0], r.stdout[-1500:]
+    assert receipts(repo) == []
+
+
+def test_c2_an_unverified_assumption_a_block_test_settles_passes(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "unverified")
+    r, refused = validate(repo, spec(facts, cites="FACT-01", tests_extra=", settles ASSUME-01"))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert "✅ F-SPEC-23" in r.stdout
+
+
+def test_c2_a_mitigation_on_an_unverified_assumption_fails_naming_line_and_id(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "unverified")
+    tail = ("\n## Risks and mitigations\n"
+            "- A slow caller: mitigated because the caller passes argv (ASSUME-01).\n")
+    r, refused = validate(repo, spec(facts, cites="FACT-01", tests_extra=", settles ASSUME-01",
+                                     tail=tail))
+    rows = refused_by(refused, "F-SPEC-24")
+    assert r.returncode == 2 and rows, r.stdout[-1500:]
+    assert "ASSUME-01" in rows[0] and "A slow caller" in rows[0], rows
+
+
+def test_c2_a_mitigation_on_a_fact_that_holds_passes(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    tail = "\n## Rollback\n- Revert: `main` keeps its signature (FACT-01).\n"
+    r, refused = validate(repo, spec(QUOTE_OK, tail=tail))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert "✅ F-SPEC-24" in r.stdout
+
+
+def test_c2_an_id_cited_and_not_declared_fails_naming_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK, cites="FACT-01, FACT-07"))
+    rows = refused_by(refused, "F-SPEC-25")
+    assert r.returncode == 2 and rows and "FACT-07" in rows[0], r.stdout[-1500:]
+
+
+def test_c2_a_declared_fact_no_block_cites_fails_naming_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + QUOTE_OK.replace("FACT-01", "FACT-02")
+    r, refused = validate(repo, spec(facts, cites="FACT-01"))
+    rows = refused_by(refused, "F-SPEC-25")
+    assert r.returncode == 2 and rows and "FACT-02" in rows[0], r.stdout[-1500:]

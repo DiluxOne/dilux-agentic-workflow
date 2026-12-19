@@ -147,6 +147,110 @@ def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
     return (len(report.facts) + len(report.assumptions)) if held else None, report
 
 
+FACT_REF = re.compile(r"\b(?:FACT|ASSUME)-\d{2,}\b")
+DECISION = re.compile(r"^[ \t]*(?:[-*][ \t]+)?`?(ASSUME-\d{2,})`?[ \t]*(?:→|->)[ \t]*(.*?)[ \t]*$",
+                      re.MULTILINE)
+DECIDED = re.compile(r"^decisi(?:on|ón)\s*:\s*\S", re.IGNORECASE)
+CHANGES_PRD = re.compile(r"^(?:changes the PRD|cambia el PRD)\b", re.IGNORECASE)
+MITIGATION = re.compile(r"mitigation|risk|rollback|riesgo|mitigaci[oó]n", re.IGNORECASE)
+HEADING_LINE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.*?)[ \t]*$")
+
+
+def _outside_facts(text):
+    """The Spec's lines, as (number, line), with the facts section left out:
+    where a block, a step or a mitigation cites what the section declares."""
+    lines = text.split("\n")
+    body, _ = check_facts.find_section(lines, FACTS_TITLE)
+    inside = {n for n, _ in body or []}
+    for i, ln in enumerate(lines, 1):
+        if HEADING_LINE.match(ln) and ln.strip().lstrip("#").strip() == FACTS_TITLE:
+            inside.add(i)
+    return [(i, ln) for i, ln in enumerate(lines, 1) if i not in inside]
+
+
+def _facts_citations(text, report, units, is_fix, fail, ok):
+    """F-SPEC-22…25: what the Spec does with what its section declares.
+
+    `report` is check_facts's report, or None for a Spec that rests on no
+    fact, which declares nothing and so may cite nothing."""
+    facts = report.facts if report else []
+    assumptions = report.assumptions if report else []
+    declared = {f["id"] for f in facts} | {a["id"] for a in assumptions}
+    outside = _outside_facts(text)
+
+    # F-SPEC-22: a false assumption owes the decision that replaces it.
+    false = [a["id"] for a in assumptions if a["state"] == "false"]
+    decisions = _section_body(text, ("decisions", "decisiones"))
+    said = {}
+    for m in DECISION.finditer(decisions):
+        said.setdefault(m.group(1), m.group(2))
+    undecided, back = [], []
+    for aid in false:
+        answer = said.get(aid, "")
+        if CHANGES_PRD.match(answer):
+            back.append(aid)
+        elif not DECIDED.match(answer):
+            undecided.append(aid)
+    if back:
+        fail("F-SPEC-22", "%s is false and changes what the PRD asks for: the ticket goes back "
+                          "to DEFINE with the go-back (write `goback-proposal.txt`, then `daw park "
+                          "--go-back`); this validator does not move the phase"
+             % ", ".join(back))
+    if undecided:
+        fail("F-SPEC-22", "false assumption with no decision: %s. Write `ASSUME-NN → decision: "
+                          "<what replaces it>` under `## Decisions`" % ", ".join(undecided))
+    if not back and not undecided:
+        ok("F-SPEC-22", "every false assumption has its decision (%d)" % len(false))
+
+    # F-SPEC-23: an unverified assumption is settled by a block's test.
+    unverified = [a["id"] for a in assumptions if a["state"] == "unverified"]
+    tests = []
+    for _, body in units:
+        tests.append(_part(body, "Required tests"))
+        if is_fix:
+            tests.append(_section_body(body, ("tests", "pruebas")))
+    pool = "\n".join(tests)
+    unsettled = [aid for aid in unverified if not re.search(r"\b%s\b" % aid, pool)]
+    if unsettled:
+        fail("F-SPEC-23", "unverified assumption no block's Required tests name: %s. Name the "
+                          "test that settles it" % ", ".join(unsettled))
+    else:
+        ok("F-SPEC-23", "every unverified assumption is named by a block's test (%d)"
+           % len(unverified))
+
+    # F-SPEC-24: a mitigation never rests on what nobody checked.
+    shaky = set(unverified) | {f["id"] for f in facts if f["state"] == "unverified"}
+    in_mitigation, bad = False, []
+    for number, ln in outside:
+        h = HEADING_LINE.match(ln)
+        if h and len(h.group(1)) >= 2:
+            in_mitigation = bool(MITIGATION.search(h.group(2)))
+            continue
+        if in_mitigation:
+            for ref in sorted(set(FACT_REF.findall(ln)) & shaky):
+                bad.append("line %d \"%s\" cites %s" % (number, ln.strip()[:80], ref))
+    if bad:
+        fail("F-SPEC-24", "a mitigation rests on what was not verified: %s" % "; ".join(bad))
+    else:
+        ok("F-SPEC-24", "no mitigation rests on an unverified fact or assumption")
+
+    # F-SPEC-25: what is cited is declared, and what is declared is cited.
+    cited = set()
+    for _, ln in outside:
+        cited |= set(FACT_REF.findall(ln))
+    undeclared = sorted(cited - declared)
+    uncited = sorted(declared - cited)
+    if undeclared:
+        fail("F-SPEC-25", "cited and not declared in `%s`: %s" % (FACTS_TITLE,
+                                                                  ", ".join(undeclared)))
+    if uncited:
+        fail("F-SPEC-25", "declared and cited by no block, step or mitigation: %s. Cite the ID "
+                          "where the design rests on it" % ", ".join(uncited))
+    if not undeclared and not uncited:
+        ok("F-SPEC-25", "every cited ID is declared, and every declared one is cited (%d)"
+           % len(declared))
+
+
 def _section_body(text, names):
     """The body under a `##`/`###` heading whose title starts with one of `names`."""
     body, inside = [], False
@@ -641,7 +745,10 @@ def main():
             fail("F-SPEC-15", "no rollback plan (mandatory for FIX, even to say reverting is trivial)")
 
     # ── Facts about the code (F-SPEC-20…26, #152) ────────────────────────────
-    facts_value, _facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
+    facts_value, facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
+    if facts_value == "none" or (facts_report is not None and not any(
+            e["code"] in FACTS_FORM for e in facts_report.errors)):
+        _facts_citations(text, facts_report, units, is_fix, fail, ok)
 
     if no_fr:
         warn("W-SPEC-01", f"block referencing no FR — enabler or gold-plating?: {', '.join(no_fr)}")
