@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 167,
+  "prd_sha256": "9a20c5c0e49b334240f8102cc06c7b24c59b9e84ae667ffbbe8f56c2afe46730",
+  "prd": "### Problem\n\nWhile #142 was under review, four reviews in a row found a different spelling that got past the hook: the order of the arguments, two commands in one line, a separator inside quotes, and `daw release` from a clone without the ticket's branch. Each one was closed by itself. The fix at the cause was asked for in #142 and written, but that pull request was merged while the round was still working, so it never landed: https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/50447508569 (artifact `autopilot-out-work`, two commits on top of `bf22f55`).\n\n### Scope\n\n- **Depends on**: #109 (merged first: it changes the same scripts).\n\n### Out of scope\n\n- What a lease, a heartbeat and an orphan are: they stay as #104 left them.\n\n### Acceptance criteria\n\n- C1: Given a ticket owned by session A, when session B runs `transition.py --write` from a second clone with no hook, then it is refused naming the owner, and nothing changes on origin.\n- C2: Given the same ticket, when the command names no session, then it is refused and the message says how to pass it.\n- C3: Given the same ticket, when its owner runs it with its own session, then it works as today.\n- C4: Given each of the four spellings found in #142, when a session that is not the owner runs it for real from a second clone, then nothing changes on origin.\n- C5: Given a ticket with no owner, when a transition is written without a session, then it works as today.\n- C6: Given the suite, when it runs, then each rule has a mutation that the suite catches.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-19T17:38:54Z",
+  "policy": "DiluxOne/.github@7b2db2941232"
+}
