@@ -619,7 +619,7 @@ def test_c3_the_same_mode_named_again_keeps_the_stored_legacy_name(old):
     """A ticket stored as `minimal` whose caller passes `--autonomy minimal`
     (taken as `autopilot`) asks for the mode it already has: the state keeps
     the stored name, so the hook does not refuse it as a change mid-ticket."""
-    given = daw_state.autonomy_mode(old)
+    given = _translator().autonomy_mode(old)
     o, n, appended = _plan_edge(old, given)
     assert n["autonomy"] == old, n
     vt._check_autonomy(o, n, appended)
