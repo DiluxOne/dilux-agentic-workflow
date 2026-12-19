@@ -395,6 +395,9 @@ def test_c4_a_link_under_a_directory_is_never_followed_and_is_named(tmp_path, gi
     assert "app/out, a link" in r.stdout and "app/up, a link" in r.stdout
 
 
+CREDENTIAL_KINDS = ["github", "aws", "private-key", "password", "slack", "jwt", "bearer", "base64"]
+
+
 def credentials():
     """Built at run time, so no credential shape sits in the repository."""
     return [
@@ -409,7 +412,7 @@ def credentials():
     ]
 
 
-@pytest.mark.parametrize("secret", credentials())
+@pytest.mark.parametrize("secret", credentials(), ids=CREDENTIAL_KINDS)
 @pytest.mark.parametrize("where", ["quote", "absent-text", "absent-control", "writers"])
 def test_c4_a_credential_is_refused_and_appears_in_no_output(tmp_path, gitenv, secret, where):
     repo = tmp_path / "repo"
@@ -652,6 +655,20 @@ def test_c7_a_checkout_below_the_top_of_its_repository_is_refused(tmp_path, gite
     assert rc == 2 and data["commit"] is None and codes(data) == ["E-PATH"]
 
 
+def test_c7_anything_unexpected_is_exit_2_and_prints_no_text(monkeypatch, tmp_path, capsys):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_facts", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def broken(*_):
+        raise ValueError("the searched text")
+    monkeypatch.setattr(module, "run", broken)
+    assert module.main(["--text", "x", "--checkout", str(tmp_path), "--json"]) == 2
+    out = capsys.readouterr()
+    assert "ValueError" in out.err and "the searched text" not in out.out + out.err
+
+
 RULES_150 = (
     "check_facts: a quote not at its line is confirmed",
     "check_facts: a quote once at another line is refuted instead of moved",
@@ -682,6 +699,7 @@ RULES_150 = (
     "check_facts: a heading inside a fenced block ends the section",
     "check_facts: a search is read as a regular expression",
     "check_facts: a checkout below the top of its repository reads the whole repository",
+    "check_facts: a crash exits 1, read as a refuted fact",
 )
 
 

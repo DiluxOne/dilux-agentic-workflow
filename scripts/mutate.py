@@ -5371,6 +5371,10 @@ MUTATIONS = [
      edit("daw/scripts/check_facts.py",
           '        if os.path.realpath(top.stdout.decode("utf-8", "surrogateescape").strip()) != here:\n',
           "        if False:\n")),
+    ("check_facts: a crash exits 1, read as a refuted fact",
+     edit("daw/scripts/check_facts.py",
+          '        sys.stderr.write("check_facts: could not check (%s)\\n" % type(exc).__name__)\n        return 2\n',
+          '        sys.stderr.write("check_facts: could not check (%s)\\n" % type(exc).__name__)\n        return 1\n')),
 ]
 
 

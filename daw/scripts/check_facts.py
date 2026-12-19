@@ -650,7 +650,8 @@ def render(report):
             what = "the files that match are the ones listed"
         else:
             what = f["code"] or ""
-        line = "%s %s %s: %s" % (f["id"], f["kind"], f["state"], what)
+        line = "%s %s %s%s: %s" % (f["id"], f["kind"], f["state"],
+                                   " " + f["code"] if f["code"] and what != f["code"] else "", what)
         skipped = f.get("skipped") or {}
         if skipped:
             line += " (not searched: %s)" % ", ".join(
@@ -675,11 +676,14 @@ def main(argv=None):
     ap.add_argument("--section", default=DEFAULT_SECTION, help="the heading to read, at any level")
     ap.add_argument("--json", action="store_true", help="print the report as one JSON object")
     args = ap.parse_args(argv)
-    report = run(args.text, args.checkout, args.section)
-    if args.json:
-        print(json.dumps(report.as_dict(), sort_keys=True, indent=2))
-    else:
-        print(render(report))
+    try:
+        report = run(args.text, args.checkout, args.section)
+        out = json.dumps(report.as_dict(), sort_keys=True, indent=2) if args.json else render(report)
+        print(out)
+    except Exception as exc:  # noqa: BLE001 - whatever went wrong, it was not a pass
+        # Only the exception's type: its message may carry a searched text.
+        sys.stderr.write("check_facts: could not check (%s)\n" % type(exc).__name__)
+        return 2
     return report.exit_code()
 
 
