@@ -440,3 +440,68 @@ def test_c9_an_interactive_session_is_never_parked_by_time(tmp_path, env):
     assert daw_park.run_seconds(str(repo), TICKET) == 0
     assert not [j for j in journal(repo) if j.get("scope") == "run"]
     assert state(repo).get("parked") is None
+
+
+# ── C6: the limit is the organization's, and F-PRD-LOOP reads it ─────────────
+
+def _plain_repo(path, config):
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    (path / ".daw").mkdir()
+    (path / ".daw" / "config.yml").write_text(config)
+    return path
+
+
+@pytest.mark.parametrize("key", ["gate-attempts", "review-rounds", "ticket-minutes"])
+def test_c6_a_repository_cannot_raise_a_limit_above_the_organizations(tmp_path, env, key):
+    org = _plain_repo(tmp_path / "workspace", "version: 2\nlimits:\n  %s: 3\n" % key)
+    repo = _plain_repo(tmp_path / "member", "version: 2\nlimits:\n  %s: 4\n" % key)
+    r = daw(repo, "config", "show", "--workspace", str(org))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "limits.%s" % key in r.stderr and "lower" in r.stderr, r.stderr
+    # Lowering it is the repository's to do.
+    (repo / ".daw" / "config.yml").write_text("version: 2\nlimits:\n  %s: 2\n" % key)
+    r = daw(repo, "config", "show", "--workspace", str(org), "--json")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["limits.%s" % key] == {"value": 2, "level": "repository"}
+
+
+def test_c6_a_limit_of_zero_is_refused(tmp_path, env):
+    repo = _plain_repo(tmp_path / "repo", "version: 2\nlimits:\n  gate-attempts: 0\n")
+    r = daw(repo, "config", "show")
+    assert r.returncode == 2 and "gate-attempts" in r.stderr, r.stdout + r.stderr
+
+
+def _prd(repo, loops):
+    path = repo / "docs" / "prd.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("# PRD\n\n| Field | Value |\n|---|---|\n| PRD loops | %d |\n"
+                    "| Loops since last human decision | %d |\n" % (loops, loops))
+    return path
+
+
+def _loop_row(out):
+    return next(l for l in out.splitlines() if "F-PRD-LOOP" in l)
+
+
+def test_c6_f_prd_loop_stops_at_the_configured_round(tmp_path, env):
+    repo = _plain_repo(tmp_path / "repo", "version: 2\nlimits:\n  gate-attempts: 2\n")
+    row = _loop_row(validate(VALIDATE_PRD, repo, _prd(repo, 1)).stdout)
+    assert "✅" in row and "ceiling of 2" in row, row
+    row = _loop_row(validate(VALIDATE_PRD, repo, _prd(repo, 2)).stdout)
+    assert "❌" in row and "the ceiling is 2" in row, row
+    # With no config the ceiling is today's: 3.
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    git(plain, "init", "-q", "-b", "main")
+    row = _loop_row(validate(VALIDATE_PRD, plain, _prd(plain, 2)).stdout)
+    assert "✅" in row and "ceiling of 3" in row, row
+    row = _loop_row(validate(VALIDATE_PRD, plain, _prd(plain, 3)).stdout)
+    assert "❌" in row, row
+
+
+def test_c6_the_validators_hold_no_ceiling_of_their_own():
+    for name in ("validate_prd.py", "validate_spec.py"):
+        src = open(os.path.join(SCRIPTS, name), encoding="utf-8").read()
+        assert "LOOP_CEILING" not in src, name
+        assert "gate_limit(" in src, name
