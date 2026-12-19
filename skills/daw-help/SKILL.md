@@ -88,6 +88,16 @@ it stops the receipt matching.
 attest that the *report* is complete — not that the work it describes was done right. A complete
 report can still be a false one; what it can no longer be is absent or vague.
 
+## 2c. Who works a ticket
+
+Each step of a ticket is committed and pushed to its branch on origin. To reserve a ticket for
+your session, so no other session or machine moves it while you work:
+
+- `python3 .daw/scripts/daw.py take <ID> --session <id>` — the session start prints the id. It
+  refuses a ticket another live session owns, naming the owner and its last heartbeat.
+  `--orphan` takes over one whose owner went silent (its leftovers are saved as a checkpoint).
+- `python3 .daw/scripts/daw.py release <ID> --session <S>` — frees it. A pause and the closeout free it too.
+
 ## 3. Work on two things at once
 
 The state is one per directory. For real parallelism use a worktree — each gets its own state:

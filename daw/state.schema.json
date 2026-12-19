@@ -26,6 +26,16 @@
                   "properties": {}},
     "config": {"description": "The config this ticket recorded when it left CLASSIFY.",
                "type": ["object", "null"], "properties": {}},
+    "owner": {"description": "Who works the ticket (#104), or null: written by `daw take`, cleared by `daw release`, a pause and the closeout. Only the copy on origin counts; `who` is the git identity, recorded and never trusted.",
+              "type": ["object", "null"], "additionalProperties": false,
+              "required": ["who", "session", "host", "pid", "pid_started", "taken_at"],
+              "properties": {
+                "who": {"description": "The git identity that took it.", "type": "string"},
+                "session": {"description": "The session that owns it.", "type": "string"},
+                "host": {"description": "The machine the session runs on.", "type": "string"},
+                "pid": {"description": "The session's harness process on that host.", "type": "integer"},
+                "pid_started": {"description": "That process's start time, so a reused process id is told apart.", "type": "string"},
+                "taken_at": {"description": "When it was taken, UTC.", "type": "string"}}},
     "history": {
       "description": "Append-only: one entry per transition or claim of this ticket.",
       "type": "array",
