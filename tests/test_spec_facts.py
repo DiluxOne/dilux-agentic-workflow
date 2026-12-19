@@ -385,3 +385,78 @@ def test_c5_a_new_test_file_alone_is_not_a_piece(tmp_path, gitenv):
         "- `app/main.py` — the entry it changes\n- `tests/test_main.py` (new) — its test")
     r, refused = validate(repo, spec(QUOTE_OK, blocks=block))
     assert r.returncode == 0 and not refused, r.stdout[-1500:]
+
+
+# ── C6: a Spec approved before the update goes on as today ──────────────────
+
+def approved_before(repo, name="spec-T-1.md"):
+    """A `spec` receipt as validate_spec.py wrote it before #152: no `facts:`."""
+    folder = repo / ".daw-sessions"
+    folder.mkdir(exist_ok=True)
+    (folder / "spec-validated-0123456789ab").write_text("%s\ntier: FEATURE\n" % name,
+                                                        encoding="utf-8")
+
+
+def _vt():
+    import importlib.util
+    spec_ = importlib.util.spec_from_file_location(
+        "vt_c6", os.path.join(ROOT, "daw", "scripts", "validate-transition.py"))
+    mod = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(mod)
+    return mod
+
+
+def _edge(src, dst):
+    hist = [{"from": "IDLE", "to": "CLASSIFY", "tier": "FEATURE", "ticket": "T-1",
+             "at": "2026-01-01T00:00:00Z"}]
+    old = {"phase": src, "tier": "FEATURE", "ticket": "T-1", "gates": {}, "history": hist}
+    new = dict(old, phase=dst, history=hist + [{"from": src, "to": dst, "tier": "FEATURE",
+                                                "ticket": "T-1", "at": "2026-01-01T00:00:01Z"}])
+    return old, new
+
+
+def test_c6_a_spec_approved_before_passes_with_no_facts_section(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    approved_before(repo)
+    old_spec = spec(None, cites="no fact", tail="\n## Risks\n- See ASSUME-09 in the old notes.\n")
+    r, refused = validate(repo, old_spec)
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert "approved before #152" in r.stdout, r.stdout[-1500:]
+    for rule in ("F-SPEC-20", "F-SPEC-21", "F-SPEC-22", "F-SPEC-23", "F-SPEC-24", "F-SPEC-25",
+                 "F-SPEC-26"):
+        assert "✅ %s" % rule not in r.stdout, rule
+    written = [p for p in receipts(repo) if not p.endswith("0123456789ab")]
+    assert len(written) == 1 and "facts:" not in open(written[0], encoding="utf-8").read()
+    assert not (repo / ".daw-work" / "facts-T-1.json").exists()
+
+
+def test_c6_it_stays_old_when_it_is_validated_again(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    approved_before(repo)
+    assert validate(repo, spec(None, cites="no fact"))[0].returncode == 0
+    r, refused = validate(repo, spec(None, cites="no fact", tail="\nOne more line.\n"))
+    assert r.returncode == 0 and not refused and "approved before #152" in r.stdout
+
+
+def test_c6_a_new_piece_in_an_old_spec_is_not_asked_what_runs_it(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    approved_before(repo)
+    r, refused = validate(repo, spec(None, blocks=NEW_BLOCK.format(runs="", entry="").replace(
+        " (FACT-01)", "")))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+
+
+def test_c6_another_tickets_old_receipt_does_not_make_this_one_old(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    approved_before(repo, name="spec-T-2.md")
+    r, refused = validate(repo, spec(None, cites="no fact"))
+    assert r.returncode == 2 and refused_by(refused, "F-SPEC-20"), r.stdout[-1500:]
+
+
+def test_c6_the_gates_after_plan_do_not_ask_an_old_ticket(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    approved_before(repo)
+    assert validate(repo, spec(None, cites="no fact"))[0].returncode == 0
+    vt = _vt()
+    assert vt.impact_scan_receipt_missing(str(repo), *_edge("PLAN", "CODE")) is None
+    assert vt.facts_recheck_missing(str(repo), *_edge("CODE", "VERIFY")) is None

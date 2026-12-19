@@ -779,13 +779,19 @@ def main():
             fail("F-SPEC-15", "no rollback plan (mandatory for FIX, even to say reverting is trivial)")
 
     # ── Facts about the code (F-SPEC-20…26, #152) ────────────────────────────
-    facts_value, facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
-    if facts_value == "none" or (facts_report is not None and not any(
-            e["code"] in FACTS_FORM for e in facts_report.errors)):
-        _facts_citations(text, facts_report, units, is_fix, fail, ok)
-    verdict("F-SPEC-26", no_runner, "every block that adds a piece says what runs it, what could "
-            "leave it dead, and tests it through its entry point",
-            "a block adds a piece and does not say what runs it")
+    # A Spec approved before #152 (its receipts carry no `facts:` line) goes
+    # on under the rules it was approved under, and its receipt stays today's.
+    facts_value, facts_report = None, None
+    if daw_receipt.approved_before_facts(repo, filename=os.path.basename(args.spec)):
+        rows.append("  ·  F-SPEC-20…26 do not apply: the Spec was approved before #152")
+    else:
+        facts_value, facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
+        if facts_value == "none" or (facts_report is not None and not any(
+                e["code"] in FACTS_FORM for e in facts_report.errors)):
+            _facts_citations(text, facts_report, units, is_fix, fail, ok)
+        verdict("F-SPEC-26", no_runner, "every block that adds a piece says what runs it, what "
+                "could leave it dead, and tests it through its entry point",
+                "a block adds a piece and does not say what runs it")
 
     if no_fr:
         warn("W-SPEC-01", f"block referencing no FR — enabler or gold-plating?: {', '.join(no_fr)}")
