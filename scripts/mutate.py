@@ -5018,6 +5018,11 @@ MUTATIONS = [
      edit("daw/scripts/daw_verify.py",
           '        effective = daw_config.verify_record(root, ticket, state.get("config"))\n',
           "        effective = None\n")),
+    ("verify asks the forge with a recorded workspace that is not {slug, sha}",
+     edit("daw/scripts/daw_verify.py",
+          '    if not isinstance(ws, dict) or not isinstance(ws.get("slug"), str) \\\n'
+          '            or not isinstance(ws.get("sha"), str):\n',
+          "    if False:\n")),
     ("verify passes a workspace commit the forge does not have",
      edit("daw/scripts/daw_verify.py",
           '        run.add("V4-config", FAIL, "%s@%s" % (slug, sha),\n'

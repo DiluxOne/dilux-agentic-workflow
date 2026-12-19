@@ -347,7 +347,14 @@ def _check_config(run, root, ticket, state):
     if not ws:
         run.add("V4-config", PASS, rel, "the config the state recorded; no workspace")
         return effective
-    slug, sha = ws.get("slug"), ws.get("sha")
+    # `verify_record` compares only the record's `sha` with the state's, so a
+    # `workspace` edited into a ticket that recorded none reaches here.
+    if not isinstance(ws, dict) or not isinstance(ws.get("slug"), str) \
+            or not isinstance(ws.get("sha"), str):
+        run.add("V4-config", FAIL, rel, "its `workspace` is not `{slug, sha}`: it was edited "
+                "after it was written")
+        return effective
+    slug, sha = ws["slug"], ws["sha"]
     got = forge.file_at_commit(slug, daw_config.CONFIG.replace(os.sep, "/"), sha, root)
     if got is forge.NO_VERDICT:
         run.add("V4-config", NO_VERDICT, "%s@%s" % (slug, sha),

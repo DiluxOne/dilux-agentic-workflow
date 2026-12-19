@@ -191,6 +191,7 @@ REFUSALS_105 = (
     "verify passes a run that does not replay",
     "verify passes a history.md that is not the journal's",
     "verify passes an edited recorded config",
+    "verify asks the forge with a recorded workspace that is not {slug, sha}",
     "verify passes a workspace commit the forge does not have",
     "verify passes when the forge cannot be asked",
     "a workspace repo the token cannot read reads as no such commit",

@@ -488,6 +488,28 @@ def test_c10_an_edited_recorded_config_fails_v4_naming_it(repo):
                for ln in lines(r, "FAIL")), "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
 
 
+@pytest.mark.parametrize("workspace", ["DiluxOne/workspace", ["DiluxOne/workspace"],
+                                       {"slug": "DiluxOne/workspace"}],
+                         ids=["string", "list", "no-sha"])
+def test_c10_a_recorded_workspace_that_is_not_slug_and_sha_fails_v4_naming_it(repo, workspace):
+    """A hand-edited `workspace` whose `sha` is still the state's (none: this
+    ticket recorded no workspace), so `verify_record` lets it through, is a
+    FAIL line naming config.json, never a traceback or a question to a forge.
+    One with a `sha` the state did not record is `verify_record`'s to refuse."""
+    path = folder(repo) / "config.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    assert not rec.get("workspace"), rec
+    rec["workspace"] = workspace
+    path.write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    commit_all(repo, "chore: the recorded workspace, edited")
+    r = verify(repo)
+    assert "Traceback" not in r.stderr, r.stderr[-2000:]
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any(ln.startswith("FAIL V4-config daw/tickets/%s/config.json" % TICKET)
+               and "`workspace`" in ln for ln in lines(r, "FAIL")), \
+        "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
 def test_c10_a_claimed_sast_gate_is_judged_by_todays_rerun_not_its_receipts_day(repo):
     """The SAST receipt was earned on EARNED; V1 re-runs it against the day
     verify is asked on, so V2 does not refuse it for its date."""
