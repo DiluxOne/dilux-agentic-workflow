@@ -486,6 +486,31 @@ no green receipt or one a production file changed after. Without `tests.local`, 
 tests as not proven. DAW does not set up environments or services for the tests: a command that
 cannot start is recorded as `skipped`.
 
+### Measured coverage: `tests.coverage`
+
+Beside `tests.local`, `tests.coverage` names the coverage report your command writes, so coverage
+is measured instead of reported by the model. `/daw-init` proposes it when it recognises the tool
+(pytest-cov: `--cov --cov-branch --cov-report=xml:coverage.xml` on the command; a jest or vitest
+coverage provider, c8 or nyc: `coverage/lcov.info`), and installs nothing:
+
+```yaml
+tests:
+  coverage:
+    report: coverage.xml    # relative to the repository; never absolute, `..` or a symlink
+    format: cobertura       # or lcov
+    floor: 90               # the default; a lower level may only raise it
+```
+
+`daw test green <block>` then reads the report its whole-suite run wrote and records, in the
+receipt `test-coverage.json`, the lines the change adds or changes against its merge base with the
+default branch (covered or not, where the report lists them), the totals, and the merge base's own
+total, measured once per merge base by running the same command in a temporary worktree. VERIFY
+(F-VER-08) refuses the change's lines under the floor, naming the lines; a total lower than the merge
+base's, with both numbers; a floor lowered against the merge base's config; and, as **not
+measured**, a report that is missing, malformed, older than the run, or of files that changed
+since. Cobertura carries no function figure, so functions are not measured with it. Without
+`tests.coverage`, VERIFY says the coverage is the model's report, not measured.
+
 ## A required pull request check: `daw verify`
 
 A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes

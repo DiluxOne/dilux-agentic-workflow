@@ -21,8 +21,10 @@ module runs it and records what happened:
   `tests.local.required: true` skipped is not proven, at the hook and at
   VERIFY; otherwise it is reported.
 
-What stays the model's report: coverage and the counts of `validate_tests.py`
-(F-VER-01/03/06 read the verdict it wrote).
+What stays the model's report: the counts of `validate_tests.py` (F-VER-01/06
+read the verdict it wrote), and coverage unless `tests.coverage` is set: then
+`green` hands the whole suite's run to `daw_coverage.record` (#155), which
+reads the report the command wrote, and F-VER-08 judges it.
 
 The command runs as an argument list, never through a shell; a test identifier
 is one argument, and one that starts with `-` or holds a NUL is refused. The

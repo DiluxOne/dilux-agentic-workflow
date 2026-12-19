@@ -4,7 +4,10 @@
 **Read this before assuming what the receipt means.** This script runs nothing.
 The one rule about runs, F-VER-07, reads the receipts `daw test green <block>`
 left when it ran the project's declared command (`tests.local`, #114): every
-block has one, and no production file changed after it. Without `tests.local`,
+block has one, and no production file changed after it. F-VER-08 (#155) reads
+the coverage receipt the same run wrote from the project's own coverage report
+(`tests.coverage`), and F-VER-03 then judges those numbers, not the report's.
+Without `tests.local`,
 or with a run that could not start, the tests are "not proven" (a refusal under
 `tests.local.required: true`). Everything else verifies that **the verdict was
 written and is complete** — that
@@ -13,8 +16,8 @@ step and test of the fix-plan) is accounted for,
 the three coverage numbers are stated and meet the minimum the rules set, and
 lint and the sad paths have an answer instead of a silence.
 
-That is a smaller claim than "verified", and it is the whole claim. The numbers
-in the report are still the model's report of what it ran. What changes is that
+That is a smaller claim than "verified", and it is the whole claim. The other
+numbers in the report are still the model's report of what it ran. What changes is that
 a VERIFY phase can no longer close with a verdict that never mentions half the
 acceptance criteria — which is what the `verify` boolean allowed, and what a
 reader six months later would have had no way to notice.

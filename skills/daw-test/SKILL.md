@@ -73,8 +73,10 @@ Runs the project's tests. Generates missing tests where needed. A blocking gate.
 > **That receipt is about your report, not about a run DAW made.** DAW runs your tests itself only
 > through `daw test red|green <block>` (the command `tests.local` names; those receipts are the
 > pre hook's and F-VER-07's). This one says the account of the run is complete: reproducible, arithmetically possible, named where it failed, measured against a
-> floor the project set rather than one the report chose. The numbers stay yours. What they can no
-> longer be is absent.
+> floor the project set rather than one the report chose. The numbers stay yours, except coverage
+> when `tests.coverage` is set: then `daw test green` reads the report the command wrote, and
+> F-TEST-04 uses the measured figures instead of yours (and does not ask for one the format does
+> not carry, such as Cobertura's functions). What they can no longer be is absent.
 
 ### The report, in the shape the validator reads
 
