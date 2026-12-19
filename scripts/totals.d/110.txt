@@ -1,3 +1,4 @@
 # #110: headless profiles and the runner that starts a tool from them. The faults of daw/scripts/headless.py, of the run's scope in the hooks and of the turn hook under a run.
+mutations +14
 # The suite checks that every script compiles, one check each: daw/scripts/headless.py is one more.
 checks source-integrity +1

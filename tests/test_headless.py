@@ -406,3 +406,58 @@ def test_c7_a_persons_turn_still_seals_and_counts(tmp_path, env):
     assert turn_hook(repo, plain).returncode == 0
     assert (sessions / "merge-seen").exists()
     assert (sessions / "turn").read_text().strip() == "4"
+
+
+# ── C8: fake binaries only, and a mutation for every rule ────────────────────
+
+def test_c8_a_run_spawns_the_fake_binary_and_nothing_else(tmp_path, monkeypatch):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    started = []
+    real = subprocess.Popen
+
+    def spy(argv, *a, **kw):
+        started.append(list(argv))
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(headless.subprocess, "Popen", spy)
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log), argv0=stub)
+    assert got["outcome"] == "no_progress", got
+    # The settings reader asks git where it is; the only tool started is the fake.
+    assert [a[0] for a in started if a[0] != "git"] == [stub], started
+    assert recorded(log)[0][0] == stub
+
+
+def test_c8_a_write_while_the_ticket_is_in_another_phase_is_refused(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    r = pre_hook(repo, repo / "docs" / "notes.md", "a note\n")
+    assert r.returncode == 2, r.stdout + r.stderr
+    said = r.stdout + r.stderr
+    assert NAMED in said and "the ticket is in DEFINE" in said, said
+    assert NAMED not in pre_hook(repo, repo / "docs" / "notes.md", "a note\n",
+                                 scoped(DAW_RUN_PHASE="DEFINE")).stderr
+
+
+# Each rule of #110 and the fault in scripts/mutate.py that breaks it; the
+# mutations themselves run in `python3 scripts/mutate.py`.
+RULE_MUTATIONS = {
+    "profile fields": "a headless profile without its documentation URL passes",
+    "prompt mode": "a stdin profile's prompt goes on the command line",
+    "group kill": "a timed-out run stops the tool but not the processes it started",
+    "no_progress": "a run that recorded no transition is reported complete",
+    "write scope": "a run writes into another ticket's folder",
+    "phase scope": "a run moves its ticket out of a phase that is not its own",
+    "refusal of unverified/false": "an unverified tool starts an unattended run",
+    "turn not sealed": "a runner's prompt seals the pending proposals",
+    "turn not counted": "a runner's prompt counts as a person's turn",
+}
+
+
+def test_c8_every_rule_has_a_mutation():
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                       capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0, r.stderr
+    listed = {re.sub(r"^\s*\d+\.\s*", "", l) for l in r.stdout.splitlines()}
+    missing = {rule: label for rule, label in RULE_MUTATIONS.items() if label not in listed}
+    assert not missing, "a rule of #110 has no mutation: %s" % missing
