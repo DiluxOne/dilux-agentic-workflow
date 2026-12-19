@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.9.0
+version: 2.10.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -71,9 +71,9 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 |-------|------|--------------|-------------|
 | `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `null` | Tier of the current work. `null` in IDLE. |
 | `phase` | `string` | `"IDLE"`, `"CLASSIFY"`, `"DEFINE"`, `"PLAN"`, `"CODE"`, `"VERIFY"`, `"CLOSEOUT"`, `"DISCOVERY"`, `"FREE"` | Current phase of the state machine. |
-| `ticket` | `string \| null` | Tracker ID (e.g. `"PROJ-123"`) or internal (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`) | The ticket identifier. `null` in IDLE. |
+| `ticket` | `string \| null` | An ID with a ticket record on the registry branch `daw/tickets` (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`, `"FEAT-123"`), given by `daw new` (`docs/TICKET-RECORDS.md`) | The ticket identifier. Leaving CLASSIFY with an ID that has no record is refused; a ticket already past CLASSIFY keeps its ID. `null` in IDLE. |
 | `title` | `string \| null` | Free text | Descriptive title of the ticket. `null` in IDLE. |
-| `tracker` | `string \| null` | The tracker's ID | Set when the ticket comes from a tracker. `null` when the ID is internal. |
+| `tracker` | `string \| null` | The tracker's ID (e.g. `"PROJ-123"`) | Set when the work also has a tracker ticket. A tracker's ID is never the `ticket`. `null` when there is none. |
 | `autonomy` | `string \| null` | `"assisted"`, `"minimal"`, `null` | How much of the pipeline runs without being asked. Set in CLASSIFY, alongside the tier. **Absent or `null` means `assisted`** — a state written before this field existed is not a state that opted into anything. |
 | `gates` | `object` | `{"spec": true, …}` | The gates earned in the current phase. A transition reads them; it never trusts a promise. |
 | `block` | `string \| null` | Free text | Which block of the spec is being implemented (CODE phase). |

@@ -272,9 +272,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("report")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
+    ap.add_argument("--check", action="store_true",
+                    help="run the same rules and print the same table and the receipt it would "
+                         "write, writing nothing (no receipt, no journal line, no report): "
+                         "what `daw verify` runs")
     ap.add_argument("--prd", default=None)
     ap.add_argument("--spec", default=None)
     args = ap.parse_args()
+    daw_receipt.CHECK = args.check
 
     if args.tier == "QUICK-FIX":
         print("validate_verify: tier QUICK-FIX has no VERIFY phase (catalog §Tier Modifier). "
@@ -492,18 +497,19 @@ def main():
     for line in out + tail:
         print(line)
 
-    try:
-        report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(out + tail) + "\n```\n")
-        print(f"Report: {_repo_relative(report_path)}")
-    except OSError:
-        pass
+    if not args.check:
+        try:
+            report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(out + tail) + "\n```\n")
+            print(f"Report: {_repo_relative(report_path)}")
+        except OSError:
+            pass
 
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: " + daw_receipt.shown(args.report, "verify", text, args.tier))
+        print(daw_receipt.receipt_line(args.report, "verify", text, args.tier))
 
     # The table above is for the USER, and it does not reach them by itself.
     #

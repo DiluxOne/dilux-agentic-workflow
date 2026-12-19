@@ -1,0 +1,169 @@
+"""The baseline names the test that failed, and the noise is measured (#139).
+
+The suite failed now and then on an unchanged tree, in the fast-layer check of
+`verify_install.sh`, and the baseline of `mutate.py` kept only that check's
+`✗` line and the last 25 lines of the whole suite: pytest's own words were
+lost, and nobody could tell which test it was.
+"""
+import importlib.util
+import os
+import shlex
+import subprocess
+import sys
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MUTATE = os.path.join(ROOT, "scripts", "mutate.py")
+
+
+def _mutate():
+    spec = importlib.util.spec_from_file_location("daw_mutate_baseline", MUTATE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _suite_stdout():
+    """A full run whose fast layer went red, far from the end of the output."""
+    lines = ["", "\x1b[1mFast layer\x1b[0m",
+             "  \x1b[32m✓\x1b[0m the instruction evals pass",
+             "  \x1b[31m✗\x1b[0m tests/ fails, collects nothing, or no longer runs",
+             "      FAILED tests/test_x.py::test_y - AssertionError: boom"]
+    lines += ["      unrelated line %d of pytest's output" % i for i in range(30)]
+    lines += ["  \x1b[32m✓\x1b[0m a later check %d" % i for i in range(40)]
+    lines += ["", "1 of 900 checks failed"]
+    return "\n".join(lines) + "\n"
+
+
+def test_c1_baseline_names_the_failing_test_and_its_error(tmp_path, monkeypatch, capsys):
+    mutate = _mutate()
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    monkeypatch.setattr(mutate, "ROOT", str(tree))
+    monkeypatch.setattr(mutate, "HAVE_PYTEST", False)
+
+    def fake_run(argv, **kw):
+        return types.SimpleNamespace(returncode=1, stdout=_suite_stdout(), stderr="")
+
+    monkeypatch.setattr(mutate.subprocess, "run", fake_run)
+    assert mutate.baseline() == 1
+    out = capsys.readouterr().out
+    assert "does not pass on an UNMUTATED copy" in out
+    assert "test_x.py::test_y" in out, out
+    assert "AssertionError: boom" in out, out
+    assert "\x1b[" not in out
+
+
+def test_c1_failure_report_keeps_each_mark_with_its_lines():
+    mutate = _mutate()
+    assert hasattr(mutate, "failure_report"), "the baseline has no way to keep a ✗ with its lines"
+    report = mutate.failure_report(_suite_stdout())
+    assert report[0] == "✗ tests/ fails, collects nothing, or no longer runs"
+    assert report[1].strip() == "FAILED tests/test_x.py::test_y - AssertionError: boom"
+    assert len(report) == 32
+    assert not any("later check" in ln for ln in report)
+    assert mutate.failure_report("  ✓ fine\n  — skipped\n") == []
+
+
+def test_c1_fast_layer_prints_pytests_failed_lines_before_its_tail():
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        src = fh.read()
+    start = src.index('    bad "tests/ fails, collects nothing')
+    block = src[start:src.index("\n  fi\n", start)]
+    pytest_out = "\n".join(["FAILED tests/test_x.py::test_y - AssertionError: boom"]
+                           + ["filler %d" % i for i in range(20)] + ["1 failed, 40 passed"])
+    script = "bad() { printf '  ✗ %s\\n' \"$1\"; }\n" + block + "\n"
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env=dict(os.environ, PYTEST_OUT=pytest_out), timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert "      FAILED tests/test_x.py::test_y - AssertionError: boom" in r.stdout, r.stdout
+
+
+# ── C3: the fast layer run N times under a shard's load ──────────────────────
+
+_FLAKY = '''import os
+
+COUNTER = {counter!r}
+
+
+def test_sometimes():
+    with open(COUNTER, "a") as fh:
+        fh.write("x")
+    assert os.path.getsize(COUNTER) != {bad}, "boom: the run that goes red"
+
+
+def test_steady():
+    assert True
+'''
+
+
+def _tree(tmp_path, bad):
+    """A copy of mutate.py with a two-test `tests/` and a quick stand-in suite."""
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    (tree / "tests").mkdir()
+    with open(MUTATE, encoding="utf-8") as fh:
+        (tree / "scripts" / "mutate.py").write_text(fh.read(), encoding="utf-8")
+    (tree / "scripts" / "verify_install.sh").write_text(
+        "#!/usr/bin/env bash\necho load >> %s\nsleep 1\n" % shlex.quote(str(tmp_path / "load")),
+        encoding="utf-8")
+    (tree / "tests" / "test_flaky.py").write_text(
+        _FLAKY.format(counter=str(tmp_path / "counter"), bad=bad), encoding="utf-8")
+    return tree
+
+
+def _flake(tree):
+    return subprocess.run([sys.executable, str(tree / "scripts" / "mutate.py"),
+                           "--flake-check", "3", "--fast-layer", "--jobs", "1"],
+                          capture_output=True, text=True, timeout=300)
+
+
+def test_c3_fast_layer_names_the_test_that_fails_one_run_in_three(tmp_path):
+    r = _flake(_tree(tmp_path, bad=2))
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "1/3" in out and "tests/test_flaky.py::test_sometimes" in out, out
+    assert "boom: the run that goes red" in out, out
+    assert "test_steady" not in out, out
+    assert (tmp_path / "load").exists(), "no unmutated suite ran alongside: there was no load"
+
+
+def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
+    r = _flake(_tree(tmp_path, bad=-1))
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "3/3" in out, out
+
+
+# ── C3: the 50 runs in CI, split across shards, inside the job's time limit ──
+
+def _flake_step():
+    import yaml
+    with open(os.path.join(ROOT, ".github", "workflows", "mutations.yml"), encoding="utf-8") as fh:
+        job = yaml.safe_load(fh)["jobs"]["mutations"]
+    steps = [s for s in job["steps"] if "--fast-layer" in str(s.get("run", ""))]
+    return job, steps
+
+
+def test_c3_ci_runs_the_fast_layer_50_times_in_all_split_across_shards():
+    """50 runs in all, never 50 in each shard, and the job keeps its limit."""
+    import re
+    job, steps = _flake_step()
+    assert len(steps) == 1, "the mutations job has %d --fast-layer steps, not one" % len(steps)
+    step = steps[0]
+    runs = re.findall(r"--flake-check\s+(\d+)", step["run"])
+    assert len(runs) == 1, step["run"]
+    per_shard = int(runs[0])
+    cond = str(step.get("if", ""))
+    shards = re.findall(r"matrix\.shard\s*<=\s*(\d+)", cond)
+    assert shards, "the step runs in every shard, not a few: if: %r" % cond
+    assert "pull_request" in cond, "the step runs outside a pull request: if: %r" % cond
+    assert int(shards[0]) * per_shard == 50, (shards, per_shard)
+    mutate = _mutate()
+    assert int(shards[0]) <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
+    assert job["timeout-minutes"] == 75, "the job's time limit moved"
+    # Two at a time (the default --jobs on a 4-core runner), each run of
+    # tests/ well under five minutes even under load, on top of the shard's
+    # own target: it has to fit the 75 minutes, or it is split further.
+    waves = -(-per_shard // 2)
+    assert mutate.SHARD_TARGET_MINUTES["mutations"] + waves * 5 <= 75 - 15

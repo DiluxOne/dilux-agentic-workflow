@@ -4,12 +4,21 @@
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
+    python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
 
 `test red <BLOCK>` runs the block's Required tests with the command
 `tests.local` names and requires each to exist and fail; `test green <BLOCK>`
 runs them and then the whole suite, and requires both to pass. Each writes its
 receipt in the ticket's `receipts/` (`daw_tests`, #114). Exit: 0 = the receipt
 is written · 2 = refused · 3 = skipped, the command could not start.
+
+`new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
+the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
+number under `tickets.id-source: counter`, the issue it opens on the forge
+under `issue`, or the issue `--issue` names. It prints the ID on its first
+line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
+The work is `daw_tickets`'s, the one writer of a record.
 
 `config show` prints the effective settings, one `key: value  (level)` line
 each, where the level is `organization`, `repository`, `user` or `default` (the
@@ -18,9 +27,15 @@ names the workspace whose `.daw/config.yml` is the organization level; without
 it the repository's own file is. The reading is `daw_config`'s, the one reader.
 Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
+`verify` is the pull request check of a repository that uses DAW: it
+recomputes the ticket's proof committed in `daw/tickets/<ID>/` and prints each
+validator's table, one line per check (rules V0 to V5) and `PASSED` or
+`FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
+`daw_verify.py` holds it, and docs/CI.md says how to make it required.
+
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md). The later roadmap commands (`verify`, `list`,
-`run`, `worker`) are subparsers of this same entry point, on the shape
+recorded (docs/MEASURING.md). The later roadmap commands (`list`, `run`,
+`worker`) are subparsers of this same entry point, on the shape
 `ticket_worktree.py` uses.
 
 **The report only reads.** It opens the ticket's state and `.daw-journal.jsonl`,
@@ -383,9 +398,32 @@ def main(argv=None):
     test.add_argument("kind", choices=("red", "green"))
     test.add_argument("block", type=int)
     test.add_argument("--repo", default=".", help="the repository (default: .)")
+    check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
+    check.add_argument("--branch", default=None,
+                       help="the pull request's branch (default: the current branch); CI "
+                            "passes it, because its checkout is detached")
+    check.add_argument("--repo", default=".", help="the repository (default: .)")
+    check.add_argument("--json", action="store_true", help="print the checks as JSON")
+    check.add_argument("--today", default=None, help=argparse.SUPPRESS)
+    new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
+    new.add_argument("--tier", required=True,
+                     help="FEATURE, FIX, QUICK-FIX or DISCOVERY (FREE takes no ID)")
+    new.add_argument("--title", required=True, help="the ticket's one-line name")
+    new.add_argument("--issue", default=None,
+                     help="the number of an issue already opened: its record is written "
+                          "without opening another")
+    new.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
+    if args.cmd == "verify":
+        sys.path.insert(0, _HERE)
+        import daw_verify  # same directory
+        return daw_verify.main(args)
     if args.cmd == "report":
         return report(args.repo, args.ticket, args.json)
+    if args.cmd == "new":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
     sys.path.insert(0, _HERE)
     if args.cmd == "test":
         import daw_tests  # same directory

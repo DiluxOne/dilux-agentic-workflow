@@ -30,7 +30,7 @@ set -uo pipefail
 # a knob anyone could turn from outside the file. `docs/AI-POLICY.md` and
 # `CONTRIBUTING.md` both name this variable as the thing not to soften; it was
 # softenable without editing the file they were talking about.
-EXPECT_CHECKS=736
+EXPECT_CHECKS=738
 
 # The suite in units, each with the checks it owes. A unit is a `section` of
 # this file (two or three, where they share a fixture that is built while it is
@@ -40,7 +40,7 @@ EXPECT_CHECKS=736
 UNITS='
 preflight:7
 inventory:5
-source-integrity:73
+source-integrity:75
 install:78
 fsm:29
 identical:28
@@ -87,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1093
+EXPECT_MUTATIONS=1147
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -5950,7 +5950,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "tickets.id-source": {"value": "counter", "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -10345,6 +10345,10 @@ if command -v python3 >/dev/null 2>&1 && python3 -c "import pytest" 2>/dev/null;
     ok "the fast layer over the enforcement core passes, and still compiles ($PYTEST_PASSED tests)"
   else
     bad "tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken"
+    # Which test, first: pytest's own FAILED/ERROR lines, then the tail. With
+    # more than a dozen lines of summary the tail alone loses the test's name,
+    # and a failure that comes now and then cannot be hunted without it (#139).
+    printf '%s\n' "$PYTEST_OUT" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'
     printf '%s\n' "$PYTEST_OUT" | tail -12 | sed 's/^/      /'
   fi
 else
@@ -12404,10 +12408,22 @@ PYSECOND
 python3 - "$SELF" <<'PYPATHS' && ok "every gate's document path is the one its skill tells you to write, and its validator the one its skill tells you to run" || bad "a gate reads one path and its skill documents another — the gate is disarmed and nothing said so"
 import os, re, sys
 src = sys.argv[1]
+import importlib.util
 vt = open(os.path.join(src, "daw/scripts/validate-transition.py"), encoding="utf-8").read()
-calls = re.findall(
-    r'_receipt_missing\(root, state, "(\w+)", "(\w+)", "(\w+)", \(([^)]*)\),\s*"([\w.]+)"',
-    vt)
+# The gates read their documents' places from one table, RECEIPT_ARTIFACTS
+# (#105, shared with `daw verify`), and name none of their own.
+assert not re.search(r'_receipt_missing\(root, state, "\w+", "\w+"', vt), \
+    "a gate names its document's place outside RECEIPT_ARTIFACTS"
+spec = importlib.util.spec_from_file_location(
+    "vt_paths", os.path.join(src, "daw/scripts/validate-transition.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+calls = []
+for gate, row in mod.RECEIPT_ARTIFACTS.items():
+    for subdir in dict.fromkeys(d for d, _ in row["places"]):
+        stems = [stem for d, stem in row["places"] if d == subdir]
+        calls.append((gate, row["receipt"], subdir, ", ".join('"%s"' % x for x in stems),
+                      row["script"]))
 # One row per CALL SITE, and a gate may have several — `define` resolves a PRD,
 # a fix brief or an RCA depending on the tier. Six distinct gates, and every
 # call site checked against the skill that writes that document.

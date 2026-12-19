@@ -511,8 +511,16 @@ def test_c4_no_write_to_the_forge_and_no_policy_bypass():
     assert os.path.isfile(path), "daw/scripts/forge.py is missing"
     src = open(path, encoding="utf-8").read()
     assert "bypass" not in src, "forge.py names a policy bypass"
+    # The one write is #106's: `create_issue` opens the ticket's issue or work
+    # item for `daw new`. Nothing else in the module may build a write.
+    start = src.index("def create_issue(")
+    end = src.index("\ndef ", start + 1)
+    issue = src[start:end]
+    assert '"issue", "create"' in issue and '"work-item", "create"' in issue
+    rest = src[:start] + src[end:]
     for verb in ('"update"', '"create"', '"merge"', '"set-vote"', '"complete"'):
-        assert verb not in src, f"forge.py builds a command that writes: {verb}"
+        assert verb not in rest, f"forge.py builds a command that writes: {verb}"
+        assert verb == '"create"' or verb not in issue
 
 
 # ── C5: the slug is org/project/repo on Azure DevOps, owner/repo on GitHub ───
@@ -828,3 +836,130 @@ def test_a_slug_or_path_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, s
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_routes()).add("az", _az_routes())
     assert forge.file_at_default(slug, path, str(tmp_path)) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+# ── file_at_commit: a file of another repository at a commit (#105) ──────────
+#
+# `daw verify` asks the forge for the workspace commit a ticket recorded. A
+# commit the forge says it does not have is NO_COMMIT, an answer; anything
+# the forge cannot say is NO_VERDICT, never a pass and never "no commit".
+
+_AZ_AT = ("devops invoke --area git --resource items --route-parameters project=Shop "
+          "repositoryId=ws --query-parameters path=/.daw/config.yml "
+          "versionDescriptor.version=%s versionDescriptor.versionType=commit "
+          "includeContent=true --org https://dev.azure.com/acme --detect false -o json" % _SHA_A)
+
+
+def need_at():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert hasattr(forge, "file_at_commit"), "forge.file_at_commit is missing"
+
+
+def _gh_at(commit=None, contents=None, repo=None):
+    import base64
+    return {"api repos/acme/ws": repo if repo is not None else {"out": json.dumps(
+                {"full_name": "acme/ws", "default_branch": "main"})},
+            "api repos/acme/ws/commits/%s --jq .sha" % _SHA_A:
+                commit if commit is not None else {"out": _SHA_A + "\n"},
+            "api repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A:
+                contents if contents is not None else {"out": json.dumps(
+                    {"type": "file", "encoding": "base64",
+                     "content": base64.b64encode(_TEXT.encode()).decode()})}}
+
+
+def test_file_at_commit_reads_github_at_that_commit(tmp_path, monkeypatch):
+    need_at()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at()).add("az", {})
+    got = forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [c[:2] for c in fakes.calls("gh")] == [
+        ["api", "repos/acme/ws"],
+        ["api", "repos/acme/ws/commits/" + _SHA_A],
+        ["api", "repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A]]
+
+
+@pytest.mark.parametrize("err", ["gh: No commit found for SHA: %s (HTTP 422)\n" % _SHA_A,
+                                 "gh: Not Found (HTTP 404)\n"])
+def test_a_commit_github_does_not_have_is_no_commit(tmp_path, monkeypatch, err):
+    need_at()
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit={"err": err, "rc": 1}))
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_COMMIT
+
+
+def test_a_workspace_repo_the_token_cannot_read_is_no_verdict_not_no_commit(
+        tmp_path, monkeypatch):
+    # GitHub answers 404 for a private repository the token cannot see, on the
+    # repository and on its commits alike: that says nothing about the commit.
+    need_at()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(
+        repo={"err": "gh: Not Found (HTTP 404)\n", "rc": 1},
+        commit={"err": "gh: Not Found (HTTP 404)\n", "rc": 1}))
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_VERDICT
+    assert [c[:2] for c in fakes.calls("gh")] == [["api", "repos/acme/ws"]]
+
+
+@pytest.mark.parametrize("commit", [{"err": "gh: HTTP 401: Bad credentials\n", "rc": 1},
+                                    {"out": "b" * 40 + "\n"}, {"sleep": 3}])
+def test_a_github_that_cannot_say_is_no_verdict(tmp_path, monkeypatch, commit):
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit=commit))
+    monkeypatch.setattr(forge, "TIMEOUT", 1)
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_VERDICT
+
+
+def test_file_at_commit_reads_azure_at_that_commit(tmp_path, monkeypatch):
+    need_at()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: {"out": json.dumps(
+        {"content": _TEXT, "commitId": _SHA_A})}}).add("gh", {})
+    got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    assert got == {"text": _TEXT, "sha": _SHA_A}
+    assert [" ".join(c) for c in fakes.calls("az")] == [_AZ_AT]
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ({"err": "ERROR: TF401175: The version descriptor could not be resolved\n", "rc": 1},
+     "no-commit"),
+    ({"err": "ERROR: TF401174: The item '/.daw/config.yml' could not be found\n", "rc": 1},
+     "absent"),
+    ({"err": "ERROR: TF400813: not authorized\n", "rc": 1}, "no-verdict"),
+    ({"out": json.dumps({"content": _TEXT, "commitId": "b" * 40})}, "no-verdict"),
+])
+def test_azure_at_a_commit_tells_no_commit_absent_and_no_verdict_apart(
+        tmp_path, monkeypatch, answer, expected):
+    need_at()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_AT: answer})
+    got = forge.file_at_commit("acme/Shop/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
+    want = {"no-commit": forge.NO_COMMIT, "no-verdict": forge.NO_VERDICT}.get(expected)
+    if want is None:
+        assert got == {"text": None, "sha": _SHA_A}
+    else:
+        assert got is want
+
+
+@pytest.mark.parametrize("slug,path,sha", [
+    ("acme/ws", ".daw/config.yml", "abc"), ("acme/ws", ".daw/config.yml", "A" * 40),
+    ("acme/ws", ".daw/config.yml", _SHA_A + ";rm"), ("acme/ws", "../x", _SHA_A),
+    ("acme", ".daw/config.yml", _SHA_A), ("acme/-p/ws", ".daw/config.yml", _SHA_A),
+])
+def test_a_sha_slug_or_path_of_the_wrong_shape_asks_nothing_at_a_commit(
+        tmp_path, monkeypatch, slug, path, sha):
+    need_at()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    assert forge.file_at_commit(slug, path, sha, str(tmp_path)) is forge.NO_VERDICT
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+# ── #139: a slow local git is not the forge's timeout ────────────────────────
+
+def test_a_slow_local_git_is_not_spent_from_the_forges_budget(tmp_path, monkeypatch):
+    """Under a mutation shard's load the real `git remote` took more than the
+    forge's 1 s, and the boot said git could not read the remotes instead of
+    the forge's own sentence. Forced here: git waits 1.5 s, the forge 3 s."""
+    need()
+    repo = make_repo(tmp_path, GITHUB)
+    FakeCLI(tmp_path, monkeypatch).git(sleep={"remote": 1.5}).add(
+        "gh", {"pr list": {"sleep": 3, "out": "[]"}}).add("az", {})
+    said = sb.awaiting_review(repo, timeout=1)
+    assert said and "did not answer in 1s" in said[0], said

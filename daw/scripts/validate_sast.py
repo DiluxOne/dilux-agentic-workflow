@@ -160,9 +160,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("report")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
+    ap.add_argument("--check", action="store_true",
+                    help="run the same rules and print the same table and the receipt it would "
+                         "write, writing nothing (no receipt, no journal line, no report): "
+                         "what `daw verify` runs")
     ap.add_argument("--today", default=None,
                     help="ISO date to age suppressions against; today if omitted")
     args = ap.parse_args()
+    daw_receipt.CHECK = args.check
 
     try:
         text = open(args.report, encoding="utf-8").read()
@@ -376,15 +381,16 @@ def main():
           "documented and in date. It does NOT\n       scan your code, and it does not know "
           "whether a finding is right. That judgement stays the model's.")
 
-    try:
-        report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(report) + "\n"
-                     + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
-                     + f"Result: {verdict}\n```\n")
-        print(f"Report: {_repo_relative(report_path)}")
-    except OSError:
-        pass
+    if not args.check:
+        try:
+            report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(report) + "\n"
+                         + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
+                         + f"Result: {verdict}\n```\n")
+            print(f"Report: {_repo_relative(report_path)}")
+        except OSError:
+            pass
 
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
@@ -393,8 +399,7 @@ def main():
         # and the caller chooses `--today`: the same report passed with lapsed
         # suppressions by naming a day they were still fresh, and the receipt
         # came out identical to one earned this morning.
-        print("Receipt: "
-              + daw_receipt.shown(args.report, "sast", text, args.tier, asof=today.isoformat()))
+        print(daw_receipt.receipt_line(args.report, "sast", text, args.tier, asof=today.isoformat()))
 
     # The table above is for the USER, and it does not reach them by itself.
     # Same reason as every other validator: the rule lives where the output is.

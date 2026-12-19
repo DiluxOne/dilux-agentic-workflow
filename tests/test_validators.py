@@ -1860,3 +1860,142 @@ def test_c10_a_split_index_is_validated_as_before(tmp_path):
                             INDICE.replace("| AC-06 | depends on b", "|  | depends on b"),
                             "FEATURE", "FEAT-001")
     assert bad.returncode == 2 and "❌ F-PRD-10" in bad.stdout, bad.stdout[-800:]
+
+
+# ── #105 C6: `--check` runs the same rules and changes no file ───────────────
+#
+# `daw verify` asks each validator, with `--check`, for the receipt it WOULD
+# write. Every validator writes a receipt, a journal line and a report when it
+# runs, so without the flag a pull request check would change the files it is
+# checking. Run on a ticket's branch, where a receipt lands in the ticket's
+# folder, every file of the repository is the same afterwards, whether the
+# validator passes or fails.
+
+def _proof_walk():
+    spec = importlib.util.spec_from_file_location(
+        "c6_ticket_proof", os.path.join(ROOT, "tests", "test_ticket_proof.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _tree(repo):
+    """Every file of the repository, `.git` included, by path and bytes."""
+    out = {}
+    for base, dirs, files in os.walk(repo):
+        for name in files:
+            path = os.path.join(base, name)
+            with open(path, "rb") as fh:
+                out[os.path.relpath(path, repo)] = fh.read()
+    return out
+
+
+@pytest.fixture()
+def ticket_repo(tmp_path, monkeypatch):
+    walk = _proof_walk()
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    repo = walk.make_repo(tmp_path)
+    # The C6 check compares every byte under `.git` before and after a run: a
+    # background `git maintenance` or auto-gc started by a commit would rewrite
+    # `.git` between the two snapshots and fail it with no validator at fault.
+    for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+        subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
+    walk.to_plan(repo)
+    walk.write(repo, walk.SPEC, walk.SPEC_TEXT)
+    docs = {
+        "docs/daw/security/sast-FEAT-001.md": _worked("daw-security-sast",
+                                                      "### The report, in the shape the "
+                                                      "validator reads", "FEAT-001"),
+        "docs/daw/reports/tests-FEAT-001.md": _worked("daw-test", TESTS_DOC, "FEAT-001"),
+        "docs/daw/security/threat-FEAT-001.md": _worked("daw-threat-modeling", THREAT,
+                                                        "FEAT-001"),
+        "docs/daw/reports/verify-FEAT-001.md": "# Verify FEAT-001\n\nNothing here.\n",
+        "docs/daw/prd/broken-FEAT-001.md": "# nothing\n",
+    }
+    for rel, text in docs.items():
+        walk.write(repo, rel, text)
+    walk.commit_docs(repo, "docs: every document a validator reads")
+    return repo, walk
+
+
+C6_RUNS = [
+    # (validator, artifact, must pass)
+    ("validate_prd.py", "openspec/changes/feat-001-invoice-export", True),
+    ("validate_spec.py", "docs/daw/specs/spec-FEAT-001.md", True),
+    ("validate_sast.py", "docs/daw/security/sast-FEAT-001.md", True),
+    ("validate_tests.py", "docs/daw/reports/tests-FEAT-001.md", True),
+    ("validate_threat.py", "docs/daw/security/threat-FEAT-001.md", None),
+    ("validate_verify.py", "docs/daw/reports/verify-FEAT-001.md", False),
+    ("validate_prd.py", "docs/daw/prd/broken-FEAT-001.md", False),
+    ("validate_spec.py", "docs/daw/prd/broken-FEAT-001.md", False),
+    ("validate_sast.py", "docs/daw/prd/broken-FEAT-001.md", False),
+    ("validate_tests.py", "docs/daw/prd/broken-FEAT-001.md", False),
+    ("validate_threat.py", "docs/daw/prd/broken-FEAT-001.md", False),
+]
+
+
+def test_c6_every_validator_under_check_changes_no_file_passing_or_failing(ticket_repo):
+    repo, walk = ticket_repo
+    seen = {"pass": set(), "fail": set()}
+    for validator, artifact, passes in C6_RUNS:
+        before = _tree(repo)
+        r = walk.run(repo, os.path.join(ROOT, "daw", "scripts", validator), artifact,
+                     "--tier", "FEATURE", "--check")
+        assert r.returncode in (0, 2), (validator, artifact, r.stderr[-800:])
+        if passes is not None:
+            assert (r.returncode == 0) is passes, (validator, artifact, r.stdout[-1500:])
+        after = _tree(repo)
+        changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+        assert changed == [], "%s --check on %s changed %s" % (validator, artifact, changed)
+        assert "✅" in r.stdout or "❌" in r.stdout, r.stdout[-800:]
+        if r.returncode == 0:
+            seen["pass"].add(validator)
+            line = next(ln for ln in r.stdout.splitlines() if ln.startswith("Receipt-check: "))
+            computed = json.loads(line[len("Receipt-check: "):])
+            assert computed["name"].split("-validated-")[0] in ("prd", "spec", "sast", "tests")
+            assert "Receipt (check): daw/tickets/FEAT-001/receipts/" + computed["name"] \
+                in r.stdout, r.stdout[-800:]
+        else:
+            seen["fail"].add(validator)
+            assert "Receipt-check:" not in r.stdout
+    assert len(seen["pass"]) >= 4 and len(seen["fail"]) == 6, seen
+
+
+def test_c6_fixture_repo_runs_no_background_git_maintenance(ticket_repo):
+    """The no-file-changed check above is only sound when nothing else writes
+    `.git` meanwhile: the fixture's own repository turns auto-maintenance off."""
+    repo, _ = ticket_repo
+    for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+        got = subprocess.run(["git", "-C", str(repo), "config", "--local", key],
+                             capture_output=True, text=True)
+        assert got.stdout.strip() == value, (key, got.stdout, got.stderr)
+
+
+def test_c6_without_check_the_same_run_writes_what_check_does_not(ticket_repo):
+    """The control: the check above would pass for a validator that never
+    writes anything, so the same run without the flag has to write the
+    receipt `--check` computed, and its journal line, and its report."""
+    repo, walk = ticket_repo
+    spec = os.path.join(ROOT, "daw", "scripts", "validate_spec.py")
+    checked = walk.run(repo, spec, walk.SPEC, "--tier", "FEATURE", "--check")
+    found = [ln for ln in checked.stdout.splitlines() if ln.startswith("Receipt-check: ")]
+    assert len(found) == 1, "--check printed no receipt: " + checked.stderr[-500:]
+    computed = json.loads(found[0][len("Receipt-check: "):])
+    before = _tree(repo)
+    walk.ok(walk.run(repo, spec, walk.SPEC, "--tier", "FEATURE"))
+    after = _tree(repo)
+    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+    receipt = os.path.join("daw", "tickets", "FEAT-001", "receipts", computed["name"])
+    assert receipt in changed and os.path.join("daw", "tickets", "FEAT-001",
+                                               "journal.jsonl") in changed, changed
+    assert os.path.join("docs", "daw", "specs", "spec-FEAT-001.validation.md") in changed
+    body = after[receipt].decode("utf-8").splitlines()
+    assert body[0] == computed["file"] and "tier: %s" % computed["tier"] in body
+    assert "openspec: %s" % computed["openspec"] in body

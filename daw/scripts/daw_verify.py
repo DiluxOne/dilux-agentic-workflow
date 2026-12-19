@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""`daw verify`: the pull request check that recomputes a ticket's proof (#105).
+
+    python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
+
+A ticket's proof is committed with it, in `daw/tickets/<ID>/` (#103): its
+receipts, its journal, `history.md` and the config it recorded. This reads
+them on the pull request's checkout and asks, of each, the question the hooks
+asked when it was written, with the same code:
+
+- `V0-no-ticket`: the branch names a ticket (`verify.allow-no-ticket` lets a
+  branch that names none pass).
+- `V1-receipt`: every receipt is the one its validator computes, run with
+  `--check` on the committed artifact (same digest, file, tier and OpenSpec
+  seal); `at:` and `asof:` are not compared, and SAST runs against today.
+- `V2-gate`: every receipt gate the state holds true has its receipt, and
+  every receipt is witnessed by the journal and not spent.
+- `V3-journal`: the journal's transitions are the state's history, the run
+  replays through `validate()` as post mode replays it, and `history.md` is
+  the journal's.
+- `V4-config`: the recorded config is the one the state recorded, and the
+  workspace commit it names exists at the forge with that organization file.
+- `V5-legacy`: a ticket whose state is outside its folder is not verifiable
+  (`verify.allow-legacy`, true by default, lets it pass).
+
+It only reads: nothing in the checkout is written, the validators run with
+`--check`, and the forge is asked through `forge.py`. A question nobody could
+answer is NO VERDICT, which fails: nothing defaults to pass. Exit: 0 passed,
+1 failed, 2 no verdict or unusable input. docs/CI.md says how to make it a
+required check.
+"""
+import datetime
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import daw_config  # noqa: E402  (the one reader of the settings)
+import daw_receipt  # noqa: E402
+import daw_state  # noqa: E402  (the one resolver)
+import forge  # noqa: E402
+
+GRAPH = os.path.join(os.path.dirname(_HERE), "rules", "transition-graph.json")
+PASS, FAIL, NO_VERDICT = "PASS", "FAIL", "NO VERDICT"
+# Caches of a session that CI does not have, and does not need: the pull
+# request it runs on is the `pr` gate's evidence, and the commit is the one
+# checked out.
+SKIPPED_RECEIPTS = ("pr-", "commit")
+VALIDATOR_TIMEOUT = 300
+_RECEIPT_NAME = re.compile(r"^([a-z]+)-validated-([0-9a-f]{12})$")
+
+
+def _vt():
+    """`validate-transition.py`, the hooks' judge, loaded once."""
+    mod = sys.modules.get("daw_validate_transition")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "daw_validate_transition", os.path.join(_HERE, "validate-transition.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["daw_validate_transition"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+class Run:
+    """The checks of one run, in order, and the tables printed along the way."""
+
+    def __init__(self, as_json):
+        self.as_json = as_json
+        self.checks = []
+
+    def add(self, rule, verdict, subject, reason=""):
+        self.checks.append({"rule": rule, "verdict": verdict, "subject": subject,
+                            "reason": reason})
+
+    def table(self, text):
+        # The validators' tables in full: on stdout for a person, on stderr
+        # when stdout is the JSON a machine reads.
+        stream = sys.stderr if self.as_json else sys.stdout
+        stream.write(text if text.endswith("\n") else text + "\n")
+        stream.flush()
+
+    def failed(self):
+        return [c for c in self.checks if c["verdict"] != PASS]
+
+    def finish(self, ticket):
+        bad = self.failed()
+        result = "PASSED" if not bad else "FAILED (%d)" % len(bad)
+        if self.as_json:
+            print(json.dumps({"ticket": ticket, "checks": self.checks, "result": result},
+                             indent=2, ensure_ascii=False))
+        else:
+            for c in self.checks:
+                print("%s %s %s%s" % (c["verdict"], c["rule"], c["subject"],
+                                      ": " + c["reason"] if c["reason"] else ""))
+            print(result)
+        if not bad:
+            return 0
+        return 1 if any(c["verdict"] == FAIL for c in bad) else 2
+
+
+# ── the settings ─────────────────────────────────────────────────────────────
+
+def _setting(effective, dotted):
+    """A `verify.*` value of `effective`, or the schema's default when no
+    level set one (no file at all is every default)."""
+    value = daw_config._get(effective or {}, dotted)
+    if value is None:
+        value = daw_config._defaults(daw_config.load_schema(), "", {}).get(dotted)
+    return value
+
+
+def _live_settings(root):
+    """The settings on this checkout's disk, for a branch with no ticket."""
+    return daw_config._effective(daw_config.levels_for(root))[0]
+
+
+# ── V1: every receipt is the one its validator computes ──────────────────────
+
+def _receipt_fields(text):
+    """`(file, {key: value})` of a committed receipt, `at:` dropped."""
+    lines = text.splitlines()
+    fields = {}
+    for line in lines[1:]:
+        key, sep, value = line.partition(": ")
+        if not sep:
+            fields.setdefault("?", []).append(line)
+            continue
+        if key != "at":
+            fields[key] = value
+    return (lines[0] if lines else ""), fields
+
+
+def _artifact_of(root, ticket, gate, filename):
+    """The repo-relative artifact a receipt of `gate` naming `filename` is
+    for, looked up in the gates' own table; None when the gates look nowhere
+    that name could be."""
+    vt = _vt()
+    if gate == "define" and filename == "proposal.md":
+        found = vt._define_change(root, ticket)
+        if found and not found[1]:
+            return found[0]
+        return None
+    for subdir, stem in vt.RECEIPT_ARTIFACTS[gate]["places"]:
+        if filename == "%s-%s.md" % (stem, ticket):
+            return "docs/daw/%s/%s" % (subdir, filename)
+    return None
+
+
+def _validator_env(branch):
+    env = dict(os.environ)
+    env[daw_state.DETACHED_BRANCH_ENV] = branch
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
+    """V1 for one receipt; returns its gate, or None when it names none."""
+    vt = _vt()
+    m = _RECEIPT_NAME.match(name)
+    gate = next((g for g, row in vt.RECEIPT_ARTIFACTS.items()
+                 if m and row["receipt"] == m.group(1)), None)
+    if gate is None:
+        run.add("V1-receipt", FAIL, rel, "not a receipt any gate reads (`<prefix>-validated-"
+                "<digest>`, the prefix one of %s)"
+                % ", ".join(sorted(r["receipt"] for r in vt.RECEIPT_ARTIFACTS.values())))
+        return None
+    try:
+        with open(os.path.join(root, *rel.split("/")), encoding="utf-8") as fh:
+            committed = fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        run.add("V1-receipt", NO_VERDICT, rel, "cannot be read (%s)" % type(exc).__name__)
+        return gate
+    filename, fields = _receipt_fields(committed)
+    artifact = _artifact_of(root, ticket, gate, filename)
+    if artifact is None or not os.path.exists(os.path.join(root, *artifact.split("/"))):
+        run.add("V1-receipt", FAIL, rel, "it names `%s`, which is not an artifact of ticket %s "
+                "where the %s gate looks" % (filename, ticket, gate))
+        return gate
+    script = os.path.join(_HERE, vt.RECEIPT_ARTIFACTS[gate]["script"])
+    argv = [sys.executable, "-B", script, artifact, "--check",
+            "--tier", tier or fields.get("tier") or "FEATURE"]
+    if gate == "sast":
+        argv += ["--today", today.isoformat()]
+    try:
+        out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                             timeout=VALIDATOR_TIMEOUT, env=_validator_env(branch),
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        run.add("V1-receipt", NO_VERDICT, rel, "%s could not be run on %s (%s)"
+                % (os.path.basename(script), artifact, type(exc).__name__))
+        return gate
+    run.table(out.stdout + (out.stderr if out.returncode not in (0, 2) else ""))
+    if out.returncode == 2:
+        refused = [ln.strip() for ln in out.stdout.splitlines() if ln.strip().startswith("❌")]
+        run.add("V1-receipt", FAIL, rel, "%s fails on %s, which this receipt says passed: %s"
+                % (os.path.basename(script), artifact, " · ".join(refused) or "see its table"))
+        return gate
+    computed = None
+    for line in out.stdout.splitlines():
+        if line.startswith("Receipt-check: "):
+            try:
+                computed = json.loads(line[len("Receipt-check: "):])
+            except ValueError:
+                computed = None
+    if out.returncode != 0 or not isinstance(computed, dict):
+        run.add("V1-receipt", NO_VERDICT, rel, "%s gave no receipt to compare (exit %d)"
+                % (os.path.basename(script), out.returncode))
+        return gate
+    differs = []
+    if computed.get("name") != name:
+        differs.append("its name is %s, and the committed %s computes %s"
+                       % (name, artifact, computed.get("name")))
+    if computed.get("file") != filename:
+        differs.append("it names `%s`, the validator `%s`" % (filename, computed.get("file")))
+    for key in ("tier", "openspec"):
+        if computed.get(key) != fields.get(key):
+            differs.append("its `%s` is %s, the validator's %s"
+                           % (key, json.dumps(fields.get(key)), json.dumps(computed.get(key))))
+    extra = sorted(k for k in fields if k not in ("tier", "openspec", "asof"))
+    if extra:
+        differs.append("it carries lines no validator writes (%s)" % ", ".join(extra))
+    if differs:
+        run.add("V1-receipt", FAIL, rel, "not the receipt its validator computes for %s: %s"
+                % (artifact, "; ".join(differs)))
+    else:
+        run.add("V1-receipt", PASS, rel, "recomputed from %s" % artifact)
+    return gate
+
+
+# ── V2: the gates the state claims have their receipts ───────────────────────
+
+def _check_gates(run, root, ticket, state, receipts):
+    vt = _vt()
+    gates = state.get("gates") if isinstance(state.get("gates"), dict) else {}
+    claimed = [g for g in vt.RECEIPT_GATES if gates.get(g) is True]
+    vt.ASOF_RECHECKED = True        # V1 re-ran SAST against the day asked on
+    try:
+        for gate in claimed:
+            try:
+                reason = vt.GATE_EVIDENCE[gate](root, state)
+            except Exception as exc:                     # noqa: BLE001
+                run.add("V2-gate", NO_VERDICT, gate, "its evidence could not be judged (%s)"
+                        % type(exc).__name__)
+                continue
+            if reason:
+                run.add("V2-gate", FAIL, gate, "the state claims it: " + reason)
+            else:
+                run.add("V2-gate", PASS, gate, "claimed, and its receipt names its artifact")
+    finally:
+        vt.ASOF_RECHECKED = False
+    for name, rel, gate in receipts:
+        why = vt._receipt_unwitnessed(root, name, ticket)
+        if not why and gate:
+            why = vt._receipt_spent(root, gate, name, ticket)
+        if why:
+            run.add("V2-gate", FAIL, rel, why)
+    if not claimed and not receipts:
+        run.add("V2-gate", PASS, ticket, "no receipt gate claimed and no receipt to witness")
+    elif not any(c["rule"] == "V2-gate" and c["verdict"] != PASS for c in run.checks):
+        if receipts:
+            run.add("V2-gate", PASS, "%d receipt(s)" % len(receipts),
+                    "each witnessed by the journal and not spent")
+
+
+# ── V3: the journal is the state's history, and replays ──────────────────────
+
+def _arrow(entry):
+    return "%s → %s" % (entry.get("from"), entry.get("to"))
+
+
+def _check_journal(run, root, ticket, state, state_path):
+    vt = _vt()
+    rel_journal = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.TICKET_JOURNAL)
+    if not os.path.isfile(daw_state.ticket_journal_path(root, ticket)):
+        run.add("V3-journal", FAIL, rel_journal, "missing: the ticket's record of its "
+                "transitions is committed with it, and this branch has none")
+        return
+    entries = vt._journal_entries(state_path)
+    history = [e for e in (state.get("history") or []) if isinstance(e, dict)]
+    start = 0
+    if entries:
+        start = next((i for i, e in enumerate(history) if vt._same_entry(e, entries[0])), None)
+        if start is None:
+            run.add("V3-journal", FAIL, rel_journal, "its first transition (%s) is not in the "
+                    "state's history" % _arrow(entries[0]))
+            return
+    held = history[start:]
+    for i in range(max(len(held), len(entries))):
+        mine = held[i] if i < len(held) else None
+        rec = entries[i] if i < len(entries) else None
+        if mine is not None and rec is not None and vt._same_entry(mine, rec):
+            continue
+        if rec is None or (mine is not None and not any(vt._same_entry(mine, e)
+                                                       for e in entries[i:])):
+            run.add("V3-journal", FAIL, "transition %d" % (start + i + 1),
+                    "the state's history holds %s, and %s does not record it: a transition "
+                    "was removed from the journal, or added to the state by hand"
+                    % (_arrow(mine), rel_journal))
+        else:
+            run.add("V3-journal", FAIL, "transition %d" % (start + i + 1),
+                    "%s records %s, which the state's history does not hold"
+                    % (rel_journal, _arrow(rec)))
+        return
+    try:
+        vt.replay_run(state_path, vt._load_graph(GRAPH), state)
+    except vt.Block as why:
+        run.add("V3-journal", FAIL, daw_state.display(state_path),
+                "the run does not replay: %s" % why)
+        return
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V3-journal", NO_VERDICT, daw_state.display(state_path),
+                "the replay could not reach a verdict (%s: %s)" % (type(exc).__name__, exc))
+        return
+    differs = vt.history_disagrees(state_path)
+    if differs:
+        run.add("V3-journal", FAIL, "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.HISTORY),
+                differs)
+        return
+    run.add("V3-journal", PASS, rel_journal, "%d transition(s), the state's history, replayed"
+            % len(entries))
+
+
+# ── V4: the recorded config ──────────────────────────────────────────────────
+
+def _check_config(run, root, ticket, state):
+    """V4; returns the recorded effective settings, or None."""
+    rel = os.path.relpath(daw_state.config_path(root, ticket), root).replace(os.sep, "/")
+    try:
+        effective = daw_config.verify_record(root, ticket, state.get("config"))
+    except daw_config.Invalid as why:
+        run.add("V4-config", FAIL, rel, str(why))
+        return None
+    try:
+        with open(daw_state.config_path(root, ticket), encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError) as exc:
+        run.add("V4-config", NO_VERDICT, rel, "cannot be read (%s)" % type(exc).__name__)
+        return effective
+    ws = rec.get("workspace") if isinstance(rec, dict) else None
+    if not ws:
+        run.add("V4-config", PASS, rel, "the config the state recorded; no workspace")
+        return effective
+    # `verify_record` compares only the record's `sha` with the state's, so a
+    # `workspace` edited into a ticket that recorded none reaches here.
+    if not isinstance(ws, dict) or not isinstance(ws.get("slug"), str) \
+            or not isinstance(ws.get("sha"), str):
+        run.add("V4-config", FAIL, rel, "its `workspace` is not `{slug, sha}`: it was edited "
+                "after it was written")
+        return effective
+    slug, sha = ws["slug"], ws["sha"]
+    got = forge.file_at_commit(slug, daw_config.CONFIG.replace(os.sep, "/"), sha, root)
+    if got is forge.NO_VERDICT:
+        run.add("V4-config", NO_VERDICT, "%s@%s" % (slug, sha),
+                "the forge could not be asked for the workspace commit the ticket recorded "
+                "(or the token cannot read %s: a private workspace needs a token that "
+                "can), so nothing says it exists" % slug)
+    elif got is forge.NO_COMMIT:
+        run.add("V4-config", FAIL, "%s@%s" % (slug, sha),
+                "the forge says the workspace has no commit %s, which %s says the "
+                "organization's config was read at" % (sha, rel))
+    elif got.get("text") != ((rec.get("organization") or {}).get("text")):
+        run.add("V4-config", FAIL, "%s@%s" % (slug, sha),
+                "the workspace's %s at that commit is not the organization text %s recorded"
+                % (daw_config.CONFIG, rel))
+    else:
+        run.add("V4-config", PASS, rel, "the config the state recorded, and the workspace's "
+                "file at %s@%s" % (slug, sha))
+    return effective
+
+
+# ── the run ──────────────────────────────────────────────────────────────────
+
+def verify(root, branch, as_json=False, today=None):
+    root = os.path.abspath(root)
+    today = today or datetime.date.today()
+    run = Run(as_json)
+    branch = branch or daw_state.current_branch(root)
+    if branch:
+        # The validators, and the resolver here, read the ticket from the
+        # branch; a CI checkout is detached and names none of its own.
+        os.environ[daw_state.DETACHED_BRANCH_ENV] = branch
+    ticket = daw_state.branch_ticket(root, branch) if branch else None
+    # A branch that names a ticket with a folder is verified, whatever else
+    # the checkout holds: an open legacy state beside it must not turn the
+    # check into "not verifiable" and let the folder through unread.
+    if not ticket and daw_state._legacy_open(root):
+        try:
+            allowed = _setting(_live_settings(root), "verify.allow-legacy")
+        except daw_config.Invalid as why:
+            run.add("V5-legacy", NO_VERDICT, daw_state.LEGACY_STATE,
+                    "the settings cannot be read: %s" % why)
+            return run.finish(None)
+        run.add("V5-legacy", PASS if allowed is True else FAIL, daw_state.LEGACY_STATE,
+                "a legacy ticket, whose state is outside daw/tickets/: not verifiable%s"
+                % (" (allowed by verify.allow-legacy)" if allowed is True
+                   else ", and verify.allow-legacy is false"))
+        return run.finish(None)
+    if not ticket:
+        try:
+            allowed = _setting(_live_settings(root), "verify.allow-no-ticket")
+        except daw_config.Invalid as why:
+            run.add("V0-no-ticket", NO_VERDICT, branch or "HEAD",
+                    "the settings cannot be read: %s" % why)
+            return run.finish(None)
+        subject = "`%s`" % branch if branch else "a detached HEAD (pass --branch)"
+        run.add("V0-no-ticket", PASS if allowed is True else FAIL, subject,
+                "names no ticket with a folder in daw/tickets/%s"
+                % (" (allowed by verify.allow-no-ticket)" if allowed is True
+                   else ", so there is nothing to verify; verify.allow-no-ticket is false"))
+        return run.finish(None)
+    run.add("V0-no-ticket", PASS, "`%s`" % branch, "names ticket %s" % ticket)
+    run.add("V5-legacy", PASS, ticket, "its state is in its folder")
+    state_path = daw_state.ticket_path(root, ticket)
+    try:
+        with open(state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        if not isinstance(state, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as exc:
+        run.add("V3-journal", NO_VERDICT, daw_state.display(state_path),
+                "the state cannot be read (%s)" % exc)
+        return run.finish(ticket)
+    tier = state.get("tier") or next((e.get("tier") for e in reversed(state.get("history") or [])
+                                      if isinstance(e, dict) and e.get("tier")), None)
+    folder = daw_state.receipts_dir(root, ticket)
+    receipts = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.startswith(SKIPPED_RECEIPTS):
+            continue
+        rel = "%s/%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.RECEIPTS, name)
+        gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)
+        receipts.append((name, rel, gate))
+    if not receipts:
+        run.add("V1-receipt", PASS, ticket, "no receipt to recompute")
+    _check_gates(run, root, ticket, state, receipts)
+    _check_journal(run, root, ticket, state, state_path)
+    _check_config(run, root, ticket, state)
+    return run.finish(ticket)
+
+
+def main(args):
+    """`daw verify`, from `daw.py`'s parsed arguments."""
+    today = None
+    if args.today:
+        try:
+            today = datetime.date.fromisoformat(args.today)
+        except ValueError:
+            print("daw verify: --today %r is not YYYY-MM-DD" % args.today, file=sys.stderr)
+            return 2
+    if not os.path.isdir(args.repo):
+        print("daw verify: %s is not a directory" % args.repo, file=sys.stderr)
+        return 2
+    return verify(args.repo, args.branch, args.json, today)

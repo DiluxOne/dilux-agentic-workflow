@@ -49,10 +49,40 @@ REFUSALS = (
     "/daw-init prints any --owners value into the proposal",
 )
 
-# The tests of #100, and the ones that reach a forge's CLI through the code.
+# The rules of #106 (tickets are born in the registry): each has its fault.
+REGISTRY_RULES = (
+    "daw new reuses the highest number instead of taking the next",
+    "daw new gives up on a push that lost a race instead of retrying",
+    "daw new retries a push the remote refused for good",
+    "daw new forces its push over another clone's record",
+    "daw new reads an unreachable origin as an empty registry",
+    "daw new opens the issue before it knows the record has somewhere to go",
+    "a failure after the issue opened, other than a refused push, does not name the issue",
+    "daw new opens the issue before it knows git can sign the record as someone",
+    "daw new --issue opens another issue instead of reading the one named",
+    "daw new writes a second record for an issue that has one",
+    "daw new --issue under another tier writes a second ticket for the issue",
+    "a title with a `|` or a newline reaches the record",
+    "a record's table is read without its rules",
+    "a record's header is read without its schema",
+    "one broken record blocks daw new for everyone",
+    "daw new skips a broken record without naming it",
+    "a record filed under another ID is read as that ID's",
+    "the gate lets an ID with no record leave CLASSIFY",
+    "the hook lets a Write leave CLASSIFY with an ID that has no record",
+    "transition.py judges the registry without fetching it",
+    "transition.py lets an ID with no record leave CLASSIFY",
+    "a Write of a ticket record is not sent to daw new",
+    "the agent may write the registry branch through the shell",
+    "a quoted ref slips past the hook's registry-write check",
+    "/daw-init leaves a missing registry branch missing",
+)
+
+# The tests of #100 and #106, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
-             "test_mutation_coverage.py")
-FORGE_TESTS = ("test_config_record.py", "test_daw_init.py")
+             "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
+             "test_ticket_record_hook.py")
+FORGE_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_new.py")
 
 
 def test_every_refusal_has_a_mutation_in_the_list():
@@ -61,6 +91,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
     missing = [r for r in REFUSALS if r not in listed]
     assert not missing, "refusals of #100 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in REGISTRY_RULES if r not in listed]
+    assert not missing, "rules of #106 with no fault in scripts/mutate.py: %s" % missing
 
 
 # #103: every check that moved into a ticket's folder has its fault (C9).
@@ -142,3 +174,60 @@ def test_the_tests_that_reach_a_forge_put_the_fakes_first_on_path():
     # The fake answers only the routes a test gave it; anything else fails.
     assert 'sys.stderr.write("no route for: %s\\n" % line)' in fake
     assert "if \"fetch\" in args:" in fake, "the fake git lets a fetch reach the network"
+
+
+# #105 C10: `daw verify`'s checks each have a fault the suite catches, and its
+# tests run on temporary repositories and fake forge CLIs: no paid model, no
+# real CI.
+REFUSALS_105 = (
+    "verify lets a branch that names no ticket pass",
+    "verify passes a receipt that is not the one its validator computes",
+    "verify does not read a validator's failure on the committed artifact as a failure",
+    "verify re-runs SAST without the day it is asked on",
+    "verify passes a gate the state claims with no receipt",
+    "verify passes a receipt no validator is recorded as writing",
+    "verify refuses a SAST receipt for the day it was earned",
+    "verify passes a journal that is not the state's history",
+    "verify passes a run that does not replay",
+    "verify passes a history.md that is not the journal's",
+    "verify passes an edited recorded config",
+    "verify asks the forge with a recorded workspace that is not {slug, sha}",
+    "verify passes a workspace commit the forge does not have",
+    "verify passes when the forge cannot be asked",
+    "a workspace repo the token cannot read reads as no such commit",
+    "gh's no-such-commit reads as no verdict",
+    "verify lets a legacy ticket pass where the config forbids it",
+    "a validator under --check still writes its receipt and journal line",
+    "a validator under --check still writes its report",
+    "a detached checkout ignores the branch verify names",
+    "the GitHub template checks the pull request out without its history",
+    "the Azure template hands the pipeline a secret beyond its own token",
+)
+# Each rule `daw verify` prints, and `--check`, named by at least one fault.
+RULES_105 = {"V0": "names no ticket", "V1": "its validator computes",
+             "V2": "claims with no receipt", "V3": "journal that is not the state's history",
+             "V4": "edited recorded config", "V5": "legacy ticket", "--check": "under --check"}
+
+
+def test_105_every_check_of_daw_verify_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in REFUSALS_105 if r not in listed]
+    assert not missing, "checks of #105 with no fault in scripts/mutate.py: %s" % missing
+    for rule, words in RULES_105.items():
+        assert any(words in r for r in REFUSALS_105), "%s has no fault" % rule
+
+
+def test_105_the_verify_tests_reach_no_real_forge_no_model_and_no_ci():
+    for name in ("test_daw_verify.py", "test_ci_templates.py"):
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src), name
+        # The templates' tests read the token's NAME out of the YAML; they
+        # run nothing.
+        assert "subprocess" not in src or name == "test_daw_verify.py", name
+    verify = _source("test_daw_verify.py")
+    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "AZURE" + "_DEVOPS")), verify)
+    assert "from fakecli import FakeCLI" in verify
+    assert "FakeCLI(tmp_path, monkeypatch)" in verify
+    assert "tmp_path_factory.mktemp(" in verify and "make_repo(base)" in verify

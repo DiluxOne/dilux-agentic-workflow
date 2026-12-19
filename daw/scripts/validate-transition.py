@@ -934,6 +934,42 @@ def what_missing(root, old_state, new_state):
             "with `transition.py`, which writes it.")
 
 
+def _check_ticket_registered(root, old_state, new_state, state_path=None):
+    """The edge out of CLASSIFY needs a ticket born in the registry (#106):
+    `daw/tickets/<ID>.md` on the branch `daw/tickets`, read at the local
+    remote-tracking ref (a hook never reads the network; `transition.py`
+    fetches it first). An edge gate, asked for the one fresh edge only, so a
+    ticket already past CLASSIFY (a legacy state, a paused or resumed ticket)
+    never meets it. FREE and IDLE take no ID, and a legacy state file is
+    exempt. The reason, or None."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]):
+        return None
+    if (new_state.get("tier") or old_state.get("tier")) == "FREE":
+        return None
+    if state_path is not None and daw_state.kind_of(state_path)[0] == "legacy":
+        return None
+    ticket = new_state.get("ticket")
+    if not ticket:
+        return None                     # no ticket names no record; earns no gate either
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_tickets
+    ref = daw_tickets.tracking_ref(root)
+    try:
+        rec = daw_tickets.load(root, ticket, ref)
+    except daw_tickets.Invalid as bad:
+        return ("leaving CLASSIFY with %s: its ticket record breaks its schema (%s). It is "
+                "written by `daw new` and nothing else." % (ticket, bad))
+    if rec is None:
+        return ("leaving CLASSIFY with %s: %s has no ticket record on the registry branch "
+                "`%s` (read at %s). A ticket's ID comes from `daw new --tier <TIER> --title "
+                "\"<title>\"`, which writes its record, or is the ID of a record that exists; "
+                "the model never makes one up, and a tracker's ID is not a ticket."
+                % (ticket, ticket, daw_tickets.BRANCH, ref or "no registry"))
+    return None
+
+
 def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
                          skip_edges=0):
     """The config a ticket left CLASSIFY with is recorded, and holds (#100).
@@ -2215,6 +2251,44 @@ def _receipt_spent(root, gate, marker_name, ticket=None):
             "again and claim the gate with the new receipt." % gate)
 
 
+# Where each receipt gate's artifact lives and which validator earns it: the
+# receipt's prefix, the validator, and the places looked in, in order, as
+# `(subdir of docs/daw, stem)` for `docs/daw/<subdir>/<stem>-<ticket>.md`. The
+# define gate reads its `rca-` document under `specs/` for a FIX; a FEATURE
+# classified with `what: openspec` defines an OpenSpec change instead
+# (`_define_change`). One table, read by the gates below and by `daw verify`
+# (#105), so the two cannot look in different places.
+RECEIPT_ARTIFACTS = {
+    "define": {"receipt": "prd", "script": "validate_prd.py",
+               "places": (("prd", "prd"), ("prd", "fix"), ("specs", "rca"))},
+    "spec": {"receipt": "spec", "script": "validate_spec.py",
+             "places": (("specs", "spec"), ("specs", "fix"))},
+    "threat": {"receipt": "threat", "script": "validate_threat.py",
+               "places": (("security", "threat"),)},
+    "tests": {"receipt": "tests", "script": "validate_tests.py",
+              "places": (("reports", "tests"),)},
+    "sast": {"receipt": "sast", "script": "validate_sast.py",
+             "places": (("security", "sast"),)},
+    "verify": {"receipt": "verify", "script": "validate_verify.py",
+               "places": (("reports", "verify"),)},
+}
+
+
+def _artifact_row(gate, subdir=None):
+    """`(receipt, subdir, stems, script)` of `gate` from the table, the
+    places under one `subdir` (the define gate has two)."""
+    row = RECEIPT_ARTIFACTS[gate]
+    places = [p for p in row["places"] if subdir is None or p[0] == subdir]
+    return row["receipt"], places[0][0], tuple(stem for _, stem in places), row["script"]
+
+
+# Set by `daw verify` (#105) and by nothing else: it re-runs SAST's validator
+# against the day it is asked on, so an expired suppression fails there, and a
+# receipt earned on an earlier day is not one that day already judged. The
+# gates, run in a session, leave it False and ask for today's receipt.
+ASOF_RECHECKED = False
+
+
 def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact,
                      sealer=None, path=None, sealed_note=None):
     """One gate, one artifact, one receipt naming that artifact's CURRENT bytes.
@@ -2330,7 +2404,7 @@ def _receipt_missing(root, state, gate, receipt, subdir, stems, script, artifact
         asof = next((ln.split(":", 1)[1].strip() for ln in lines[1:]
                      if ln.split(":", 1)[0].strip().lower() == "asof" and ":" in ln), "")
         today = datetime.date.today().isoformat()
-        if asof and asof != today:
+        if asof and asof != today and not ASOF_RECHECKED:
             return ("the %s gate has a receipt for %s, but it was earned against the date %s and "
                     "today is %s. That date decides which suppressions have expired, so the "
                     "receipt does not say this report passes as of today. Run `python3 "
@@ -2372,8 +2446,8 @@ def _prd_receipt_missing(root, state):
     # neither QUICK-FIX nor FIX could leave DEFINE at all. Measured on a clean
     # install, following the skills' own instructions to the letter.
     if (state.get("tier") or "") == "FIX":
-        return _receipt_missing(root, state, "define", "prd", "specs", ("rca",),
-                                "validate_prd.py", "root cause analysis")
+        return _receipt_missing(root, state, "define", *_artifact_row("define", "specs"),
+                                "root cause analysis")
     # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
     # receipt seals every file of the change (`daw_receipt.change_sealed`, the
     # one definition the validator hashes too), so an edit to any of them —
@@ -2424,13 +2498,13 @@ def _prd_receipt_missing(root, state):
                         "%s has no proposal.md. Write it as `daw-create-prd` says, then run "
                         "`python3 .daw/scripts/validate_prd.py %s --tier <tier>`."
                         % (ticket, change, change))
+            receipt, subdir, _stems, script = _artifact_row("define", "prd")
             return _receipt_missing(
-                root, state, "define", "prd", "prd", ("prd",), "validate_prd.py",
+                root, state, "define", receipt, subdir, ("prd",), script,
                 "OpenSpec change", sealer=_seal, path=proposal,
                 sealed_note=" — any file of %s, which the receipt seals whole, so the approval "
                             "was dropped" % change)
-    return _receipt_missing(root, state, "define", "prd", "prd", ("prd", "fix"),
-                            "validate_prd.py", "PRD")
+    return _receipt_missing(root, state, "define", *_artifact_row("define", "prd"), "PRD")
 
 
 def _daw_module(name):
@@ -2464,8 +2538,8 @@ def _spec_receipt_missing(root, state):
     """The spec gate. `spec-` for FEATURE, `fix-` for FIX — the two names the
     PLAN phase emits. The tier is not consulted, so a mislabelled state cannot
     aim the check at the file that happens to be absent."""
-    return _receipt_missing(root, state, "spec", "spec", "specs", ("spec", "fix"),
-                            "validate_spec.py", "spec", sealer=_spec_sealed)
+    return _receipt_missing(root, state, "spec", *_artifact_row("spec"), "spec",
+                            sealer=_spec_sealed)
 
 
 def _spec_sealed(path, text, root):
@@ -2494,15 +2568,14 @@ def _threat_receipt_missing(root, state):
     catalog names rule by rule, so it can carry the same evidence the PRD does.
     That is not the same as proving the analysis is right — the report says
     which rules a parser answered and which the model judged."""
-    return _receipt_missing(root, state, "threat", "threat", "security", ("threat",),
-                            "validate_threat.py", "threat model")
+    return _receipt_missing(root, state, "threat", *_artifact_row("threat"), "threat model")
 
 
 def _verify_receipt_missing(root, state):
     """The verify gate. VERIFY's artifact is the verdict it wrote, and a verdict
     that no longer matches its own bytes is a verdict about a different run."""
-    return _receipt_missing(root, state, "verify", "verify", "reports", ("verify",),
-                            "validate_verify.py", "verification report")
+    return _receipt_missing(root, state, "verify", *_artifact_row("verify"),
+                            "verification report")
 
 
 def _commit_evidence_missing(root, state):
@@ -2539,6 +2612,14 @@ def _in_ticket_folder(rel):
     return rel == daw_state.TICKETS or rel.startswith(daw_state.TICKETS + "/")
 
 
+def _is_ticket_record(rel):
+    """`daw/tickets/<ID>.md`: a ticket record's path (#106), not a ticket's
+    state folder (`daw/tickets/<ID>/`)."""
+    parts = (rel or "").replace(os.sep, "/").lstrip("./").split("/")
+    return (len(parts) == 3 and "/".join(parts[:2]) == daw_state.TICKETS
+            and parts[2].endswith(".md") and parts[2] != ".md")
+
+
 def ticket_folder_write_denied(target, root):
     """A write by the agent inside `daw/tickets/` (#102). Refused in every phase.
 
@@ -2549,6 +2630,14 @@ def ticket_folder_write_denied(target, root):
     if _outside_repo(target, root):
         return None
     rel = os.path.relpath(target, root).replace(os.sep, "/")
+    if _is_ticket_record(rel):
+        return (
+            f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
+            "writes one. A ticket's ID and its record come from "
+            "`python3 .daw/scripts/daw.py new --tier <TIER> --title \"<title>\"`, which pushes "
+            "the record to the registry branch `daw/tickets`; an existing ticket is named by "
+            "its ID."
+        )
     if not _in_ticket_folder(rel):
         return None
     # Its receipts, journal and history by name (#103): the proof a clone reads.
@@ -2579,8 +2668,7 @@ def _tests_receipt_missing(root, state):
     run nobody could reproduce, with no numbers and no names. That is what this
     replaces.
     """
-    return _receipt_missing(root, state, "tests", "tests", "reports", ("tests",),
-                            "validate_tests.py", "test report")
+    return _receipt_missing(root, state, "tests", *_artifact_row("tests"), "test report")
 
 
 def _pr_evidence_missing(root, state):
@@ -2738,8 +2826,7 @@ def _sast_receipt_missing(root, state):
     and a `sast` gate that turned true because the model said the reading went
     well.
     """
-    return _receipt_missing(root, state, "sast", "sast", "security", ("sast",),
-                            "validate_sast.py", "SAST report")
+    return _receipt_missing(root, state, "sast", *_artifact_row("sast"), "SAST report")
 
 
 # Which validator earns which gate. The refusal above names it, because "gate
@@ -3722,6 +3809,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             reason = what_missing(root, old_state, new_state)
             if reason:
                 return reason
+            reason = _check_ticket_registered(root, old_state, new_state, state_path)
+            if reason:
+                return reason
             _record_arrow(root)
         else:
             # No fresh edge: an in-phase update. The only field one of those
@@ -4517,24 +4607,13 @@ def source_changed_in_no_source_phase(repo, phase):
     )
 
 
-def decide_post(state_path, graph_path):
-    """PostToolUse: revalidate the current run of the state ON DISK.
-
-    Tool- and path-agnostic: it reads the file exactly as the write left it,
-    including a Bash/jq the PreToolUse matcher never sees.
-    """
-    if not os.path.exists(state_path):
-        # Not "nothing to check": the journal knows whether there was.
-        _check_state_not_erased(state_path)
-        return None
-    _, disk_state = _read_state_or_refuse(state_path)
-    _check_ticket_proof(state_path)
-    # IDLE with no history: nothing to validate. Avoids noise — the post matcher
-    # fires on EVERY Bash, and most of them do not touch the state.
-    if disk_state.get("phase", IDLE) == IDLE and not (disk_state.get("history") or []):
-        return None
-
-    graph = _load_graph(graph_path)
+def replay_run(state_path, graph, disk_state):
+    """Replay the current run of `disk_state` through `validate()`, as post
+    mode does: from a blank IDLE to the state on disk, no cap, the edges the
+    journal already blessed skipped. Raises `Block`; returns
+    `(history, start, tier)`, or None for a ticket closed before edges
+    carried their tier, which nothing can replay. `daw verify` (#105) calls
+    it too, so the hook and the pull request check judge a run alike."""
     history = disk_state.get("history") or []
     start = _last_idle_reset_index(history)
     run = [e for e in history[start:] if isinstance(e, dict)]
@@ -4584,6 +4663,31 @@ def decide_post(state_path, graph_path):
     validate(prior, disk_state, graph, gates_scope=scope, max_appended=None,
              state_path=state_path,
              skip_edges=max(0, blessed - start))
+    return history, start, tier
+
+
+def decide_post(state_path, graph_path):
+    """PostToolUse: revalidate the current run of the state ON DISK.
+
+    Tool- and path-agnostic: it reads the file exactly as the write left it,
+    including a Bash/jq the PreToolUse matcher never sees.
+    """
+    if not os.path.exists(state_path):
+        # Not "nothing to check": the journal knows whether there was.
+        _check_state_not_erased(state_path)
+        return None
+    _, disk_state = _read_state_or_refuse(state_path)
+    _check_ticket_proof(state_path)
+    # IDLE with no history: nothing to validate. Avoids noise — the post matcher
+    # fires on EVERY Bash, and most of them do not touch the state.
+    if disk_state.get("phase", IDLE) == IDLE and not (disk_state.get("history") or []):
+        return None
+
+    graph = _load_graph(graph_path)
+    replayed = replay_run(state_path, graph, disk_state)
+    if replayed is None:
+        return None
+    history, start, tier = replayed
 
     # The same question the pre path asks, for the writes it never sees: a
     # `jq`/`sed`/heredoc that sets a gate reaches the disk without passing a

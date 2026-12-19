@@ -1,0 +1,28 @@
+# DAW's pull request check, for Azure Pipelines (#105).
+#
+# Create a pipeline from this file, then make it required with a build
+# validation branch policy on your default branch (Repos > Branches > the
+# branch's policies > Build validation). docs/CI.md in DAW explains each rule.
+#
+# It checks the pull request out with its full history and runs `daw verify`,
+# which recomputes the ticket's proof committed in `daw/tickets/<ID>/` and
+# writes nothing. The only credential is the build's own token
+# (`System.AccessToken`): `az` uses it to read the workspace commit a ticket
+# recorded. The branch name is chosen by the pull request's author, so it
+# reaches the script through the environment and is never interpolated into it.
+trigger: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: false
+  - script: |
+      BRANCH="${SOURCE_BRANCH#refs/heads/}"
+      python3 .daw/scripts/daw.py verify --branch "$BRANCH"
+    displayName: daw verify
+    env:
+      SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
+      AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)

@@ -107,6 +107,11 @@ what only means something in this session: the lock, the turn counter, the last 
 CLASSIFY file and the pending commit, merge and go-back proposals. Legacy tickets keep every path
 they started with.
 
+A ticket's ID comes from `daw new` (`daw/scripts/daw_tickets.py`), which pushes its ticket record,
+`daw/tickets/<ID>.md`, to the registry branch `daw/tickets`, never merged and never forced; the
+edge out of CLASSIFY is refused for an ID with no record. The record, the branch and its protection
+are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
+
 ## Hooks
 
 Wired in `.claude/settings.json` with `${CLAUDE_PROJECT_DIR}/.claude/hooks/...` paths.

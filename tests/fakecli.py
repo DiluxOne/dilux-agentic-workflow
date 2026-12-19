@@ -6,7 +6,8 @@ file and answers from `routes`, a dict whose keys are argv prefixes joined by
 spaces; the longest prefix that matches wins, and each value is
 `{"out": str, "err": str, "rc": int, "sleep": float}`. An argv no route
 matches exits 1 with `no route` on stderr, so a call nobody expected is a
-failure, never an empty answer.
+failure, never an empty answer. `.cwds(name)` is the directory each call ran
+in: the repository the forge's CLI would have resolved.
 """
 import json
 import os
@@ -18,6 +19,8 @@ import json, os, sys, time
 args = sys.argv[1:]
 with open({calls!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
+with open({calls!r} + ".cwd", "a") as fh:
+    fh.write(os.getcwd() + "\n")
 with open({routes!r}) as fh:
     routes = json.load(fh)
 line = " ".join(args)
@@ -40,12 +43,15 @@ sys.exit(int(r.get("rc", 0)))
 # `git` passes through to the real one, except `fetch`, which is recorded
 # and answered from its route: no test reaches a network.
 _GIT = r'''#!{py}
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 args = sys.argv[1:]
 with open({calls!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
 if "fetch" in args:
     sys.exit(int(os.environ.get("FAKE_GIT_FETCH_RC", "0")))
+for word, seconds in {sleep!r}.items():
+    if word in args:
+        time.sleep(seconds)
 sys.exit(subprocess.call([{real!r}] + args))
 '''
 
@@ -82,12 +88,23 @@ class FakeCLI:
         self._write(name, _STUB.format(py=sys.executable, calls=self._calls(name), routes=rpath))
         return self
 
-    def git(self):
-        """A recording `git` whose `fetch` never leaves the machine."""
+    def git(self, sleep=None):
+        """A recording `git` whose `fetch` never leaves the machine.
+
+        `sleep` maps a word of the argv (`"remote"`) to the seconds the call
+        waits before passing through: a machine under load, forced."""
         open(self._calls("git"), "a").close()
         self._write("git", _GIT.format(py=sys.executable, calls=self._calls("git"),
-                                       real=self.real_git))
+                                       real=self.real_git, sleep=dict(sleep or {})))
         return self
+
+    def cwds(self, name):
+        """The directory each call of the fake `name` ran in, in order."""
+        try:
+            with open(self._calls(name) + ".cwd") as fh:
+                return [line.rstrip("\n") for line in fh if line.strip()]
+        except OSError:
+            return []
 
     def calls(self, name):
         try:

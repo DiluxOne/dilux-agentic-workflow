@@ -181,7 +181,8 @@ first ticket.
 .daw/                      THE METHOD — identical for every tool
 ├── orchestrator.md          the state machine and the phase router
 ├── rules/                   per-phase instructions + transition-graph.json
-└── scripts/                 the transition validator and the shared hook gate
+├── scripts/                 the transition validator and the shared hook gate
+└── ci/                      the `daw verify` pull request check, for GitHub and Azure DevOps
 
 .claude/  .codex/  …       THE WIRING — one per tool you install
 ├── skills/                  the actions: create-spec, test, security-sast, commit…
@@ -357,6 +358,34 @@ CLASSIFY, and the refusal says how to fix it: log in (`gh auth login` or `az log
 never used. A repository's file that relaxes a rule the workspace set is refused at the same
 moment, naming the key, both files and both values.
 
+### Where tickets are born: `tickets.id-source`
+
+A ticket's ID comes from `daw new`, which pushes its ticket record to the registry branch
+`daw/tickets` ([TICKET-RECORDS.md](TICKET-RECORDS.md)). Where the number comes from is the
+organization's choice, `fixed` like `spec-format`:
+
+```yaml
+version: 2
+tickets:
+  id-source: counter   # the default: FEAT-001, FEAT-002, …; or `issue`: the issue's number
+```
+
+With `issue`, `daw new` opens the ticket's issue (GitHub, through `gh`) or a Task work item (Azure
+Boards, through `az`), and the ID is `FEAT-<its number>`. In a family the issue is opened in the
+workspace's repository, so every member shares one numbering. Changing the key on an organization that
+already has tickets is not supported.
+
+Set the registry up once per repository (or once in the workspace, for a family):
+
+```bash
+python3 .daw/scripts/daw_init.py --repo . --registry
+```
+
+It creates the branch when it is missing and prints its protection: on GitHub a ruleset that
+blocks force pushes and deletion and requires no pull request; on Azure DevOps a deny on "Force
+push (rewrite history and delete branches)" and no required-reviewer policy. `daw new` creates the
+branch too when it is missing, so skipping this step loses only the printed protection.
+
 ### Protecting the workspace's config
 
 The workspace's `.daw/config.yml` decides the rules of every member, so changing it should need
@@ -432,6 +461,15 @@ to a block's production files before its red receipt, and VERIFY (F-VER-07) refu
 no green receipt or one a production file changed after. Without `tests.local`, VERIFY reports the
 tests as not proven. DAW does not set up environments or services for the tests: a command that
 cannot start is recorded as `skipped`.
+
+## A required pull request check: `daw verify`
+
+A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes
+every receipt with its validator on the committed artifacts, replays the journal and checks the
+recorded config, and fails naming what was edited after DAW wrote it. The install ships a GitHub
+Actions workflow and an Azure Pipelines definition in `.daw/ci/`; DAW changes no forge setting, and
+[`CI.md`](CI.md) says what each rule checks and how to make the check required (a ruleset or branch
+protection on GitHub, a build validation policy on Azure DevOps).
 
 ## The file you have to write
 

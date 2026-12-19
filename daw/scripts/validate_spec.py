@@ -295,9 +295,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("spec")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
+    ap.add_argument("--check", action="store_true",
+                    help="run the same rules and print the same table and the receipt it would "
+                         "write, writing nothing (no receipt, no journal line, no report): "
+                         "what `daw verify` runs")
     ap.add_argument("--prd", default=None,
                     help="the PRD to check coverage against; found from the spec if omitted")
     args = ap.parse_args()
+    daw_receipt.CHECK = args.check
     try:
         text = open(args.spec, encoding="utf-8").read()
     except (OSError, UnicodeDecodeError) as exc:
@@ -641,20 +646,21 @@ def main():
     # Persisted, the checklist exists whether or not the model pastes it, and
     # the approval the user gives can point at a file instead of a claim.
     report_path = None
-    try:
-        report_path = re.sub(r"\.md$", "", os.path.abspath(args.spec)) + ".validation.md"
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(report + tail) + "\n```\n")
-        print(f"Report: {_repo_relative(report_path)}")
-    except OSError:
-        report_path = None
+    if not args.check:
+        try:
+            report_path = re.sub(r"\.md$", "", os.path.abspath(args.spec)) + ".validation.md"
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(report + tail) + "\n```\n")
+            print(f"Report: {_repo_relative(report_path)}")
+        except OSError:
+            report_path = None
 
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
-        print("Receipt: " + daw_receipt.shown(args.spec, "spec", sealed, args.tier,
-                                                           openspec=change))
+        print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
+                                       openspec=change))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
 

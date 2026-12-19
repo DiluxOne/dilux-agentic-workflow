@@ -36,9 +36,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 SELF = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SELF)
@@ -551,7 +553,7 @@ MUTATIONS = [
           "   automatically at the end of `daw-create-prd` via `daw-validate-prd`, which\n")),
     ("a PASSED validation stops leaving its receipt",
      edit("daw/scripts/validate_prd.py",
-          '        print("Receipt: " + daw_receipt.shown(args.prd, "prd", text, args.tier))',
+          '        print(daw_receipt.receipt_line(args.prd, "prd", text, args.tier))',
           "        pass")),
     ("the helper stops asking for the evidence the hook asks for",
      edit("daw/scripts/transition.py",
@@ -1280,8 +1282,8 @@ MUTATIONS = [
           "        sealed = text\n")),
     ("an OpenSpec change edited after its spec was approved keeps the approval",
      edit("daw/scripts/validate-transition.py",
-          '"validate_spec.py", "spec", sealer=_spec_sealed)',
-          '"validate_spec.py", "spec", sealer=None)')),
+          '                            sealer=_spec_sealed)',
+          '                            sealer=None)')),
     ("a state with no `what` unseals an approved OpenSpec change",
      edit("daw/scripts/validate-transition.py",
           "        return daw_receipt.sealed_text(path, text, root), None\n",
@@ -2025,8 +2027,8 @@ MUTATIONS = [
      edit("daw/scripts/validate_tests.py", "    if dupes:", "    if False:")),
     ("a PASSED SAST validation stops leaving its receipt",
      edit("daw/scripts/validate_sast.py",
-          '        print("Receipt: "\n'
-          '              + daw_receipt.shown(args.report, "sast", text, args.tier, asof=today.isoformat()))',
+          '        print(daw_receipt.receipt_line(args.report, "sast", text, args.tier, '
+          'asof=today.isoformat()))',
           "        pass")),
     ("a receipt is written and nothing records that a validator wrote it",
      edit("daw/scripts/daw_receipt.py",
@@ -2901,8 +2903,8 @@ MUTATIONS = [
     # ── The tiers that are not FEATURE ──────────────────────────────────────
     ("the define gate looks only for a PRD, so QUICK-FIX cannot leave DEFINE",
      edit("daw/scripts/validate-transition.py",
-          '    return _receipt_missing(root, state, "define", "prd", "prd", ("prd", "fix"),',
-          '    return _receipt_missing(root, state, "define", "prd", "prd", ("prd",),')),
+          '               "places": (("prd", "prd"), ("prd", "fix"), ("specs", "rca"))},',
+          '               "places": (("prd", "prd"), ("specs", "rca"))},')),
     ("the define gate forgets the FIX tier's root cause analysis",
      edit("daw/scripts/validate-transition.py",
           '    if (state.get("tier") or "") == "FIX":', "    if False:")),
@@ -3217,9 +3219,9 @@ MUTATIONS = [
     ("a validator that passes stops leaving the receipt its gate looks for",
      edit("daw/scripts/daw_receipt.py",
           '    with open(os.path.join(sess, name), "w", encoding="utf-8") as fh:\n'
-          "        fh.write(filename + \"\\n\")",
+          "        fh.write(body)",
           '    with open(os.path.join(sess, \"x-\" + name), "w", encoding="utf-8") as fh:\n'
-          "        fh.write(filename + \"\\n\")")),
+          "        fh.write(body)")),
     ("an agent disappears from the tree and the pinned count says nothing",
      delete("agents/daw-arch-auditor.md")),
     ("a skill disappears from the tree and the pinned count says nothing",
@@ -3908,7 +3910,7 @@ MUTATIONS = [
           'ap.add_argument("--tier", default="FEATURE")')),
     ("the receipt stops recording which rules earned it",
      edit("daw/scripts/daw_receipt.py",
-          '        if tier:\n            fh.write("tier: %s\\n" % tier)', "        pass")),
+          '    if tier:\n        body += "tier: %s\\n" % tier', "    pass")),
     ("the gate stops asking whether the receipt's tier is the ticket's tier",
      edit("daw/scripts/validate-transition.py",
           '        if stamped and state.get("tier") and stamped != state.get("tier"):',
@@ -4059,11 +4061,12 @@ MUTATIONS = [
           r'for m in re.finditer(r"\b([FW]-[A-Z]+)-0*1\s+to\s+\1-(\d+)\b", body):')),
     ("the SAST receipt stops recording the clock its suppressions were aged against",
      edit("daw/scripts/validate_sast.py",
-          "              + daw_receipt.shown(args.report, \"sast\", text, args.tier, asof=today.isoformat()))",
-          "              + daw_receipt.shown(args.report, \"sast\", text, args.tier))")),
+          "        print(daw_receipt.receipt_line(args.report, \"sast\", text, args.tier, "
+          "asof=today.isoformat()))",
+          "        print(daw_receipt.receipt_line(args.report, \"sast\", text, args.tier))")),
     ("the gate stops asking which day the receipt was earned against",
      edit("daw/scripts/validate-transition.py",
-          "        if asof and asof != today:", "        if False:")),
+          "        if asof and asof != today and not ASOF_RECHECKED:", "        if False:")),
     ("the write gate stops refreshing the marker, so a long session expires under five of six tools",
      edit("daw/scripts/hook-gate.py",
           '    _touch_marker(args.repo, event.get("session_id") or event.get("sessionId"))\n', "")),
@@ -4618,8 +4621,9 @@ MUTATIONS = [
           '            or digest(org[1], rep[1]) != expected["digest"] \\\n', "")),
     ("a recorded config whose effective was edited is read",
      edit("daw/scripts/daw_config.py",
-          '    if _without_retired(rec.get("effective")) != _jsonable(effective) \\\n'
-          '            or _without_retired(rec.get("origin")) != origin:\n',
+          '    if _without_retired(rec.get("effective")) != _without(_jsonable(effective), added) \\\n'
+          '            or _without_retired(rec.get("origin")) != {k: v for k, v in origin.items()\n'
+          '                                                       if k not in added}:\n',
           "    if False:\n")),
     ("a ticket past CLASSIFY reads the live config instead of its record",
      edit("daw/scripts/daw_config.py", "    held = _ticket_config(repo)\n",
@@ -4730,6 +4734,122 @@ MUTATIONS = [
      edit("daw/scripts/transition.py",
           "    code, _, err = _git(root, \"commit\", \"--only\", \"-m\", msg, \"--\", rel, timeout=120)",
           "    code, _, err = _git(root, \"commit\", \"-m\", msg, timeout=120)")),
+    # #106: tickets are born in the registry. One fault per rule, each killed
+    # by tests/test_daw_new.py, test_ticket_registry_gate.py or
+    # test_ticket_record_hook.py (C10).
+    ("daw new reuses the highest number instead of taking the next",
+     edit("daw/scripts/daw_tickets.py",
+          "    return \"%s-%03d\" % (prefix, (max(nums) if nums else 0) + 1)",
+          "    return \"%s-%03d\" % (prefix, (max(nums) if nums else 1))")),
+    ("daw new gives up on a push that lost a race instead of retrying",
+     edit("daw/scripts/daw_tickets.py",
+          "    if any(m in said for m in _MOVED):\n        return \"moved\"",
+          "    if False:\n        return \"moved\"")),
+    ("daw new retries a push the remote refused for good",
+     edit("daw/scripts/daw_tickets.py",
+          "        if last != \"moved\":\n            break",
+          "        if False:\n            break")),
+    ("daw new forces its push over another clone's record",
+     edit("daw/scripts/daw_tickets.py",
+          "    code, out, err = _git(root, \"push\", \"--porcelain\", remote,",
+          "    code, out, err = _git(root, \"push\", \"--force\", \"--porcelain\", remote,")),
+    ("daw new reads an unreachable origin as an empty registry",
+     edit("daw/scripts/daw_tickets.py",
+          "    if code == 2:\n        return False\n    raise Failed(",
+          "    if code != 0:\n        return False\n    raise Failed(")),
+    ("daw new opens the issue before it knows the record has somewhere to go",
+     edit("daw/scripts/daw_tickets.py",
+          "    tip = ensure(root, remote, ref)          # reachable, or Failed: before any issue opens\n",
+          "    try:\n        tip = ensure(root, remote, ref)\n    except Failed:\n        tip = None\n")),
+    ("a failure after the issue opened, other than a refused push, does not name the issue",
+     edit("daw/scripts/daw_tickets.py",
+          "        if opened is not None:\n"
+          "            raise _opened_but(opened, str(why), tier, title) from None\n",
+          "        if False:\n"
+          "            raise _opened_but(opened, str(why), tier, title) from None\n")),
+    ("daw new opens the issue before it knows git can sign the record as someone",
+     multi(edit("daw/scripts/daw_tickets.py",
+                "    author = _author(root)                   # a missing git identity fails before anything\n",
+                "    author = None\n"),
+           edit("daw/scripts/daw_tickets.py",
+                "render(_record(root, ticket, tier, title, url, author), path)",
+                "render(_record(root, ticket, tier, title, url, author or _author(root)), path)"))),
+    ("daw new --issue opens another issue instead of reading the one named",
+     edit("daw/scripts/daw_tickets.py",
+          "        if issue is not None:\n            got, why = forge.issue_view(home, str(issue))",
+          "        if False:\n            got, why = forge.issue_view(home, str(issue))")),
+    ("a family member opens its ticket's issue in its own repository, not the workspace's",
+     edit("daw/scripts/daw_tickets.py",
+          "        home = issue_home(root)              # a family's issues are the workspace's\n",
+          "        home = root\n")),
+    ("daw new writes a second record for an issue that has one",
+     edit("daw/scripts/daw_tickets.py",
+          "        if taken:\n            raise Failed(\"issue %s already has a record",
+          "        if False:\n            raise Failed(\"issue %s already has a record")),
+    ("daw new --issue under another tier writes a second ticket for the issue",
+     edit("daw/scripts/daw_tickets.py",
+          "        taken = issue_taken(names_at(root, tip), number)\n",
+          "        taken = \"%s.md\" % ticket if \"%s.md\" % ticket in names_at(root, tip) else None\n")),
+    ("a title with a `|` or a newline reaches the record",
+     edit("daw/scripts/daw_tickets.py",
+          "    if \"\\n\" in title or \"\\r\" in title or \"|\" in title:",
+          "    if False:")),
+    ("a record's table is read without its rules",
+     edit("daw/scripts/daw_tickets.py",
+          "    _check_parts(parts, rows_at, where)\n    header[\"parts\"] = parts",
+          "    header[\"parts\"] = parts")),
+    ("a record's header is read without its schema",
+     edit("daw/scripts/daw_tickets.py",
+          "    _check_header(header, where)\n    _check_id(header[\"id\"], header[\"tier\"], \"%s:1\" % where)",
+          "    _check_id(header[\"id\"], header[\"tier\"], \"%s:1\" % where)")),
+    ("one broken record blocks daw new for everyone",
+     edit("daw/scripts/daw_tickets.py",
+          "    load_all(root, tip, broken)\n",
+          "    load_all(root, tip)\n")),
+    ("daw new skips a broken record without naming it",
+     edit("daw/scripts/daw_tickets.py",
+          "    for bad in broken:\n        print(",
+          "    for bad in []:\n        print(")),
+    ("a record filed under another ID is read as that ID's",
+     edit("daw/scripts/daw_tickets.py",
+          "    if \"%s.md\" % rec[\"id\"] != os.path.basename(path):",
+          "    if False:")),
+    ("the gate lets an ID with no record leave CLASSIFY",
+     edit("daw/scripts/validate-transition.py",
+          "    if rec is None:\n        return (\"leaving CLASSIFY with %s: %s has no ticket record",
+          "    if False:\n        return (\"leaving CLASSIFY with %s: %s has no ticket record")),
+    ("the hook lets a Write leave CLASSIFY with an ID that has no record",
+     edit("daw/scripts/validate-transition.py",
+          "            reason = _check_ticket_registered(root, old_state, new_state, state_path)\n",
+          "            reason = None\n")),
+    ("transition.py judges the registry without fetching it",
+     edit("daw/scripts/transition.py",
+          "                daw_tickets.fetch(_root)\n",
+          "                pass\n")),
+    ("transition.py lets an ID with no record leave CLASSIFY",
+     edit("daw/scripts/transition.py",
+          "            if _reason:\n                print(\"daw-transition: %s%s\" % (",
+          "            if False:\n                print(\"daw-transition: %s%s\" % (")),
+    ("a Write of a ticket record is not sent to daw new",
+     edit("daw/scripts/validate-transition.py",
+          "    if _is_ticket_record(rel):\n        return (",
+          "    if False:\n        return (")),
+    ("the agent may write the registry branch through the shell",
+     edit("daw/scripts/hook-gate.py",
+          "    return bool(_REGISTRY_WRITE.search(command or \"\"))",
+          "    return False")),
+    ("a quoted ref slips past the hook's registry-write check",
+     edit("daw/scripts/hook-gate.py",
+          "_REGISTRY_REF = r\"[\\\"']?(?:\\+?",
+          "_REGISTRY_REF = r\"(?:\\+?")),
+    ("git's shorthand destination `remotes/origin/daw/tickets` slips past the hook",
+     edit("daw/scripts/hook-gate.py",
+          "    r\"fetch\\b[^|;&]*:[\\\"']?(?:(?:refs/)?(?:heads|remotes/[^\\s/]+)/)?daw/tickets",
+          "    r\"fetch\\b[^|;&]*:[\\\"']?refs/(?:heads|remotes/[^\\s/]+)/daw/tickets")),
+    ("/daw-init leaves a missing registry branch missing",
+     edit("daw/scripts/daw_init.py",
+          "        if not existed:\n            daw_tickets.ensure(repo, remote, ref)\n",
+          "        if False:\n            daw_tickets.ensure(repo, remote, ref)\n")),
     # #103: a ticket's proof lives in its folder. One fault per check that
     # moved, each killed by tests/test_ticket_proof.py and the #102 tests (C9).
     ("a validator writes its receipt to .daw-sessions/ on a ticket's branch",
@@ -4900,6 +5020,112 @@ MUTATIONS = [
      edit("daw/scripts/validate_verify.py",
           "        for level, msg in daw_tests.verify_findings(_root, _tk, spec_text):\n",
           "        for level, msg in []:\n")),
+    # #105: `daw verify`, the pull request check. One fault per check (V0-V5),
+    # per thing `--check` must not write, and per piece it leans on; each is
+    # killed by tests/test_daw_verify.py, test_validators.py or test_ci_templates.py.
+    ("verify lets a branch that names no ticket pass",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V0-no-ticket", PASS if allowed is True else FAIL, subject,',
+          '        run.add("V0-no-ticket", PASS, subject,')),
+    ("verify passes a receipt that is not the one its validator computes",
+     edit("daw/scripts/daw_verify.py",
+          '    if differs:\n        run.add("V1-receipt", FAIL,',
+          '    if False:\n        run.add("V1-receipt", FAIL,')),
+    ("verify does not read a validator's failure on the committed artifact as a failure",
+     edit("daw/scripts/daw_verify.py", "    if out.returncode == 2:\n", "    if False:\n")),
+    ("verify re-runs SAST without the day it is asked on",
+     edit("daw/scripts/daw_verify.py",
+          '        argv += ["--today", today.isoformat()]\n', "        pass\n")),
+    ("verify passes a gate the state claims with no receipt",
+     edit("daw/scripts/daw_verify.py",
+          '            if reason:\n                run.add("V2-gate", FAIL, gate,',
+          '            if False:\n                run.add("V2-gate", FAIL, gate,')),
+    ("verify passes a receipt no validator is recorded as writing",
+     edit("daw/scripts/daw_verify.py",
+          "        why = vt._receipt_unwitnessed(root, name, ticket)\n",
+          "        why = None\n")),
+    ("verify refuses a SAST receipt for the day it was earned",
+     edit("daw/scripts/daw_verify.py",
+          "    vt.ASOF_RECHECKED = True        # V1 re-ran SAST against the day asked on\n",
+          "    vt.ASOF_RECHECKED = False\n")),
+    ("verify passes a journal that is not the state's history",
+     edit("daw/scripts/daw_verify.py",
+          "        if mine is not None and rec is not None and vt._same_entry(mine, rec):\n",
+          "        if True:\n")),
+    ("verify passes a run that does not replay",
+     edit("daw/scripts/daw_verify.py",
+          "        vt.replay_run(state_path, vt._load_graph(GRAPH), state)\n",
+          "        pass\n")),
+    ("verify passes a history.md that is not the journal's",
+     edit("daw/scripts/daw_verify.py",
+          "    differs = vt.history_disagrees(state_path)\n", "    differs = None\n")),
+    ("verify passes an edited recorded config",
+     edit("daw/scripts/daw_verify.py",
+          '        effective = daw_config.verify_record(root, ticket, state.get("config"))\n',
+          "        effective = None\n")),
+    ("verify asks the forge with a recorded workspace that is not {slug, sha}",
+     edit("daw/scripts/daw_verify.py",
+          '    if not isinstance(ws, dict) or not isinstance(ws.get("slug"), str) \\\n'
+          '            or not isinstance(ws.get("sha"), str):\n',
+          "    if False:\n")),
+    ("verify passes a workspace commit the forge does not have",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V4-config", FAIL, "%s@%s" % (slug, sha),\n'
+          '                "the forge says the workspace has no commit',
+          '        run.add("V4-config", PASS, "%s@%s" % (slug, sha),\n'
+          '                "the forge says the workspace has no commit')),
+    ("verify passes when the forge cannot be asked",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V4-config", NO_VERDICT, "%s@%s" % (slug, sha),',
+          '        run.add("V4-config", PASS, "%s@%s" % (slug, sha),')),
+    ("a workspace repo the token cannot read reads as no such commit",
+     edit("daw/scripts/forge.py",
+          '    raw, why = _gh_api(["repos/%s" % slug], cwd)\n    if raw is None:\n        return NO_VERDICT\n'
+          '    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha)',
+          '    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha)')),
+    ("gh's no-such-commit reads as no verdict",
+     edit("daw/scripts/forge.py",
+          '    if why == "absent" or (why and "HTTP 422" in why):\n        return NO_COMMIT',
+          '    if why == "absent" or (why and "HTTP 422" in why):\n        return NO_VERDICT')),
+    ("verify lets a legacy ticket pass where the config forbids it",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V5-legacy", PASS if allowed is True else FAIL, daw_state.LEGACY_STATE,',
+          '        run.add("V5-legacy", PASS, daw_state.LEGACY_STATE,')),
+    ("a validator under --check still writes its receipt and journal line",
+     edit("daw/scripts/daw_receipt.py",
+          "    name = compute(*args, **kwargs)[0] if CHECK else write(*args, **kwargs)\n",
+          "    name = write(*args, **kwargs)\n")),
+    ("a validator under --check still writes its report",
+     edit("daw/scripts/validate_spec.py",
+          "    if not args.check:\n        try:\n            report_path",
+          "    if True:\n        try:\n            report_path")),
+    ("a detached checkout ignores the branch verify names",
+     edit("daw/scripts/daw_state.py",
+          '    return named if _BRANCH_NAME.match(named) and ".." not in named else None\n',
+          "    return None\n")),
+    ("the GitHub template checks the pull request out without its history",
+     edit("daw/ci/github-actions.yml", "          fetch-depth: 0\n",
+          "          fetch-depth: 1\n")),
+    ("the Azure template hands the pipeline a secret beyond its own token",
+     edit("daw/ci/azure-pipelines.yml", "      AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)\n",
+          "      AZURE_DEVOPS_EXT_PAT: $(ADO_PAT)\n")),
+    ("the baseline keeps a ✗ without the lines that say which test failed",
+     edit("scripts/mutate.py", "        report.append(ln[depth:].rstrip())\n",
+          "        pass\n", last=True)),
+    ("the fast layer's ✗ no longer prints pytest's FAILED lines before its tail",
+     edit("scripts/verify_install.sh",
+          "    printf '%s\\n' \"$PYTEST_OUT\" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'\n",
+          "")),
+    ("the boot's local `git remote` spends the forge's network budget again",
+     edit("daw/scripts/session-boot.py", "text=True, timeout=GIT_TIMEOUT)\n",
+          "text=True, timeout=timeout)\n")),
+    ("the fast layer's flake check exits green with a test that failed one run in N",
+     edit("scripts/mutate.py", "'daw-flake-fast-<n>.log')}\")\n    return 1\n",
+          "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
+    ("the fast layer's 50 runs in CI go back to 50 in every shard",
+     edit(".github/workflows/mutations.yml",
+          "if: github.event_name == 'pull_request' && matrix.shard <= 10",
+          "if: github.event_name == 'pull_request'")),
 ]
 
 
@@ -4909,6 +5135,41 @@ MUTATIONS = [
 # slower run as a different run.
 HAVE_PYTEST = subprocess.run([sys.executable, "-c", "import pytest"],
                              capture_output=True).returncode == 0
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_MARKS = ("✓", "✗", "–", "—")
+
+
+def failure_report(stdout):
+    """Each `✗` of a `verify_install.sh` run, with the lines printed under it.
+
+    A check that fails prints its details indented beneath its mark (the fast
+    layer prints pytest's FAILED/ERROR lines and its tail there). The block of
+    a `✗` runs until the next mark or a line no deeper than the mark itself.
+    ANSI colours are stripped; the mark line comes out stripped, its details
+    keep their indentation relative to it.
+    """
+    report, depth = [], None
+    for raw in stdout.splitlines():
+        ln = _ANSI.sub("", raw)
+        body = ln.lstrip()
+        indent = len(ln) - len(body)
+        if body.startswith(_MARKS):
+            depth = None
+            if body.startswith("✗"):
+                report.append(body.rstrip())
+                depth = indent
+            continue
+        if depth is None:
+            continue
+        if not body:
+            continue
+        if indent <= depth:
+            depth = None
+            continue
+        report.append(ln[depth:].rstrip())
+    return report
 
 
 def baseline():
@@ -4948,6 +5209,8 @@ def baseline():
         if fast is not None and fast.returncode != 0:
             print("`tests/` does not pass on an UNMUTATED copy of this tree, and the runner "
                   "takes a kill\nfrom it. Nothing was injected. pytest said:\n")
+            for ln in [l for l in fast.stdout.splitlines() if l.startswith(("FAILED ", "ERROR "))]:
+                print("  " + ln)
             for ln in [l for l in (fast.stdout + fast.stderr).splitlines() if l.strip()][-15:]:
                 print("  " + ln)
             return 1
@@ -4958,20 +5221,19 @@ def baseline():
         print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
               "below would\nbe recorded as caught without being examined. Nothing was "
               "injected. The suite said:\n")
-        # The ✗ lines FIRST, and then the tail. The baseline does not stop at
-        # the first failure — it has to be able to say "the suite passes",
-        # which is a statement about every check — so what failed can sit four
-        # hundred lines from the end, and the tail alone says "something
-        # failed" without saying what. That is exactly what this whole file is
-        # trying to prevent.
-        out = r.stdout + r.stderr
-        marks = [re.sub(r"\x1b\[[0-9;]*m", "", ln).strip()
-                 for ln in r.stdout.splitlines()
-                 if re.sub(r"\x1b\[[0-9;]*m", "", ln).lstrip().startswith("✗")]
-        for ln in marks:
+        # Each ✗ FIRST, with the lines printed under it, and then the tail. The
+        # baseline does not stop at the first failure — it has to be able to
+        # say "the suite passes", which is a statement about every check — so
+        # what failed can sit four hundred lines from the end, and the tail
+        # alone says "something failed" without saying what. The bare ✗ line
+        # was not enough either: it names the check, and the check's own words
+        # (pytest's FAILED line, for the fast layer) are what say WHICH test.
+        report = failure_report(r.stdout)
+        for ln in report:
             print("  " + ln)
-        if marks:
+        if report:
             print()
+        out = _ANSI.sub("", r.stdout + r.stderr)
         tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
         for ln in tail:
             print("  " + ln)
@@ -5072,11 +5334,16 @@ def flake_check(rounds, jobs):
             # ✗…"), and searching for it at any position reported that green
             # check as noise in 24 of 24 runs. The very defect this mode exists
             # to measure, committed by the mode.
-            bad_lines = []
-            for ln in r.stdout.splitlines():
-                clean = re.sub(r"\x1b\[[0-9;]*m", "", ln)
-                if clean.lstrip().startswith("✗"):
-                    bad_lines.append(clean.strip().lstrip("✗").strip())
+            # `failure_report` keeps each ✗ with the lines under it, so the
+            # summary can say WHICH test as well as which check (#139).
+            bad_lines, details, current = [], {}, None
+            for ln in failure_report(r.stdout):
+                if ln.startswith("✗"):
+                    current = ln.lstrip("✗").strip()
+                    bad_lines.append(current)
+                    details[current] = []
+                elif current is not None:
+                    details[current].append(ln.strip())
             # Kept, not discarded: the check's name says WHICH one failed and
             # not why, and the tree is deleted on leaving the `with`. Without
             # this, every red has to be hunted down again.
@@ -5084,17 +5351,19 @@ def flake_check(rounds, jobs):
                 keep = os.path.join(tempfile.gettempdir(), "daw-flake-%d.log" % n)
                 with open(keep, "w", encoding="utf-8") as fh:
                     fh.write(r.stdout + "\n----- stderr -----\n" + r.stderr)
-            return n, r.returncode, bad_lines
+            return n, r.returncode, bad_lines, details
 
-    seen = {}
+    seen, said = {}, {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for fut in concurrent.futures.as_completed([pool.submit(once, n)
                                                     for n in range(1, rounds + 1)]):
-            n, rc, bad_lines = fut.result()
+            n, rc, bad_lines, details = fut.result()
             mark = "\033[32m✓\033[0m" if rc == 0 else "\033[31m✗\033[0m"
             print(f"  {mark} corrida {n}", file=sys.stderr, flush=True)
             for ln in bad_lines:
                 seen.setdefault(ln, []).append(n)
+                said.setdefault(ln, [d for d in details.get(ln, [])
+                                     if d.startswith(("FAILED ", "ERROR "))])
 
     print(f"\n{'─' * 60}")
     if not seen:
@@ -5105,8 +5374,105 @@ def flake_check(rounds, jobs):
           f"fault is about themselves:")
     for ln, rounds_hit in sorted(seen.items(), key=lambda kv: -len(kv[1])):
         print(f"  · {len(rounds_hit)}/{rounds}  {ln[:96]}")
+        for d in said.get(ln, [])[:5]:
+            print(f"        {d[:160]}")
     print(f"\nThe full output of every red run was kept at "
           f"{os.path.join(tempfile.gettempdir(), 'daw-flake-<n>.log')}")
+    return 1
+
+
+def pytest_failures(output):
+    """`(test id, line)` for each FAILED/ERROR line of a `pytest -q -rfE` run."""
+    named = []
+    for ln in output.splitlines():
+        if ln.startswith(("FAILED ", "ERROR ")):
+            named.append((ln.split(" ", 1)[1].split(" - ", 1)[0].strip(), ln.strip()))
+    return named
+
+
+def flake_check_fast(rounds, jobs):
+    """`tests/` alone, N times, under the load of a mutation shard (#139).
+
+    The fast layer failed now and then on an unchanged tree, inside a shard,
+    where several copies of the whole suite run at once, and passed minutes
+    later on the same tree. So it is measured where it failed: `jobs` workers
+    run `pytest tests/` on fresh unmutated copies, `rounds` times in all, while
+    one unmutated `verify_install.sh` per worker keeps the machine as busy as a
+    shard does. Every red run is named by its tests, and one red run in N is
+    enough to exit non-zero: a test that fails one time in fifty is the defect
+    this exists to find, never noise to round away.
+    """
+    print(f"Measuring the fast layer: {rounds} runs of tests/ on an unmutated tree, "
+          f"{jobs} at a time, with {jobs} unmutated suite(s) running alongside.\n")
+    done = threading.Event()
+
+    def load():
+        while not done.is_set():
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = os.path.join(tmp, "daw")
+                shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+                p = subprocess.Popen(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
+                                     cwd=repo, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                while p.poll() is None:
+                    if done.wait(1):
+                        try:
+                            os.killpg(p.pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                        p.wait()
+            done.wait(0.5)
+
+    def once(n):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "daw")
+            shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            r = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "-rfE",
+                                "-p", "no:cacheprovider"],
+                               capture_output=True, text=True, cwd=repo,
+                               stdin=subprocess.DEVNULL)
+            out = r.stdout + r.stderr
+            if r.returncode != 0:
+                keep = os.path.join(tempfile.gettempdir(), "daw-flake-fast-%d.log" % n)
+                with open(keep, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+            named = pytest_failures(r.stdout)
+            if r.returncode != 0 and not named:
+                tail = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
+                named = [("tests/ (exit %d, no test named)" % r.returncode, tail[0].strip())]
+            return n, r.returncode, named
+
+    loaders = [threading.Thread(target=load, daemon=True) for _ in range(jobs)]
+    for t in loaders:
+        t.start()
+    seen, said, green = {}, {}, 0
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            for fut in concurrent.futures.as_completed([pool.submit(once, n)
+                                                        for n in range(1, rounds + 1)]):
+                n, rc, named = fut.result()
+                green += rc == 0
+                mark = "\033[32m✓\033[0m" if rc == 0 else "\033[31m✗\033[0m"
+                print(f"  {mark} run {n}", file=sys.stderr, flush=True)
+                for test, line in named:
+                    seen.setdefault(test, []).append(n)
+                    said.setdefault(test, line)
+    finally:
+        done.set()
+        for t in loaders:
+            t.join()
+
+    print(f"\n{'─' * 60}")
+    print(f"{green}/{rounds} green runs of tests/ under the load of {jobs} unmutated suite(s).")
+    if not seen and green == rounds:
+        return 0
+    print(f"{len(seen)} test(s) failed on an UNMUTATED tree:")
+    for test, runs in sorted(seen.items(), key=lambda kv: -len(kv[1])):
+        print(f"  · {len(runs)}/{rounds}  {test}")
+        print(f"        {said[test][:200]}")
+    print(f"\nThe full output of every red run was kept at "
+          f"{os.path.join(tempfile.gettempdir(), 'daw-flake-fast-<n>.log')}")
     return 1
 
 
@@ -5487,6 +5853,10 @@ def main():
                     help="run the suite UNMUTATED N times at the concurrency of --jobs and "
                          "name every check that fails: a spurious red does not get lost, it "
                          "turns into a kill")
+    ap.add_argument("--fast-layer", action="store_true",
+                    help="with --flake-check: run tests/ alone N times, with one unmutated "
+                         "suite per job running alongside for a shard's load, and name "
+                         "every test that fails")
     ap.add_argument("--no-fast", action="store_true",
                     help="do not ask tests/ first: every fault pays for the entire suite. "
                          "Needed for the kill map, which asks WHICH check kills each one "
@@ -5529,9 +5899,13 @@ def main():
     if args.plan_shards:
         return plan_shards(len(MUTATIONS))
 
+    if args.fast_layer and not args.flake_check:
+        raise SystemExit("--fast-layer is a way to run --flake-check; give it with --flake-check N")
     if args.flake_check:
-        return flake_check(args.flake_check,
-                           args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2)))
+        jobs = args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2))
+        if args.fast_layer:
+            return flake_check_fast(args.flake_check, jobs)
+        return flake_check(args.flake_check, jobs)
 
     if args.only and args.shard:
         raise SystemExit("--only and --shard both pick what runs; use one")
