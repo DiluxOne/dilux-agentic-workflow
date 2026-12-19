@@ -521,3 +521,47 @@ def test_c8_the_closeout_after_the_pull_request_releases_with_one_commit(tmp_pat
     # The closing write stays in the working tree, as before.
     assert json.loads((a / rel).read_text())["phase"] == "IDLE"
     assert git(a, "diff", "--cached", "--name-only") == ""
+
+
+# ── C9: the suite stands in for origin and two machines, and every rule has a
+#        fault it catches ─────────────────────────────────────────────────────
+
+RULES_104 = (
+    "the push of the ticket branch is forced",
+    "a failed push is taken as landed without re-reading origin",
+    "a rejected push leaves its local commit behind",
+    "the lease ignores the clock tolerance",
+    "a reused process id is not told apart by its start time",
+    "a live owner's ticket is taken with --orphan",
+    "a take over commits no checkpoint of the leftovers",
+    "a take over records no attempt",
+    "the release leaves the heartbeat ref on origin",
+    "the hooks let a session that is not the owner move the ticket",
+)
+
+
+def test_c9_every_rule_has_a_mutation_in_the_list():
+    import re
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_104 if r not in listed]
+    assert not missing, "rules of #104 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_c9_the_tests_use_a_bare_origin_two_clones_and_fakes_and_no_model():
+    import re
+    for name in ("test_ticket_lease.py", "test_ticket_push.py"):
+        with open(os.path.join(ROOT, "tests", name), encoding="utf-8") as fh:
+            src = fh.read()
+        assert '"init", "-q", "--bare"' in src, name
+        assert src.count("clone(tmp_path, origin,") >= 2 or "two_machines" in src, name
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src), name
+    with open(__file__, encoding="utf-8") as fh:
+        src = fh.read()
+    # The clock and the process table are passed in, never read from the
+    # environment, and the module has no switch that fakes them.
+    assert "class Clock" in src and "class Procs" in src
+    with open(os.path.join(SCRIPTS, "daw_lease.py"), encoding="utf-8") as fh:
+        lease = fh.read()
+    assert "os.environ.get(" not in lease and "getenv(" not in lease
