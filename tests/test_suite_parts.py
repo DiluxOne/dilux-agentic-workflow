@@ -311,6 +311,26 @@ def test_c3_a_test_part_with_a_file_that_runs_no_test_fails(tmp_path):
     assert any("tests/test_a.py ran no test" in o.stdout for o in outs)
 
 
+def test_c3_a_part_whose_junit_file_is_cut_short_fails_with_pytests_output(tmp_path):
+    """A JUnit file cut short (a killed or crashed pytest) is no report of what
+    ran: the part fails naming it, after printing what pytest said, never with
+    a traceback of the XML parser."""
+    suite, script, _ = fixture_tree(tmp_path)
+    (tmp_path / "tests" / "conftest.py").write_text(
+        "def pytest_unconfigure(config):\n"
+        "    path = getattr(config.option, 'xmlpath', None)\n"
+        "    if path:\n"
+        "        open(path, 'w').write('<testsuite><testcase')\n"
+        "    print('PYTEST-SAID-THIS')\n")
+    outs = [shards_cli("--suite", str(suite), "--run-tests", "%d/2" % i, script=str(script))
+            for i in (1, 2)]
+    for o in outs:
+        assert o.returncode == 1, o.stdout + o.stderr
+        assert "Traceback" not in o.stderr, o.stderr
+        assert "PYTEST-SAID-THIS" in o.stdout, o.stdout
+        assert "JUnit" in o.stdout, o.stdout
+
+
 # ── C4: a new test file is in one part, with no list edited by hand ─────────
 
 def parts_cli(suite, script, p):
@@ -494,6 +514,7 @@ RULES_173 = [
     "the suite's cover reads past a guard that ran in two parts",
     "a part of tests/ passes with a file that ran no test",
     "the slow-shard warning loses the shard's slowest unit",
+    "a part of tests/ reads a JUnit file cut short as a report of nothing, and says not why",
 ]
 
 

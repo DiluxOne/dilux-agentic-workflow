@@ -464,8 +464,16 @@ def run_tests(spec, suite, record):
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                             "--rootdir", root, "-o", "junit_family=xunit1", "--junitxml", xml,
                             "--", *files], cwd=root, capture_output=True, text=True, env=env)
-        cases = list(ET.parse(xml).iter("testcase")) if os.path.isfile(xml) else []
+        unreadable = None
+        try:
+            cases = list(ET.parse(xml).iter("testcase")) if os.path.isfile(xml) else []
+        except ET.ParseError as err:
+            cases, unreadable = [], err
     sys.stdout.write(r.stdout + r.stderr)
+    if unreadable is not None:
+        # A JUnit file cut short (pytest killed or crashed) says nothing of what ran.
+        print("part %s of tests/: pytest's JUnit file is unreadable (%s)" % (spec, unreadable))
+        return 1
     ran, secs, bad = {f: 0 for f in files}, {f: 0.0 for f in files}, 0
     if cases:
         for case in cases:
