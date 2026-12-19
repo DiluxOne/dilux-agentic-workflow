@@ -303,9 +303,10 @@ The rules it works by:
 
 - **A missing dependency is a failure, not a skip.** A skip prints as a green ✓
   and lowers the total, and nobody can eyeball a total they never memorised.
-- **The total is pinned** (`EXPECT_CHECKS`), and the last check settles the
-  account. Several environment conditions can otherwise delete checks in
-  silence.
+- **The total is declared** (in `scripts/totals.d/`, see
+  [Declaring a check or a mutation](#declaring-a-check-or-a-mutation)), and the
+  last check settles the account. Several environment conditions can otherwise
+  delete checks in silence.
 - **Counts of the payload are pinned too.** Counting the source and comparing it
   to itself can never notice a deleted skill.
 - **Drive the entry point, not the library.** If production calls it, the test
@@ -341,9 +342,9 @@ honest answer to "are we covered", and it is usually worse than it feels.
 Two traps worth knowing about, because both produced a figure that was wrong in
 the flattering direction:
 
-- **A stale `EXPECT_CHECKS` makes everything look caught.** If the pinned total
-  is out of date, every run fails on that check alone, so every mutation reads
-  as killed. Re-pin the total before trusting a score.
+- **A stale declared total makes everything look caught.** If the totals in
+  `scripts/totals.d/` are out of date, every run fails on that check alone, so
+  every mutation reads as killed. Declare the change before trusting a score.
 - **A mutation can be refused for the wrong reason.** Replacing `realpath` with
   `abspath` survived because the test path was rejected by the source guard
   before path resolution mattered at all. A check has to fail for ONE reason,
@@ -437,13 +438,13 @@ pinned check count of `verify_install.sh`, one layer up.
 under a 15-minute limit it grew into: 13–14 minutes on macOS, and a pull request that broke
 nothing was cancelled at 15. It is cut into **units** now: each `section` of `verify_install.sh`
 (the three that build one fixture while checking it, the shared gate, the steps prose and the
-family index, are one unit, `gate`) sits behind `if unit <id>; then … fi`, and the `UNITS` table at
-the top of the file pins every unit to the checks it owes. The pins add up to `EXPECT_CHECKS`, or
-the suite refuses to start.
+family index, are one unit, `gate`) sits behind `if unit <id>; then … fi`, and every unit is
+pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum of the pins.
 
-- **Adding a check** means pinning it twice, on purpose: one more in its unit's line of `UNITS`,
-  and one more in `EXPECT_CHECKS`. A new section is a new unit: its own `if unit <id>; then`, its
-  own line in `UNITS`.
+- **Adding a check** means declaring it in its unit: `checks <unit> +1` in
+  `scripts/totals.d/<issue>.txt`. A new section is a new unit: its own `if unit <id>; then`, and
+  `checks <new-unit> +<n>` in the same file. See
+  [Declaring a check or a mutation](#declaring-a-check-or-a-mutation).
 - **A unit stands alone.** In a shard the units before it may not run, so anything a unit uses
   from another — an install, a repo, a helper — comes from a `need_*` fixture in the prelude
   (`need_fsm`, `need_all`, `need_vp_docs`, `need_sb2`), built once per run, on first use, and
@@ -466,6 +467,42 @@ the suite refuses to start.
   `suite_shards.py --cover` over that system's reports, which fails, naming the unit, when a unit
   ran in no shard, in two, or with a count other than its pin. Branch protection lists the same
   four names it always did, whatever N is.
+
+### Declaring a check or a mutation
+
+The suite's totals (the checks each unit owes, and the length of the mutation list) are declared,
+never counted from what is there: counting the source and comparing it to itself cannot notice a
+deleted check. They used to be three lines at the top of `verify_install.sh` (`EXPECT_CHECKS=`,
+`EXPECT_MUTATIONS=`, a `UNITS` table), and every pull request that added a check edited the same
+lines, so any two open at once conflicted on a number neither side had right (#144). They live in
+`scripts/totals.d/` now, the way `changelog.d/` holds the changelog:
+
+- `base.txt` holds the totals of the day they moved there. Never edit it.
+- `<issue>.txt`, one per issue, holds what that issue changed, one line each, and only that pull
+  request writes it:
+
+  ```text
+  # #201: the gate refuses a stale receipt
+  checks gate +2
+  mutations +1
+  checks new-unit +4
+  checks gate -1 "a stale receipt is reported as missing": merged into the check above
+  mutations -1 "the receipt's date is never read": the code it broke is gone
+  ```
+
+  An addition is `+<n>`. A removal is `-<n>` and must say **what** it removed, in quotes (for a
+  mutation, its description as `mutate.py --list` printed it, one per line), and **why**, after the
+  colon; a removal without both is refused, and so is a mutation declared removed that is still in
+  the list. `#` comments and blank lines are allowed; any other line, or any file not named
+  `base.txt` or `<digits>.txt`, stops the suite before its first check.
+
+`scripts/suite_totals.py` adds them up and prints the totals; `verify_install.sh` and
+`suite_shards.py` take them from it and from nowhere else. It reads no environment variable: a
+total the environment could set is not a pinned total. If the suite finds a number other than the
+one declared, per unit or in total, or a mutation list of another length, it fails and prints
+both: declare the change, or find what went missing. A pull request written before #144 that
+edits the old lines conflicts once more, on lines that are gone; keep `main`'s side and write its
+numbers as its own file.
 
 ### What still cannot be automated
 
