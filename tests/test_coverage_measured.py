@@ -288,3 +288,38 @@ def test_c1_an_absolute_path_in_the_report_is_read_as_the_repository_s_file(proj
     write(project, "cov-fixture.info", lcov(files))
     green(project)
     assert list(receipt(project)["files"]) == ["src/parser.py"]
+
+
+# ── C2: the model says 95%, the report 60%: refused, naming the lines ────────
+
+def test_c2_measured_60_against_a_model_s_95_is_refused_naming_the_lines(project):
+    head_report(project, uncovered=(9, 10))
+    green(project)
+    code, rows, _ = verify(project, model=MODEL_SAYS)
+    assert code == 2
+    refused = [r for r in rows if "❌" in r]
+    assert refused, rows
+    text = refused[0]
+    assert "60%" in text and "3/5" in text and "90%" in text, rows
+    assert "src/parser.py: 9-10" in text, rows
+    assert "95" not in text, rows
+
+
+def test_c2_the_floor_is_the_project_s_when_it_sets_one(project):
+    head_report(project, uncovered=(9, 10))
+    write(project, ".daw/config.yml", config_text(floor=95))
+    green(project)
+    _, rows, _ = verify(project)
+    assert any("❌" in r and "floor of 95%" in r for r in rows), rows
+    # A floor the change reaches passes.
+    write(project, ".daw/config.yml", config_text(floor=60))
+    assert not any("❌" in r and "under the floor" in r for r in verify(project)[1])
+
+
+def test_c2_uncovered_lines_outside_the_change_do_not_count_against_it(project):
+    # Line 2 existed at the base: not covered now, but the change's lines are.
+    head_report(project, uncovered=(2,))
+    green(project)
+    got = receipt(project)
+    assert got["change"]["covered"] == 5 and got["change"]["coverable"] == 5
+    assert got["change"]["uncovered"] == {}
