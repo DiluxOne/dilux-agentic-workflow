@@ -117,8 +117,17 @@ def daw_list(cwd, *args):
                           capture_output=True, text=True, cwd=str(cwd))
 
 
-def rows(root, **kw):
+def module():
+    """`daw_list`, once it exists: without it, a failed assertion that says
+    so, never an ImportError."""
+    path = os.path.join(SCRIPTS, "daw_list.py")
+    assert os.path.isfile(path), "daw/scripts/daw_list.py does not exist: there is no `daw list`"
     import daw_list as dl
+    return dl
+
+
+def rows(root, **kw):
+    dl = module()
     kw.setdefault("now", Clock())
     kw.setdefault("proc", Procs())
     kw.setdefault("host", "this-host")
@@ -245,7 +254,7 @@ def test_c2_an_old_heartbeat_is_orphaned_by_the_injected_clock(family):
     [row] = rows(ws, now=Clock(NOW))
     assert row["orphaned"] is True and row["unknown"] is None
     assert row["owner"]["who"] == "Alice A <alice@example.test>"
-    import daw_list
+    daw_list = module()
     assert "orphaned" in daw_list.render_table([row]).splitlines()[2].split(" | ")[5]
 
 
@@ -260,7 +269,7 @@ def test_c2_a_fresh_heartbeat_shows_who_and_when_the_lease_runs_out(family):
     # The heartbeat plus the lease (30) plus the clock tolerance (5).
     assert row["owner"] == {"who": "Alice A <alice@example.test>",
                             "expires_at": daw_lease.iso(NOW - 60 + 35 * 60)}
-    import daw_list
+    daw_list = module()
     cell = daw_list.render_table([row]).splitlines()[2].split(" | ")[5]
     assert "Alice A" in cell and daw_lease.iso(NOW - 60 + 35 * 60) in cell
 
@@ -561,6 +570,7 @@ def test_c6_the_tests_use_local_bare_repositories_fakes_and_no_model_or_forge():
     assert "class Clock" in src and "class Procs" in src
     assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|curl)["']""", src)
     assert not re.search(r"""(https?|ssh)://""", src.split("# ── C6")[0])
+    module()
     with open(os.path.join(SCRIPTS, "daw_list.py"), encoding="utf-8") as fh:
         lst = fh.read()
     # It only reads: no push, commit, checkout or branch of its own, no forge,
