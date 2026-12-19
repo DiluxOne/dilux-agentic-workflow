@@ -68,3 +68,20 @@ def test_c1_another_session_is_refused_naming_the_owner(tmp_path, env, b_fresh):
     # Nothing was written here either: not the state, not a commit.
     assert (b / STATE).read_text() == state_before
     assert git(b, "status", "--porcelain", "--", "daw/") == ""
+
+
+# ── C2: a write that names no session is refused, and told how to name it ────
+
+@pytest.mark.parametrize("flags", [(), ("--session", "bad/id"), ("--session", "")],
+                         ids=["none", "not-an-id", "empty"])
+def test_c2_a_write_that_names_no_session_is_refused_with_the_flag(tmp_path, env, flags):
+    origin, a, b = taken_by_a(tmp_path)
+    for repo in (b, a):                  # the owner's own clone too: it must name itself
+        before = origin_refs(origin)
+        r = run(repo, *PAUSE, *flags)
+        assert r.returncode == 2, r.stdout + r.stderr
+        said = r.stderr
+        assert "add `--session <id>`" in said and "the session start printed" in said, said
+        assert "taken by t <t@t> (session session-a, on host-a)" in said, said
+        assert origin_refs(origin) == before
+        assert git(repo, "status", "--porcelain", "--", "daw/") == ""
