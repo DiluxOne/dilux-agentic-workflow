@@ -33,6 +33,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 IDENTITY_KEY = "worker.identity"
+FULL_ACCESS_KEY = "run.full-access"
+ISOLATED = "DAW_ISOLATED"
 # The worker's forge credentials, by the variable DAW reads them from, and the
 # variable each forge CLI reads its own from (`gh`: GH_TOKEN; the azure-devops
 # extension of `az`: AZURE_DEVOPS_EXT_PAT).
@@ -74,6 +76,30 @@ def may_start(repo):
     if found is None:
         return False, "the worker cannot start: %s" % why
     return True, None
+
+
+def full_access_allowed(repo, env=None):
+    """`(True, None)` when a run in `repo` may start: `run.full-access` is
+    false, or it is true and `DAW_ISOLATED` is exactly `1` in `env` (the
+    process's environment by default), the operator's statement that the run
+    is inside a container or a virtual machine. `(False, sentence)` naming the
+    variable otherwise, and when the settings cannot be read. `daw run` (#112)
+    asks this before it starts the tool."""
+    try:
+        import daw_config
+        data = daw_config.load(repo)
+    except Exception as why:                                  # noqa: BLE001
+        return False, ("the settings cannot be read, so `%s` cannot be: %s"
+                       % (FULL_ACCESS_KEY, why))
+    if ((data or {}).get("run") or {}).get("full-access") is not True:
+        return True, None
+    env = os.environ if env is None else env
+    if env.get(ISOLATED) == "1":
+        return True, None
+    return False, ("`%s` is true and %s=1 is not set: the tool's widest permission mode runs "
+                   "only inside a container or a virtual machine, and %s=1 in the run's "
+                   "environment is the operator's statement that it does (docs/worker.md)"
+                   % (FULL_ACCESS_KEY, ISOLATED, ISOLATED))
 
 
 def git_env(identity, base=None):

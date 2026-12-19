@@ -19,6 +19,8 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 
 # The schema's defaults every effective config carries (#104's and #106's `tickets.*`).
 TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}}
+# The default #111 added (`run.full-access`): `load` carries it.
+RUN_DEFAULTS = {"run": {"full-access": False}}
 SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
@@ -28,7 +30,8 @@ FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json"
 
 # The defaults #105 added (`verify.*`): `load` and `config show` carry them.
 VERIFY_DEFAULTS = {"verify": {"allow-no-ticket": False, "allow-legacy": True}}
-SHOWN_DEFAULTS = {"verify.allow-legacy": {"value": True, "level": "default"},
+SHOWN_DEFAULTS = {"run.full-access": {"value": False, "level": "default"},
+                  "verify.allow-legacy": {"value": True, "level": "default"},
                   "verify.allow-no-ticket": {"value": False, "level": "default"}}
 
 
@@ -80,7 +83,7 @@ def test_a_version_1_file_resolves_as_today(repo):
     assert effective["forge"] == "azure"
     assert origin["forge"] == "organization"
     assert daw_config.forge(str(repo)) == "azure"
-    assert daw_config.load(str(repo)) == {"version": 1, "forge": "azure", **VERIFY_DEFAULTS, **TICKETS}
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": "azure", **VERIFY_DEFAULTS, **TICKETS, **RUN_DEFAULTS}
 
 
 def test_a_missing_value_comes_from_the_schema_default(repo, monkeypatch):
@@ -475,7 +478,7 @@ def test_a_repository_in_home_is_not_read_twice(home, monkeypatch):
 def test_a_user_file_alone_applies(repo, home):
     write(home, "version: 1\n")
     assert [lv for lv, _, _ in daw_config.levels_for(str(repo))] == ["user"]
-    assert daw_config.load(str(repo)) == {"version": 1, **VERIFY_DEFAULTS, **TICKETS}
+    assert daw_config.load(str(repo)) == {"version": 1, **VERIFY_DEFAULTS, **TICKETS, **RUN_DEFAULTS}
 
 
 # ── C7: `daw config show` says what is in force and who set it ────────────────
@@ -521,7 +524,8 @@ def test_config_show_prints_lines_and_defaults(repo, home):
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "\n".join(
-        ["forge: github  (organization)"] + ["%s: %s  (default)" % (k, v["value"])
+        ["forge: github  (organization)", "run.full-access: false  (default)"]
+        + ["%s: %s  (default)" % (k, v["value"])
                                              for k, v in sorted(SHOWN.items())]
         + ["verify.allow-legacy: true  (default)", "verify.allow-no-ticket: false  (default)"])
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))

@@ -333,3 +333,41 @@ def test_c4_daw_report_redacts_the_token(tmp_path, home):
                            capture_output=True, text=True, env=env)
         assert r.returncode == 0, r.stderr
         assert TOKEN not in r.stdout and "[redacted: DAW_GITHUB_TOKEN]" in r.stdout
+
+
+# ── C5: the tool's widest permission mode only where isolation is stated ─────
+
+def test_c5_full_access_without_daw_isolated_is_refused_naming_it(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    worker_config(repo, "run:\n  full-access: true\n")
+    ok, why = daw_worker.full_access_allowed(str(repo), env={})
+    assert ok is False and "DAW_ISOLATED" in why
+    ok, why = daw_worker.full_access_allowed(str(repo), env={"DAW_ISOLATED": "yes"})
+    assert ok is False and "DAW_ISOLATED" in why
+    assert daw_worker.full_access_allowed(str(repo), env={"DAW_ISOLATED": "1"}) == (True, None)
+
+
+def test_c5_full_access_is_false_by_default(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    assert daw_worker.full_access_allowed(str(repo), env={}) == (True, None)
+    worker_config(repo)
+    assert daw_worker.full_access_allowed(str(repo), env={}) == (True, None)
+
+
+def test_c5_only_the_organization_turns_full_access_on(tmp_path, home):
+    import daw_config
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    write_config(ws, "forge: github\n")
+    _, repo = make_repo(tmp_path)
+    write_config(repo, "run:\n  full-access: true\n")
+    with pytest.raises(daw_config.Invalid) as err:
+        daw_config.resolve(daw_config.levels_for(str(repo), workspace=str(ws)))
+    assert "run" in str(err.value) and "organization" in str(err.value)
+
+
+def test_c5_unreadable_settings_refuse_full_access(tmp_path, home):
+    _, repo = make_repo(tmp_path)
+    write_config(repo, "run:\n  full-access: maybe\n")
+    ok, why = daw_worker.full_access_allowed(str(repo), env={"DAW_ISOLATED": "1"})
+    assert ok is False and "run.full-access" in why
