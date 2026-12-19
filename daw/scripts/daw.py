@@ -8,6 +8,8 @@
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+    python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
+    python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
 
@@ -28,6 +30,17 @@ under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
 The work is `daw_tickets`'s, the one writer of a record.
 
+`split` writes a multirepo split's parts into the ticket's record (#107): one
+row per `--part`, in their order, the first `active` and the others `pending`,
+with the dependencies after `:`. No index file is written. It is refused when
+the record is already split. Exit: 0 = written · 2 = refused (the reason on
+stderr).
+
+`part` sets one part's status in the record: `pending`, `active`, `dropped:
+<why>`, or `done`, written only when the forge names a merged pull request of
+that repository whose branch names the ticket. Exit: 0 = written · 2 =
+refused (the reason on stderr).
+
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
 ticket's state and a journal record, commits only the ticket's folder and
@@ -47,7 +60,7 @@ Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
 `verify` is the pull request check of a repository that uses DAW: it
 recomputes the ticket's proof committed in `daw/tickets/<ID>/` and prints each
-validator's table, one line per check (rules V0 to V5) and `PASSED` or
+validator's table, one line per check (rules V0 to V6) and `PASSED` or
 `FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
 `daw_verify.py` holds it, and docs/CI.md says how to make it required.
 
@@ -514,6 +527,18 @@ def main(argv=None):
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
+    spl = sub.add_parser("split", help="write a multirepo split's parts into the ticket record")
+    spl.add_argument("ticket")
+    spl.add_argument("--part", action="append", required=True,
+                     help="<slug>[:<dep>,<dep>], once per part, in their order")
+    spl.add_argument("--root", default=".", help="the repository (default: .)")
+    prt = sub.add_parser("part", help="set the status of one part of a split ticket")
+    prt.add_argument("ticket")
+    prt.add_argument("part_repo", metavar="repo", help="the part's slug, as its row names it")
+    prt.add_argument("--status", required=True,
+                     help="pending, active, done (once the forge confirms the merge) or "
+                          "\"dropped: <why>\"")
+    prt.add_argument("--root", default=".", help="the repository (default: .)")
     park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")
     park.add_argument("ticket")
     why = park.add_mutually_exclusive_group(required=True)
@@ -544,6 +569,14 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+    if args.cmd == "split":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_split(args.root, args.ticket, args.part)
+    if args.cmd == "part":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_part(args.root, args.ticket, args.part_repo, args.status)
     sys.path.insert(0, _HERE)
     if args.cmd == "test":
         import daw_tests  # same directory

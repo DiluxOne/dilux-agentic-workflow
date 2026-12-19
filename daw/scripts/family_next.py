@@ -4,9 +4,11 @@
 The launch plan told the developer to walk the family by hand — cd, prompt,
 wait, cd again — and the walk stalled at every handoff, because "what now?"
 had to be reconstructed from a table and a set of pull requests. This script
-IS that reconstruction, deterministic and fresh: it reads the index at the
-workspace's origin, asks the forge which children actually merged, and hands
-back exactly one verdict:
+IS that reconstruction, deterministic and fresh: it reads the ticket's record
+on the registry branch (#107: its parts, written by `daw split`), or, for an
+initiative opened before, the index at the workspace's origin; asks the forge
+which children actually merged (`forge.merged_pr_for`), and hands back
+exactly one verdict:
 
   next     — the first row whose every dependency is MERGED at the forge and
              whose own work is not: the repo to walk to, with the command.
@@ -171,12 +173,102 @@ def _read_index(root, ticket):
     return slug, r.stdout, None
 
 
+def _read_record(root, ticket):
+    """`ticket`'s record from the registry branch (#107): fetched, then read
+    from its tracking ref. `(record or None, note or None)`; a registry that
+    cannot be fetched is read at the local ref, and the note says so."""
+    import daw_tickets
+    note = None
+    try:
+        daw_tickets.fetch(root)
+    except daw_tickets.Failed as why:
+        note = "the registry could not be fetched, so it is read at the local ref: %s" % why
+    try:
+        return daw_tickets.load(root, ticket), note
+    except daw_tickets.Invalid as why:
+        return None, "the ticket record breaks its schema: %s" % why
+
+
+def _record_rows(rec, ticket):
+    """The record's parts in the shape `decide()` reads."""
+    return [{"repo": p["repo"], "ticket": ticket, "scope": "", "deps": list(p["depends"]),
+             "status": p["status"], "done": p["status"] == "done", "raw": ""}
+            for p in rec["parts"]]
+
+
+def walk_record(root, ticket, rec, note=None):
+    """The walk over a split record: each slug part asked of the forge with
+    `forge.merged_pr_for`, then the same verdict as the index's. Exit code."""
+    import forge
+    rows = _record_rows(rec, ticket)
+    dup = _dup_shorts(rows)
+    if dup:
+        print("family_next: two parts share the short name %s — the walk keys the forge's "
+              "answers by short name, and a collision crosses their merges."
+              % ", ".join(dup), file=sys.stderr)
+        return 2
+    if note:
+        print("family_next: " + note, file=sys.stderr)
+    merged = {}
+    for r in rows:
+        short = r["repo"].rsplit("/", 1)[-1]
+        if r["status"].startswith("dropped"):
+            merged[short] = None             # out of play: nothing to ask
+            continue
+        why = []
+        pr = forge.merged_pr_for(r["repo"], ticket, cwd=root, why=why)
+        if pr is forge.NO_VERDICT:
+            # A failed question is not "not merged": that false answer would
+            # steer the walk off finished work. No word, no verdict.
+            print("family_next: no verdict: the forge could not say whether a pull request "
+                  "naming %s merged in %s: %s"
+                  % (ticket, r["repo"], (why[0] if why else "no reason given")[:300]),
+                  file=sys.stderr)
+            return 2
+        merged[short] = pr
+
+    print("Ticket %s — %d part(s), per the forge:" % (ticket, len(rows)))
+    for r in rows:
+        pr = merged[r["repo"].rsplit("/", 1)[-1]]
+        print("  · %-28s record: %-24s forge: %s"
+              % (r["repo"], r["status"], ("PR #%s merged" % pr) if pr else "no merge"))
+
+    verdict = decide(rows, merged)
+    siblings = os.path.dirname(os.path.abspath(root))
+    if verdict["kind"] == "update":
+        print("\n➡ FIRST the record's truth: `%s` merged (PR #%s) and its row does not say so."
+              % (verdict["repo"], verdict["pr"]))
+        print("  python3 .daw/scripts/daw.py part %s %s --status done"
+              % (ticket, verdict["repo"]))
+    elif verdict["kind"] == "next":
+        short = verdict["repo"].rsplit("/", 1)[-1]
+        print("\n➡ NEXT: `%s` (its dependencies are merged)." % verdict["repo"])
+        print("  cd %s   →   Implement my part of %s" % (os.path.join(siblings, short), ticket))
+        block = parallel_block(ready(rows, merged), siblings, ticket)
+        if block:
+            print(block)
+    elif verdict["kind"] == "waiting":
+        print("\n⏳ Nothing is unblocked:")
+        for w in verdict["waits"]:
+            print("  · %s waits for the merge of %s" % (w["repo"], ", ".join(w["on"])))
+    else:
+        print("\n✅ Every part is done or dropped: the ticket is ready to close.")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ticket", required=True)
     ap.add_argument("--root", default=".")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
+
+    # #107: a ticket born in the registry holds its parts in its record; an
+    # initiative opened before keeps its index, read below as it always was.
+    rec, note = _read_record(root, args.ticket)
+    import daw_tickets
+    if daw_tickets.is_split(rec):
+        return walk_record(root, args.ticket, rec, note)
 
     slug, text, err = _read_index(root, args.ticket)
     if err:
