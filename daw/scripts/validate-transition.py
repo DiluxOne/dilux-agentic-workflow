@@ -3596,8 +3596,10 @@ def owner_refusal(repo, command, session_id, now=None):
     """The hooks' refusal of a ticket's move by a session that is not its owner.
 
     `transition.py --write` and `daw release` are refused when the ticket's
-    committed `state.json` names an owner whose session is not this one, and
-    `daw take --session X` when X is not this session. A ticket nobody owns is
+    committed `state.json` names an owner whose session is not this one (the
+    ticket's local branch, else origin's as last fetched), `daw take` and
+    `daw release` with `--session X` when X is not this session, and a
+    `daw release` that names no session. A ticket nobody owns is
     judged as before (#104, B1), and an event that names no session is not
     judged here. The heartbeat is read as last fetched: a hook does not reach
     the network. None, or the reason with the remedies.
@@ -3629,11 +3631,12 @@ def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
         verb = lease.group(1)
         words, values = _lease_args(lease.group(2).split())
         named = values.get("--session")
+        if named is not None and daw_lease.safe_session(named) != session:
+            return ("`daw %s --session %s` names a session that is not this one (%s): a "
+                    "ticket is %s by the session that works it, with the id the session "
+                    "start printed." % (verb, daw_lease._clean(named), session,
+                                        "taken" if verb == "take" else "released"))
         if verb == "take":
-            if named is not None and daw_lease.safe_session(named) != session:
-                return ("`daw take --session %s` names a session that is not this one (%s): a "
-                        "ticket is taken by the session that works it, with the id the session "
-                        "start printed." % (daw_lease._clean(named), session))
             return None
         ticket = next((w for w in words if daw_state.ticket_id_ok(w)), None)
     elif _TRANSITION_WRITE.search(command) and "--write" in command:
@@ -3646,12 +3649,15 @@ def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
                 return None
     if not daw_state.ticket_id_ok(ticket):
         return None
-    # The ticket's own branch when the command names it; else this checkout.
-    branch = daw_lease.ticket_branch(repo, ticket, remote=False) \
+    # The ticket's own branch when the command names it, local or origin's as
+    # last fetched (a clone with no local branch of it); else this checkout.
+    ref = daw_lease.ticket_ref(repo, ticket) \
         if (lease or _RESUME_FLAG.search(command)) else None
-    rev = ("refs/heads/" + branch) if branch else "HEAD"
-    owner = daw_lease.owner_at(repo, rev, ticket)
+    owner = daw_lease.owner_at(repo, ref or "HEAD", ticket)
     if not owner or owner.get("session") == session:
+        if verb == "release" and named is None:
+            return ("`daw release %s` names no session: a ticket is released by the session "
+                    "that owns it, with `--session %s`." % (ticket, session))
         return None
     _, beat = daw_lease.local_heartbeat(repo, ticket)
     now = daw_lease.real_clock() if now is None else now

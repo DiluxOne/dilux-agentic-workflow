@@ -44,7 +44,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   only in `state.json`, and only the copy on origin counts. `daw.py take <ID> --session <id>` writes
   it (the session start prints the id), commits and pushes it, and starts the heartbeat:
   `refs/daw/heartbeat/<ID>` on origin moves every `tickets.heartbeat-minutes`. Two takers at once:
-  one push lands, the other is told who has it. `daw.py release <ID>`, a pause and the closeout set
+  one push lands, the other is told who has it. `daw.py release <ID> --session <S>`, a pause and the closeout set
   `owner` to null, push it and delete the heartbeat ref. While a ticket has an owner, the hooks
   refuse `transition.py --write` and `daw.py release` (or the closeout) by any other session, naming the owner, the
   last heartbeat and the remedies: wait, ask the owner, or `daw.py take --orphan <ID>` once it is

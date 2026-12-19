@@ -485,6 +485,38 @@ def test_c6_every_part_of_a_compound_command_is_judged(tmp_path, env, command):
     assert hook(a, MOVE + " 2>&1", "session-a").returncode == 0
 
 
+@pytest.mark.parametrize("mode", ["pre", "commit"])
+def test_c6_a_release_from_a_clone_with_only_origins_branch_is_refused(tmp_path, env, mode):
+    """A clone that has only fetched origin has no local branch of the ticket:
+    the hook reads the owner from origin's branch as fetched, not from HEAD,
+    and `daw release` itself always names and compares its session (#142 review)."""
+    origin, a, b = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    git(b, "fetch", "-q", "origin")
+    assert git(b, "for-each-ref", "refs/heads/" + BRANCH) == ""
+    release = "python3 .daw/scripts/daw.py release FEAT-007"
+    for command in (release, release + " --session session-b"):
+        r = hook(b, command, "session-b", mode=mode)
+        assert r.returncode == 2 and "does not own the ticket" in r.stderr, (command, r.stderr)
+    # A --session that is not the event's is refused as a take's is, even by the owner.
+    r = hook(a, release + " --session session-b", "session-a", mode=mode)
+    assert r.returncode == 2 and "names a session that is not this one" in r.stderr, r.stderr
+    r = hook(a, release, "session-a", mode=mode)
+    assert r.returncode == 2 and "names no session" in r.stderr, r.stderr
+    assert hook(a, release + " --session session-a", "session-a", mode=mode).returncode == 0
+    # Past the hook, `daw release` takes no release without a session, and
+    # compares the one it is given with the owner's.
+    r = daw(b, "release", TICKET)
+    assert r.returncode == 2 and "--session" in r.stderr, r.stderr
+    with pytest.raises(daw_lease.Refused, match="--session takes"):
+        daw_lease.release(str(b), TICKET, None)
+    with pytest.raises(daw_lease.Refused, match="not this session's to release"):
+        daw_lease.release(str(b), TICKET, "session-b")
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+    assert heartbeat_on_origin(origin)
+
+
 @pytest.mark.parametrize("argument", [
     "--action 'plan done (all green)'",
     "--action 'a; b'",
@@ -657,6 +689,9 @@ RULES_104 = (
     "a quoted separator before --write hides a transition write from the hooks",
     "an unread heartbeat is taken as none, and a live owner as orphaned",
     "a failed fetch of the heartbeat reads the stale ref an earlier one left",
+    "the hooks read the owner only from a local ticket branch",
+    "the hooks let a release name another session",
+    "a release that names no session is not refused",
 )
 
 

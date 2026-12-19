@@ -779,7 +779,7 @@ def main():
     if started and session_id:
         lines.append(
             f"DAW: this session's id is {session_id}. A ticket is reserved for it with "
-            f"`daw.py take <ID> --session {session_id}` and freed with `daw.py release <ID>`.")
+            f"`daw.py take <ID> --session {session_id}` and freed with `daw.py release <ID> --session {session_id}`.")
     lines.append(
         f"DAW is active (phase {phase}). If the DAW orchestrator is not already in your context, "
         f"read {orch} now and run its Boot Sequence, silently, before answering."

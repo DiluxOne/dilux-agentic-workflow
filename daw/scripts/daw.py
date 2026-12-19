@@ -4,7 +4,7 @@
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
-    python3 .daw/scripts/daw.py release <TICKET> [--session <ID>] [--repo .]
+    python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
 
@@ -426,7 +426,7 @@ def main(argv=None):
     take.add_argument("--repo", default=".")
     release = sub.add_parser("release", help="clear a ticket's owner on origin (#104)")
     release.add_argument("ticket")
-    release.add_argument("--session", default=None,
+    release.add_argument("--session", required=True,
                          help="this session's id: a ticket another session owns is refused")
     release.add_argument("--repo", default=".")
     check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")

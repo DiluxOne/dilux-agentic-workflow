@@ -190,7 +190,7 @@ over, committing what the worktree left as a checkpoint and recording an `attemp
 journal.
 
 **The hooks** refuse a transition or a release by a session that is not the owner, with the
-remedies: wait, ask the owner, or take it over once it is orphaned. `daw.py release <ID>`, a
+remedies: wait, ask the owner, or take it over once it is orphaned. `daw.py release <ID> --session <S>`, a
 pause and the closeout clear `owner` and delete the heartbeat ref. Settings and what origin must
 accept: [`docs/INSTALL.md`](INSTALL.md#tickets-on-origin-the-push-the-heartbeat-and-the-lease).
 

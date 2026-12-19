@@ -456,6 +456,21 @@ def ticket_branch(root, ticket, remote=True):
     return names[0] if len(names) == 1 else None
 
 
+def ticket_ref(root, ticket):
+    """The ref that holds the ticket's branch here, read without the network:
+    its local branch, else origin's as last fetched (a clone that has only
+    fetched origin has no local one). None when neither names it."""
+    branch = ticket_branch(root, ticket, remote=False)
+    if branch:
+        return "refs/heads/" + branch
+    prefix = "refs/remotes/%s/" % REMOTE
+    code, out, _ = _git(root, "for-each-ref", "--format=%(refname)", prefix)
+    names = [ref for ref in (out.splitlines() if code == 0 else [])
+             if "/" in ref[len(prefix):]
+             and daw_branch.ticket_names_branch(ticket, ref[len(prefix):])]
+    return names[0] if len(names) == 1 else None
+
+
 def ticket_worktree(root, branch):
     """The worktree checked out on `branch`, or None."""
     code, out, _ = _git(root, "worktree", "list", "--porcelain")
@@ -729,12 +744,17 @@ def end(root, ticket):
     return None
 
 
-def release(root, ticket, session=None, now=None):
-    """`daw release <ID>`: `owner` null on origin, the heartbeat gone."""
+def release(root, ticket, session, now=None):
+    """`daw release <ID> --session S`: `owner` null on origin, the heartbeat
+    gone. Only the owner's session releases a ticket somebody owns, so the
+    session is always named and always compared."""
+    if not session_ok(session):
+        raise Refused("--session takes this session's id, as the session start printed it: "
+                      "a ticket is released by the session that owns it.")
     wt, branch, tip = _locate(root, ticket)
     owner = owner_at(wt, "HEAD", ticket)
     if owner is not None:
-        if session and owner.get("session") != session:
+        if owner.get("session") != session:
             raise Refused("%s is not this session's to release: it is taken by %s."
                           % (ticket, describe_owner(owner)))
         saved = [_set_owner(wt, ticket, None)]

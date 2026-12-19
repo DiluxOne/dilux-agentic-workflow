@@ -96,7 +96,7 @@ your session, so no other session or machine moves it while you work:
 - `python3 .daw/scripts/daw.py take <ID> --session <id>` — the session start prints the id. It
   refuses a ticket another live session owns, naming the owner and its last heartbeat.
   `--orphan` takes over one whose owner went silent (its leftovers are saved as a checkpoint).
-- `python3 .daw/scripts/daw.py release <ID>` — frees it. A pause and the closeout free it too.
+- `python3 .daw/scripts/daw.py release <ID> --session <S>` — frees it. A pause and the closeout free it too.
 
 ## 3. Work on two things at once
 
