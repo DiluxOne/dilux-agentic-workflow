@@ -1,0 +1,8 @@
+families:
+  shop:
+    repositories:
+      - name: shop-api
+        role: backend
+owners: &anchor [team-a]
+version: 2
+	tabbed: yes

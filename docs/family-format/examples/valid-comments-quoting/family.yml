@@ -1,0 +1,14 @@
+# The families of acme.
+---
+version: 1   # the format's version
+families:
+  # Alphabetical in the output, whatever the order here.
+  web:
+    description: "Front ends: the shop, the blog # not a comment"
+    repos: ["shop-web", 'blog-web']  # two of them
+  api:
+    description: 'APIs'
+    repos:
+      - "shop-api"
+      # a comment between items
+      - blog-api

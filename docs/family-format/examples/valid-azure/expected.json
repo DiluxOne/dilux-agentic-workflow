@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "provider": "azure",
+  "holder": "contoso/shop/factory",
+  "tickets": "contoso/shop/factory",
+  "families": [
+    {
+      "name": "billing",
+      "description": "Invoices",
+      "tickets": "contoso/shop/factory",
+      "repos": [
+        "contoso/shop/invoices",
+        "contoso/finance/ledger"
+      ]
+    },
+    {
+      "name": "shop",
+      "description": "",
+      "tickets": "contoso/shop/factory",
+      "repos": [
+        "contoso/shop/shop-api"
+      ]
+    }
+  ]
+}

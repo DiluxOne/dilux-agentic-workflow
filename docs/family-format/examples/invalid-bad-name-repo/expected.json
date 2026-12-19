@@ -1,0 +1,12 @@
+{
+  "errors": [
+    {
+      "code": "bad-name",
+      "line": 6
+    },
+    {
+      "code": "bad-name",
+      "line": 7
+    }
+  ]
+}

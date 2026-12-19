@@ -1,0 +1,4 @@
+version: 1
+families:
+  shop:
+    repos: [shop-api, contoso/finance/ledger]

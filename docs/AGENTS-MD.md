@@ -114,6 +114,11 @@ Keep it to the seams other repos actually touch. It is a declaration, not a cont
 scope question in CLASSIFY, and nothing verifies it — which is why it stays one small table instead
 of a system map that would rot.
 
+The family's membership has a file of its own now, `families.yml`, whose format, rules and reader
+(`daw/scripts/families.py`) are the contract in [`docs/FAMILY-FORMAT.md`](FAMILY-FORMAT.md). Until
+the next issue finds that file and moves the declarations to it, this `## Repo family` table remains
+today's declaration, and it is what DAW reads.
+
 **The `## Organizational memory` section** (optional) names where the org's searchable memory
 lives — an MCP server the agent can query during CLASSIFY Step 1.3. The method is
 provider-agnostic on purpose: the section names the tool, the rules never do, so any second brain

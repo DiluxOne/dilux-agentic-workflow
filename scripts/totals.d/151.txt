@@ -1,0 +1,4 @@
+# #151: the family file's one reader. The faults of daw/scripts/families.py, one or more for each rule it holds.
+mutations +21
+# The suite checks that every script compiles, one check each: daw/scripts/families.py is one more.
+checks source-integrity +1

@@ -1,0 +1,10 @@
+version: 1
+families:
+  shop:
+    repos:
+      - shop-api
+      - shop-web
+  blog:
+    repos:
+      - blog-api
+      - Shop-API
