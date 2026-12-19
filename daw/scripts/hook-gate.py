@@ -884,6 +884,17 @@ def record_turn(repo, state):
                             "idle_since": since, "idle_from": source})
 
 
+def record_run_turn(repo, state):
+    """A run's prompt arrived: journal it as the run's turn, never a person's."""
+    if not _pipeline_started(repo, state):
+        return
+    try:
+        _journal_record(state, {"record": "turn", "by": "run", "at": daw_receipt.now_iso(),
+                                "ticket": daw_state.run_scope()[0]})
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
 def record_subagent(state, dialect, event_name, raw):
     """A subagent call started or ended: journal it, by name.
 
@@ -983,6 +994,14 @@ def main():
         # allowed to take its next arrow. This decides nothing and prints
         # nothing: whatever a hook on this event writes to stdout is prepended
         # to the user's own message.
+        if daw_state.run_scope() is not None:
+            # A run (#110) wrote this prompt, not a person: it seals no
+            # proposal and counts no turn, so every approval that waits on a
+            # person's turn (one arrow per turn, the go-back, the commit, the
+            # merge) stays unmet until a person gives it (`daw unpark
+            # --approve`). The turn is journalled as the run's.
+            record_run_turn(args.repo, args.state)
+            sys.exit(0)
         record_turn(args.repo, args.state)
         seal_proposal(args.repo)
         try:

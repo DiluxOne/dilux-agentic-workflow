@@ -1,0 +1,26 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-NO-TEXT",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: the text is not in app/main.py"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-NO-TEXT",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "refuted",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}
