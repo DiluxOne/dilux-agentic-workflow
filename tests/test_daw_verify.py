@@ -173,3 +173,35 @@ def test_c2_a_spec_edited_after_its_receipt_fails_naming_the_spec_receipt(repo):
     assert any(rel in ln and P.SPEC in ln for ln in failed), "\n".join(lines(r, "FAIL"))
     # The other receipts still pass: the failure is the spec's, and only it.
     assert any("prd-validated-" in ln for ln in lines(r, "PASS")), r.stdout[-2000:]
+
+
+# ── C3: a receipt file edited by hand ────────────────────────────────────────
+
+@pytest.mark.parametrize("edit", [
+    lambda text: text.replace("tier: FEATURE", "tier: FIX"),
+    lambda text: text.replace("openspec: openspec/changes/", "openspec: openspec/changes/x"),
+    lambda text: text + "reviewed: by hand\n",
+], ids=["tier", "openspec-seal", "extra-line"])
+def test_c3_a_receipt_edited_by_hand_fails_naming_it(repo, edit):
+    path = receipt(repo, "spec-validated")
+    rel = "daw/tickets/%s/receipts/%s" % (TICKET, path.name)
+    text = path.read_text(encoding="utf-8")
+    edited = edit(text)
+    assert edited != text
+    path.write_text(edited, encoding="utf-8")
+    commit_all(repo, "chore: a receipt, edited")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    failed = [ln for ln in lines(r, "FAIL") if "V1-receipt" in ln]
+    assert any(rel in ln for ln in failed), "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c3_a_receipt_renamed_to_another_digest_fails_naming_it(repo):
+    path = receipt(repo, "sast-validated")
+    forged = path.with_name("sast-validated-0123456789ab")
+    path.rename(forged)
+    commit_all(repo, "chore: a receipt, renamed")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any("V1-receipt" in ln and forged.name in ln for ln in lines(r, "FAIL")), \
+        "\n".join(lines(r, "FAIL"))
