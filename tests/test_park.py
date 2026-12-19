@@ -237,3 +237,96 @@ def test_c2_review_rounds_follow_the_config(tmp_path, env):
     review(repo, 1, "verifier: FAIL — nothing tested\narch: PASS\n")
     post_hook(repo)
     assert state(repo)["parked"]["reason"] == "review-limit"
+
+
+# ── C3: daw park --question, daw unpark --answer ─────────────────────────────
+
+def test_c3_park_a_question_and_unpark_it_with_the_answer(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    r = daw(repo, "park", TICKET, "--question", "Which currency?")
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "question" and parked["detail"] == "Which currency?", parked
+    assert parked["needs"] == "owner" and parked["by"] == "t <t@t>"
+    assert origin_state(origin)["parked"] == parked
+    # Only the ticket's folder went into the commit.
+    assert git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == [
+        JOURNAL, STATE]
+    # Waiting on a person, the ticket does not move forward.
+    r = transition(repo, "--to", "PLAN", "--action", "defined", "--write")
+    assert r.returncode != 0 and "FEAT-007 is parked: question — Which currency?" in r.stderr
+
+    r = daw(repo, "unpark", TICKET, "--answer", "ARS")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert state(repo).get("parked") is None
+    assert origin_state(origin).get("parked") is None
+    said = [j for j in journal(repo) if j.get("record") == "answer"]
+    assert len(said) == 1 and said[0]["answer"] == "ARS" and said[0]["reason"] == "question"
+    import daw_park
+    assert daw_park.answers(str(repo), TICKET)[-1]["answer"] == "ARS"
+    assert daw_park.latest_answer(str(repo), TICKET)["answer"] == "ARS"
+
+
+def test_c3_unpark_refuses_what_is_not_parked_and_a_park_needs_its_text(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    r = daw(repo, "unpark", TICKET, "--answer", "ARS")
+    assert r.returncode == 2 and "FEAT-007 is not parked" in r.stderr, r.stderr
+    r = daw(repo, "park", TICKET, "--question", "   ")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert state(repo).get("parked") is None
+    daw(repo, "park", TICKET, "--question", "Which currency?")
+    r = daw(repo, "unpark", TICKET, "--approve")
+    assert r.returncode == 2 and "--answer" in r.stderr, r.stderr
+    assert state(repo)["parked"]["reason"] == "question"
+
+
+def test_c3_the_session_boot_reads_the_answer_from_the_journal(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    daw(repo, "park", TICKET, "--question", "Which currency?")
+    daw(repo, "unpark", TICKET, "--answer", "ARS")
+    boot = os.path.join(SCRIPTS, "session-boot.py")
+    r = subprocess.run([sys.executable, boot, "--repo", str(repo), "--method",
+                        os.path.join(ROOT, "daw")], capture_output=True, text=True,
+                       cwd=str(repo), stdin=subprocess.DEVNULL)
+    assert "ARS" in r.stdout and "Which currency?" in r.stdout, r.stdout + r.stderr
+
+
+def test_c3_a_go_back_is_parked_and_approved_through_daw(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    text = "ask: DEFINE -> CLASSIFY? the tier looks wrong: is this a FIX?"
+    (repo / ".daw-work" / "goback-proposal.txt").write_text(text + "\n")
+    r = daw(repo, "park", TICKET, "--go-back")
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "go-back" and parked["detail"] == text
+    park = [j for j in journal(repo) if j.get("record") == "park"][-1]
+    assert park["digest"] == hashlib.sha256(text.encode()).hexdigest()
+    r = daw(repo, "unpark", TICKET, "--approve")
+    assert r.returncode == 0, r.stdout + r.stderr
+    import daw_park
+    assert daw_park.approved(str(repo), TICKET, text + "\n")
+    assert not daw_park.approved(str(repo), TICKET, "ask: DEFINE -> CLASSIFY? something else")
+
+
+def test_c3_the_go_back_gate_takes_the_journaled_approval_of_those_bytes(tmp_path, env):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vt_park", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    origin, repo = open_ticket(tmp_path)
+    (repo / ".daw-sessions" / "turn").write_text("1")
+    text = "ask: PLAN -> DEFINE? the spec found a gap in the change: drop AC-03?"
+    (repo / ".daw-work" / "goback-proposal.txt").write_text(text + "\n")
+    old = dict(state(repo), phase="PLAN")
+    new = dict(old, phase="DEFINE", history=old["history"] + [
+        {"timestamp": "2099-01-01T00:00:00Z", "from": "PLAN", "to": "DEFINE",
+         "action": "back: AC-03", "ticket": TICKET, "tier": "FEATURE"}])
+    assert "has not been in front of the user" in vt.goback_gate(str(repo), old, new, graph)
+    assert daw(repo, "park", TICKET, "--go-back").returncode == 0
+    assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
+    assert vt.goback_gate(str(repo), old, new, graph) is None
+    # Another question is not approved by that approval.
+    (repo / ".daw-work" / "goback-proposal.txt").write_text(text + " And AC-04?\n")
+    assert "has not been in front of the user" in vt.goback_gate(str(repo), old, new, graph)

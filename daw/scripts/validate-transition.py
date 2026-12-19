@@ -4052,10 +4052,20 @@ def goback_gate(root, old_state, new_state, graph):
             sealed = None
         if sealed == hashlib.sha256(text.strip().encode("utf-8")).hexdigest():
             return None
+        # …or `daw unpark <ID> --approve` approved these exact bytes (#109):
+        # the journal's approval carries the proposal's digest, so approving
+        # one question never passes another.
+        _ticket = new_state.get("ticket") or old_state.get("ticket")
+        if daw_state.ticket_id_ok(_ticket):
+            import daw_park
+            if daw_park.approved(root, _ticket, text):
+                return None
         return (
             "this go-back proposal is a question ('ask:'), and the question has not been in "
             "front of the user yet — or changed after it was. Show it, END YOUR TURN, and take "
-            "%s -> %s with their answer in hand; the seal is written when they speak. Executing "
+            "%s -> %s with their answer in hand; the seal is written when they speak, or park it "
+            "with `daw park <ID> --go-back` and take the edge once `daw unpark <ID> --approve` "
+            "approved it. Executing "
             "the loop first and asking after is the exact shape this gate exists to stop "
             "(measured live)." % (frm, to))
     return (

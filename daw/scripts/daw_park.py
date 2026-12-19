@@ -370,6 +370,7 @@ def unpark(root, ticket, answer=None, approve=False, by=None, now=None, record_r
                 rec["digest"] = park_rec["digest"]
         else:
             rec["answer"] = _clean(answer, 2000)
+        rec["asked"] = _clean(parked.get("detail"))
         saved = [_journal_saved(wt, ticket, rec)]
         saved.append(_set_parked(wt, ticket, None))
         return saved
@@ -380,6 +381,27 @@ def unpark(root, ticket, answer=None, approve=False, by=None, now=None, record_r
     parked = holder.get("parked") or {}
     return "%s is unparked (it was parked: %s); the answer is in its journal." % (
         ticket, parked.get("reason"))
+
+
+def boot_lines(root):
+    """What the session start says about the ticket here: why it is parked,
+    and the answer recorded since its last transition."""
+    kind, _, ticket = daw_state.resolve(root)
+    if kind != "ticket":
+        return []
+    lines = []
+    parked = parked_of(root, ticket)
+    if parked:
+        lines.append("⏸ DAW: %s. %s" % (describe(ticket, parked), remedy(ticket, parked)))
+    said = latest_answer(root, ticket)
+    if said:
+        what = ("approved" if said.get("approved") else '"%s"' % _clean(said.get("answer"), 300))
+        lines.append("💬 DAW: %s was answered %s by %s, at %s (it was parked: %s%s). Go on "
+                     "with that answer: it is in the ticket's journal."
+                     % (ticket, what, _clean(said.get("by"), 100) or "unknown",
+                        said.get("at") or "?", said.get("reason"),
+                        (" — " + _clean(said.get("asked"), 200)) if said.get("asked") else ""))
+    return lines
 
 
 def park_go_back(root, ticket, by=None, role=None):
