@@ -372,3 +372,113 @@ def test_c3_a_floor_lowered_against_the_merge_base_is_refused(project):
     green(project)
     _, rows, _ = verify(project)
     assert any("❌" in r and "80% here and 90% at the merge base" in r for r in rows), rows
+
+
+# ── C4: a report of files changed since, malformed or missing is not measured ──
+
+def _module():
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import daw_coverage
+    return daw_coverage
+
+
+def not_measured(rows):
+    refused = [r for r in rows if "❌" in r and "not measured" in r]
+    assert refused, rows
+    for r in refused:
+        assert "0%" not in r and "100%" not in r, r
+    return refused[0]
+
+
+def test_c4_a_file_changed_since_the_report_is_not_measured(project):
+    head_report(project)
+    green(project)
+    write(project, "src/parser.py", HEAD_PARSER + "\n\ndef more():\n    return 1\n")
+    code, rows, cov = verify(project)
+    assert code == 2
+    assert "src/parser.py" in not_measured(rows) and "changed since" in not_measured(rows)
+    # F-VER-03 falls back to the model's numbers and says they were not measured.
+    assert "not measured" in " ".join(cov), cov
+
+
+@pytest.mark.parametrize("body", ["this is not lcov\n", "SF:src/parser.py\nDA:x,1\n", "",
+                                  "TN:\nend_of_record\n"])
+def test_c4_a_malformed_or_empty_report_is_not_measured(project, body):
+    write(project, "cov-fixture.info", body)
+    green(project)
+    got = receipt(project)
+    assert got["result"] == "not-measured" and got["reason"]
+    assert "totals" not in got
+    not_measured(verify(project)[1])
+
+
+def test_c4_a_missing_report_is_not_measured(project):
+    (project / "cov-fixture.info").unlink()
+    r = green(project)
+    assert "NOT measured" in r.stdout
+    assert "missing" in receipt(project)["reason"]
+    not_measured(verify(project)[1])
+
+
+def test_c4_a_report_older_than_the_run_is_not_measured(project):
+    # A report left by an earlier run, which this run did not write.
+    (project / "cov-fixture.info").unlink()
+    write(project, "coverage/lcov.info", lcov({"src/parser.py": full(HEAD_LINES)}))
+    old = time.time() - 3600
+    os.utime(project / "coverage" / "lcov.info", (old, old))
+    green(project)
+    assert "not written by this run" in receipt(project)["reason"]
+
+
+def test_c4_no_receipt_is_not_measured(project):
+    head_report(project)
+    assert "no coverage receipt" in not_measured(verify(project)[1])
+
+
+def test_c4_a_coverage_receipt_edited_by_hand_is_not_one(project):
+    head_report(project, uncovered=(9, 10))
+    green(project)
+    path = receipts(project) / "test-coverage.json"
+    body = json.loads(path.read_text())
+    body["change"].update(covered=5, pct=100.0, uncovered={})
+    path.write_text(json.dumps(body))
+    not_measured(verify(project)[1])
+
+
+def test_c4_cobertura_with_a_doctype_or_bad_xml_is_not_measured(tmp_path):
+    dc = _module()
+    write(tmp_path, "src/a.py", "x = 1\n")
+    for body in ('<?xml version="1.0"?><!DOCTYPE c [<!ENTITY e "x">]><coverage/>',
+                 "<coverage><packages>", "<other/>"):
+        write(tmp_path, "coverage.xml", body)
+        with pytest.raises(dc.NotMeasured):
+            dc.read_report(str(tmp_path), {"report": "coverage.xml", "format": "cobertura"})
+
+
+@pytest.mark.parametrize("rel", ["/etc/passwd", "../outside.info", "link/lcov.info"])
+def test_c4_a_report_path_outside_the_repository_or_through_a_symlink_is_refused(tmp_path, rel):
+    dc = _module()
+    repo = tmp_path / "repo"
+    write(repo, "real/lcov.info", lcov({"src/a.py": {1: 1}}))
+    write(tmp_path, "outside.info", lcov({"src/a.py": {1: 1}}))
+    os.symlink(str(repo / "real"), str(repo / "link"))
+    with pytest.raises(dc.NotMeasured):
+        dc.read_report(str(repo), {"report": rel, "format": "lcov"})
+
+
+def test_c4_paths_in_the_report_outside_the_repository_are_ignored(tmp_path):
+    dc = _module()
+    repo = tmp_path / "repo"
+    write(repo, "src/a.py", "x = 1\n")
+    write(repo, "lcov.info", lcov({"src/a.py": {1: 1}, "../elsewhere.py": {1: 0},
+                                   "/etc/hosts": {1: 0}}))
+    got, _ = dc.read_report(str(repo), {"report": "lcov.info", "format": "lcov"})
+    assert list(got["files"]) == ["src/a.py"] and got["totals"]["line"] == 100.0
+
+
+def test_c4_an_unknown_format_is_not_measured(tmp_path):
+    dc = _module()
+    write(tmp_path, "c.out", "mode: set\n")
+    with pytest.raises(dc.NotMeasured):
+        dc.read_report(str(tmp_path), {"report": "c.out", "format": "gocover"})
