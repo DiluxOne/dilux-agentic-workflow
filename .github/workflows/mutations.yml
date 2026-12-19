@@ -155,6 +155,23 @@ jobs:
           fi
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+      # Is tests/ itself steady under a shard's load? It failed now and then on
+      # an unchanged tree, here, and passed minutes later (#139). 50 runs in
+      # all, never 50 a shard: 5 in each of the first 10 shards, so each shard
+      # stays well inside its 75 minutes. Only on a pull request that touches
+      # tests/, mutate.py or the boot, where a new flaky test could come from.
+      # `tests/test_mutate_baseline.py` holds the arithmetic to 50.
+      - name: is tests/ steady under a shard's load?
+        if: github.event_name == 'pull_request' && matrix.shard <= 10
+        run: |
+          changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+          if grep -qE '^(tests/|scripts/mutate\.py$|daw/scripts/session-boot\.py$)' <<<"$changed"; then
+            python3 scripts/mutate.py --flake-check 5 --fast-layer
+          else
+            echo "this pull request touches neither tests/, mutate.py nor the boot"
+          fi
+        env:
+          BASE_REF: ${{ github.base_ref }}
 
   # ── Are there checks that cannot fail? ─────────────────────────────────────
   #

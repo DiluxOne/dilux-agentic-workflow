@@ -279,6 +279,9 @@ def enforcement_drift(repo):
     return lines
 
 
+GIT_TIMEOUT = 10   # seconds for a local git call, as forge._git uses
+
+
 def awaiting_review(repo, timeout=5):
     """Your open pull requests in this repo, or why they could not be read.
 
@@ -300,9 +303,13 @@ def awaiting_review(repo, timeout=5):
     """
     CANNOT = "🔕 DAW: could not check your open pull requests — "
     SHOWN = 8
+    # A local call, with a local budget: `timeout` is the forge's, a statement
+    # about the network. Under load (a mutation shard runs several suites at
+    # once) a local `git remote` took longer than a 1 s forge budget, and the
+    # boot said git could not read the remotes when git was only slow (#139).
     try:
         remote = subprocess.run(["git", "-C", repo, "remote"], capture_output=True,
-                                text=True, timeout=timeout)
+                                text=True, timeout=GIT_TIMEOUT)
     except Exception:
         remote = None
     if remote is None or remote.returncode != 0:
