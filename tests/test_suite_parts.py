@@ -460,7 +460,8 @@ def test_c6_measure_writes_the_costs_from_the_slower_report(tmp_path):
     a.write_text("shard: 1/2\nunits ran: x=1 tests-1=1\nunit seconds: x=60 tests-1=300\n"
                  "test seconds: tests/t.py=30\nguards ran: g=6\n")
     b.write_text("shard: 1/2\nunits ran: x=1\nunit seconds: x=120\ntest seconds: tests/t.py=15\n")
-    out = shards_cli("--measure", str(a), str(b), "--run", "https://github.com/o/r/actions/runs/1")
+    # In the order the gate and `make pre-pr` write it.
+    out = shards_cli("--measure", "--run", "https://github.com/o/r/actions/runs/1", str(a), str(b))
     assert out.returncode == 0, out.stderr
     lines = [ln for ln in out.stdout.splitlines() if not ln.startswith("#")]
     assert lines == ["run https://github.com/o/r/actions/runs/1", "unit x 2.00",

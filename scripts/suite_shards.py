@@ -537,8 +537,11 @@ def main(argv=None):
     what.add_argument("--tests", metavar="I/P", help="print the test files of part I of P")
     what.add_argument("--run-tests", metavar="I/P", help="run part I of P of tests/ with pytest")
     what.add_argument("--guards", metavar="I/M", help="run part I of M of the guards read on stdin")
-    what.add_argument("--measure", nargs="+", metavar="REPORT", help="print suite_costs.txt from macOS reports")
+    what.add_argument("--measure", action="store_true", help="print suite_costs.txt from the macOS reports named after it")
+    ap.add_argument("reports", nargs="*", metavar="REPORT", help="with --measure: the reports")
     args = ap.parse_args(argv)
+    if args.reports and not args.measure:
+        ap.error("unexpected arguments: %s" % " ".join(args.reports))
     if args.tests:
         i, p = parse_shard(args.tests)
         print("\n".join(parts_of("test", test_files(args.suite), p, read_costs(args.suite), [])[i - 1]))
@@ -548,9 +551,9 @@ def main(argv=None):
     if args.guards:
         return run_guards(args.guards, args.suite, args.record, rest, sys.stdin.read())
     if args.measure:
-        if not args.run:
-            ap.error("--measure needs --run <url>")
-        sys.stdout.write(measure(args.run, args.measure))
+        if not args.run or not args.reports:
+            ap.error("--measure needs --run <url> and the reports")
+        sys.stdout.write(measure(args.run, args.reports))
         return 0
     table = units(args.suite)
     notes = []
