@@ -383,3 +383,72 @@ def test_c5_an_unmeasured_test_file_or_guard_is_named_and_takes_the_largest_of_i
     assert "test tests/d_test.py has no measured cost: it takes 2.00 minutes" in out.stderr
     assert "guard g-one has no measured cost: it takes 0.50 minutes" in out.stderr
     assert "tests/test_a.py" not in out.stderr
+
+
+# ── C6: a shard past two thirds of its limit is named, and nothing fails ────
+
+def test_c6_the_limit_is_the_shard_jobs_own():
+    assert load_shards().JOB_LIMIT_MINUTES == shard_job_limit()
+
+
+def test_c6_a_slow_shard_is_named_with_its_slowest_unit_and_the_run_passes(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    first = ss.assign(table, ss.plan(table))[0]
+    slow = first[-1]
+    limit = ss.JOB_LIMIT_MINUTES * 60
+    paths = full_reports(tmp_path, ss, job_seconds={1: int(limit * 2 / 3) + 1, 2: int(limit * 2 / 3)},
+                         unit_seconds={slow: 400})
+    out = cover(paths)
+    assert out.returncode == 0, out.stdout
+    warnings = [ln for ln in out.stdout.splitlines() if ln.startswith("::warning::")]
+    assert len(warnings) == 1, out.stdout
+    n = len(paths)
+    assert "shard 1/%d took 10m01s" % n in warnings[0], warnings
+    assert "slowest unit is %s (6m40s)" % slow in warnings[0], warnings
+
+
+def test_c6_a_slow_shard_does_not_hide_a_real_failure(tmp_path):
+    ss = load_shards()
+    paths = full_reports(tmp_path, ss, job_seconds={1: 800}, drop_guard=ss.guard_names(
+        open(SUITE, encoding="utf-8").read())[0])
+    out = cover(paths)
+    assert out.returncode != 0 and "::warning::" in out.stdout
+
+
+def test_c6_the_report_carries_the_jobs_seconds_and_each_units():
+    text = open(SUITE, encoding="utf-8").read()
+    machinery = text[text.index("# ── units: begin ──"):text.index("# ── units: end ──")]
+    assert "unit seconds:" in machinery and "job seconds:" in machinery
+    assert "SHARD_STARTED" in machinery
+
+
+def test_c6_the_shard_job_starts_its_clock_first():
+    with open(WORKFLOW, encoding="utf-8") as fh:
+        jobs = yaml.safe_load(fh)["jobs"]
+    shard = [j for j in jobs.values() for s in j.get("steps") or []
+             if "scripts/verify_install.sh" in str(s.get("run", ""))][0]
+    first = shard["steps"][0]
+    assert "SHARD_STARTED=$(date +%s)" in str(first.get("run", "")) and "GITHUB_ENV" in str(
+        first.get("run", "")), first
+
+
+def test_c6_a_report_with_its_times_reads_back(tmp_path):
+    p = tmp_path / "r.txt"
+    p.write_text("shard: 1/2\nunits ran: a=1\nunit seconds: a=12\ntests ran: tests/t.py=3\n"
+                 "test seconds: tests/t.py=1.5\nguards ran: g=0.2\njob seconds: 90\n")
+    rep = load_shards().read_report(str(p))
+    assert rep["unit seconds"] == {"a": 12} and rep["job seconds"] == 90
+    assert rep["tests ran"] == {"tests/t.py": 3} and rep["guards ran"] == {"g": 0.2}
+
+
+def test_c6_measure_writes_the_costs_from_the_slower_report(tmp_path):
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text("shard: 1/2\nunits ran: x=1 tests-1=1\nunit seconds: x=60 tests-1=300\n"
+                 "test seconds: tests/t.py=30\nguards ran: g=6\n")
+    b.write_text("shard: 1/2\nunits ran: x=1\nunit seconds: x=120\ntest seconds: tests/t.py=15\n")
+    out = shards_cli("--measure", str(a), str(b), "--run", "https://github.com/o/r/actions/runs/1")
+    assert out.returncode == 0, out.stderr
+    lines = [ln for ln in out.stdout.splitlines() if not ln.startswith("#")]
+    assert lines == ["run https://github.com/o/r/actions/runs/1", "unit x 2.00",
+                     "test tests/t.py 0.50", "guard g 0.10"], out.stdout
