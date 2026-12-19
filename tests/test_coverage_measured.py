@@ -380,6 +380,10 @@ def test_c3_a_floor_lowered_against_the_merge_base_is_refused(project):
 # ── C4: a report of files changed since, malformed or missing is not measured ──
 
 def _module():
+    """`daw_coverage`, asserted before it is imported: at a tree without it this
+    test fails on the assertion, never on an ImportError."""
+    assert os.path.isfile(os.path.join(SCRIPTS, "daw_coverage.py")), \
+        "daw/scripts/daw_coverage.py, the one reader of coverage reports, is missing"
     if SCRIPTS not in sys.path:
         sys.path.insert(0, SCRIPTS)
     import daw_coverage
@@ -696,7 +700,9 @@ def test_c7_the_suite_runs_a_fake_command_and_no_model_or_network():
     assert "runner.py" in above and "remote.git" in above
     for word in ("anthropic", "openai", "claude -p", "api_key", "http://", "https://"):
         assert word not in above.lower()
-    with open(os.path.join(SCRIPTS, "daw_coverage.py"), encoding="utf-8") as fh:
+    path = os.path.join(SCRIPTS, "daw_coverage.py")
+    assert os.path.isfile(path), "daw/scripts/daw_coverage.py is missing"
+    with open(path, encoding="utf-8") as fh:
         module = fh.read()
     for word in ("urllib", "http.client", "socket", "requests", "import forge"):
         assert word not in module, word
