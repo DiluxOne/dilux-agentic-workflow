@@ -348,3 +348,41 @@ def test_c3_a_state_written_with_an_unknown_name_is_refused_naming_the_two(tmp_p
     assert '"step-by-step"' in str(exc.value) and '"autopilot"' in str(exc.value), exc.value
     for name in MODES + ("assisted", "minimal"):
         vt._check_autonomy(old, dict(new, autonomy=name), new["history"])
+
+
+# ── C4: no value reads as step-by-step ──────────────────────────────────────
+
+def test_c4_the_translator_reads_null_as_step_by_step_and_unknown_as_none():
+    assert daw_state.autonomy_mode(None) == "step-by-step"
+    assert daw_state.autonomy_mode("step-by-step") == "step-by-step"
+    assert daw_state.autonomy_mode("autopilot") == "autopilot"
+    assert daw_state.autonomy_mode("assisted") == "step-by-step"
+    assert daw_state.autonomy_mode("minimal") == "autopilot"
+    for unknown in ("banana", "", "Autopilot", "paso a paso", 1, ["minimal"], {"a": 1}):
+        assert daw_state.autonomy_mode(unknown) is None, unknown
+        assert daw_state.is_autopilot(unknown) is False, unknown
+    assert daw_state.is_autopilot(None) is False
+
+
+@pytest.mark.parametrize("drop", [True, False], ids=["absent", "null"])
+def test_c4_a_state_without_a_mode_holds_the_commit_and_the_second_arrow(tmp_path, drop):
+    repo = _in_define(tmp_path, None, _drop_autonomy=drop)
+    assert ("autonomy" in _state(repo)) is not drop
+    r = _bash(repo, 'git commit -m "x"')
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "DAW (step-by-step)" in r.stdout + r.stderr
+    old = _state(repo)
+    new = dict(old, phase="PLAN")
+    _turn(repo)
+    vt._record_arrow(repo)
+    reason = vt.second_arrow_in_one_turn(repo, old, new)
+    assert reason and "`step-by-step`" in reason, reason
+
+
+def test_c4_the_status_line_shows_the_mode_of_what_is_stored(tmp_path):
+    tr = _load("transition_autonomy_modes", "daw/scripts/transition.py")
+    for stored, shown in ((None, "step-by-step"), ("minimal", "autopilot"),
+                          ("assisted", "step-by-step"), ("autopilot", "autopilot")):
+        box = tr._status_box({"phase": "DEFINE", "tier": "FEATURE", "autonomy": stored,
+                              "gates": {}, "history": []}, vt, GRAPH, None)
+        assert "autonomy %s " % shown in box, (stored, box)
