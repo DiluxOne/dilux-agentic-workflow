@@ -736,6 +736,60 @@ def release(root, ticket, session=None, now=None):
     return "%s is released: nobody owns it." % ticket
 
 
+def release_committed(root, ticket):
+    """The closeout's release once the pull request is open (#104, C1): one
+    commit of the ticket's committed state with `owner` null and nothing else,
+    pushed. The working tree keeps the closing write. None, or the reason."""
+    rel = _state_rel(ticket)
+    if owner_at(root, "HEAD", ticket) is None:
+        return None
+    code, text, err = _git(root, "show", "HEAD:" + rel)
+    if code != 0:
+        return "git could not read the committed state: %s" % _clean(err, 300)
+    state = json.loads(text)
+    state["owner"] = None
+    blob_file = os.path.join(root, ".daw-sessions", "release-%s.%d.json" % (ticket, os.getpid()))
+    index = blob_file + ".index"
+    try:
+        os.makedirs(os.path.dirname(blob_file), exist_ok=True)
+        with open(blob_file, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+        code, blob, err = _git(root, "hash-object", "-w", "--", blob_file)
+        env = _git_env(GIT_INDEX_FILE=index)
+        steps = [("read-tree", "HEAD"),
+                 ("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, rel))]
+        for argv in steps:
+            if code != 0:
+                break
+            code, _, err = _git(root, *argv, env=env)
+        tree = ""
+        if code == 0:
+            code, tree, err = _git(root, "write-tree", env=env)
+        before = _head(root)
+        if code == 0:
+            code, after, err = _git(root, "commit-tree", tree, "-p", before, "-m",
+                                    "\U0001f527 chore(daw): release %s" % ticket, timeout=120)
+    finally:
+        for path in (blob_file, index):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    if code != 0:
+        return "git could not commit the release: %s" % _clean(err, 300)
+    _git(root, "update-ref", "-m", "daw: release", "HEAD", after, before)
+    _git(root, "update-index", "--cacheinfo", "100644,%s,%s" % (blob, rel))
+    if not has_origin(root):
+        return None
+    branch = daw_state.current_branch(root)
+    why = push(root, branch, after) if branch else None
+    if why:
+        _git(root, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)
+        _git(root, "reset", "--quiet", "--", rel)
+        return "the push to origin was rejected: " + why
+    return None
+
+
 # ── The heartbeat process ────────────────────────────────────────────────────
 
 def run_heartbeat(root, ticket, session, now=real_clock, proc=None, host=None,

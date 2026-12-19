@@ -429,3 +429,95 @@ def test_c6_session_start_gives_the_id_and_records_the_harness(tmp_path, env):
     rec = daw_lease.read_live(str(a), "sess-1")
     assert rec == {"pid": os.getpid(), "pid_started": daw_lease.ProcessTable().started(
         os.getpid())}
+
+
+# ── C8: release, a pause and the closeout leave no owner and no heartbeat ────
+
+def heartbeat_on_origin(origin):
+    return git(origin, "for-each-ref", "refs/daw/heartbeat/")
+
+
+def test_c8_daw_release_clears_the_owner_and_the_heartbeat(tmp_path, env):
+    origin, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    assert heartbeat_on_origin(origin)
+    with pytest.raises(daw_lease.Refused, match="not this session's to release"):
+        daw_lease.release(str(a), TICKET, session="session-b")
+    said = daw_lease.release(str(a), TICKET, session="session-a")
+    assert "released" in said
+    assert origin_state(origin)["owner"] is None
+    assert heartbeat_on_origin(origin) == ""
+    assert git(a, "for-each-ref", "refs/daw/heartbeat/") == ""
+    assert git(origin, "log", "-1", "--format=%s", BRANCH).endswith("release FEAT-007")
+
+
+def test_c8_the_cli_take_starts_a_heartbeat_and_release_ends_it(tmp_path, env):
+    import time
+    origin, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    r = daw(a, "take", TICKET, "--session", "session-a")
+    assert r.returncode == 0, r.stderr
+    pid_file = a / ".daw-sessions" / "heartbeat" / (TICKET + ".pid")
+    for _ in range(100):
+        if pid_file.exists():
+            break
+        time.sleep(0.05)
+    beating = json.loads(pid_file.read_text())["pid"]
+    assert daw_lease.ProcessTable().started(beating)
+    r = daw(a, "release", TICKET, "--session", "session-a")
+    assert r.returncode == 0, r.stderr
+    assert not pid_file.exists()
+    for _ in range(100):
+        if daw_lease.ProcessTable().started(beating) is None:
+            break
+        time.sleep(0.05)
+    assert daw_lease.ProcessTable().started(beating) is None
+    assert origin_state(origin)["owner"] is None and heartbeat_on_origin(origin) == ""
+
+
+def test_c8_a_pause_releases_the_ticket(tmp_path, env):
+    origin, a, _ = two_machines(tmp_path)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
+    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    state = origin_state(origin)
+    assert state["phase"] == "IDLE" and state["owner"] is None
+    assert heartbeat_on_origin(origin) == ""
+
+
+def test_c8_the_closeout_after_the_pull_request_releases_with_one_commit(tmp_path, env):
+    origin = make_origin(tmp_path)
+    a = clone(tmp_path, origin, "a")
+    r = transition(a, "--to", "CLASSIFY", "--action", "classify: research", "--write")
+    assert r.returncode == 0, r.stderr
+    (a / ".daw-work").mkdir(exist_ok=True)
+    (a / ".daw-work" / "context-check-DISC-001.md").write_text("Nothing to report.\n")
+    r = transition(a, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", "DISC-001",
+                   "--title", "t", "--branch-name", "market-research",
+                   "--action", "classified: a discovery", "--write")
+    assert r.returncode == 0, r.stderr
+    branch = "discovery/DISC-001-market-research"
+    live(a, "session-a")
+    daw_lease.take(str(a), "DISC-001", "session-a", proc=Procs(), host="host-a", spawn=None)
+    for args in (("--claim", "commit"), ("--claim", "pr")):
+        r = transition(a, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    head = git(a, "rev-parse", "HEAD")
+    r = transition(a, "--to", "IDLE", "--action", "done: the discovery closed", "--write")
+    assert r.returncode == 0, r.stderr
+    # One commit on top of the head the reviewers saw: the owner, and only it.
+    assert git(a, "rev-parse", "HEAD~1") == head
+    assert git(origin, "rev-parse", branch) == git(a, "rev-parse", "HEAD")
+    rel = "daw/tickets/DISC-001/state.json"
+    was = json.loads(git(a, "show", "%s:%s" % (head, rel)))
+    now = json.loads(git(origin, "show", "%s:%s" % (branch, rel)))
+    assert was["owner"]["session"] == "session-a" and now["owner"] is None
+    assert {k: v for k, v in now.items() if k != "owner"} == \
+        {k: v for k, v in was.items() if k != "owner"}
+    assert git(a, "show", "--name-only", "--format=", "HEAD").splitlines() == [rel]
+    assert git(origin, "for-each-ref", "refs/daw/heartbeat/") == ""
+    # The closing write stays in the working tree, as before.
+    assert json.loads((a / rel).read_text())["phase"] == "IDLE"
+    assert git(a, "diff", "--cached", "--name-only") == ""
