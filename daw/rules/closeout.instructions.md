@@ -174,6 +174,10 @@ the state's `gates`: `commit` and `pr`. If any is missing → STOP and complete 
 whether anyone merged anything — so what keeps it honest is that the closeout does not get presented
 without it. If you cannot fill it in, step 4 did not happen; go back and do it.
 
+Closing the ticket (`--to IDLE`) also releases it: `owner` becomes null on origin and the
+heartbeat ref `refs/daw/heartbeat/<ID>` is deleted. After the `pr` claim this is the one commit DAW
+still makes, the committed state with `owner` null and nothing else.
+
 Present the final summary:
 
 ```
