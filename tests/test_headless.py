@@ -348,3 +348,61 @@ def test_c6_full_access_never_starts_without_isolation(tmp_path):
                        env=run_env(log, DAW_ISOLATED=1), argv0=stub)
     argv, _, env = recorded(log)
     assert "bypassPermissions" in argv and env["DAW_RUN_TICKET"] == "FEAT-007", argv
+
+
+# ── C7: a runner's prompt is not a person's turn ─────────────────────────────
+
+def turn_hook(repo, run_env):
+    return subprocess.run([sys.executable, HOOK, "--mode", "turn", "--graph", GRAPH,
+                           "--repo", str(repo)], capture_output=True, text=True,
+                          cwd=str(repo), env=run_env, stdin=subprocess.DEVNULL)
+
+
+def load_validator():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "validate_transition_c7", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    return vt
+
+
+def test_c7_the_turn_hook_under_a_run_seals_nothing_and_counts_nothing(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    work, sessions = repo / ".daw-work", repo / ".daw-sessions"
+    work.mkdir(exist_ok=True)
+    sessions.mkdir(exist_ok=True)
+    (work / "merge-proposal.txt").write_text("merge PR #12 into main\n")
+    (work / "goback-proposal.txt").write_text("question: which currency?\n")
+    (work / "commit-message.txt").write_text("feat: the catalog\n\nAI-assisted: yes\n")
+    (sessions / "turn").write_text("3")
+    (sessions / "last-arrow").write_text("3")
+    r = turn_hook(repo, scoped(DAW_RUN_PHASE="DEFINE"))
+    assert r.returncode == 0 and r.stdout == "", r.stdout + r.stderr
+    for seal in ("merge-seen", "goback-seen", "commit-seen"):
+        assert not (sessions / seal).exists(), "a runner's prompt sealed %s" % seal
+    assert (sessions / "turn").read_text().strip() == "3", "a runner's prompt counted a turn"
+    # A second forward arrow is refused exactly as it would be without a turn.
+    vt = load_validator()
+    state = json.loads((repo / STATE).read_text())
+    nxt = dict(state, phase="PLAN", history=list(state["history"]) + [{"from": "DEFINE",
+                                                                       "to": "PLAN"}])
+    why = vt.second_arrow_in_one_turn(str(repo), state, nxt)
+    assert why and "already landed in this turn" in why, why
+    # …and the run's turn is on the record, as the run's.
+    lines = [json.loads(l) for l in (repo / "daw" / "tickets" / "FEAT-007" / "journal.jsonl")
+             .read_text().splitlines() if l.strip()]
+    assert [l for l in lines if l.get("record") == "turn" and l.get("by") == "run"], lines
+
+
+def test_c7_a_persons_turn_still_seals_and_counts(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    work, sessions = repo / ".daw-work", repo / ".daw-sessions"
+    work.mkdir(exist_ok=True)
+    sessions.mkdir(exist_ok=True)
+    (work / "merge-proposal.txt").write_text("merge PR #12 into main\n")
+    (sessions / "turn").write_text("3")
+    plain = {k: v for k, v in os.environ.items() if not k.startswith("DAW_RUN_")}
+    assert turn_hook(repo, plain).returncode == 0
+    assert (sessions / "merge-seen").exists()
+    assert (sessions / "turn").read_text().strip() == "4"
