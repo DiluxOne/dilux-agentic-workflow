@@ -482,3 +482,17 @@ def test_c4_an_unknown_format_is_not_measured(tmp_path):
     write(tmp_path, "c.out", "mode: set\n")
     with pytest.raises(dc.NotMeasured):
         dc.read_report(str(tmp_path), {"report": "c.out", "format": "gocover"})
+
+
+# ── C5: a change with no line that can be covered passes, and says so ────────
+
+def test_c5_a_change_with_no_coverable_line_passes_and_says_so(project):
+    write(project, "src/parser.py", BASE_PARSER + "\n# a note, no code\n")
+    write(project, "docs/notes.md", "# notes\n")
+    head_report(project, lines=BASE_LINES)
+    green(project)
+    got = receipt(project)
+    assert got["change"]["coverable"] == 0 and got["change"]["pct"] is None
+    _, rows, _ = verify(project)
+    assert passed(rows), rows
+    assert "no line that can be covered" in " ".join(rows), rows
