@@ -592,3 +592,69 @@ def test_c7_a_ticket_with_no_record_still_parks(tmp_path, env):
     assert r.returncode == 0, r.stdout + r.stderr
     assert state(repo)["parked"]["reason"] == "question"
     assert "row" in r.stderr, r.stderr
+
+
+# ── C8: what the faults of scripts/mutate.py need the suite to see ───────────
+
+def _vt():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vt_park_c8", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    return vt
+
+
+PARKED = {"reason": "question", "detail": "Which currency?", "at": "2026-01-01T00:00:00Z",
+          "by": "t <t@t>", "needs": "owner"}
+
+
+def _edge(old, src, dst, action):
+    return dict(old, phase=dst, history=old["history"] + [
+        {"timestamp": "2099-01-01T00:00:00Z", "from": src, "to": dst, "action": action,
+         "ticket": TICKET, "tier": "FEATURE"}])
+
+
+def test_c8_validate_itself_refuses_a_parked_tickets_forward_edge():
+    vt = _vt()
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {"define": True},
+           "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "CLASSIFY",
+                        "to": "DEFINE", "action": "classified", "ticket": TICKET,
+                        "tier": "FEATURE"}], "parked": PARKED}
+    with pytest.raises(vt.Block) as why:
+        vt.validate(old, _edge(old, "DEFINE", "PLAN", "defined"), graph)
+    assert "FEAT-007 is parked: question — Which currency?" in str(why.value)
+    assert "daw unpark FEAT-007" in str(why.value)
+    # Unparked, the same edge is the graph's to judge, not the park's.
+    free = dict(old, parked=None)
+    try:
+        vt.validate(free, _edge(free, "DEFINE", "PLAN", "defined"), graph)
+    except vt.Block as exc:
+        assert "parked" not in str(exc)
+
+
+def test_c8_going_back_from_a_parked_ticket_stays_open():
+    vt = _vt()
+    graph = json.load(open(GRAPH, encoding="utf-8"))
+    old = {"phase": "PLAN", "tier": "FEATURE", "ticket": TICKET, "gates": {},
+           "history": [], "parked": PARKED}
+    back = _edge(old, "PLAN", "DEFINE", "back: the change has a gap")
+    vt._check_not_parked(old, back, back["history"][-1:], graph)
+    pause = _edge(old, "PLAN", "IDLE", "pause: waiting")
+    vt._check_not_parked(old, pause, pause["history"][-1:], graph)
+    forward = _edge(old, "PLAN", "CODE", "planned")
+    with pytest.raises(vt.Block):
+        vt._check_not_parked(old, forward, forward["history"][-1:], graph)
+
+
+def test_c8_f_spec_loop_stops_at_the_configured_round(tmp_path, env):
+    repo = _plain_repo(tmp_path / "repo", "version: 2\nlimits:\n  gate-attempts: 2\n")
+    path = repo / "docs" / "spec.md"
+    path.parent.mkdir()
+    for loops, mark in ((1, "✅"), (2, "❌")):
+        path.write_text("# Spec\n\n| Field | Value |\n|---|---|\n| Spec loops | %d |\n"
+                        "| Loops since last human decision | %d |\n" % (loops, loops))
+        out = validate(VALIDATE_SPEC, repo, path).stdout
+        loop = next(l for l in out.splitlines() if "F-SPEC-LOOP" in l)
+        assert mark in loop and " 2" in loop, loop
