@@ -559,3 +559,115 @@ def test_c10_an_open_legacy_state_does_not_excuse_the_ticket_the_branch_names(re
     assert not any("V5-legacy" in ln and "not verifiable" in ln for ln in r.stdout.splitlines())
     assert any("V1-receipt" in ln and "spec-validated-" in ln for ln in lines(r, "FAIL")), \
         r.stdout[-2000:]
+
+
+# ── #107: V6-family, each `done` part of a split has its merge at the forge ──
+
+GH_API_SEARCH = "pr list --repo owner/api --state merged --search head:%s --limit 100" % TICKET
+GH_API_ALL = "pr list --repo owner/api --state merged --limit 1000"
+
+
+def _push_parts(repo, parts):
+    """The ticket's record rewritten on the registry with `parts`, pushed as a
+    hand would push it: `daw verify` must not take its word."""
+    sys.path.insert(0, SCRIPTS)
+    import daw_tickets as dt
+    remote, ref = dt.registry(str(repo))
+    tip = dt.fetch(str(repo), remote, ref)
+    rec = dt.load(str(repo), TICKET, ref)
+    path = "%s/%s.md" % (dt.FOLDER, TICKET)
+    sha = dt._commit(str(repo), tip, {path: dt.render(dict(rec, parts=parts), path)}, "by hand")
+    assert dt._push(str(repo), remote, sha) is None
+    P.git(repo, "update-ref", "-d", ref)     # verify fetches it again, as CI does
+
+
+SPLIT_DONE = [{"repo": "owner/api", "depends": [], "status": "done"},
+              {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}]
+
+
+def _v6(r, verdict):
+    return [ln for ln in lines(r, verdict) if "V6-family" in ln]
+
+
+def test_107_a_ticket_that_is_not_a_family_passes_v6(repo):
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:]
+    assert any("not a family" in ln for ln in _v6(r, "PASS")), r.stdout[-2000:]
+
+
+def test_107_a_done_part_with_its_merge_passes(repo, tmp_path, monkeypatch):
+    _push_parts(repo, SPLIT_DONE)
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {GH_API_SEARCH: {"out": json.dumps(
+        [{"number": 5, "headRefName": "feat/%s-x" % TICKET, "state": "MERGED"}])}})
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
+    assert any("owner/api" in ln and "#5" in ln for ln in _v6(r, "PASS")), r.stdout[-2000:]
+    # Only the done part is asked of the forge.
+    assert {c[3] for c in fakes.calls("gh") if c[:2] == ["pr", "list"]} == {"owner/api"}
+
+
+def test_107_a_done_part_with_no_merge_fails_naming_it(repo, tmp_path, monkeypatch):
+    _push_parts(repo, SPLIT_DONE)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {GH_API_SEARCH: {"out": "[]"},
+                                              GH_API_ALL: {"out": json.dumps(
+        [{"number": 6, "headRefName": "feat/%s1-y" % TICKET, "state": "MERGED"}])}})
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any("`done` with no merge in owner/api" in ln for ln in _v6(r, "FAIL")), \
+        r.stdout[-2000:]
+
+
+def test_107_a_forge_that_cannot_be_asked_is_no_verdict(repo, tmp_path, monkeypatch):
+    _push_parts(repo, SPLIT_DONE)
+    FakeCLI(tmp_path, monkeypatch).add("gh", {"pr list": {"rc": 1, "err": "HTTP 502: down\n"}})
+    r = verify(repo)
+    assert r.returncode == 2, r.stdout[-3000:]
+    assert any("HTTP 502" in ln for ln in _v6(r, "NO VERDICT")), r.stdout[-2000:]
+
+
+def test_107_no_registry_remote_is_not_applicable(repo):
+    P.git(repo, "remote", "remove", "origin")
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:]
+    assert any("not applicable" in ln for ln in _v6(r, "PASS")), r.stdout[-2000:]
+
+
+def test_107_a_registry_that_cannot_be_fetched_is_no_verdict(repo, tmp_path):
+    P.git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    r = verify(repo)
+    assert r.returncode == 2, r.stdout[-3000:]
+    assert any("gone.git" in ln or "cannot be reached" in ln for ln in _v6(r, "NO VERDICT")), \
+        r.stdout[-2000:]
+
+
+def test_107_a_family_member_with_no_workspace_clone_is_not_applicable(member):
+    """A CI checkout of a family member has no clone of the workspace beside
+    it: V6 cannot name the registry, and says it does not apply, rather than
+    turning every ticket of every member into NO VERDICT."""
+    repo, fakes = member
+    P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY)
+    P.git(repo, "add", "AGENTS.md")
+    P.git(repo, "commit", "-q", "-m", "docs: the family")
+    shutil.rmtree(str(repo.parent / "ws"))
+    fakes.add("gh", {"api repos/%s" % WS: WS_REPO,
+                     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+                     "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
+                         _contents(WS_TEXT)})
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    passed = _v6(r, "PASS")
+    assert passed and "not applicable" in passed[0] and "clone it there" in passed[0], \
+        r.stdout[-2000:]
+    assert not _v6(r, "NO VERDICT"), r.stdout[-2000:]
+    assert not [c for c in fakes.calls("gh") if c[:2] == ["pr", "list"]], fakes.calls("gh")
+
+
+def test_107_a_family_section_that_cannot_be_read_is_no_verdict(member):
+    repo, _ = member
+    P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY.replace("| Workspace | %s |" % WS,
+                                                               "| Workspace | not a slug |"))
+    P.git(repo, "add", "AGENTS.md")
+    P.git(repo, "commit", "-q", "-m", "docs: a broken family")
+    r = verify(repo)
+    assert any("the registry cannot be named" in ln for ln in _v6(r, "NO VERDICT")), \
+        r.stdout[-3000:] + r.stderr[-2000:]

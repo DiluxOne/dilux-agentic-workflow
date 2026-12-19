@@ -53,7 +53,9 @@ def _fake_gh(tmp_path, merged_children):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     answers = tmp_path / "gh-answers.json"
-    answers.write_text(json.dumps(merged_children), encoding="utf-8")
+    # `gh pr list --state merged --json …,state` answers each one's state.
+    answers.write_text(json.dumps([dict({"state": "MERGED"}, **m) if isinstance(m, dict) else m
+                                   for m in merged_children]), encoding="utf-8")
     gh = bin_dir / "gh"
     gh.write_text(f"""#!/usr/bin/env python3
 import json, sys
