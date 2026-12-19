@@ -85,3 +85,18 @@ def test_c2_a_write_that_names_no_session_is_refused_with_the_flag(tmp_path, env
         assert "taken by t <t@t> (session session-a, on host-a)" in said, said
         assert origin_refs(origin) == before
         assert git(repo, "status", "--porcelain", "--", "daw/") == ""
+
+
+# ── C3: the owner, naming its own session, writes as before ──────────────────
+
+@pytest.mark.parametrize("where", ["a", "b"], ids=["its-clone", "a-second-clone"])
+def test_c3_the_owner_with_its_own_session_writes_as_today(tmp_path, env, where):
+    origin, a, b = taken_by_a(tmp_path)
+    repo = a if where == "a" else b
+    r = run(repo, *PAUSE, "--session", "session-a")
+    assert r.returncode == 0, r.stdout + r.stderr
+    state = origin_state(origin)
+    assert state["phase"] == "IDLE" and state["owner"] is None
+    assert git(origin, "rev-parse", "refs/heads/" + BRANCH) == \
+        git(repo, "rev-parse", "refs/heads/" + BRANCH)
+    assert origin_refs(origin)[1] == ""          # the pause released it: no heartbeat
