@@ -22,6 +22,10 @@ asked when it was written, with the same code:
   workspace commit it names exists at the forge with that organization file.
 - `V5-legacy`: a ticket whose state is outside its folder is not verifiable
   (`verify.allow-legacy`, true by default, lets it pass).
+- `V6-family`: each `done` part of a split ticket's record (#107) has a merged
+  pull request at the forge whose branch names the ticket. The record is read
+  from the registry branch after a fetch; a repository with no registry
+  remote is not applicable, and one that cannot be fetched is no verdict.
 
 It only reads: nothing in the checkout is written, the validators run with
 `--check`, and the forge is asked through `forge.py`. A question nobody could
@@ -377,6 +381,49 @@ def _check_config(run, root, ticket, state):
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
+def _check_family(run, root, ticket):
+    """V6-family (#107): each `done` part of a split ticket has its merge at
+    the forge. The record is read from the registry's tracking ref after a
+    fetch; a hand-pushed record that says `done` is asked again here."""
+    import daw_tickets
+    try:
+        remote, ref = daw_tickets.registry(root)
+    except daw_tickets.Failed as why:
+        run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)
+        return
+    if remote == "origin" and subprocess.run(
+            ["git", "-C", root, "remote", "get-url", "origin"], capture_output=True,
+            stdin=subprocess.DEVNULL, timeout=30).returncode != 0:
+        run.add("V6-family", PASS, ticket, "no registry remote: not applicable")
+        return
+    try:
+        tip = daw_tickets.fetch(root, remote, ref)
+        rec = daw_tickets.load(root, ticket, ref) if tip else None
+    except daw_tickets.Failed as why:
+        run.add("V6-family", NO_VERDICT, ticket, str(why))
+        return
+    except daw_tickets.Invalid as why:
+        run.add("V6-family", FAIL, ticket, "its record breaks its schema: %s" % why)
+        return
+    if not daw_tickets.is_split(rec):
+        run.add("V6-family", PASS, ticket, "its record has no split: not a family")
+        return
+    done = [p["repo"] for p in rec["parts"] if p["status"] == "done"]
+    for slug in done:
+        why = []
+        pr = forge.merged_pr_for(slug, ticket, cwd=root, why=why)
+        if pr is forge.NO_VERDICT:
+            run.add("V6-family", NO_VERDICT, slug, "the forge could not be asked: %s"
+                    % (why[0] if why else "no reason given"))
+        elif pr is None:
+            run.add("V6-family", FAIL, slug, "`done` with no merge in %s: no merged pull "
+                    "request names %s" % (slug, ticket))
+        else:
+            run.add("V6-family", PASS, slug, "`done`, and the forge names its merge, #%s" % pr)
+    if not done:
+        run.add("V6-family", PASS, ticket, "%d part(s), none done yet" % len(rec["parts"]))
+
+
 def verify(root, branch, as_json=False, today=None):
     root = os.path.abspath(root)
     today = today or datetime.date.today()
@@ -442,6 +489,7 @@ def verify(root, branch, as_json=False, today=None):
     _check_gates(run, root, ticket, state, receipts)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
+    _check_family(run, root, ticket)
     return run.finish(ticket)
 
 

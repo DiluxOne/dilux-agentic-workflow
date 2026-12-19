@@ -35,7 +35,7 @@ Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
 `verify` is the pull request check of a repository that uses DAW: it
 recomputes the ticket's proof committed in `daw/tickets/<ID>/` and prints each
-validator's table, one line per check (rules V0 to V5) and `PASSED` or
+validator's table, one line per check (rules V0 to V6) and `PASSED` or
 `FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
 `daw_verify.py` holds it, and docs/CI.md says how to make it required.
 
