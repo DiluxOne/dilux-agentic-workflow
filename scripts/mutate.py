@@ -2593,14 +2593,16 @@ MUTATIONS = [
     # table, a pin that moved, a unit nothing reaches, a report the cover reads
     # past, a shard that does not settle what it ran.
     ("a unit drops out of the suite's table, and its checks out of every shard",
-     edit_re("scripts/verify_install.sh", r"^whole-ticket:\d+\n", "",
-             "the whole-ticket unit's pin in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks whole-ticket \d+\n", "",
+             "the whole-ticket unit's pin in totals.d/base.txt")),
     ("two units' pins trade places, and the total still adds up",
-     edit_re("scripts/verify_install.sh", r"^writes-only:(\d+)\npost-write:(\d+)$",
-             r"writes-only:\2\npost-write:\1", "the writes-only and post-write pins in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks writes-only (\d+)\nchecks post-write (\d+)$",
+             r"checks writes-only \2\nchecks post-write \1",
+             "the writes-only and post-write pins in totals.d/base.txt")),
     ("a unit is pinned that no boundary in the suite ever reaches",
-     edit_re("scripts/verify_install.sh", r"^ran-in-full:(\d+)$", r"ghost:0\nran-in-full:\1",
-             "the ran-in-full unit's pin in UNITS")),
+     edit_re("scripts/totals.d/base.txt", r"^checks ran-in-full (\d+)$",
+             r"checks ghost 0\nchecks ran-in-full \1",
+             "the ran-in-full unit's pin in totals.d/base.txt")),
     ("a shard stops settling its units against their pins",
      edit("scripts/verify_install.sh",
           '    elif [ "$got" != "$want" ]; then', '    elif false; then')),
@@ -3808,15 +3810,17 @@ MUTATIONS = [
      # mistake and the run said so: making the comparison trivially true turns
      # the check OFF, and a check turned off puts nothing in red — the fault
      # survived. What has to break is the number, so the check speaks.
-     edit_re("scripts/verify_install.sh", r"^EXPECT_MUTATIONS=\d+$", "EXPECT_MUTATIONS=0",
-             "the line that pins the total of mutations")),
+     # Since #144 the number is declared in `scripts/totals.d/`, so the pin
+     # is the base's `mutations` line.
+     edit_re("scripts/totals.d/base.txt", r"^mutations \d+$", "mutations 0",
+             "the line of totals.d/base.txt that declares the total of mutations")),
     ("the check total goes back to being unpinned, which used to print as a pass",
-     edit_re("scripts/verify_install.sh", r"^EXPECT_CHECKS=\d+$", "EXPECT_CHECKS=0",
-             "the line that pins the total of checks")),
+     edit_re("scripts/verify_install.sh", r'^EXPECT_CHECKS="\$\(.*\)"$', "EXPECT_CHECKS=0",
+             "the line that assigns the total of checks from suite_totals.py")),
     ("the check total becomes a knob the environment can turn again",
-     edit_re("scripts/verify_install.sh", r"^EXPECT_CHECKS=(\d+)$",
-             r"EXPECT_CHECKS=${EXPECT_CHECKS:-\1}",
-             "the line that pins the total of checks")),
+     edit_re("scripts/verify_install.sh", r'^EXPECT_CHECKS="\$\((.*)\)"$',
+             r'EXPECT_CHECKS="${EXPECT_CHECKS:-$(\1)}"',
+             "the line that assigns the total of checks from suite_totals.py")),
     ("the sealed names are judged only after symlinks are followed again",
      edit("daw/scripts/validate-transition.py",
           "        if lexical != target:\n            reason = enforcement_write_denied(lexical, root, phase)\n"

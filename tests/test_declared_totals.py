@@ -1,0 +1,200 @@
+"""The suite's declared totals live where no other pull request writes (#144).
+
+Every pull request that added a check or a mutation edited the same lines at
+the top of `scripts/verify_install.sh` (`EXPECT_MUTATIONS=`, `EXPECT_CHECKS=`,
+the `UNITS` table), so two open at once always conflicted there, and neither
+side of the conflict was ever the right number. The totals are now declared in
+`scripts/totals.d/`, `base.txt` once and one `<issue>.txt` per issue, the way
+`changelog.d/<issue>.md` holds the changelog, and `scripts/suite_totals.py`
+adds them up. The guard is as strong as before: the number the suite finds must
+equal the number declared, a removal has to say what and why, and nothing in
+the environment can soften it.
+
+The fixture suite is built from the real suite's own lines: its totals block,
+its unit machinery, its mutation count and its final count, so what is tested
+here is the code that runs.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
+READER = os.path.join(ROOT, "scripts", "suite_totals.py")
+
+
+def git(repo, *argv, check=True):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+    r = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main",
+                        *argv], cwd=repo, capture_output=True, text=True, env=env, timeout=60)
+    if check:
+        assert r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+def between(text, begin, end):
+    assert begin in text and end in text, "the suite lost its marker %r or %r" % (begin, end)
+    return text[text.index(begin):text.index(end)]
+
+
+def suite_parts(suite_text):
+    """The real suite's lines the fixture runs: its totals, its units, its two counts."""
+    totals = between(suite_text, "# ── totals: begin ──", "# ── totals: end ──")
+    machinery = between(suite_text, "# ── units: begin ──", "# ── units: end ──")
+    mut = re.search(r'^MUT_N="\$\(python3 .*\n(?:.*\n){3}', suite_text, re.M)
+    assert mut, "the suite no longer counts the mutation list"
+    final = re.search(r'^if \[ "\$EXPECT_CHECKS" -le 0 \]; then\n(?:.*\n)*?^fi\n', suite_text, re.M)
+    assert final, "the suite no longer settles its check total at the end"
+    return totals, machinery, mut.group(0), final.group(0)
+
+
+BASE_UNITS = [("alpha", 3), ("beta", 2)]
+BASE_MUTATIONS = ["the first fault", "the second fault", "the third fault"]
+
+
+def write_mutate(path, labels):
+    body = ["import sys", "MUTATIONS = ["] + ["    %r," % l for l in labels] + [
+        "]",
+        "if sys.argv[1:] == ['--list']:",
+        "    for i, label in enumerate(MUTATIONS, 1):",
+        "        print('%4d. %s' % (i, label))",
+        ""]
+    path.write_text("\n".join(body), encoding="utf-8")
+
+
+def write_suite(path, suite_text=None):
+    """A suite of two units: alpha owns the mutation count and two checks, beta
+    two checks and the final count."""
+    totals, machinery, mut, final = suite_parts(suite_text or open(SUITE, encoding="utf-8").read())
+    body = ["#!/usr/bin/env bash", "set -uo pipefail",
+            'SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+            totals,
+            'SUITE_SHARDS="$SELF/scripts/suite_shards.py"',
+            "FAILS=0; CHECKS=0",
+            'ok()  { CHECKS=$((CHECKS+1)); echo "ok $1"; }',
+            'bad() { CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); echo "bad $1"; }',
+            machinery,
+            "if unit alpha; then",
+            mut.rstrip("\n"),
+            'ok "alpha-1"',
+            "",
+            'ok "alpha-2"',
+            "fi",
+            "if unit beta; then",
+            'ok "beta-1"',
+            final.rstrip("\n"),
+            "fi",
+            "settle_units",
+            "exit $(( FAILS > 0 ))", ""]
+    path.write_text("\n".join(body), encoding="utf-8")
+
+
+def fixture_repo(tmp_path, name="repo", reader=READER, suite_text=None):
+    root = tmp_path / name
+    scripts = root / "scripts"
+    (scripts / "totals.d").mkdir(parents=True)
+    shutil.copy(reader, scripts / "suite_totals.py")
+    (scripts / "totals.d" / "base.txt").write_text(
+        "mutations %d\n" % len(BASE_MUTATIONS)
+        + "".join("checks %s %d\n" % u for u in BASE_UNITS), encoding="utf-8")
+    write_mutate(scripts / "mutate.py", BASE_MUTATIONS)
+    write_suite(scripts / "verify_install.sh", suite_text)
+    return root
+
+
+def run_suite(root, env=None):
+    return subprocess.run(["bash", str(root / "scripts" / "verify_install.sh")], capture_output=True,
+                          text=True, timeout=120, env=env)
+
+
+def totals(root, env=None):
+    return subprocess.run([sys.executable, str(root / "scripts" / "suite_totals.py")],
+                          capture_output=True, text=True, timeout=60, env=env)
+
+
+def declared(out):
+    """{'mutations': n, 'checks': n, 'units': {id: n}} from the reader's output."""
+    got = {"units": {}}
+    for line in out.splitlines():
+        parts = line.split()
+        if parts[0] in ("mutations", "checks"):
+            got[parts[0]] = int(parts[1])
+        elif parts[0] == "unit":
+            got["units"][parts[1]] = int(parts[2])
+    return got
+
+
+def edit(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert old in text, old
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+# ── C1: two pull requests that add to one unit do not conflict ───────────────
+
+def test_c1_two_branches_that_add_to_one_unit_merge_without_conflict(tmp_path):
+    root = fixture_repo(tmp_path)
+    assert run_suite(root).returncode == 0, run_suite(root).stdout
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    suite = root / "scripts" / "verify_install.sh"
+    mutate = root / "scripts" / "mutate.py"
+
+    # Issue 201 adds a check at the top of alpha and a mutation at the top of the list.
+    git(root, "checkout", "-qb", "feat/201")
+    edit(suite, 'ok "alpha-1"\n', 'ok "alpha-1"\nok "alpha-201"\n')
+    edit(mutate, "    'the first fault',\n", "    'the first fault',\n    'a fault of 201',\n")
+    (root / "scripts" / "totals.d" / "201.txt").write_text(
+        "# #201: one check, one fault\nmutations +1\nchecks alpha +1\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "201")
+    assert run_suite(root).returncode == 0, run_suite(root).stdout
+
+    # Issue 202, from the same commit, adds to the same unit and the same list, lower down.
+    git(root, "checkout", "-q", "main")
+    git(root, "checkout", "-qb", "feat/202")
+    edit(suite, 'ok "alpha-2"\n', 'ok "alpha-2"\nok "alpha-202"\n')
+    edit(mutate, "    'the third fault',\n", "    'the third fault',\n    'a fault of 202',\n")
+    (root / "scripts" / "totals.d" / "202.txt").write_text(
+        "mutations +1\nchecks alpha +1\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "202")
+    assert run_suite(root).returncode == 0, run_suite(root).stdout
+
+    # One merges, then the other: no conflict anywhere, and both are counted.
+    git(root, "checkout", "-q", "main")
+    git(root, "merge", "-q", "--no-edit", "feat/201")
+    merged = git(root, "merge", "--no-edit", "feat/202", check=False)
+    assert merged.returncode == 0, "the second merge conflicted:\n" + merged.stdout + merged.stderr
+    assert not git(root, "diff", "--name-only", "--diff-filter=U").stdout.strip()
+
+    out = totals(root)
+    assert out.returncode == 0, out.stderr
+    got = declared(out.stdout)
+    assert got["mutations"] == len(BASE_MUTATIONS) + 2
+    assert got["units"] == {"alpha": 5, "beta": 2}
+    assert got["checks"] == 7
+    run = run_suite(root)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "ok all 7 checks ran" in run.stdout, run.stdout
+    assert "ok 5 mutations" in run.stdout, run.stdout
+
+
+def test_c1_the_suite_reads_its_totals_from_the_declarations():
+    out = subprocess.run([sys.executable, READER], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    got = declared(out.stdout)
+    labels = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                            capture_output=True, text=True, timeout=60).stdout
+    assert got["mutations"] == len(re.findall(r"^ *[0-9]+\. ", labels, re.M))
+    assert got["checks"] == sum(got["units"].values()) > 0
+    suite = open(SUITE, encoding="utf-8").read()
+    for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS"):
+        assert not re.search(r"^%s=[0-9]" % pin, suite, re.M), "%s is still a number in the suite" % pin
+    assert not re.search(r"^UNITS='", suite, re.M), "the suite still carries a UNITS table"

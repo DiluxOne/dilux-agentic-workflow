@@ -646,5 +646,7 @@ def test_c6_every_criterion_is_covered_here_without_a_model():
 def test_c6_the_suite_pins_the_new_mutation_total():
     suite = open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8").read()
     import re
-    pinned = int(re.search(r"^EXPECT_MUTATIONS=(\d+)$", suite, re.M).group(1))
+    totals = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "suite_totals.py")],
+                            capture_output=True, text=True).stdout
+    pinned = int(re.search(r"^mutations (\d+)$", totals, re.M).group(1))
     assert pinned == len(_mutations())
