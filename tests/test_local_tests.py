@@ -447,3 +447,53 @@ def test_c5_the_hook_lets_a_skipped_red_through_unless_required(project):
     not_installed(project, required=True)
     why = pre(project, "src/parser.py")
     assert why and "skipped" in why and "Block 1" in why
+
+
+# ── C6: a production file changed after green makes the receipt stale ───────
+
+def both_blocks_green(repo):
+    passing_block_one(repo)
+    write(repo, "tests/test_printer.py", "def test_prints():\n    assert True\n")
+    write(repo, "src/printer.py", "def show(x):\n    print(x)\n")
+    assert daw(repo, "test", "green", "1").returncode == 0
+    assert daw(repo, "test", "green", "2").returncode == 0
+
+
+def test_c6_fresh_green_receipts_pass_f_ver_07(project):
+    both_blocks_green(project)
+    _, rows = verify(project)
+    assert rows and all("✅" in r for r in rows), rows
+
+
+def test_c6_a_production_file_changed_after_green_is_stale(project):
+    both_blocks_green(project)
+    write(project, "src/parser.py", "def parse(x):\n    return x.strip()\n")
+    code, rows = verify(project)
+    assert code == 2
+    stale = [r for r in rows if "❌" in r and "stale" in r]
+    assert stale and "src/parser.py" in stale[0], rows
+    # Earning it again clears it.
+    assert daw(project, "test", "green", "1").returncode == 0
+    assert daw(project, "test", "green", "2").returncode == 0
+    _, rows = verify(project)
+    assert all("✅" in r for r in rows), rows
+
+
+def test_c6_a_block_with_no_green_receipt_is_refused(project):
+    passing_block_one(project)
+    assert daw(project, "test", "green", "1").returncode == 0
+    code, rows = verify(project)
+    assert code == 2
+    assert any("❌" in r and "Block 2" in r and "no green receipt" in r for r in rows), rows
+
+
+def test_c6_a_green_receipt_edited_by_hand_is_not_one(project):
+    both_blocks_green(project)
+    write(project, "src/parser.py", "def parse(x):\n    return 0\n")
+    path = receipts(project) / "test-green-1.json"
+    body = json.loads(path.read_text())
+    body["production"]["src/parser.py"] = hashlib.sha256(
+        (project / "src" / "parser.py").read_bytes()).hexdigest()
+    path.write_text(json.dumps(body))
+    code, rows = verify(project)
+    assert code == 2 and any("❌" in r and "Block 1" in r for r in rows), rows
