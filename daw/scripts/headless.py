@@ -84,8 +84,8 @@ def refuse_reason(tool, profile):
     hooks = profile.get("hooks_headless")
     if hooks is not True:
         shown = {False: "false", True: "true"}.get(hooks, str(hooks))
-        return ("DAW: `%s` (%s): hooks do not load headless (`hooks_headless: %s`), so an "
-                "unattended run would have no gates and is refused: %s (%s)"
+        return ("DAW: `%s` (`%s`): hooks do not load headless (`hooks_headless: %s`): %s. An "
+                "unattended run would have no gates, so it is refused (%s)."
                 % (profile.get("label") or tool, tool, shown,
                    profile.get("hooks_needs") or "not documented", profile.get("source") or ""))
     return None

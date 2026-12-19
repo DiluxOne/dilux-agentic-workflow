@@ -307,3 +307,44 @@ def test_c5_the_transition_helper_refuses_out_of_scope_too(tmp_path, env, monkey
     assert r.returncode == 2, r.stdout + r.stderr
     assert NAMED in r.stdout + r.stderr, r.stdout + r.stderr
     assert json.loads((repo / STATE).read_text())["phase"] == "DEFINE"
+
+
+# ── C6: a tool whose hooks do not load headless is refused ───────────────────
+
+@pytest.mark.parametrize("tool,value", [("cursor", "unverified"), ("codex", "false"),
+                                        ("gemini", "false")])
+def test_c6_an_unattended_run_on_a_tool_without_headless_hooks_is_refused(tmp_path, tool, value):
+    import headless
+    stub, log = fake_tool(tmp_path, tool)
+    prof = headless.load_profile(tool)
+    got = headless.run(str(tmp_path), tool, "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log), argv0=stub)
+    assert got["outcome"] == "refused", got
+    assert "`%s`" % tool in got["reason"] and prof["label"] in got["reason"], got
+    assert "hooks_headless: %s" % value in got["reason"], got
+    assert prof["hooks_needs"] in got["reason"], got
+    assert not log.exists(), "the refused tool was started anyway"
+
+
+def test_c6_the_refusal_comes_from_the_profile_not_from_the_tool_name():
+    import headless
+    prof = dict(headless.load_profile("claude"), hooks_headless="unverified")
+    why = headless.refuse_reason("claude", prof)
+    assert why and "`claude`" in why and "hooks_headless: unverified" in why, why
+    assert headless.refuse_reason("claude", headless.load_profile("claude")) is None
+    assert "no headless profile" in headless.refuse_reason("nope", None)
+
+
+def test_c6_full_access_never_starts_without_isolation(tmp_path):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    (tmp_path / ".daw").mkdir()
+    (tmp_path / ".daw" / "config.yml").write_text("version: 2\nrun:\n  full-access: true\n")
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log), argv0=stub)
+    assert got["outcome"] == "refused" and "DAW_ISOLATED" in got["reason"], got
+    assert not log.exists()
+    got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
+                       env=run_env(log, DAW_ISOLATED=1), argv0=stub)
+    argv, _, env = recorded(log)
+    assert "bypassPermissions" in argv and env["DAW_RUN_TICKET"] == "FEAT-007", argv
