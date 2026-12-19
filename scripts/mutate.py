@@ -3821,6 +3821,32 @@ MUTATIONS = [
      edit_re("scripts/verify_install.sh", r'^EXPECT_CHECKS="\$\((.*)\)"$',
              r'EXPECT_CHECKS="${EXPECT_CHECKS:-$(\1)}"',
              "the line that assigns the total of checks from suite_totals.py")),
+    # #144: the totals are declared in `scripts/totals.d/` and added up by
+    # `scripts/suite_totals.py`. Each rule of that reader, and each of the
+    # suite's assignments from it, has its fault here, and
+    # `tests/test_declared_totals.py` names the one that catches it.
+    ("the mutation total becomes a knob the environment can turn",
+     edit_re("scripts/verify_install.sh", r'^EXPECT_MUTATIONS="\$\((.*)\)"$',
+             r'EXPECT_MUTATIONS="${EXPECT_MUTATIONS:-$(\1)}"',
+             "the line that assigns the total of mutations from suite_totals.py")),
+    ("the unit pins become a knob the environment can turn",
+     edit_re("scripts/verify_install.sh", r'^UNITS="\$\((.*)\)"$', r'UNITS="${UNITS:-$(\1)}"',
+             "the line that assigns the unit pins from suite_totals.py")),
+    ("the declared totals take a number from the environment again",
+     edit("scripts/suite_totals.py", '    print("mutations %d" % mutations)\n',
+          '    print("mutations %s" % __import__("os").environ.get("EXPECT_MUTATIONS", mutations))\n')),
+    ("a declared removal is accepted without its reason",
+     edit("scripts/suite_totals.py", "                if not why:\n", "                if False:\n")),
+    ("a declared removal is accepted without its name",
+     edit("scripts/suite_totals.py", "                if not what:\n", "                if False:\n")),
+    ("a file in totals.d named other than base.txt or <issue>.txt is read",
+     edit("scripts/suite_totals.py", "    if stray:\n", "    if False:\n")),
+    ("the issues' declarations are ignored, and only base.txt is summed",
+     edit("scripts/suite_totals.py", '    return ["base.txt"] + issues\n', '    return ["base.txt"]\n')),
+    ("a unit's pin is accepted below zero",
+     edit("scripts/suite_totals.py", "        if pins[unit] < 0:\n", "        if False:\n")),
+    ("a mutation declared removed is accepted while still in the list",
+     edit("scripts/suite_totals.py", "            if what in listed:\n", "            if False:\n")),
     ("the sealed names are judged only after symlinks are followed again",
      edit("daw/scripts/validate-transition.py",
           "        if lexical != target:\n            reason = enforcement_write_denied(lexical, root, phase)\n"

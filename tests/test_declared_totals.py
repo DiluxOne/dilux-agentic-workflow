@@ -331,16 +331,23 @@ def rule_the_reader_ignores_the_environment(tmp_path, reader=READER):
 
 def rule_the_suite_ignores_the_environment(tmp_path, reader=READER, suite_text=None):
     root = fixture_repo(tmp_path, "suite-env", reader=reader, suite_text=suite_text)
-    green, soft_green = run_suite(root), run_suite(root, env=softening_env())
-    assert green.returncode == soft_green.returncode == 0, green.stdout + soft_green.stdout
-    assert soft_green.stdout == green.stdout
+    # Each total set from outside: to the numbers that would hide a short run,
+    # and to zero, which once printed "not pinned yet" as a pass.
+    envs = [softening_env(), dict(os.environ, EXPECT_CHECKS="0", EXPECT_MUTATIONS="0")]
+    green = run_suite(root)
+    assert green.returncode == 0, green.stdout + green.stderr
+    for env in envs:
+        soft = run_suite(root, env=env)
+        assert (soft.returncode, soft.stdout) == (0, green.stdout), soft.stdout + soft.stderr
     # A check and a mutation lost with nothing declared: red, and red the same way
-    # with every total set from outside to the numbers that would hide them.
+    # whatever the environment says.
     edit(root / "scripts" / "verify_install.sh", 'ok "alpha-2"\n', "")
     write_mutate(root / "scripts" / "mutate.py", BASE_MUTATIONS[:-1])
-    red, soft_red = run_suite(root), run_suite(root, env=softening_env())
-    assert red.returncode != 0 and soft_red.returncode == red.returncode, soft_red.stdout
-    assert soft_red.stdout == red.stdout, (red.stdout, soft_red.stdout)
+    red = run_suite(root)
+    assert red.returncode != 0, red.stdout
+    for env in envs:
+        soft = run_suite(root, env=env)
+        assert (soft.returncode, soft.stdout) == (red.returncode, red.stdout), soft.stdout
 
 
 def rule_the_suite_assigns_the_totals_only_from_the_reader(suite_text=None):
@@ -376,3 +383,107 @@ def test_c4_the_reader_takes_no_argument_and_reads_no_variable():
     assert not re.search(r"\benviron\b|getenv", src), "suite_totals.py reads the environment"
     out = subprocess.run([sys.executable, READER, "--dir", "/tmp"], capture_output=True, text=True)
     assert out.returncode == 2, out.stdout
+
+
+# ── C5: each new rule has a fault, and its test catches it ──────────────────
+
+def rule_only_named_files_are_read(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "names", reader=reader)
+    for stray in ("notes.txt", "201.txt.orig", ".201.txt", "201.md", "pr-201.txt"):
+        path = root / "scripts" / "totals.d" / stray
+        path.write_text("checks alpha +40\n", encoding="utf-8")
+        out = totals(root)
+        assert out.returncode == 2, (stray, out.stdout)
+        assert stray in out.stderr and "is not base.txt or <issue>.txt" in out.stderr, out.stderr
+        path.unlink()
+
+
+def rule_every_issue_is_summed(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "summed", reader=reader)
+    d = root / "scripts" / "totals.d"
+    (d / "9.txt").write_text("checks gamma +4\nmutations +1\n", encoding="utf-8")
+    (d / "10.txt").write_text("checks alpha +2\n", encoding="utf-8")
+    (d / "1000.txt").write_text('checks gamma -1 "gamma-4": a duplicate\nchecks delta +1\n',
+                                encoding="utf-8")
+    out = totals(root)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == [
+        "mutations 4", "checks 11", "unit alpha 5", "unit beta 2", "unit gamma 3 new",
+        "unit delta 1 new"], out.stdout
+
+
+def test_c5_only_base_and_issue_files_are_read(tmp_path):
+    rule_only_named_files_are_read(tmp_path)
+
+
+def test_c5_every_issue_file_is_summed_in_order(tmp_path):
+    rule_every_issue_is_summed(tmp_path)
+
+
+def mutations():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import mutate
+    finally:
+        sys.path.pop(0)
+    return dict(mutate.MUTATIONS)
+
+
+def with_reader(rule):
+    return lambda tmp, root: rule(tmp, reader=str(root / "scripts" / "suite_totals.py"))
+
+
+def with_suite(rule):
+    return lambda tmp, root: rule(
+        tmp, suite_text=(root / "scripts" / "verify_install.sh").read_text(encoding="utf-8"))
+
+
+# The fault in `mutate.py --list` for each rule, and the rule's test.
+FAULTS = {
+    "the check total becomes a knob the environment can turn again": with_suite(
+        rule_the_suite_ignores_the_environment),
+    "the mutation total becomes a knob the environment can turn": with_suite(
+        rule_the_suite_ignores_the_environment),
+    "the unit pins become a knob the environment can turn": with_suite(
+        rule_the_suite_ignores_the_environment),
+    "the declared totals take a number from the environment again": with_reader(
+        rule_the_reader_ignores_the_environment),
+    "a declared removal is accepted without its reason": with_reader(rule_a_removal_needs_its_reason),
+    "a declared removal is accepted without its name": with_reader(rule_a_removal_needs_its_name),
+    "a file in totals.d named other than base.txt or <issue>.txt is read": with_reader(
+        rule_only_named_files_are_read),
+    "the issues' declarations are ignored, and only base.txt is summed": with_reader(
+        rule_every_issue_is_summed),
+    "a unit's pin is accepted below zero": with_reader(rule_no_pin_goes_below_zero),
+    "a mutation declared removed is accepted while still in the list": with_reader(
+        rule_a_removed_mutation_is_gone_from_the_list),
+}
+
+
+def test_c5_every_rule_has_its_fault_in_the_mutation_list():
+    listed = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                            capture_output=True, text=True, timeout=60).stdout
+    labels = set(re.findall(r"^ *[0-9]+\. (.*)$", listed, re.M))
+    missing = [label for label in FAULTS if label not in labels]
+    assert not missing, "no fault in mutate.py --list for: %s" % missing
+
+
+@pytest.mark.parametrize("label", sorted(FAULTS))
+def test_c5_each_fault_makes_the_test_of_its_rule_fail(tmp_path, label):
+    fault = mutations()[label]
+    root = tmp_path / "mutated"
+    (root / "scripts" / "totals.d").mkdir(parents=True)
+    for rel in ("scripts/suite_totals.py", "scripts/verify_install.sh", "scripts/totals.d/base.txt"):
+        shutil.copy(os.path.join(ROOT, rel), root / rel)
+    assert fault(str(root)) is None, "the fault no longer applies"
+    with pytest.raises(AssertionError):
+        FAULTS[label](tmp_path, root)
+
+
+@pytest.mark.parametrize("label", sorted(FAULTS))
+def test_c5_the_rule_passes_without_its_fault(tmp_path, label):
+    root = tmp_path / "clean"
+    (root / "scripts" / "totals.d").mkdir(parents=True)
+    for rel in ("scripts/suite_totals.py", "scripts/verify_install.sh", "scripts/totals.d/base.txt"):
+        shutil.copy(os.path.join(ROOT, rel), root / rel)
+    FAULTS[label](tmp_path, root)

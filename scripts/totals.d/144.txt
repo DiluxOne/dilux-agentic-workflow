@@ -1,0 +1,3 @@
+# #144: the totals move to this directory. The faults of its reader
+# (scripts/suite_totals.py) and of the suite's assignments from it.
+mutations +9
