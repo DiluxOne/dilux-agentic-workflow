@@ -44,6 +44,7 @@ if _HERE not in sys.path:
 import daw_branch  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
+import daw_worker  # noqa: E402  (no credential in a journal line, #111)
 
 def _git_env(**extra):
     """The environment as it is now, never prompting."""
@@ -608,7 +609,7 @@ def _journal(wt, ticket, record):
         before = None
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True) + "\n")
+        fh.write(daw_worker.journal_line(record) + "\n")
     return path, before
 
 
