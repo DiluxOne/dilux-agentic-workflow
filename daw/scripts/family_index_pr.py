@@ -229,22 +229,14 @@ def _merged_child_pr(child_slug, ticket):
     `(None, "<why>")` the forge could not be asked. A failed question is
     never the forge's "none merged" — that lie steers a person to abandon
     finished work."""
-    code, out, err = _run(["gh", "pr", "list", "--repo", child_slug, "--state", "merged",
-                           "--json", "number,headRefName", "--limit", "200"])
-    if code != 0:
-        return None, ((err or out).strip() or "gh failed")[:200]
-    try:
-        rows = json.loads(out or "[]")
-    except ValueError:
-        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]
-    if not isinstance(rows, list):
-        return None, "gh answered JSON that is not a list: %r" % (out or "")[:120]
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if _ticket_names_branch(ticket, row.get("headRefName")):
-            return row.get("number"), None
-    return None, None
+    # One question for the family (#107): `forge.merged_pr_for`, the one
+    # `daw part` and the family gate ask.
+    import forge
+    why = []
+    pr = forge.merged_pr_for(child_slug, ticket, why=why)
+    if pr is forge.NO_VERDICT:
+        return None, ((why[0] if why else "") or "the forge could not be asked")[:200]
+    return pr, None
 
 
 def _unasked(child_slug, ticket, error):

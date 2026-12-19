@@ -963,3 +963,90 @@ def test_a_slow_local_git_is_not_spent_from_the_forges_budget(tmp_path, monkeypa
         "gh", {"pr list": {"sleep": 3, "out": "[]"}}).add("az", {})
     said = sb.awaiting_review(repo, timeout=1)
     assert said and "did not answer in 1s" in said[0], said
+
+
+# ── #107: merged_pr_for, a merged pull request of another repository ─────────
+
+def need_merged():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    assert hasattr(forge, "merged_pr_for"), "forge.merged_pr_for is missing"
+
+
+_AZ_LIST = ("repos pr list --org https://dev.azure.com/org --project proj --repository api "
+            "--status completed --top 1000 --detect false -o json")
+
+
+def _az_completed(number, head, merge):
+    return {"pullRequestId": number, "status": "completed", "mergeStatus": merge,
+            "sourceRefName": "refs/heads/" + head,
+            "repository": {"name": "api", "project": {"name": "proj"}}}
+
+
+def test_c3_azure_counts_only_the_completed_pr_whose_merge_succeeded(tmp_path, monkeypatch):
+    need_merged()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST: {"out": json.dumps([
+        _az_completed(41, "feat/FEAT-009-y", "failed"),
+        _az_completed(42, "feat/FEAT-009-x", "succeeded")])}}).add("gh", {})
+    assert forge.merged_pr_for("org/proj/api", "FEAT-009", str(tmp_path)) == 42
+    calls = fakes.calls("az")
+    assert len(calls) == 1 and "--source-branch" not in calls[0]
+    assert calls[0] == _AZ_LIST.split(" ")
+    assert fakes.calls("gh") == []
+
+
+def test_c3_azure_a_completed_pr_that_did_not_merge_is_none(tmp_path, monkeypatch):
+    need_merged()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST: {"out": json.dumps([
+        _az_completed(41, "feat/FEAT-009-y", "failed"),
+        _az_completed(43, "feat/FEAT-009-z", "conflicts")])}})
+    assert forge.merged_pr_for("org/proj/api", "FEAT-009", str(tmp_path)) is None
+
+
+def test_c3_azure_a_branch_that_names_another_ticket_is_none(tmp_path, monkeypatch):
+    need_merged()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST: {"out": json.dumps([
+        _az_completed(42, "feat/FEAT-0091-y", "succeeded"),
+        _az_completed(44, "chore/FEAT-009-row-api", "succeeded")])}})
+    assert forge.merged_pr_for("org/proj/api", "FEAT-009", str(tmp_path)) is None
+
+
+@pytest.mark.parametrize("route", [
+    {"rc": 1, "err": "ERROR: TF400813: not authorized\n"},
+    {"out": "{\"not\": \"a list\"}"},
+    {"out": json.dumps([{"pullRequestId": "42", "status": "completed",
+                         "sourceRefName": "refs/heads/feat/FEAT-009-x"}])},
+    {"out": "not json"},
+])
+def test_c3_azure_a_failure_or_a_wrong_shape_is_no_verdict(tmp_path, monkeypatch, route):
+    need_merged()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST: route})
+    why = []
+    assert forge.merged_pr_for("org/proj/api", "FEAT-009", str(tmp_path), why) \
+        is forge.NO_VERDICT
+    assert why and why[0]
+    if route.get("rc"):
+        assert "TF400813" in why[0]
+
+
+@pytest.mark.parametrize("slug,ticket", [
+    ("org/-proj/api", "FEAT-009"), ("org/proj/..", "FEAT-009"), ("org", "FEAT-009"),
+    ("a/b/c/d", "FEAT-009"), ("org/proj/api", "-FEAT-009"), ("owner/api", "FEAT 009"),
+])
+def test_c3_a_slug_or_ticket_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug,
+                                                              ticket):
+    need_merged()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {}).add("gh", {})
+    assert forge.merged_pr_for(slug, ticket, str(tmp_path)) is forge.NO_VERDICT
+    assert fakes.calls("az") == [] and fakes.calls("gh") == []
+
+
+def test_c3_github_never_reads_a_substring_or_a_row_branch_as_the_merge(tmp_path, monkeypatch):
+    need_merged()
+    heads = [{"number": 7, "headRefName": "feat/FEAT-0091-y", "state": "MERGED"},
+             {"number": 8, "headRefName": "chore/FEAT-009-row-api", "state": "MERGED"}]
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "pr list --repo owner/api --state merged": {"out": json.dumps(heads)}})
+    assert forge.merged_pr_for("owner/api", "FEAT-009", str(tmp_path)) is None
+    # Narrowed first, then asked once more over the last 1000.
+    calls = fakes.calls("gh")
+    assert len(calls) == 2 and "head:FEAT-009" in calls[0] and "1000" in calls[1]

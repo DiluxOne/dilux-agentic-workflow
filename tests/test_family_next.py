@@ -165,3 +165,112 @@ def test_una_lista_vacia_sigue_siendo_sin_merge(monkeypatch, tmp_path, capsys):
     out, err = capsys.readouterr()
     assert code == 0, (code, out, err)
     assert "sin merge" in out and "SIGUIENTE" in out, out
+
+
+# ── #107: a ticket born in the registry is walked from its record ────────────
+
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+
+import pytest  # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+SCRIPT = os.path.join(ROOT, "daw", "scripts", "family_next.py")
+
+
+def _git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def split_record(tmp_path, monkeypatch):
+    """A repository whose registry holds FEAT-009 split into owner/api (done)
+    and owner/web (pending, depending on api). Returns a function that seeds
+    the parts it is given."""
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = Tess T\n\temail = tess@example.test\n[commit]\n"
+                   "\tgpgsign = false\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    origin = tmp_path / "api.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "api"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# api\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main")
+
+    def seed(parts):
+        import daw_tickets as dt
+        remote, ref = dt.registry(str(repo))
+        tip = dt.ensure(str(repo), remote, ref)
+        path = "daw/tickets/FEAT-009.md"
+        text = dt.render({"id": "FEAT-009", "title": "split", "tier": "FEATURE",
+                          "created-by": "t <t@t>", "created": "2026-01-01T00:00:00Z",
+                          "parts": parts}, path)
+        sha = dt._commit(str(repo), tip, {path: text}, "seed")
+        assert dt._push(str(repo), remote, sha) is None
+        return repo
+    return seed
+
+
+def _gh(slug, *heads):
+    """The fake `gh`'s routes for `slug`: merged PRs from `heads`."""
+    out = json.dumps([{"number": 12 + i, "headRefName": h, "state": "MERGED"}
+                      for i, h in enumerate(heads)])
+    return {"pr list --repo %s --state merged" % slug: {"out": out}}
+
+
+def _next(repo):
+    return subprocess.run([sys.executable, SCRIPT, "--ticket", "FEAT-009", "--root", str(repo)],
+                          capture_output=True, text=True)
+
+
+def test_107_the_record_walk_names_the_second_part_next(tmp_path, monkeypatch, split_record):
+    from fakecli import FakeCLI
+    repo = split_record([{"repo": "owner/api", "depends": [], "status": "done"},
+                         {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}])
+    routes = dict(_gh("owner/api", "feat/FEAT-009-x"), **_gh("owner/web"))
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", routes).add("az", {})
+
+    r = _next(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    nxt = [l for l in r.stdout.splitlines() if "NEXT" in l]
+    assert nxt and "owner/web" in nxt[0], r.stdout
+    assert "PR #12" in r.stdout                  # api's merge, as the forge says it
+    asked = {c[3] for c in fakes.calls("gh") if c[:2] == ["pr", "list"]}
+    assert asked == {"owner/api", "owner/web"}
+    assert fakes.calls("az") == []
+
+
+def test_107_a_pending_row_the_forge_says_merged_is_stale_first(
+        tmp_path, monkeypatch, split_record):
+    from fakecli import FakeCLI
+    repo = split_record([{"repo": "owner/api", "depends": [], "status": "active"},
+                         {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}])
+    FakeCLI(tmp_path, monkeypatch).add(
+        "gh", dict(_gh("owner/api", "feat/FEAT-009-x"), **_gh("owner/web")))
+    r = _next(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "daw.py part FEAT-009 owner/api --status done" in r.stdout, r.stdout
+    assert "NEXT" not in r.stdout
+
+
+def test_107_no_verdict_from_the_forge_is_never_not_merged(tmp_path, monkeypatch, split_record):
+    from fakecli import FakeCLI
+    repo = split_record([{"repo": "owner/api", "depends": [], "status": "done"},
+                         {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}])
+    FakeCLI(tmp_path, monkeypatch).add("gh", {"pr list": {"rc": 1, "err": "HTTP 502: down\n"}})
+    r = _next(repo)
+    assert r.returncode == 2
+    assert "no verdict" in r.stderr and "HTTP 502" in r.stderr, r.stderr
+    assert "not merged" not in r.stdout and "NEXT" not in r.stdout

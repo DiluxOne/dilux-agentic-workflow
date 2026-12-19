@@ -423,7 +423,31 @@ repo is the family's **workspace** and the DEFINE artifact is a **multirepo inde
 ACs. The children are not sub-tickets of this repo — they are ordinary tickets each run IN its own
 repository, by whoever stands there, with the full pipeline of that repo's tier.
 
-The index (`docs/daw/prd/prd-{TICKET}.md`):
+**A ticket born in the registry (`daw new`) is split in its ticket record, and writes no index
+file** (#107, docs/TICKET-RECORDS.md). Show the split (each repository as its slug, `owner/repo`
+on GitHub or `org/project/repo` on Azure DevOps, in order, with what each depends on), and on
+approval write it:
+
+```bash
+python3 .daw/scripts/daw.py split <TICKET> --part owner/api --part owner/web:owner/api
+```
+
+One `--part <slug>[:<dep>,<dep>]` per repository, in their order: the first is `active`, the
+others `pending`. The record's one checker refuses a name that is not a slug, a dependency on no
+other row and a cycle, and the split is written once: it is refused when the record is already
+split. Then **pause the parent** (`pause: multirepo split into <repos>`): with no index file, the
+pause takes the record's parts as its proof. From then on a part's status changes with
+`python3 .daw/scripts/daw.py part <TICKET> <repo> --status <s>` (`pending`, `active`,
+`dropped: <why>`, or `done`, which it writes only once the forge names a merged pull request of
+that repository whose branch names the ticket; a done part never goes back), and
+`/daw-family-status` reads the record. `daw verify` asks the forge again for every `done` part
+(`V6-family`).
+
+**Legacy: an initiative opened before the record held its parts** keeps its index and today's flow
+until it closes, as below: `daw part` on such a ticket writes nothing and names the
+`family_index_pr.py update-row` command to run instead.
+
+The legacy index (`docs/daw/prd/prd-{TICKET}.md`):
 
 ```markdown
 # Parent PRD: [Initiative title]
