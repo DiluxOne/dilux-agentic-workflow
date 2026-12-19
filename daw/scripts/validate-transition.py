@@ -4506,7 +4506,9 @@ def block_review_missing(root, old_block, new_block):
 # be dragged to the Done column — which is the whole reason the parent exists.
 FAMILY_MARKER = re.compile(r"^\|\s*Status\s*\|\s*Multirepo", re.MULTILINE | re.IGNORECASE)
 
-_FAMILY_ROW = re.compile(r"^\|\s*(?P<repo>[\w.-]+/[\w.-]+)\s*\|(?P<rest>.*)$")
+# `owner/repo` (GitHub) or `org/project/repo` (Azure DevOps), as the ticket
+# record's parts read a slug (#107): the two paths agree on what a slug is.
+_FAMILY_ROW = re.compile(r"^\|\s*(?P<repo>[\w.-]+/[\w.-]+(?:/[\w.-]+)?)\s*\|(?P<rest>.*)$")
 
 
 def parse_family_rows(text):
@@ -4516,8 +4518,8 @@ def parse_family_rows(text):
     below reads verdicts through it; two parsers of one table is how a row
     validates under one reading and slips the gate under another.
 
-    A row is `| owner/repo | TICKET | scope | depends on | status |`. Rows
-    whose first cell is not an owner/repo slug are not family rows (headers,
+    A row is `| owner/repo | TICKET | scope | depends on | status |` (or
+    `org/project/repo`). Rows whose first cell is not a slug are not family rows (headers,
     separators, prose tables). Returns dicts with: repo, ticket, scope, deps
     (list), status (lowercased), drop_reason, unverified_reason, done, raw.
     """
@@ -4572,57 +4574,26 @@ def _family_child_merged(root, repo_slug, ticket):
     ticket's id. The forge stays the sole authority; nothing local can vouch
     for another repository.
 
-    The forge is asked only for MERGED pull requests, never for the
-    repository's last 100 of any state: a child merged before that window
-    closed must still count. It is asked first with `--search head:<ticket>`
-    to narrow the answer; GitHub's documentation does not promise that
-    `head:` matches a prefix of the branch (`feat/<ticket>-...`) rather than
-    the whole name, so when that search yields no PR the matcher accepts, the
-    gate asks once more with no search at all, over the last 1000 merged PRs.
-    A search that only narrows can then never refuse a genuine merge. The
-    matcher has the last word on both answers, so a search that returns too
-    much (T-11, `-row-`) cannot open the gate.
+    The forge is asked only for MERGED pull requests, by
+    `forge.merged_pr_for` (#107): narrowed by `--search head:<ticket>`, then
+    once more over the last 1000 merged PRs when the search yields none the
+    matcher accepts, so a search that only narrows can never refuse a genuine
+    merge. The matcher has the last word on both answers, so a search that
+    returns too much (T-11, `-row-`) cannot open the gate.
     """
     if not ticket or "\x00" in ticket:
         return False                     # no branch names a row with no ticket
-    searched = _family_merged_prs(root, repo_slug,
-                                  ["--search", "head:%s" % ticket, "--limit", "100"])
-    if searched is None:
-        return None
-    if _family_mine_merged(ticket, searched):
-        return True
-    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])
-    if listed is None:
-        return None
-    return _family_mine_merged(ticket, listed)
-
-
-def _family_merged_prs(root, repo_slug, narrowing):
-    """The repo's MERGED PRs as the forge lists them, or None for unknown."""
+    # One question for the family (#107): `forge.merged_pr_for`, which
+    # `daw part`, `update-row` and the walk ask too.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        out = subprocess.run(
-            ["gh", "pr", "list", "--repo", repo_slug, "--state", "merged"]
-            + narrowing + ["--json", "headRefName,state,number"],
-            cwd=root, capture_output=True, text=True, timeout=20,
-            stdin=subprocess.DEVNULL)
+        import forge
+        answer = forge.merged_pr_for(repo_slug, ticket, cwd=root)
     except Exception:
         return None
-    if out.returncode != 0:
+    if answer is forge.NO_VERDICT:
         return None
-    try:
-        prs = json.loads(out.stdout or "[]")
-    except ValueError:
-        return None
-    if not isinstance(prs, list):
-        return None
-    return prs
-
-
-def _family_mine_merged(ticket, prs):
-    """Does a MERGED PR in `prs` have a head branch that names `ticket`?"""
-    mine = [p for p in prs if isinstance(p, dict)
-            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]
-    return any(str(p.get("state", "")).upper() == "MERGED" for p in mine)
+    return answer is not None
 
 
 def family_index_write_denied(target, root, tool_name, tool_input):
@@ -4743,6 +4714,9 @@ def family_split_pause_missing(root, old_state, new_state):
     tier = entry.get("tier") or old_state.get("tier")
     if not ticket:
         return None                     # an unnamed pause is refused elsewhere, with its reason
+    if not os.path.isfile(os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)) \
+            and _split_recorded(root, ticket):
+        return None                     # #107: the record's parts are the split's proof
     reason = _prd_receipt_missing(root, {"ticket": ticket, "tier": tier})
     if reason:
         return ("a multirepo split is pausing on an index the validator never vouched for: "
@@ -4750,6 +4724,20 @@ def family_split_pause_missing(root, old_state, new_state):
                 "an unvalidated table governing three repositories is the exact document "
                 "this layer exists to forbid.")
     return None
+
+
+def _split_recorded(root, ticket):
+    """Does `ticket`'s record, at the registry's local tracking ref, hold a
+    split (#107): parts that are slugs, in a table `parse` accepts? A ticket
+    born in the registry is split by `daw split`, and writes no index file;
+    an index file that exists keeps its receipt path. Offline, as every gate."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_tickets
+        rec = daw_tickets.load(root, ticket)
+    except Exception:
+        return False                    # a record that cannot be read proves nothing
+    return daw_tickets.is_split(rec)
 
 
 def record_notice(state_path, note):

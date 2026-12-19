@@ -84,6 +84,44 @@ ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
 - `daw/scripts/daw_tickets.py` is its one reader (`parse`) and its one writer (`render`), and both
   check it: a record that breaks the schema is refused naming the file and the line.
 
+## A split across repositories (#107)
+
+A multirepo split writes its parts into the record, and no index file: the table is the family's
+only state for a ticket born here.
+
+```bash
+python3 .daw/scripts/daw.py split FEAT-009 --part owner/api --part owner/web:owner/api
+python3 .daw/scripts/daw.py part FEAT-009 owner/api --status done
+```
+
+```markdown
+| Repo | Depends on | Status |
+|------|------------|--------|
+| owner/api | - | done |
+| owner/web | owner/api | pending |
+```
+
+- **The rows of a split are slugs**: `owner/repo` (GitHub) or `org/project/repo` (Azure DevOps),
+  each segment `[A-Za-z0-9._-]+`, starting with neither `-` nor `.`, with no `..`. A one-segment
+  name is the row `daw new` writes at birth. One row is a split; a dependency on no other row,
+  and a cycle (named, with its line), are refused.
+- **`daw split`** replaces the birth row with the split's rows in one commit, the first `active`
+  and the others `pending`. It is refused once the record is split: a row is never removed or
+  rewritten.
+- **`daw part <ID> <repo> --status <s>`** changes that one row's status and nothing else. `done`
+  is written only when the forge names a merged pull request of that repository whose branch
+  names the ticket (`forge.merged_pr_for`: `gh pr list --repo` on GitHub; `az repos pr list
+  --status completed` on Azure DevOps, kept to `mergeStatus: succeeded`); with none it is refused,
+  and with a forge that cannot be asked it is refused as no verdict, naming the CLI's error. A
+  `done` part never goes back to `pending` or `active`; `dropped: <why>` needs its reason.
+- Both fetch the registry, rebuild the record on its tip and push without force; a push refused
+  because the tip moved is fetched again and the same change re-applied, up to five attempts.
+- `/daw-family-status` (`family_next.py`) reads the record, and `daw verify` asks the forge again
+  for each `done` part (`V6-family`).
+- **An initiative opened before** keeps its index file, `docs/daw/prd/prd-<ID>.md`, and its
+  `family_index_pr.py update-row` flow until it closes: `daw part` on it writes nothing and
+  names that command.
+
 ## Where the registry is
 
 - **A standalone repository or a monorepo:** the branch is in the repository itself, on its
@@ -105,7 +143,7 @@ resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it g
 
 ## Who writes it
 
-`daw new`, and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
+`daw new`, `daw split` and `daw part`, and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
 the shell commands that write the branch directly: a push to it, a checkout, switch or worktree of
 it, a forced move or deletion of it, and `git update-ref` or a fetch into it or into its
 remote-tracking ref, with the ref bare or quoted (`"daw/tickets"`).

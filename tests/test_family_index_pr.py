@@ -34,7 +34,8 @@ def _fake_gh(tmp_path, view_files, merged_children=None, index_b64=None):
     answers = {
         "view": {"state": "OPEN", "baseRefName": "main",
                  "files": [{"path": p} for p in view_files]},
-        "merged": merged_children or [],
+        # `gh pr list --state merged --json …,state` answers each one's state.
+        "merged": [dict({"state": "MERGED"}, **m) for m in merged_children or []],
         "index_b64": index_b64,
     }
     (tmp_path / "gh-answers.json").write_text(json.dumps(answers), encoding="utf-8")
@@ -368,15 +369,101 @@ def _ask(fip):
         raise AssertionError("the forge's answer raised: %r" % e)
 
 
-def test_una_respuesta_que_no_es_lista_tampoco_es_un_no():
+def test_una_respuesta_que_no_es_lista_tampoco_es_un_no(tmp_path, monkeypatch):
     import importlib.util
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from fakecli import FakeCLI
     spec = importlib.util.spec_from_file_location("fip96", SCRIPT)
     fip = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fip)
-    for out in ('{"number": 1}', "not json", "null"):
-        fip._run = lambda *a, _o=out, **k: (0, _o, "")
+    for n, out in enumerate(('{"number": 1}', "not json", "null",
+                             '[1, "x", {"number": 3, "headRefName": "feat/T-1-a"}]')):
+        FakeCLI(tmp_path / str(n), monkeypatch).add("gh", {"pr list": {"out": out}})
         pr, err = _ask(fip)
         assert pr is None and err, "%r read as an answer: %r" % (out, (pr, err))
-    # Rows that are not objects are skipped, and an object row still counts.
-    fip._run = lambda *a, **k: (0, '[1, "x", {"number": 3, "headRefName": "feat/T-1-a"}]', "")
+    # An answer of the right shape still counts.
+    FakeCLI(tmp_path / "ok", monkeypatch).add("gh", {"pr list": {"out": json.dumps(
+        [{"number": 3, "headRefName": "feat/T-1-a", "state": "MERGED"}])}})
     assert _ask(fip) == (3, None)
+
+
+# --- #107: an initiative opened before the update keeps today's index flow ---
+
+MERGED_PR_FOR_ARGV = ["pr", "list", "--repo", "acme/child", "--state", "merged",
+                      "--search", "head:T-1", "--limit", "100",
+                      "--json", "number,headRefName,state"]
+
+
+def test_107_update_row_asks_the_forge_through_merged_pr_for(tmp_path):
+    """The legacy `update-row` asks the one question `daw part` asks
+    (`forge.merged_pr_for`): its argv, and its matcher."""
+    ws = _ws_repo(tmp_path)
+    r, calls = _run(["update-row", "--ticket", "T-1", "--repo-row", "acme/child",
+                     "--status", "done", "--root", ws],
+                    tmp_path, view_files=[],
+                    merged=[{"number": 9, "headRefName": "feat/T-1-cosa", "state": "MERGED"}])
+    assert "forge confirms acme/child PR #9 merged" in r.stdout, r.stdout + r.stderr
+    lists = [c for c in calls if c[:2] == ["pr", "list"]]
+    assert lists and lists[0] == MERGED_PR_FOR_ARGV, lists
+
+
+def test_107_update_row_with_only_a_near_miss_merged_is_refused(tmp_path):
+    ws = _ws_repo(tmp_path)
+    r, calls = _run(["update-row", "--ticket", "T-1", "--repo-row", "acme/child",
+                     "--status", "done", "--root", ws],
+                    tmp_path, view_files=[],
+                    merged=[{"number": 9, "headRefName": "feat/T-11-cosa", "state": "MERGED"},
+                            {"number": 10, "headRefName": "chore/T-1-row-child",
+                             "state": "MERGED"}])
+    assert r.returncode == 2
+    assert "no MERGED pull request in acme/child names ticket T-1" in r.stderr, r.stderr
+    lists = [c for c in calls if c[:2] == ["pr", "list"]]
+    assert len(lists) == 2 and "1000" in lists[1], lists
+
+
+def _git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_107_daw_part_on_a_legacy_initiative_points_to_update_row(tmp_path, monkeypatch):
+    """The workspace still has the initiative's index, and its record has no
+    slug parts: `daw part` writes nothing and names the legacy command."""
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+    from fakecli import FakeCLI
+    from registry_seed import seed
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = Tess T\n\temail = tess@example.test\n[commit]\n"
+                   "\tgpgsign = false\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    origin = tmp_path / "ws.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q", "-b", "main")
+    (ws / "docs" / "daw" / "prd").mkdir(parents=True)
+    (ws / "docs" / "daw" / "prd" / "prd-FEAT-009.md").write_text(
+        "| Metric | Value |\n|---|---|\n| Status | Multirepo split |\n\n"
+        "| Repo | Ticket | Scope | Depends on | Status |\n|---|---|---|---|---|\n"
+        "| acme/child | FEAT-009 | la parte | none | active |\n")
+    _git(ws, "add", "-A")
+    _git(ws, "commit", "-q", "-m", "index")
+    _git(ws, "remote", "add", "origin", str(origin))
+    _git(ws, "push", "-q", "origin", "main")
+    seed(ws, "FEAT-009")
+    before = _git(origin, "rev-parse", "refs/heads/daw/tickets")
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "daw", "scripts", "daw.py"), "part",
+                        "FEAT-009", "acme/child", "--status", "done"],
+                       capture_output=True, text=True, cwd=str(ws))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert ("family_index_pr.py update-row --ticket FEAT-009 --repo-row acme/child "
+            "--status done") in r.stderr, r.stderr
+    assert _git(origin, "rev-parse", "refs/heads/daw/tickets") == before
+    assert fakes.calls("gh") == []
