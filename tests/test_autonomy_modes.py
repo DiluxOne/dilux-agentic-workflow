@@ -487,7 +487,7 @@ def test_c6_the_eval_scenario_carries_the_new_name():
 
 # ── C7: each rule has its fault in the mutation list, and the suite kills it ─
 
-@pytest.mark.parametrize("old, mode", sorted(daw_state.LEGACY_MODES.items()))
+@pytest.mark.parametrize("old, mode", [("assisted", "step-by-step"), ("minimal", "autopilot")])
 def test_c7_an_old_name_is_gated_as_its_mode(tmp_path, old, mode):
     """A ticket under way that kept its old name gets its mode's gates: the
     commit, the second arrow of a turn and an unreasoned backward edge."""
@@ -576,8 +576,13 @@ def test_c7_each_fault_is_caught(tmp_path, label):
         shutil.copy(os.path.join(ROOT, "tests", name), copy / "tests" / name)
     fault = _mutations()[label]
     assert fault(str(copy)) is None, "the fault no longer applies"
+    # The pytest this run imported, wherever it was installed: a sandbox that
+    # puts it on its own path gives the interpreter no `pytest` module.
+    where = os.path.dirname(os.path.dirname(os.path.abspath(pytest.__file__)))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        [where] + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]))
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
                         "-k", FAULTS[label], str(copy / "tests" / "test_autonomy_modes.py")],
-                       capture_output=True, text=True, cwd=str(copy), timeout=600)
+                       capture_output=True, text=True, cwd=str(copy), timeout=600, env=env)
     assert r.returncode == 1, "the fault survived %s:\n%s" % (FAULTS[label], r.stdout[-1500:])
     assert " passed" in r.stdout or " failed" in r.stdout, r.stdout[-1500:]
