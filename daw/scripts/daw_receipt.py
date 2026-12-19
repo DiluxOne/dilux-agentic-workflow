@@ -31,6 +31,16 @@ JOURNAL = ".daw-journal.jsonl"
 SESSIONS = ".daw-sessions"
 
 
+def _journal_line(record):
+    """One journal line, its credentials redacted (`daw_worker.journal_line`,
+    #111)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_worker
+    return daw_worker.journal_line(record)
+
+
 def _tiers():
     """The tiers that exist, read from the graph that defines them.
 
@@ -384,7 +394,7 @@ def witness(root, name, extra=None):
     try:
         os.makedirs(os.path.dirname(journal), exist_ok=True)
         with open(journal, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, sort_keys=True) + "\n")
+            fh.write(_journal_line(record) + "\n")
     except OSError:
         pass
 
@@ -498,7 +508,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
         if openspec:
             record["openspec"] = openspec
         record["at"] = at
-        line = json.dumps(record, sort_keys=True)
+        line = _journal_line(record)
         os.makedirs(os.path.dirname(journal), exist_ok=True)
         with open(journal, "a+", encoding="utf-8") as fh:
             # Re-validating unchanged bytes is legitimate and common — the same

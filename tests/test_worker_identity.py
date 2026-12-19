@@ -240,3 +240,96 @@ def test_c3_forge_env_maps_and_drops():
     env = daw_worker.forge_env({"PATH": "/bin", "GH_TOKEN": "x", "GITHUB_TOKEN": "y",
                                 "AZURE_DEVOPS_EXT_PAT": "z", "DAW_GITHUB_TOKEN": ""})
     assert env == {"PATH": "/bin"}, "no DAW_* value: the CLI's own login, nothing inherited"
+
+
+# ── C4: a credential that leaks into what DAW writes is replaced, and said ───
+
+def _module(name, rel):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_c4_redact_replaces_the_value_and_says_so():
+    env = {"DAW_GITHUB_TOKEN": TOKEN, "DAW_AZURE_TOKEN": AZ_TOKEN}
+    text, replaced = daw_worker.redact("gh said %s and az said %s" % (TOKEN, AZ_TOKEN), env)
+    assert replaced is True
+    assert TOKEN not in text and AZ_TOKEN not in text
+    assert "[redacted: DAW_GITHUB_TOKEN]" in text and "[redacted: DAW_AZURE_TOKEN]" in text
+
+    assert daw_worker.redact("gh said %s" % TOKEN, {}) == ("gh said %s" % TOKEN, False)
+    assert daw_worker.redact("nothing here", env) == ("nothing here", False)
+    assert daw_worker.redact("x", {"DAW_GITHUB_TOKEN": ""}) == ("x", False)
+
+    odd = 'to"k\\en'
+    line = json.dumps({"note": odd})
+    text, replaced = daw_worker.redact(line, {"DAW_GITHUB_TOKEN": odd})
+    assert replaced and json.loads(text)["note"] == "[redacted: DAW_GITHUB_TOKEN]"
+
+    data, replaced = daw_worker.redact_bytes(b"\xff\xfe" + TOKEN.encode(), env)
+    assert replaced and TOKEN.encode() not in data
+
+
+def test_c4_a_journal_line_holding_the_token_is_redacted(tmp_path, home, monkeypatch):
+    vt = _module("vt_worker_identity", "daw/scripts/validate-transition.py")
+    import daw_lease
+    repo = tmp_path / "legacy"
+    repo.mkdir()
+    state = repo / ".daw-state.json"
+    state.write_text('{"phase": "IDLE"}\n')
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    vt._journal_append(str(state), [{"record": "notice", "note": "gh: bad token " + TOKEN}])
+    text = (repo / ".daw-journal.jsonl").read_text()
+    assert TOKEN not in text and "[redacted: DAW_GITHUB_TOKEN]" in text
+
+    path, _ = daw_lease._journal(str(repo), "FEAT-009", {"record": "lease", "note": TOKEN})
+    text = open(path).read()
+    assert TOKEN not in text and "[redacted: DAW_GITHUB_TOKEN]" in text
+
+    assert daw_worker.record_approval(str(repo), "FEAT-009", "ana " + TOKEN, "PLAN -> CODE")
+    assert TOKEN not in open(path).read()
+
+
+def test_c4_a_transition_redacts_its_state_journal_history_and_evidence(tmp_path, home,
+                                                                         monkeypatch):
+    proof = _module("proof_worker_identity", "tests/test_ticket_proof.py")
+    repo = proof.make_repo(tmp_path)
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    proof.ok(proof.transition(repo, "--to", "CLASSIFY", "--action",
+                              "classify: the catalog " + TOKEN, "--write"))
+    proof.write(repo, ".daw-work/context-check-%s.md" % proof.TICKET,
+                "gh printed %s\n" % TOKEN)
+    proof.ok(proof.transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket",
+                              proof.TICKET, "--title", "the catalog", "--branch-name",
+                              "product-catalog", "--action", "classified " + TOKEN, "--write"))
+    folder = proof.folder(repo)
+    written = [folder / "state.json", folder / "journal.jsonl", folder / "history.md",
+               folder / "evidence" / ("context-check-%s.md" % proof.TICKET)]
+    for path in written:
+        text = path.read_text()
+        assert TOKEN not in text, path
+    assert "[redacted: DAW_GITHUB_TOKEN]" in written[0].read_text()
+    assert "[redacted: DAW_GITHUB_TOKEN]" in written[3].read_text()
+    # The redacted history and its journal still agree: the next step lands.
+    proof._OS.write_change(repo)
+    proof.ok(proof.run(repo, os.path.join(SCRIPTS, "validate_prd.py"), proof.CHANGE,
+                       "--tier", "FEATURE"))
+    proof.commit_docs(repo, "docs: the OpenSpec change")
+    proof.ok(proof.transition(repo, "--claim", "define", "--write"))
+    assert TOKEN not in (folder / "journal.jsonl").read_text()
+
+
+def test_c4_daw_report_redacts_the_token(tmp_path, home):
+    report = _module("report_worker_identity", "tests/test_daw_report.py")
+    journal = report._fixture_journal()
+    journal[0]["model"] = "leaked-" + TOKEN
+    repo = report._repo(tmp_path, journal)
+    env = dict(os.environ, DAW_GITHUB_TOKEN=TOKEN)
+    for args in ((), ("--json",)):
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "daw.py"), "report",
+                            "FEAT-001", *args, "--repo", str(repo)],
+                           capture_output=True, text=True, env=env)
+        assert r.returncode == 0, r.stderr
+        assert TOKEN not in r.stdout and "[redacted: DAW_GITHUB_TOKEN]" in r.stdout

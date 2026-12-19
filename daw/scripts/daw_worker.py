@@ -106,6 +106,61 @@ def forge_env(base=None):
     return env
 
 
+REDACTED = "[redacted: %s]"
+
+
+def _secrets(env):
+    """`[(value, variable)]` of every worker credential that holds a value,
+    longest first, so a token that contains another is replaced whole."""
+    env = os.environ if env is None else env
+    found = [(env.get(var), var) for var, _ in CREDENTIALS]
+    return sorted([(v, var) for v, var in found if isinstance(v, str) and v],
+                  key=lambda pair: -len(pair[0]))
+
+
+def redact(text, env=None):
+    """`(text, replaced)`: `text` with every value of `DAW_GITHUB_TOKEN` and
+    `DAW_AZURE_TOKEN` (in `env`, the process's environment by default)
+    replaced by `[redacted: <variable>]`, as written and as JSON escapes it,
+    and whether anything was. With neither variable set, `text` unchanged and
+    False. Every text DAW writes from a run goes through it; #109 parks the
+    ticket on `replaced`."""
+    if not isinstance(text, str):
+        return text, False
+    replaced = False
+    for value, var in _secrets(env):
+        forms = {value, json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+        for form in sorted(forms, key=len, reverse=True):
+            if form in text:
+                text = text.replace(form, REDACTED % var)
+                replaced = True
+    return text, replaced
+
+
+def redact_bytes(data, env=None):
+    """`redact` for a file's bytes: as UTF-8 text when they are, else each
+    credential's bytes replaced as they are."""
+    try:
+        text = data.decode("utf-8")
+    except (AttributeError, UnicodeDecodeError):
+        if not isinstance(data, bytes):
+            return data, False
+        replaced = False
+        for value, var in _secrets(env):
+            raw = value.encode("utf-8")
+            if raw in data:
+                data = data.replace(raw, (REDACTED % var).encode("utf-8"))
+                replaced = True
+        return data, replaced
+    text, replaced = redact(text, env)
+    return (text.encode("utf-8") if replaced else data), replaced
+
+
+def scrub(text):
+    """`text` redacted, for a writer that only needs the text."""
+    return redact(text)[0]
+
+
 def _now():
     try:
         import daw_receipt
@@ -116,9 +171,9 @@ def _now():
 
 
 def journal_line(record):
-    """The text of one journal line for `record`, as every journal writer
-    writes it."""
-    return json.dumps(record, sort_keys=True)
+    """The text of one journal line for `record`, redacted, as every journal
+    writer writes it."""
+    return scrub(json.dumps(record, sort_keys=True))
 
 
 def record_approval(root, ticket, by, step):
