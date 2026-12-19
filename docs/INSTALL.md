@@ -460,6 +460,33 @@ pipeline runs on, knowing nothing about your project.
 > **Codex and Gemini quarantine project hooks.** Both fingerprint what a repo brings and refuse to
 > run it until you approve it. Run `/hooks` in either after installing, or the gates are decoration.
 
+## Tickets on origin: the push, the heartbeat and the lease
+
+Every step of a ticket is committed on its branch and pushed to `origin` (never forced), and a
+ticket can be reserved by one session with `daw.py take <ID> --session <id>`
+([`docs/METHOD.md`](METHOD.md#tickets-on-origin)). Three settings, set only by the organization
+level of `.daw/config.yml` (a `version: 2` file):
+
+```yaml
+version: 2
+tickets:
+  heartbeat-minutes: 5         # how often the owner's heartbeat moves (fixed)
+  lease-minutes: 30            # a silent owner is orphaned after this… (only goes down)
+  clock-tolerance-minutes: 5   # …plus this, for clock drift (fixed)
+```
+
+- **Keep the machines' clocks synchronised** (NTP). The taker measures the owner's last heartbeat
+  with its own clock; the tolerance absorbs drift, not a clock that is hours off.
+- **Origin must accept these pushes.** The ticket's branch (`feat/<ID>-…`, `fix/…`, never the
+  default branch) and the refs `refs/daw/heartbeat/*` are pushed by the person's or the worker's
+  git identity, as plain fast-forwards. Branch protection or a ruleset that refuses them stops
+  every transition with the reason. Do not allow force pushes on them: a forced push is the one
+  thing DAW cannot see.
+- **What goes to origin**: the owner's git identity, hostname, process id and its start time, in
+  the ticket's `state.json`. No secrets and no paths.
+- **No `origin`**: DAW commits locally, says so, and `daw.py take` refuses: there is nothing to
+  reserve against.
+
 ## Working in parallel
 
 State is **one per directory**, so two sessions on the same folder will step on each other whichever
