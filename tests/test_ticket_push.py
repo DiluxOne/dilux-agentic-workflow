@@ -16,6 +16,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
 GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 BRANCH = "feat/FEAT-007-product-catalog"
 
 
@@ -66,7 +70,21 @@ def transition(repo, *args):
                           capture_output=True, text=True, cwd=str(repo))
 
 
+def born(repo, ticket):
+    """The ticket's record on origin's registry branch, as `daw new` leaves it
+    (#106): seeded once, so a second clone opening the same ticket finds it."""
+    import daw_tickets
+    remote, ref = daw_tickets.registry(str(repo))
+    daw_tickets.fetch(str(repo), remote, ref)
+    there = subprocess.run(["git", "-C", str(repo), "cat-file", "-e",
+                            "%s:%s/%s.md" % (ref, daw_tickets.FOLDER, ticket)],
+                           capture_output=True)
+    if there.returncode != 0:
+        seed(repo, ticket)
+
+
 def open_ticket(repo, ticket="FEAT-007", short="product-catalog"):
+    born(repo, ticket)
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
@@ -97,6 +115,7 @@ def test_c1_a_transition_from_define_to_plan_lands_its_commit_on_origin(tmp_path
     proof = _proof()
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "a")
+    born(repo, proof.TICKET)
     proof.to_plan(repo)
     branch = proof.BRANCH
     head = git(repo, "rev-parse", "HEAD")

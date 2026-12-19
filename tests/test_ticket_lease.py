@@ -24,6 +24,8 @@ STATE = "daw/tickets/FEAT-007/state.json"
 
 sys.path.insert(0, SCRIPTS)
 import daw_lease  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 
 
 def git(cwd, *args, check=True):
@@ -100,8 +102,22 @@ def daw(repo, *args):
                           capture_output=True, text=True, cwd=str(repo))
 
 
+def born(repo, ticket):
+    """The ticket's record on origin's registry branch, as `daw new` leaves it
+    (#106): seeded once, so a second clone opening the same ticket finds it."""
+    import daw_tickets
+    remote, ref = daw_tickets.registry(str(repo))
+    daw_tickets.fetch(str(repo), remote, ref)
+    there = subprocess.run(["git", "-C", str(repo), "cat-file", "-e",
+                            "%s:%s/%s.md" % (ref, daw_tickets.FOLDER, ticket)],
+                           capture_output=True)
+    if there.returncode != 0:
+        seed(repo, ticket)
+
+
 def open_ticket(repo):
     """FEAT-007 in DEFINE, its folder committed and pushed (C1)."""
+    born(repo, TICKET)
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
@@ -490,6 +506,7 @@ def test_c8_a_pause_releases_the_ticket(tmp_path, env):
 def test_c8_the_closeout_after_the_pull_request_releases_with_one_commit(tmp_path, env):
     origin = make_origin(tmp_path)
     a = clone(tmp_path, origin, "a")
+    born(a, "DISC-001")
     r = transition(a, "--to", "CLASSIFY", "--action", "classify: research", "--write")
     assert r.returncode == 0, r.stderr
     (a / ".daw-work").mkdir(exist_ok=True)
