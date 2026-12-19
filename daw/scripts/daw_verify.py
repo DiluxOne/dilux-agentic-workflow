@@ -351,8 +351,9 @@ def _check_config(run, root, ticket, state):
     got = forge.file_at_commit(slug, daw_config.CONFIG.replace(os.sep, "/"), sha, root)
     if got is forge.NO_VERDICT:
         run.add("V4-config", NO_VERDICT, "%s@%s" % (slug, sha),
-                "the forge could not be asked for the workspace commit the ticket recorded, "
-                "so nothing says it exists")
+                "the forge could not be asked for the workspace commit the ticket recorded "
+                "(or the token cannot read %s: a private workspace needs a token that "
+                "can), so nothing says it exists" % slug)
     elif got is forge.NO_COMMIT:
         run.add("V4-config", FAIL, "%s@%s" % (slug, sha),
                 "the forge says the workspace has no commit %s, which %s says the "

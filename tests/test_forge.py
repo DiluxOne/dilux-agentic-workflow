@@ -855,9 +855,11 @@ def need_at():
     assert hasattr(forge, "file_at_commit"), "forge.file_at_commit is missing"
 
 
-def _gh_at(commit=None, contents=None):
+def _gh_at(commit=None, contents=None, repo=None):
     import base64
-    return {"api repos/acme/ws/commits/%s --jq .sha" % _SHA_A:
+    return {"api repos/acme/ws": repo if repo is not None else {"out": json.dumps(
+                {"full_name": "acme/ws", "default_branch": "main"})},
+            "api repos/acme/ws/commits/%s --jq .sha" % _SHA_A:
                 commit if commit is not None else {"out": _SHA_A + "\n"},
             "api repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A:
                 contents if contents is not None else {"out": json.dumps(
@@ -871,6 +873,7 @@ def test_file_at_commit_reads_github_at_that_commit(tmp_path, monkeypatch):
     got = forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path))
     assert got == {"text": _TEXT, "sha": _SHA_A}
     assert [c[:2] for c in fakes.calls("gh")] == [
+        ["api", "repos/acme/ws"],
         ["api", "repos/acme/ws/commits/" + _SHA_A],
         ["api", "repos/acme/ws/contents/.daw/config.yml?ref=" + _SHA_A]]
 
@@ -882,6 +885,19 @@ def test_a_commit_github_does_not_have_is_no_commit(tmp_path, monkeypatch, err):
     FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(commit={"err": err, "rc": 1}))
     assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
         is forge.NO_COMMIT
+
+
+def test_a_workspace_repo_the_token_cannot_read_is_no_verdict_not_no_commit(
+        tmp_path, monkeypatch):
+    # GitHub answers 404 for a private repository the token cannot see, on the
+    # repository and on its commits alike: that says nothing about the commit.
+    need_at()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_at(
+        repo={"err": "gh: Not Found (HTTP 404)\n", "rc": 1},
+        commit={"err": "gh: Not Found (HTTP 404)\n", "rc": 1}))
+    assert forge.file_at_commit("acme/ws", ".daw/config.yml", _SHA_A, str(tmp_path)) \
+        is forge.NO_VERDICT
+    assert [c[:2] for c in fakes.calls("gh")] == [["api", "repos/acme/ws"]]
 
 
 @pytest.mark.parametrize("commit", [{"err": "gh: HTTP 401: Bad credentials\n", "rc": 1},

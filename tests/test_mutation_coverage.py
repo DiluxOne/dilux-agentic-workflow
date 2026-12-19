@@ -193,6 +193,7 @@ REFUSALS_105 = (
     "verify passes an edited recorded config",
     "verify passes a workspace commit the forge does not have",
     "verify passes when the forge cannot be asked",
+    "a workspace repo the token cannot read reads as no such commit",
     "gh's no-such-commit reads as no verdict",
     "verify lets a legacy ticket pass where the config forbids it",
     "a validator under --check still writes its receipt and journal line",

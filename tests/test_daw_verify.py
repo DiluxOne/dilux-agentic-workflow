@@ -288,6 +288,9 @@ def _contents(text):
                                "content": base64.b64encode(text.encode()).decode()})}
 
 
+WS_REPO = {"out": json.dumps({"full_name": WS, "default_branch": "main"})}
+
+
 def _ws_default_routes():
     """The workspace's file at its default branch, as CLASSIFY reads it."""
     return {"api repos/%s" % WS: {"out": json.dumps({"default_branch": "main"})},
@@ -348,7 +351,8 @@ def _recorded_workspace(repo):
 def test_c7_the_recorded_workspace_commit_at_the_forge_passes(member):
     repo, fakes = member
     assert _recorded_workspace(repo)["sha"] == WS_SHA
-    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+    fakes.add("gh", {"api repos/%s" % WS: WS_REPO,
+                     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
                      "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
                          _contents(WS_TEXT)})
     r = verify(repo)
@@ -359,7 +363,8 @@ def test_c7_the_recorded_workspace_commit_at_the_forge_passes(member):
 
 def test_c7_a_recorded_workspace_sha_the_forge_does_not_have_fails_naming_it(member):
     repo, fakes = member
-    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
+    fakes.add("gh", {"api repos/%s" % WS: WS_REPO,
+                     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
         "rc": 1, "err": "gh: No commit found for SHA: %s (HTTP 422)\n" % WS_SHA}})
     r = verify(repo)
     assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
@@ -369,7 +374,8 @@ def test_c7_a_recorded_workspace_sha_the_forge_does_not_have_fails_naming_it(mem
 
 def test_c7_a_workspace_file_that_differs_at_that_commit_fails(member):
     repo, fakes = member
-    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+    fakes.add("gh", {"api repos/%s" % WS: WS_REPO,
+                     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
                      "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
                          _contents("version: 1\nforge: azure\n")})
     r = verify(repo)
@@ -379,9 +385,15 @@ def test_c7_a_workspace_file_that_differs_at_that_commit_fails(member):
 
 @pytest.mark.parametrize("answer", [
     {},                                                   # gh answers nothing it is asked
-    {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
+    {"api repos/%s" % WS: WS_REPO,
+     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
         "rc": 1, "err": "gh: HTTP 401: Bad credentials\n"}},
-], ids=["no-answer", "unauthenticated"])
+    # A private workspace `github.token` cannot see: GitHub answers 404 for the
+    # repository and its commits alike, which says nothing about the commit.
+    {"api repos/%s" % WS: {"rc": 1, "err": "gh: Not Found (HTTP 404)\n"},
+     "api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
+        "rc": 1, "err": "gh: Not Found (HTTP 404)\n"}},
+], ids=["no-answer", "unauthenticated", "repo-unreadable"])
 def test_c7_a_forge_that_cannot_be_asked_is_no_verdict_and_never_passes(member, answer):
     repo, fakes = member
     fakes.add("gh", answer)

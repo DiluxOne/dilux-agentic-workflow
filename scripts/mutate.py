@@ -5026,6 +5026,11 @@ MUTATIONS = [
      edit("daw/scripts/daw_verify.py",
           '        run.add("V4-config", NO_VERDICT, "%s@%s" % (slug, sha),',
           '        run.add("V4-config", PASS, "%s@%s" % (slug, sha),')),
+    ("a workspace repo the token cannot read reads as no such commit",
+     edit("daw/scripts/forge.py",
+          '    raw, why = _gh_api(["repos/%s" % slug], cwd)\n    if raw is None:\n        return NO_VERDICT\n'
+          '    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha)',
+          '    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha)')),
     ("gh's no-such-commit reads as no verdict",
      edit("daw/scripts/forge.py",
           '    if why == "absent" or (why and "HTTP 422" in why):\n        return NO_COMMIT',

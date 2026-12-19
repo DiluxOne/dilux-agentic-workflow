@@ -625,6 +625,12 @@ def _gh_file_at(slug, path, sha, cwd):
     parts = slug.split("/")
     if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
         return NO_VERDICT
+    # GitHub answers 404 both for a commit it lacks and for a repository the
+    # token cannot see (a private workspace under `github.token`): only once
+    # the repository answers does a 404 on the commit mean "no such commit".
+    raw, why = _gh_api(["repos/%s" % slug], cwd)
+    if raw is None:
+        return NO_VERDICT
     raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha), "--jq", ".sha"], cwd)
     if why == "absent" or (why and "HTTP 422" in why):
         return NO_COMMIT

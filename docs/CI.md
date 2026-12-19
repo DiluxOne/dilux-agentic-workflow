@@ -40,6 +40,11 @@ and the config is the one recorded. It does not prove who did the work. Someone 
 artifact and then runs DAW again, honestly, produces a ticket that passes; signing and attestation
 are outside what this check does.
 
+It also runs the pull request's own code: the workflow, `.daw/scripts/` and the validators come
+from the checkout it verifies. A pull request that edits them can make the check pass, so a change
+under `.daw/` or to the workflow file needs a reviewer's eye of its own (a code owner for those
+paths, for instance); the check is no defence against it.
+
 ## The settings
 
 Both live under `verify:` in `.daw/config.yml` (version 2, nested), read through `daw_config`:
@@ -60,7 +65,12 @@ for whoever administers the repository.
 
 1. Copy `.daw/ci/github-actions.yml` to `.github/workflows/daw-verify.yml` and commit it. It runs on
    `pull_request`, checks the pull request out with its full history, and runs `daw verify` with the
-   workflow's own token, read-only (`contents: read`, `pull-requests: read`). No secret is needed.
+   workflow's own token, read-only (`contents: read`, `pull-requests: read`). No secret is needed
+   unless a ticket names a workspace in a private repository other than this one: the workflow's
+   token cannot read it, GitHub answers that as it answers a repository that is not there, and
+   `V4-config` is `NO VERDICT` (never "no such commit"). There, give `GH_TOKEN` a token that can
+   read the workspace repository (a fine-grained token or a GitHub App token, `contents: read` on
+   it) from a secret of your own.
 2. Require the check named `daw verify` on the default branch: a **ruleset** (Settings → Rules →
    Rulesets → "Require status checks to pass") or **branch protection** (Settings → Branches →
    "Require status checks to pass before merging").
