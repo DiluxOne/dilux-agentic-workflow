@@ -409,7 +409,8 @@ def warn_slow(shard, rep, warnings):
     """A shard that took more than two thirds of the job's limit, named with its
     slowest unit and their times. A warning: the run does not fail for it."""
     took = rep["job seconds"]
-    if took is None or took <= JOB_LIMIT_MINUTES * 60 * WARN_FRACTION:
+    # A whole run (`make pre-pr`) is no job of the matrix, and has no limit.
+    if shard == "whole" or took is None or took <= JOB_LIMIT_MINUTES * 60 * WARN_FRACTION:
         return
     slow = max(rep["unit seconds"].items(), key=lambda kv: kv[1], default=("none", 0))
     warnings.append("shard %s took %dm%02ds, more than two thirds of the %d-minute limit; its "

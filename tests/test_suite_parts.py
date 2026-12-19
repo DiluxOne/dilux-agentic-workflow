@@ -408,6 +408,19 @@ def test_c6_a_slow_shard_is_named_with_its_slowest_unit_and_the_run_passes(tmp_p
     assert "slowest unit is %s (6m40s)" % slow in warnings[0], warnings
 
 
+def test_c6_a_whole_run_is_not_a_shard_and_is_not_warned_of(tmp_path):
+    ss = load_shards()
+    paths = full_reports(tmp_path, ss)
+    whole = tmp_path / "whole.txt"
+    whole.write_text("shard: whole\nunits ran: " + " ".join(
+        "%s=%d" % u for u in ss.units()) + "\n" + "".join(
+        ln for p in paths for ln in open(p) if ln.startswith(("tests ran", "guards ran")))
+        + "job seconds: 900\n")
+    out = cover([str(whole)])
+    assert out.returncode == 0, out.stdout
+    assert "::warning::" not in out.stdout
+
+
 def test_c6_a_slow_shard_does_not_hide_a_real_failure(tmp_path):
     ss = load_shards()
     paths = full_reports(tmp_path, ss, job_seconds={1: 800}, drop_guard=ss.guard_names(
