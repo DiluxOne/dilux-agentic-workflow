@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.12.0
+version: 2.11.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -205,20 +205,6 @@ says so here rather than reading as coverage. In both modes what waits at the fa
 the corrected artifact re-earning the gate the edge just cleared, from a banner that says where it
 came back from — an approval
 that does not know it is a re-approval is the same rubber stamp one document later.
-
-**An `ask:` that has to wait is parked (#109).** When the question cannot be answered in this
-turn (nobody is there, or the run is headless), record it with
-`python3 .daw/scripts/daw.py park <ID> --go-back`: the proposal becomes the ticket's `parked:
-go-back` with its digest in the journal, and every forward transition waits. Whoever may approve
-it runs `daw.py unpark <ID> --approve` in their own terminal; the go-back gate then takes that
-exact proposal (an approval of one question never passes another), as it takes the turn's seal.
-**`daw unpark` is a person's command, never yours:** the hook refuses it in the agent's shell,
-because an approval the agent could give itself is no approval. Say what is parked, and end the
-turn.
-
-**`parked` is written by `daw park` and `daw unpark` alone.** A write of the state that clears,
-sets or changes it is refused, in-phase or not: the answer has to be journaled. A pause keeps it
-(the resume waits for the unpark); only the closeout and an abandon clear it.
 
 **A claim is an event.** `--claim` appends its own history entry — `from == to`, `action:
 "claim: <gates>"` — so the audit trail records where every gate was (re-)earned, and after a

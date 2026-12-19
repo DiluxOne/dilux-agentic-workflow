@@ -18,18 +18,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 
 # The schema's defaults every effective config carries (#104's and #106's `tickets.*`).
-TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5},
-           # #109's limits, where a ticket parks on its own.
-           "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
+TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}}
 # The default #111 added (`run.full-access`): `load` carries it.
 RUN_DEFAULTS = {"run": {"full-access": False}}
 SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
-         "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"},
-         "limits.gate-attempts": {"value": 3, "level": "default"},
-         "limits.review-rounds": {"value": 3, "level": "default"},
-         "limits.ticket-minutes": {"value": 180, "level": "default"}}
+         "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}}
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 
 
@@ -529,9 +524,9 @@ def test_config_show_prints_lines_and_defaults(repo, home):
     out = daw(home, "config", "show", "--repo", str(repo))
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "\n".join(
-        ["forge: github  (organization)"]
-        + sorted(["run.full-access: false  (default)"]
-                 + ["%s: %s  (default)" % (k, v["value"]) for k, v in SHOWN.items()])
+        ["forge: github  (organization)", "run.full-access: false  (default)"]
+        + ["%s: %s  (default)" % (k, v["value"])
+                                             for k, v in sorted(SHOWN.items())]
         + ["verify.allow-legacy: true  (default)", "verify.allow-no-ticket: false  (default)"])
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))
     assert json.loads(out.stdout) == {"forge": {"value": "github", "level": "organization"}, **SHOWN_DEFAULTS, **SHOWN}

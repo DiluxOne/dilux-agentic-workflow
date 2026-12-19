@@ -5911,7 +5911,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"

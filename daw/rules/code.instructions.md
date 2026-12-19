@@ -135,12 +135,8 @@ start):
    yourself.
 
    If (a) fails → dispatch the implementer again with the correction. If (b) fails → same, with the
-   violations pointed out. The rounds are counted, not remembered: each content of
-   `.daw-work/review-block-N.md` whose `verifier:` or `arch:` verdict is a failure is one round in
-   the ticket's journal, and at `limits.review-rounds` (3 unless the config lowers it) the hook
-   parks the ticket with `review-limit`, naming the block. Every forward transition then waits for
-   `daw.py unpark <ID> --answer "…"`: raise it with the user, because the problem is probably in
-   the spec, not in the code.
+   violations pointed out. Maximum **3 rounds** per block; if it still fails on the third, stop and
+   raise it with the user: the problem is probably in the spec, not in the code.
 
    **Land both verdicts on disk**: write `.daw-work/review-block-N.md` with a `verifier:` line
    (the module-verifier's verdict — spec compliance and the TDD evidence) and an `arch:` line

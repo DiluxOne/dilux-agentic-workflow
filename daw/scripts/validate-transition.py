@@ -1211,95 +1211,6 @@ def _check_gate_owner(old_state, new_state, graph, appended):
         )
 
 
-def _check_not_parked(old_state, new_state, appended, graph):
-    """Refuse a forward edge out of a parked state, naming the reason (#109)."""
-    parked = old_state.get("parked")
-    if not isinstance(parked, dict):
-        return
-    tier = new_state.get("tier") or old_state.get("tier")
-    try:
-        edges = _effective_edges(graph, tier) if isinstance(tier, (str, type(None))) else {}
-    except Block:
-        edges = {}
-    for entry in appended:
-        src, dst = entry.get("from"), entry.get("to")
-        if src == dst or (dst == IDLE and _is_walkaway(entry)):
-            continue
-        cfg = edges.get("%s->%s" % (src, dst))
-        if isinstance(cfg, dict) and cfg.get("clears"):
-            continue                    # going back is how a parked ticket is corrected
-        import daw_park
-        ticket = old_state.get("ticket") or new_state.get("ticket") or "the ticket"
-        raise Block("%s. %s->%s is a forward transition and waits until it is unparked. %s"
-                    % (daw_park.describe(ticket, parked), src, dst,
-                       daw_park.remedy(ticket, parked)))
-
-
-def _check_parked_unchanged(old_state, new_state, appended):
-    """`parked` is written by `daw park` and `daw unpark` alone (#109).
-
-    A write that appends no history entry returns before the refusal of a
-    forward edge, so without this an Edit of the state clearing `parked` was
-    the way past the stop, the answer never journaled. A write may carry it
-    unchanged; the one edge that clears it is the end of the ticket, a
-    closeout or an abandon, never a pause (a resume would walk past it)."""
-    before, after = old_state.get("parked"), new_state.get("parked")
-    if before == after:
-        return
-    last = appended[-1] if appended else None
-    if (after is None and isinstance(last, dict) and last.get("to") == IDLE
-            and not _is_pause(last)):
-        return
-    import daw_park
-    ticket = old_state.get("ticket") or new_state.get("ticket") or "the ticket"
-    if isinstance(before, dict):
-        raise Block("%s, and a write of the state cannot change that: `parked` is written by "
-                    "`daw park` and `daw unpark` alone, which journal why. %s"
-                    % (daw_park.describe(ticket, before), daw_park.remedy(ticket, before)))
-    raise Block("`parked` is written by `daw park %s` alone, which journals why and pushes it; "
-                "a write of the state cannot park a ticket." % ticket)
-
-
-def _check_parked_journaled(state, state_path):
-    """Post mode's half of `parked` (#109): the state on disk agrees with the
-    journal `daw park` and `daw unpark` write beside it.
-
-    The replay cannot tell their write from a Bash/jq one, and the pre-write
-    hook never sees the shell, so what it reads is the journal: a `parked`
-    the journal's last park or answer does not account for was written by
-    hand. Cleared is accounted for by an answer, or by the end of the ticket
-    (the closeout and an abandon clear it with no answer); set, by a park of
-    the same reason and detail."""
-    ticket = state.get("ticket")
-    if not state_path or not daw_state.ticket_id_ok(ticket):
-        return
-    import daw_park
-    root = daw_state.root_of(state_path)
-    last = None
-    for rec in daw_park.records(root, ticket):
-        if rec.get("record") in ("park", "answer"):
-            last = rec
-    parked = state.get("parked")
-    if isinstance(parked, dict):
-        if (isinstance(last, dict) and last.get("record") == "park"
-                and last.get("reason") == parked.get("reason")
-                and last.get("detail") == parked.get("detail")):
-            return
-        raise Block("%s, and no `daw park` in its journal says so: `parked` was written by "
-                    "hand, likely through the shell. `daw park` and `daw unpark` alone write "
-                    "it." % daw_park.describe(ticket, parked))
-    if not (isinstance(last, dict) and last.get("record") == "park"):
-        return
-    hist = state.get("history") or []
-    end = hist[-1] if hist and isinstance(hist[-1], dict) else {}
-    if end.get("to") == IDLE and not _is_pause(end):
-        return
-    raise Block("%s was parked (%s) and its state no longer says so, with no `daw unpark` in "
-                "its journal: `parked` was cleared by hand, likely through the shell. A person "
-                "answers it with `daw unpark %s`, which journals why."
-                % (ticket, last.get("reason"), ticket))
-
-
 def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
              gates_scope="all", skip_edges=0, state_path=None):
     old_h, new_h = _check_append_only(old_state, new_state)
@@ -1325,13 +1236,6 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
-    # Before the early return too (#109): an in-phase write is how `parked`
-    # would be cleared by hand. Not in post mode's replay: `daw park` and
-    # `daw unpark` write it, and the replay sees what they wrote.
-    if not _replaying:
-        _check_parked_unchanged(old_state, new_state, appended)
-    else:
-        _check_parked_journaled(new_state, state_path)
     # Also before the early return: an in-phase write is exactly how a gate is
     # claimed, so the phase it is claimed from has to be judged here or nowhere.
     _check_gate_owner(old_state, new_state, graph, appended)
@@ -1409,14 +1313,6 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
                 % (entry["timestamp"], _last)
             )
         _last = entry["timestamp"]
-
-    # A parked ticket waits (#109): every forward edge is refused naming why,
-    # in the function the hook and `transition.py --write` both call. Going
-    # back, a pause, an abandon and a claim event stay open, so a parked
-    # ticket can still be set aside. Never in post mode's replay, which judges
-    # edges already taken.
-    if not _replaying:
-        _check_not_parked(old_state, new_state, appended, graph)
 
     # Internal contiguity.
     for a, b in zip(appended, appended[1:]):
@@ -4191,20 +4087,10 @@ def goback_gate(root, old_state, new_state, graph):
             sealed = None
         if sealed == hashlib.sha256(text.strip().encode("utf-8")).hexdigest():
             return None
-        # …or `daw unpark <ID> --approve` approved these exact bytes (#109):
-        # the journal's approval carries the proposal's digest, so approving
-        # one question never passes another.
-        _ticket = new_state.get("ticket") or old_state.get("ticket")
-        if daw_state.ticket_id_ok(_ticket):
-            import daw_park
-            if daw_park.approved(root, _ticket, text):
-                return None
         return (
             "this go-back proposal is a question ('ask:'), and the question has not been in "
             "front of the user yet — or changed after it was. Show it, END YOUR TURN, and take "
-            "%s -> %s with their answer in hand; the seal is written when they speak, or park it "
-            "with `daw park <ID> --go-back` and take the edge once `daw unpark <ID> --approve` "
-            "approved it. Executing "
+            "%s -> %s with their answer in hand; the seal is written when they speak. Executing "
             "the loop first and asking after is the exact shape this gate exists to stop "
             "(measured live)." % (frm, to))
     return (

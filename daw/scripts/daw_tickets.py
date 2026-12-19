@@ -62,16 +62,10 @@ PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DIS
 ID_SOURCES = ("issue", "counter")
 STATUSES = ("pending", "active", "done")
 TABLE_HEAD = "| Repo | Depends on | Status |"
-# The fourth column (#109): `parked: <reason>` while that part's ticket is
-# parked, else empty. Written only when a part is parked; a record of three
-# columns reads as not parked.
-TABLE_HEAD_PARKED = "| Repo | Depends on | Status | Parked |"
-_PARKED = re.compile(r"^parked: ([a-z][a-z-]{0,39})$")
 
 _ID = re.compile(r"^(FEAT|FIX|DISC)-([0-9]+)$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _SEP = re.compile(r"^\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|$")
-_SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
@@ -181,24 +175,14 @@ def render(rec, where="the record"):
             if not isinstance(part.get(key), str) or "|" in part[key] or "\n" in part[key]:
                 raise Invalid("%s: a part's `%s` is not a table cell" % (where, key))
     _check_parts(parts, range(1, len(parts) + 1), where)
-    for part in parts:
-        if part.get("parked") and not _PARKED.match("parked: %s" % part["parked"]):
-            raise Invalid("%s: a part's `parked` is not a reason" % where)
     lines = ["# %s: %s" % (header["id"], header["title"]), ""]
     for label, key in _FIELDS:
         if key in header:
             lines.append("- %s: %s" % (label, header[key]))
-    if any(part.get("parked") for part in parts):
-        lines += ["", TABLE_HEAD_PARKED, "|------|------------|--------|--------|"]
-        for part in parts:
-            lines.append("| %s | %s | %s | %s |" % (
-                part["repo"], ", ".join(part["depends"]) or "-", part["status"],
-                ("parked: " + part["parked"]) if part.get("parked") else ""))
-    else:
-        lines += ["", TABLE_HEAD, "|------|------------|--------|"]
-        for part in parts:
-            lines.append("| %s | %s | %s |" % (part["repo"], ", ".join(part["depends"]) or "-",
-                                                part["status"]))
+    lines += ["", TABLE_HEAD, "|------|------------|--------|"]
+    for part in parts:
+        lines.append("| %s | %s | %s |" % (part["repo"], ", ".join(part["depends"]) or "-",
+                                            part["status"]))
     text = "\n".join(lines) + "\n"
     parse(text, where)                    # the writer and the reader agree, or nothing is written
     return text
@@ -239,12 +223,10 @@ def parse(text, where="the record"):
         raise Invalid("%s: `Created` is not a UTC ISO stamp (YYYY-MM-DDTHH:MM:SSZ)" % where)
     if "issue" in header and not _URL.match(header["issue"]):
         raise Invalid("%s: `Issue` is not a URL" % where)
-    head = lines[i].strip() if i < len(lines) else ""
-    if head not in (TABLE_HEAD, TABLE_HEAD_PARKED):
+    if i >= len(lines) or lines[i].strip() != TABLE_HEAD:
         raise Invalid("%s:%d: the table of parts must start `%s`"
                       % (where, min(i, len(lines)) + 1, TABLE_HEAD))
-    four = head == TABLE_HEAD_PARKED
-    if i + 1 >= len(lines) or not (_SEP4 if four else _SEP).match(lines[i + 1].strip()):
+    if i + 1 >= len(lines) or not _SEP.match(lines[i + 1].strip()):
         raise Invalid("%s:%d: the table's second line is not its separator" % (where, i + 2))
     parts, rows_at = [], []
     for n in range(i + 2, len(lines)):
@@ -254,22 +236,15 @@ def parse(text, where="the record"):
                 raise Invalid("%s:%d: the record ends with its table" % (where, n + 1))
             break
         cells = line.split("|")
-        if len(cells) != (6 if four else 5) or cells[0] or cells[-1]:
-            raise Invalid("%s:%d: a row of the table is `| <repo> | <depends on> | <status> |%s`"
-                          % (where, n + 1, " <parked> |" if four else ""))
-        repo, deps, status = (c.strip() for c in cells[1:4])
-        parked = cells[4].strip() if four else ""
-        if parked and not _PARKED.match(parked):
-            raise Invalid("%s:%d: the Parked cell is empty or `parked: <reason>`"
+        if len(cells) != 5 or cells[0] or cells[-1]:
+            raise Invalid("%s:%d: a row of the table is `| <repo> | <depends on> | <status> |`"
                           % (where, n + 1))
+        repo, deps, status = (c.strip() for c in cells[1:4])
         depends = [] if deps == "-" else [d.strip() for d in deps.split(",")]
         if any(not d for d in depends):
             raise Invalid("%s:%d: `Depends on` is `-` or a comma list of repositories"
                           % (where, n + 1))
-        part = {"repo": repo, "depends": depends, "status": status}
-        if parked:
-            part["parked"] = _PARKED.match(parked).group(1)
-        parts.append(part)
+        parts.append({"repo": repo, "depends": depends, "status": status})
         rows_at.append(n + 1)
     _check_parts(parts, rows_at, where)
     header["parts"] = parts
@@ -694,56 +669,6 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
         tip = fetch(root, remote, ref)
     raise _NotPushed("the remote's tip moved on each of %d attempts" % ATTEMPTS
                      if last == "moved" else "the push was refused: %s" % last)
-
-
-# ── The Parked column (#109) ─────────────────────────────────────────────────
-
-def set_parked(root, ticket, repo, reason):
-    """Show `parked: <reason>` (None: nothing) in this repository's row of the
-    ticket's record, committed and pushed the way `daw new` pushes, with the
-    same retry when the branch moved. The part keeps its status: parking is
-    not one. Returns None when the row says it, else the notice to print;
-    never raises for a ticket with no record or a registry out of reach."""
-    if reason is not None and not _PARKED.match("parked: %s" % reason):
-        return "`%s` is not a reason the record can show" % (reason,)
-    try:
-        remote, ref = registry(root)
-        name = repo or repo_name(root)
-        path = "%s/%s.md" % (FOLDER, ticket)
-        last = None
-        for _ in range(ATTEMPTS):
-            tip = fetch(root, remote, ref)
-            rec = load(root, ticket, ref) if tip else None
-            if rec is None:
-                return "%s has no ticket record on `%s`, so no row shows it parked" % (
-                    ticket, BRANCH)
-            row = next((p for p in rec["parts"] if p["repo"] == name), None)
-            if row is None:
-                return "the record of %s has no row for %s, so no row shows it parked" % (
-                    ticket, name)
-            if (row.get("parked") or None) == (reason or None):
-                return None
-            if reason:
-                row["parked"] = reason
-            else:
-                row.pop("parked", None)
-            text = render(rec, path)
-            message = ("daw: %s parked: %s" % (ticket, reason) if reason
-                       else "daw: %s unparked" % ticket)
-            last = _push(root, remote, _commit(root, tip, {path: text}, message))
-            if last is None:
-                try:
-                    fetch(root, remote, ref)
-                except Failed:
-                    pass
-                return None
-            if last != "moved":
-                break
-    except (Failed, Invalid) as why:
-        return "the ticket record's row was not updated: %s" % why
-    return ("the ticket record's row was not updated: %s"
-            % ("the registry moved on each of %d attempts" % ATTEMPTS if last == "moved"
-               else "the push was refused: %s" % last))
 
 
 def main_new(root, tier, title, issue=None, out=None, err=None):

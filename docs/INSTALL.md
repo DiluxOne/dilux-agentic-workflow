@@ -540,32 +540,6 @@ tickets:
 - **No `origin`**: DAW commits locally, says so, and `daw.py take` refuses: there is nothing to
   reserve against.
 
-## Where a ticket stops on its own: the limits
-
-A ticket that keeps failing, or runs too long, is **parked** (#109): `parked` in its state names the
-reason, every forward transition is refused naming it, and `daw.py unpark <ID> --answer "…"` (or
-`--approve` for a go-back) lets it go on, starting that limit's count again. Three settings, set by
-the organization or the repository level of `.daw/config.yml` (a `version: 2` file), each of which
-a lower level may only lower:
-
-```yaml
-version: 2
-limits:
-  gate-attempts: 3     # failed validations of one artifact; also F-PRD-LOOP's and F-SPEC-LOOP's ceiling
-  review-rounds: 3     # failed review rounds of one block
-  ticket-minutes: 180  # minutes of headless runs (`daw run`); an interactive session never counts
-```
-
-`daw.py park <ID> --question "…"` parks a question for a person, `daw.py report <ID>` shows why a
-ticket is parked, and the ticket record's row says `parked: <reason>`
-([`docs/TICKET-RECORDS.md`](TICKET-RECORDS.md)).
-
-`unpark` is a person's command: the hook refuses it in the agent's shell, so a stop waits for
-someone. That refusal reads the command's text (`daw unpark`, `daw.py unpark`, `unpark(`, an
-import of it), so it is a guard, not a sandbox: a script file written first and then run, or a
-spelling split across variables, is not matched. A `parked` cleared or set by hand, with no
-`daw unpark` or `daw park` in the journal, is still reported by the post hook.
-
 ## Working in parallel
 
 State is **one per directory**, so two sessions on the same folder will step on each other whichever

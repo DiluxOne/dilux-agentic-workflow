@@ -743,15 +743,6 @@ def main():
                 "rewritten.",
             ]
 
-    # Why the ticket waits, and the answer a person gave since its last
-    # transition (#109): the next session reads it from the journal.
-    if started:
-        try:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            import daw_park
-            lines += daw_park.boot_lines(repo)
-        except Exception:                                    # noqa: BLE001
-            pass
     all_declined = declined_recommendations(repo)
     lines += config_lines(repo, phase, all_declined)
     # The init offer's decline is not a context recommendation, and pointing at

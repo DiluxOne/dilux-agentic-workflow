@@ -66,21 +66,6 @@ ID and no record. The title may not hold a newline or a `|`, nor start with `-`.
   `done` or `dropped: <why>`, the vocabulary of the multirepo index; **Depends on** is `-` or a
   comma list of other rows' repositories. `daw new` writes one row, the current repository's, as
   `active`.
-- **Parked** (#109) is a fourth column, written only while a part's ticket is parked: the cell is
-  `parked: <reason>` (the reason of `parked` in the ticket's state, never its detail, so a
-  question's text stays in the ticket's own journal) or empty. A record without the column reads
-  as not parked, so records written before it stay valid, and a parked part keeps its status:
-  parking is not a status. `daw park`, `daw unpark`, an abandon of a parked ticket (which clears
-  it), the hook's first report of a corrupt state (`parked: corrupt-state`) and the first post
-  hook after that state is legal again (which puts back the state's own reason, or nothing)
-  update it through `daw_tickets.set_parked`, best effort: a ticket with no record, or a registry
-  out of reach, prints a notice and never fails the park.
-
-  ```markdown
-  | Repo | Depends on | Status | Parked |
-  |------|------------|--------|--------|
-  | shop | - | active | parked: question |
-  ```
 - `daw/scripts/daw_tickets.py` is its one reader (`parse`) and its one writer (`render`), and both
   check it: a record that breaks the schema is refused naming the file and the line.
 

@@ -32,7 +32,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
-import daw_park  # noqa: E402 — the counters and the limits (#109)
 
 # A block opens with `## Block N — name`; a fix-plan's unit is a numbered step
 # under `## Solution — steps`. Both are what the create-spec templates emit.
@@ -206,10 +205,7 @@ def _find_prd(spec_path, spec_text, explicit):
 # thing the loop cannot produce for itself — a person deciding. Three rounds of a
 # model correcting its own document without converging is the signal that what is
 # missing is a decision, not another pass.
-#
-# The ceiling is `limits.gate-attempts` of the config (#109), the same number
-# that parks the ticket after that many failed validations: one ceiling, not
-# two. Its default, 3, is the ceiling this rule always had.
+LOOP_CEILING = 3
 
 
 def _loop_count(text, label):
@@ -624,10 +620,9 @@ def main():
         fail("F-SPEC-LOOP", f"the header says {since} loop(s) since the last human decision but only "
              f"{total_loops} in total. The total counts every round and is never reset, so it "
              "cannot be the smaller of the two: one of the counters was not incremented.")
-    ceiling = daw_park.gate_limit(args.spec)
-    if loops >= ceiling:
+    if loops >= LOOP_CEILING:
         fail("F-SPEC-LOOP", f"this artifact has been through {loops} corrective loops "
-                            f"(the ceiling is {ceiling}, `limits.gate-attempts`). Rounds of correcting a "
+                            f"(the ceiling is {LOOP_CEILING}). Three rounds of correcting a "
                             "document without converging is the signal that what is missing is a "
                             "decision, not another pass. Stop and put the open question to the "
                             "user; getting past this means editing it with them and resetting the "
@@ -635,7 +630,7 @@ def main():
                             "one of the three stops that do not have a mode.")
     else:
         ok("F-SPEC-LOOP", f"{loops} loop(s) since a human decided, under the ceiling of "
-                     f"{ceiling}; {total_loops} in total for this document")
+                     f"{LOOP_CEILING}; {total_loops} in total for this document")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     report = [f"/daw-validate-spec {args.spec} — {result}", "─" * 64]
@@ -659,10 +654,6 @@ def main():
             print(f"Report: {_repo_relative(report_path)}")
         except OSError:
             report_path = None
-
-    # One attempt of the `gate` counter (#109): at `limits.gate-attempts`
-    # failures the ticket is parked. Never under --check.
-    daw_park.record_validation(args.spec, rows, fails > 0, check=args.check)
 
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
