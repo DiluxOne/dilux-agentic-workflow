@@ -3521,8 +3521,35 @@ def _method_write_denied(target, method, repo=None):
 
 _TRANSITION_WRITE = re.compile(r"transition\.py\b")
 _LEASE_CMD = re.compile(r"\bdaw(?:\.py)?\s+(take|release)\b((?:\s+\S+)*)")
-_SESSION_FLAG = re.compile(r"--session(?:=|\s+)(\S+)")
 _RESUME_FLAG = re.compile(r"--resume(?:=|\s+)([A-Za-z0-9._-]+)")
+# The flags of `daw take` and `daw release` that take a value: the word after one
+# is its value, never the ticket (`release --session X FEAT-007` named X).
+_LEASE_VALUE_FLAGS = ("--session", "--repo")
+
+
+def _lease_args(words):
+    """A `daw take|release`'s arguments: its positional words, and its flags' values.
+
+    argparse takes `--session X`, `--session=X` and any unambiguous prefix of
+    the flag (`--sess X`) alike, so the hook reads all three the same way.
+    """
+    out, values, pending = [], {}, None
+    for word in words:
+        word = word.strip("'\"")
+        if pending:
+            values[pending], pending = word, None
+            continue
+        if word.startswith("-"):
+            name, eq, value = word.partition("=")
+            flag = next((f for f in _LEASE_VALUE_FLAGS if len(name) > 2 and f.startswith(name)),
+                        None)
+            if flag and eq:
+                values[flag] = value
+            elif flag:
+                pending = flag
+            continue
+        out.append(word)
+    return out, values
 
 
 def owner_refusal(repo, command, session_id, now=None):
@@ -3543,16 +3570,15 @@ def owner_refusal(repo, command, session_id, now=None):
     lease = _LEASE_CMD.search(command)
     if lease:
         verb = lease.group(1)
-        words = [w for w in lease.group(2).split() if not w.startswith("-")]
-        flag = _SESSION_FLAG.search(command)
+        words, values = _lease_args(lease.group(2).split())
+        named = values.get("--session")
         if verb == "take":
-            if flag and daw_lease.safe_session(flag.group(1).strip("'\"")) != session:
+            if named is not None and daw_lease.safe_session(named) != session:
                 return ("`daw take --session %s` names a session that is not this one (%s): a "
                         "ticket is taken by the session that works it, with the id the session "
-                        "start printed." % (daw_lease._clean(flag.group(1)), session))
+                        "start printed." % (daw_lease._clean(named), session))
             return None
-        ticket = next((w.strip("'\"") for w in words
-                       if daw_state.ticket_id_ok(w.strip("'\""))), None)
+        ticket = next((w for w in words if daw_state.ticket_id_ok(w)), None)
     elif _TRANSITION_WRITE.search(command) and "--write" in command:
         resume = _RESUME_FLAG.search(command)
         if resume:

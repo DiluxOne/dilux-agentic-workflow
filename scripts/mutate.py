@@ -5013,6 +5013,14 @@ MUTATIONS = [
      edit("daw/scripts/hook-gate.py",
           "            if _owner:\n                deny(args.dialect, \"DAW blocked this command: \" + _owner)\n",
           "")),
+    ("the hooks take a flag's value for the ticket a release names",
+     edit("daw/scripts/validate-transition.py",
+          "            elif flag:\n                pending = flag\n",
+          "            elif flag:\n                pass\n")),
+    ("a clock tolerance of 0 falls back to the default",
+     edit("daw/scripts/daw_lease.py",
+          '"clock-tolerance-minutes": 0}',
+          '"clock-tolerance-minutes": 1}')),
 ]
 
 

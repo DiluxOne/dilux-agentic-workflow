@@ -197,6 +197,9 @@ def here():
 # ── Settings ─────────────────────────────────────────────────────────────────
 
 DEFAULTS = {"heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5}
+# Each key's least value, the schema's `minimum`: a tolerance of 0 is a setting,
+# not a missing one, and must not fall back to the default.
+MINIMUM = {"heartbeat-minutes": 1, "lease-minutes": 1, "clock-tolerance-minutes": 0}
 
 
 def settings(root):
@@ -215,8 +218,10 @@ def settings(root):
     out = dict(DEFAULTS)
     if isinstance(tickets, dict):
         for key in DEFAULTS:
-            if isinstance(tickets.get(key), int) and tickets[key] > 0:
-                out[key] = tickets[key]
+            value = tickets.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) \
+                    and value >= MINIMUM[key]:
+                out[key] = value
     return out
 
 

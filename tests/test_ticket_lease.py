@@ -268,6 +268,26 @@ def test_c3_the_lease_is_measured_from_the_heartbeat_by_the_takers_clock():
     assert daw_lease.orphaned(owner, hb, hb + 10 * 60, Procs(), "host-b", 10, 0) is None
 
 
+def test_c3_a_clock_tolerance_of_0_is_a_setting_not_a_missing_one(monkeypatch):
+    import daw_config
+    for given, kept in ((0, 0), (3, 3), (-1, 5), (True, 5), ("0", 5)):
+        monkeypatch.setattr(daw_config, "load",
+                            lambda root, v=given: {"tickets": {"clock-tolerance-minutes": v}})
+        got = daw_lease.settings(".")
+        assert got["clock-tolerance-minutes"] == kept, (given, got)
+    # 0 is a setting for the tolerance only: the lease and the heartbeat start at 1.
+    monkeypatch.setattr(daw_config, "load", lambda root: {"tickets": {
+        "clock-tolerance-minutes": 0, "lease-minutes": 0, "heartbeat-minutes": 0}})
+    got = daw_lease.settings(".")
+    assert got == {"clock-tolerance-minutes": 0, "lease-minutes": 30, "heartbeat-minutes": 5}
+    # And with tolerance 0 the orphan boundary is the lease itself.
+    owner = {"who": "t", "session": "s", "host": "host-a", "pid": 1, "pid_started": "1",
+             "taken_at": "2033-01-01T00:00:00Z"}
+    hb = 1_000_000
+    assert daw_lease.orphaned(owner, hb, hb + 30 * 60 + 1, Procs(), "host-b",
+                              got["lease-minutes"], got["clock-tolerance-minutes"])
+
+
 # ── C4: an orphan is taken over, its leftovers saved as a checkpoint first ───
 
 def journal_on_origin(origin):
@@ -410,12 +430,23 @@ def test_c6_a_transition_by_a_session_that_is_not_the_owner_is_refused(
     assert r.returncode == 2 and "does not own" in r.stderr, r.stderr
     assert hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --orphan --session session-b",
                 "session-b", mode=mode).returncode == 0
+    # A flag's value is not the ticket: `--session X` before the ticket, in any
+    # spelling argparse takes, is still the release of FEAT-007.
+    for flags in ("--session session-b", "--session=session-b", "--sess session-b",
+                  "--repo . --session session-b"):
+        r = hook(a, "python3 .daw/scripts/daw.py release %s FEAT-007" % flags, "session-b",
+                 mode=mode)
+        assert r.returncode == 2 and "does not own" in r.stderr, (flags, r.stderr)
 
 
 def test_c6_take_with_another_sessions_id_is_refused(tmp_path, env):
     _, a, _ = two_machines(tmp_path)
     r = hook(a, "python3 .daw/scripts/daw.py take FEAT-007 --session session-a", "session-b")
     assert r.returncode == 2 and "names a session that is not this one" in r.stderr, r.stderr
+    for flags in ("--session=session-a", "--sess session-a", "--se=session-a"):
+        r = hook(a, "python3 .daw/scripts/daw.py take %s FEAT-007" % flags, "session-b")
+        assert r.returncode == 2 and "names a session that is not this one" in r.stderr, \
+            (flags, r.stderr)
 
 
 def test_c6_an_unowned_ticket_moves_as_before(tmp_path, env):
@@ -554,6 +585,8 @@ RULES_104 = (
     "a take over records no attempt",
     "the release leaves the heartbeat ref on origin",
     "the hooks let a session that is not the owner move the ticket",
+    "the hooks take a flag's value for the ticket a release names",
+    "a clock tolerance of 0 falls back to the default",
 )
 
 
