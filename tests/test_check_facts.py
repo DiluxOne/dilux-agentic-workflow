@@ -295,3 +295,57 @@ def test_c2_a_binary_file_is_skipped_and_named(tmp_path, gitenv):
                       as_json=False)
     assert rc == 0, r.stdout
     assert "app/blob.bin, binary" in r.stdout
+
+
+# ── C3: the full list of the files that match a search ─────────────────────
+
+def writers(fid, search, where, files, supports="C3"):
+    return "- %s writers supports: %s\n  search: `%s`\n  in: %s\n  files: %s" % (
+        fid, supports, search, where, files)
+
+
+def test_c3_a_writers_list_that_is_the_set_that_matches_holds(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(writers("FACT-01", "os.system(", "app/, lib/",
+                                                      "lib/c.py, app/b.py")))
+    assert rc == 0, data
+    f = fact(data, "FACT-01")
+    assert f["state"] == "confirmed" and f["code"] is None
+    assert f["found"] == [{"file": "app/b.py", "line": 2}, {"file": "lib/c.py", "line": 2},
+                          {"file": "lib/c.py", "line": 3}]
+
+
+def test_c3_a_writers_list_that_misses_a_file_names_it(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(writers("FACT-01", "os.system(", "app/, lib/",
+                                                      "app/b.py")))
+    assert rc == 1 and data["ok"] is False
+    f = fact(data, "FACT-01")
+    assert f["state"] == "refuted" and f["code"] == "E-WRITERS"
+    assert codes(data) == ["E-WRITERS"]
+    message = data["errors"][0]["message"]
+    assert "lib/c.py" in message and "not listed" in message
+    assert "app/b.py" not in message
+
+
+def test_c3_a_writers_list_that_names_a_file_that_does_not_match_names_it(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(writers("FACT-01", "os.system(", "app/, lib/",
+                                                      "app/a.py, app/b.py, lib/c.py")))
+    assert rc == 1
+    assert fact(data, "FACT-01")["code"] == "E-WRITERS"
+    message = data["errors"][0]["message"]
+    assert "app/a.py" in message and "does not match" in message
+    assert "lib/c.py" not in message
+
+
+def test_c3_a_file_outside_where_it_looks_does_not_count(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(writers("FACT-01", "os.system", "app/",
+                                                      "app/b.py, docs/x.md")))
+    assert rc == 1
+    assert "docs/x.md" in data["errors"][0]["message"]
