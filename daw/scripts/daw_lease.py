@@ -633,6 +633,8 @@ def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
         else owner_at(wt, "HEAD", ticket)
     previous = None
     if owner and owner.get("session") == session:
+        if spawn and not _still_mine_any(pid_path(wt, ticket), proc):
+            spawn(wt, ticket, session)       # its heartbeat had stopped: start it again
         return "%s is already this session's." % ticket
     if owner:
         _, hb_time = fetch_heartbeat(wt, ticket)
@@ -822,6 +824,17 @@ def run_heartbeat(root, ticket, session, now=real_clock, proc=None, host=None,
             _drop(path)
             return "the owner's process is gone"
         beat(root, ticket, session, now())
+
+
+def _still_mine_any(path, proc):
+    """Is the heartbeat recorded at `path` a running process?"""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    pid = data.get("pid") if isinstance(data, dict) else None
+    return proc.started(pid) is not None and proc.started(pid) == data.get("pid_started")
 
 
 def _still_mine(path, me):

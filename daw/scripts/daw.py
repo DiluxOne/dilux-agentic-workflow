@@ -379,6 +379,10 @@ def lease(args):
     except daw_lease.Refused as why:
         print("daw %s: %s" % (args.cmd, why), file=sys.stderr)
         return 2
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw %s: could not finish (%s: %s); check the ticket's state on origin before "
+              "going on." % (args.cmd, type(exc).__name__, exc), file=sys.stderr)
+        return 2
     print(said)
     return 0
 
