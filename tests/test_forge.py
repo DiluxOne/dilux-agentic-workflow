@@ -949,3 +949,17 @@ def test_a_sha_slug_or_path_of_the_wrong_shape_asks_nothing_at_a_commit(
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
     assert forge.file_at_commit(slug, path, sha, str(tmp_path)) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+# ── #139: a slow local git is not the forge's timeout ────────────────────────
+
+def test_a_slow_local_git_is_not_spent_from_the_forges_budget(tmp_path, monkeypatch):
+    """Under a mutation shard's load the real `git remote` took more than the
+    forge's 1 s, and the boot said git could not read the remotes instead of
+    the forge's own sentence. Forced here: git waits 1.5 s, the forge 3 s."""
+    need()
+    repo = make_repo(tmp_path, GITHUB)
+    FakeCLI(tmp_path, monkeypatch).git(sleep={"remote": 1.5}).add(
+        "gh", {"pr list": {"sleep": 3, "out": "[]"}}).add("az", {})
+    said = sb.awaiting_review(repo, timeout=1)
+    assert said and "did not answer in 1s" in said[0], said

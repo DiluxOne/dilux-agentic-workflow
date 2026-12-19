@@ -87,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1130
+EXPECT_MUTATIONS=1135
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -10345,6 +10345,10 @@ if command -v python3 >/dev/null 2>&1 && python3 -c "import pytest" 2>/dev/null;
     ok "the fast layer over the enforcement core passes, and still compiles ($PYTEST_PASSED tests)"
   else
     bad "tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken"
+    # Which test, first: pytest's own FAILED/ERROR lines, then the tail. With
+    # more than a dozen lines of summary the tail alone loses the test's name,
+    # and a failure that comes now and then cannot be hunted without it (#139).
+    printf '%s\n' "$PYTEST_OUT" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'
     printf '%s\n' "$PYTEST_OUT" | tail -12 | sed 's/^/      /'
   fi
 else
