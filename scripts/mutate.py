@@ -4418,9 +4418,9 @@ MUTATIONS = [
           '        if not _f["unreadable"]:\n'
           '            report["repos"].append(_f)')),
     ("the sweep unpacks an archive that writes outside it again",
-     edit("daw/scripts/family_catalog.py",
-          '                if target != root and not target.startswith(root + os.sep):\n'
-          '                    return None, "the tarball tried to write outside the sweep"\n',
+     edit("daw/scripts/forge.py",
+          "            if not _inside(root, m.name):\n"
+          "                return _say(why, ESCAPE)\n",
           "")),
     ("a claim that cites a file nobody read enters the store again",
      edit("daw/scripts/family_catalog.py",
