@@ -5603,6 +5603,15 @@ MUTATIONS = [
           "            record_run_turn(args.repo, args.state)\n"
           "            open(os.path.join(args.repo or '.', '.daw-sessions', 'turn'), 'w').write('9')\n"
           "            sys.exit(0)\n")),
+    ("a drop-in's runner reads the project's own adapters/",
+     edit("daw/scripts/headless.py",
+          "    if os.path.basename(method) == INSTALLED_METHOD:\n        return [own]\n", "")),
+    ("the installer leaves the headless profiles out of .daw/",
+     edit("install.sh",
+          '  cp "$d/adapter.json" "$TARGET/.daw/adapters/$(basename "$d")/adapter.json"\n', "")),
+    ("a run without its phase starts anyway",
+     edit("daw/scripts/headless.py", '    for name, value in (("ticket", ticket), ("phase", phase)):\n',
+          '    for name, value in (("ticket", ticket),):\n')),
 ]
 
 

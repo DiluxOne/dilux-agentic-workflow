@@ -4,7 +4,9 @@ A run (`daw run` and `daw worker`, which come in later versions) starts an agent
 person at the keyboard. How each tool does that, and whether DAW's hooks load when it does, is the
 `headless` profile in the tool's `adapters/<tool>/adapter.json` (the fields are in
 [adapter.schema.md](../adapters/adapter.schema.md)). `daw/scripts/headless.py` starts a run from it,
-and the eval runner builds its turns from the same profiles.
+and the eval runner builds its turns from the same profiles. A drop-in install carries every
+profile in the method, `.daw/adapters/<tool>/adapter.json`, and its runner reads them from there
+and from nowhere else: the project's own `adapters/` never supplies a run's command.
 
 ## The tools
 

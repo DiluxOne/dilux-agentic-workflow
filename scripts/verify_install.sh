@@ -1471,6 +1471,24 @@ diff -r "$ONE/.daw" "$ALL/.daw" >/dev/null 2>&1 \
 [ -f "$ONE/.daw/.installed.json" ] \
   && bad "the manifest is still inside .daw/, which is what made the method differ" \
   || ok ".daw/ carries no per-install bookkeeping"
+# #110: the runner of an installed project finds the headless profiles in the
+# method it was installed with, and never in the project's own `adapters/`,
+# which would otherwise supply the command a run executes.
+mkdir -p "$ONE/adapters/claude"
+printf '{"label":"decoy","headless":{"argv":["decoy"]}}\n' > "$ONE/adapters/claude/adapter.json"
+HLOUT="$(python3 - "$ONE/.daw/scripts" "$SELF/adapters/claude/adapter.json" <<'PYEOF' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import headless
+want = json.load(open(sys.argv[2], encoding="utf-8"))["headless"]
+got = headless.load_profile("claude")
+assert got is not None, "no profile from the installed .daw/scripts"
+got.pop("label", None)
+assert got == want, "the profile is not the method's: %r" % got
+PYEOF
+)" && ok "an installed .daw/scripts/headless.py reads the method's headless profile, not the project's adapters/" \
+  || bad "an installed project's runner finds no headless profile, or the project's own: $HLOUT"
+rm -rf "$ONE/adapters"
 
 check_adapter "Claude Code"     ".claude/hooks"     snake validate-state-transition.sh
 check_adapter "Codex CLI"       ".codex/hooks/daw"  snake

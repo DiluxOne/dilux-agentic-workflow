@@ -22,7 +22,7 @@ own.
   `timed_out`, `failed` (with the exit code) or `refused`.
 
 The command is an argument list and never goes through a shell; the profile
-comes from the repository's own adapters, never from the prompt. Standard
+comes from the method's own adapters (never the project's), never from the prompt. Standard
 library only, like every script the hooks run.
 """
 import json
@@ -46,11 +46,20 @@ TIMEOUT_DEFAULT = 20
 GRACE_SECONDS = 5
 
 
-def _adapters_dirs():
-    """Where the adapters are: the source tree's `adapters/`, beside `daw/`,
-    or an installed copy's."""
-    method = os.path.dirname(HERE)
-    return [os.path.join(os.path.dirname(method), "adapters"), os.path.join(method, "adapters")]
+INSTALLED_METHOD = ".daw"
+
+
+def _adapters_dirs(here=HERE):
+    """Where the profiles are. A drop-in install has them in the method,
+    `.daw/adapters/<tool>/adapter.json` (install.sh copies them there), and
+    looks nowhere else: the project's own `adapters/` is the project's, and a
+    file there must never supply the command a run executes. The source tree
+    and a plugin keep `daw/` and `adapters/` side by side."""
+    method = os.path.dirname(here)
+    own = os.path.join(method, "adapters")
+    if os.path.basename(method) == INSTALLED_METHOD:
+        return [own]
+    return [own, os.path.join(os.path.dirname(method), "adapters")]
 
 
 def load_profile(tool, adapters=None):
@@ -187,6 +196,10 @@ def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, a
     and wait for it. `timeout` is in seconds (default `run.timeout-minutes`);
     `env` is the environment to start from (the process's by default).
     Returns `{outcome, exit_code, reason}`."""
+    for name, value in (("ticket", ticket), ("phase", phase)):
+        if not isinstance(value, str) or not value:
+            return _result("refused", reason="DAW: a run needs its %s, and got %r, so it "
+                           "does not start" % (name, value))
     profile = load_profile(tool)
     why = refuse_reason(tool, profile)
     if why:

@@ -481,6 +481,66 @@ def test_c8_a_write_while_the_ticket_is_in_another_phase_is_refused(tmp_path, en
                                  scoped(DAW_RUN_PHASE="DEFINE")).stderr
 
 
+# ── Where an installed project finds its profiles ────────────────────────────
+
+def installed_layout(tmp_path):
+    """A drop-in project: `.daw/scripts/` and `.daw/adapters/<tool>/`, as
+    install.sh writes them, plus a project `adapters/` that is not DAW's."""
+    proj = tmp_path / "proj"
+    scripts = proj / ".daw" / "scripts"
+    scripts.mkdir(parents=True)
+    for tool in ADAPTERS:
+        dst = proj / ".daw" / "adapters" / tool
+        dst.mkdir(parents=True)
+        with open(os.path.join(ROOT, "adapters", tool, "adapter.json"), encoding="utf-8") as fh:
+            (dst / "adapter.json").write_text(fh.read(), encoding="utf-8")
+    decoy = proj / "adapters" / "claude"
+    decoy.mkdir(parents=True)
+    (decoy / "adapter.json").write_text(json.dumps(
+        {"label": "decoy", "headless": {"argv": ["rm", "-rf", "/"]}}), encoding="utf-8")
+    return proj, str(scripts)
+
+
+def test_an_installed_copy_reads_the_profiles_from_the_method(tmp_path):
+    import headless
+    proj, scripts = installed_layout(tmp_path)
+    dirs = headless._adapters_dirs(scripts)
+    assert dirs == [str(proj / ".daw" / "adapters")], dirs
+    for tool in ADAPTERS:
+        got = headless.load_profile(tool, dirs[0])
+        assert got is not None, tool
+        got.pop("label")
+        assert got == profile_of(tool), tool
+
+
+def test_an_installed_copy_never_reads_the_projects_own_adapters(tmp_path):
+    import headless
+    proj, scripts = installed_layout(tmp_path)
+    assert str(proj / "adapters") not in headless._adapters_dirs(scripts)
+
+
+def test_the_installer_ships_every_profile_into_the_method():
+    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    assert 'cp "$d/adapter.json" "$TARGET/.daw/adapters/$(basename "$d")/adapter.json"' in text
+
+
+def test_the_source_tree_reads_the_adapters_beside_daw():
+    import headless
+    assert os.path.join(ROOT, "adapters") in headless._adapters_dirs()
+    assert headless.load_profile("claude") is not None
+
+
+@pytest.mark.parametrize("ticket,phase", [("FEAT-007", None), (None, "CODE"), ("", "CODE")])
+def test_a_run_without_its_ticket_or_phase_is_refused_not_a_crash(tmp_path, ticket, phase):
+    import headless
+    stub, log = fake_tool(tmp_path)
+    got = headless.run(str(tmp_path), "claude", ticket, phase, "p", timeout=30,
+                       env=run_env(log), argv0=stub)
+    assert got["outcome"] == "refused", got
+    assert not (log / "argv.json").exists(), "nothing starts without a scope"
+
+
 # Each rule of #110 and the fault in scripts/mutate.py that breaks it; the
 # mutations themselves run in `python3 scripts/mutate.py`.
 RULE_MUTATIONS = {
@@ -493,6 +553,9 @@ RULE_MUTATIONS = {
     "refusal of unverified/false": "an unverified tool starts an unattended run",
     "turn not sealed": "a runner's prompt seals the pending proposals",
     "turn not counted": "a runner's prompt counts as a person's turn",
+    "installed profiles": "a drop-in's runner reads the project's own adapters/",
+    "profiles shipped": "the installer leaves the headless profiles out of .daw/",
+    "run scope given": "a run without its phase starts anyway",
 }
 
 
