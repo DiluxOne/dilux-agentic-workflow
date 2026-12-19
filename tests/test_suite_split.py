@@ -463,3 +463,55 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     measure = [s for s in gate["steps"] if "suite_shards.py --measure" in str(s.get("run", ""))]
     assert measure, "the gate does not print what this run measured"
     assert "github.run_id" in str(measure[0].get("env", {}).get("RUN_URL", ""))
+
+
+def totals_without(tmp_path, issue):
+    """suite_totals.py's output with `totals.d/<issue>.txt` taken out."""
+    scripts = tmp_path / "scripts"
+    shutil.copytree(os.path.join(ROOT, "scripts", "totals.d"), scripts / "totals.d")
+    shutil.copy(os.path.join(ROOT, "scripts", "suite_totals.py"), scripts / "suite_totals.py")
+    shutil.copy(os.path.join(ROOT, "scripts", "mutate.py"), scripts / "mutate.py")
+    os.remove(scripts / "totals.d" / ("%s.txt" % issue))
+    out = subprocess.run([sys.executable, str(scripts / "suite_totals.py")], capture_output=True,
+                         text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+def unit_pins(text):
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r"^unit (\S+) (\d+)", text, re.M)}
+
+
+def test_c7_the_whole_run_reports_the_same_checks_or_173_declares_the_difference(tmp_path):
+    before = totals_without(tmp_path, 173)
+    after = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "suite_totals.py")],
+                           capture_output=True, text=True, timeout=60).stdout
+    total = lambda t: int(re.search(r"^checks (\d+)$", t, re.M).group(1))
+    parts = ["tests-%d" % i for i in range(1, 5)] + ["guards-%d" % i for i in range(1, 4)]
+    old, new = unit_pins(before), unit_pins(after)
+    assert total(after) - total(before) == len(parts) - 2, (total(before), total(after))
+    assert new["corrupt-state"] == old["corrupt-state"] - 1
+    assert new["blocked-phase"] == old["blocked-phase"] - 1
+    for uid in parts:
+        assert uid not in old and new[uid] == 1, uid
+    assert {u: p for u, p in new.items() if u not in parts and u not in (
+        "corrupt-state", "blocked-phase")} == {u: p for u, p in old.items() if u not in (
+            "corrupt-state", "blocked-phase")}
+    declared = open(os.path.join(ROOT, "scripts", "totals.d", "173.txt"), encoding="utf-8").read()
+    assert '"the fast layer over the enforcement core passes"' in declared
+    assert "the suite's own guards against measuring nothing" in declared
+
+
+def test_c7_the_whole_run_runs_every_part_of_both_checks():
+    """With no --shard every unit runs: all four parts of tests/ and all three
+    of the guards, each once, at its own boundary, and nothing else runs them."""
+    text = open(SUITE, encoding="utf-8").read()
+    for i in range(1, 5):
+        assert len(re.findall(r"^if unit tests-%d; then$" % i, text, re.M)) == 1
+        assert len(re.findall(r"^suite_tests %d/4$" % i, text, re.M)) == 1
+    for i in range(1, 4):
+        assert len(re.findall(r"^if unit guards-%d; then$" % i, text, re.M)) == 1
+        assert len(re.findall(r"^suite_guards %d/3 && ok " % i, text, re.M)) == 1
+    assert 'python3 -m pytest "$SELF/tests"' not in text, "tests/ still runs whole as well"
+    assert text.count("<<'PYMETA'") == 1
+
