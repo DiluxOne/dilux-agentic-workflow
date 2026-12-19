@@ -532,6 +532,8 @@ FAULTS = {
     "history.md marks every edge attended": "c5_the_history_marker",
     "an edge of a ticket that kept the old name is stamped with the new one":
         "c2_a_ticket_under_way",
+    "naming the mode a legacy ticket has again rewrites its stored name":
+        "c3_the_same_mode_named_again",
 }
 # The rules of #161, and the faults that break each.
 RULES = {
@@ -596,3 +598,41 @@ def test_c7_each_fault_is_caught(tmp_path, label):
                        capture_output=True, text=True, cwd=str(copy), timeout=600, env=env)
     assert r.returncode == 1, "the fault survived %s:\n%s" % (FAULTS[label], r.stdout[-1500:])
     assert " passed" in r.stdout or " failed" in r.stdout, r.stdout[-1500:]
+
+
+# ── review of #170: naming the same mode again on a legacy ticket is no change
+
+tr = _load("tr_autonomy_modes", "daw/scripts/transition.py")
+
+
+def _plan_edge(stored, given):
+    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": "F-1", "title": "t",
+           "autonomy": stored, "gates": {"define": True},
+           "history": [{"from": "IDLE", "to": "CLASSIFY", "action": "c", "ticket": "F-1"},
+                       {"from": "CLASSIFY", "to": "DEFINE", "action": "d", "ticket": "F-1"}]}
+    new = tr.build_next_state(old, "PLAN", "plan", [], None, autonomy=given)
+    return old, new, new["history"][len(old["history"]):]
+
+
+@pytest.mark.parametrize("old", ["minimal", "assisted"])
+def test_c3_the_same_mode_named_again_keeps_the_stored_legacy_name(old):
+    """A ticket stored as `minimal` whose caller passes `--autonomy minimal`
+    (taken as `autopilot`) asks for the mode it already has: the state keeps
+    the stored name, so the hook does not refuse it as a change mid-ticket."""
+    given = daw_state.autonomy_mode(old)
+    o, n, appended = _plan_edge(old, given)
+    assert n["autonomy"] == old, n
+    vt._check_autonomy(o, n, appended)
+
+
+def test_c3_a_legacy_ticket_still_refuses_the_other_mode_mid_ticket():
+    o, n, appended = _plan_edge("minimal", "step-by-step")
+    assert n["autonomy"] == "step-by-step", n
+    with pytest.raises(vt.Block):
+        vt._check_autonomy(o, n, appended)
+
+
+@pytest.mark.parametrize("given", MODES)
+def test_c3_a_ticket_with_no_stored_mode_stores_the_new_name(given):
+    _o, n, _a = _plan_edge(None, given)
+    assert n["autonomy"] == given, n

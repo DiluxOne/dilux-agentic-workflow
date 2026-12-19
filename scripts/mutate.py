@@ -5673,6 +5673,10 @@ MUTATIONS = [
     ("an edge of a ticket that kept the old name is stamped with the new one",
      edit("daw/scripts/transition.py", '        entry["autonomy"] = run_auto\n',
           '        entry["autonomy"] = daw_state.autonomy_mode(run_auto)\n')),
+    ("naming the mode a legacy ticket has again rewrites its stored name",
+     edit("daw/scripts/transition.py",
+          "isinstance(_stored, str) and daw_state.autonomy_mode(_stored) == autonomy):",
+          "False):")),
     # #110: headless profiles and the runner. Each rule of daw/scripts/headless.py,
     # of the run's scope in the hooks and of the turn hook under a run, killed by
     # tests/test_headless.py (C8).

@@ -342,7 +342,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # until its CLOSEOUT. The hook refuses it removed or changed later.
         if from_phase == "CLASSIFY":
             new_state["what"] = "openspec"
-        if autonomy is not None:
+        # A stored name before #161 that already means the mode asked for is
+        # kept: naming the same mode again changes nothing, and the hook
+        # compares the stored text.
+        _stored = old_state.get("autonomy")
+        if autonomy is not None and not (
+                isinstance(_stored, str) and daw_state.autonomy_mode(_stored) == autonomy):
             new_state["autonomy"] = autonomy
         # The ticket a gate is earned for. `--write` lands the state on disk with
         # nothing after it, so without a flag the only way to name the ticket was
