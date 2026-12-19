@@ -10,6 +10,7 @@ a forge, when one is asked, is a fake `gh` on PATH (`tests/fakecli.py`).
 """
 import base64
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -270,3 +271,115 @@ def test_c5_a_sast_suppression_that_expired_yesterday_fails_naming_it(repo):
     assert failed, "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
     assert "F-SAST-19" in failed[0] and "S-01" in failed[0] \
         and "due %s" % DUE.isoformat() in failed[0], failed[0]
+
+
+# ── C7: the workspace commit the ticket recorded, asked of the forge ─────────
+
+WS, WS_SHA = "acme/ws", "a" * 40
+WS_TEXT = "version: 1\nforge: github\n"
+FAMILY = ("## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n"
+          "| Workspace | %s |\n| Provides | api |\n| Consumed by | none |\n"
+          "| Consumes | none |\n" % WS)
+
+
+def _contents(text):
+    return {"out": json.dumps({"type": "file", "encoding": "base64",
+                               "content": base64.b64encode(text.encode()).decode()})}
+
+
+def _ws_default_routes():
+    """The workspace's file at its default branch, as CLASSIFY reads it."""
+    return {"api repos/%s" % WS: {"out": json.dumps({"default_branch": "main"})},
+            "api repos/%s/commits/main --jq .sha" % WS: {"out": WS_SHA + "\n"},
+            "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA): _contents(WS_TEXT)}
+
+
+@pytest.fixture(scope="module")
+def built_member(tmp_path_factory):
+    """A ticket of a family member: its organization level is the workspace's
+    file, read through a fake `gh` when the ticket left CLASSIFY."""
+    base = tmp_path_factory.mktemp("verify-member")
+    home = base / "home"
+    home.mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        _set_env(home, mp)
+        FakeCLI(base, mp).add("gh", _ws_default_routes())
+        repo = P.make_repo(base)
+        P.write(repo, "AGENTS.md", "# member\n\n" + FAMILY)
+        P.git(repo, "add", "AGENTS.md")
+        P.git(repo, "commit", "-q", "-m", "docs: the family")
+        P.ok(P.transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog",
+                          "--write"))
+        P.write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
+        # The impact verdict a family member leaves CLASSIFY with, and the
+        # receipt `family_impact.py --validate` writes for it.
+        verdict = "impacta: este repo. Sin impacto: el resto, por sus razones.\n"
+        P.write(repo, ".daw-work/impact-%s.md" % TICKET, verdict)
+        P.write(repo, ".daw-sessions/impact-validated-%s"
+                % hashlib.sha256(verdict.encode()).hexdigest()[:12], "x\n")
+        P.ok(P.transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                          "--title", "the catalog", "--branch-name", "product-catalog",
+                          "--action", "classified: a feature", "--write"))
+    return base
+
+
+@pytest.fixture()
+def member(built_member, tmp_path, monkeypatch):
+    work = tmp_path / "m"
+    shutil.copytree(str(built_member), str(work), symlinks=True)
+    _set_env(work / "home", monkeypatch)
+    r = work / "first"
+    P.git(r, "checkout", "-q", "--detach")
+    return r, FakeCLI(tmp_path, monkeypatch)
+
+
+def _recorded_workspace(repo):
+    with open(folder(repo) / "config.json", encoding="utf-8") as fh:
+        return json.load(fh)["workspace"]
+
+
+def test_c7_the_recorded_workspace_commit_at_the_forge_passes(member):
+    repo, fakes = member
+    assert _recorded_workspace(repo)["sha"] == WS_SHA
+    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+                     "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
+                         _contents(WS_TEXT)})
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any("V4-config" in ln and WS_SHA in ln for ln in lines(r, "PASS")), r.stdout[-2000:]
+    assert ["api", "repos/%s/commits/%s" % (WS, WS_SHA), "--jq", ".sha"] in fakes.calls("gh")
+
+
+def test_c7_a_recorded_workspace_sha_the_forge_does_not_have_fails_naming_it(member):
+    repo, fakes = member
+    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
+        "rc": 1, "err": "gh: No commit found for SHA: %s (HTTP 422)\n" % WS_SHA}})
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-2000:]
+    failed = [ln for ln in lines(r, "FAIL") if "V4-config" in ln]
+    assert failed and WS_SHA in failed[0], "\n".join(lines(r, "FAIL")) or r.stdout[-2000:]
+
+
+def test_c7_a_workspace_file_that_differs_at_that_commit_fails(member):
+    repo, fakes = member
+    fakes.add("gh", {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {"out": WS_SHA + "\n"},
+                     "api repos/%s/contents/.daw/config.yml?ref=%s" % (WS, WS_SHA):
+                         _contents("version: 1\nforge: azure\n")})
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any("V4-config" in ln and WS_SHA in ln for ln in lines(r, "FAIL")), r.stdout[-2000:]
+
+
+@pytest.mark.parametrize("answer", [
+    {},                                                   # gh answers nothing it is asked
+    {"api repos/%s/commits/%s --jq .sha" % (WS, WS_SHA): {
+        "rc": 1, "err": "gh: HTTP 401: Bad credentials\n"}},
+], ids=["no-answer", "unauthenticated"])
+def test_c7_a_forge_that_cannot_be_asked_is_no_verdict_and_never_passes(member, answer):
+    repo, fakes = member
+    fakes.add("gh", answer)
+    r = verify(repo)
+    assert r.returncode == 2, r.stdout[-3000:] + r.stderr[-2000:]
+    assert any("V4-config" in ln and WS_SHA in ln for ln in lines(r, "NO VERDICT")), \
+        r.stdout[-2000:]
+    assert r.stdout.rstrip().splitlines()[-1].startswith("FAILED ("), r.stdout[-500:]
