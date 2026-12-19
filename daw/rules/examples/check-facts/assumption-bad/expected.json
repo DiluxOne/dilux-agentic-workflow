@@ -1,0 +1,36 @@
+{
+  "assumptions": [
+    {
+      "code": "E-ASSUMPTION",
+      "fact": null,
+      "id": "ASSUME-01",
+      "state": "confirmed",
+      "supports": [
+        "C5"
+      ]
+    }
+  ],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-ASSUMPTION",
+      "id": "ASSUME-01",
+      "line": 11,
+      "message": "ASSUME-01: a confirmed assumption cites no fact (`fact: FACT-NN`)"
+    }
+  ],
+  "facts": [
+    {
+      "code": null,
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "unverified",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

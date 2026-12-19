@@ -1,0 +1,5 @@
+# #150: check_facts.py checks a text's facts about the code against HEAD. The
+# faults of each of its rules, killed by tests/test_check_facts.py (C7).
+mutations +30
+# The suite checks that every script compiles, one check each: daw/scripts/check_facts.py is one more.
+checks source-integrity +1

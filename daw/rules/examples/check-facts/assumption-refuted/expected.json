@@ -1,0 +1,42 @@
+{
+  "assumptions": [
+    {
+      "code": "A-FALSE",
+      "fact": "FACT-01",
+      "id": "ASSUME-01",
+      "state": "false",
+      "supports": [
+        "C5"
+      ]
+    }
+  ],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-NO-TEXT",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: the text is not in app/main.py"
+    },
+    {
+      "code": "A-FALSE",
+      "id": "ASSUME-01",
+      "line": 11,
+      "message": "ASSUME-01: the fact it cites, FACT-01, does not hold"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-NO-TEXT",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "refuted",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}

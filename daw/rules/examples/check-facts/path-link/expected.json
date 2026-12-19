@@ -1,0 +1,26 @@
+{
+  "assumptions": [],
+  "commit": "<HEAD>",
+  "errors": [
+    {
+      "code": "E-PATH",
+      "id": "FACT-01",
+      "line": 7,
+      "message": "FACT-01: app/linked.py is or goes through a link or a submodule"
+    }
+  ],
+  "facts": [
+    {
+      "code": "E-PATH",
+      "found": [],
+      "id": "FACT-01",
+      "kind": "quote",
+      "state": "unverified",
+      "supports": [
+        "C1"
+      ]
+    }
+  ],
+  "format": 1,
+  "ok": false
+}
