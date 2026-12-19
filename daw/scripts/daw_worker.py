@@ -33,6 +33,15 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 IDENTITY_KEY = "worker.identity"
+# The worker's forge credentials, by the variable DAW reads them from, and the
+# variable each forge CLI reads its own from (`gh`: GH_TOKEN; the azure-devops
+# extension of `az`: AZURE_DEVOPS_EXT_PAT).
+CREDENTIALS = (("DAW_GITHUB_TOKEN", "GH_TOKEN"), ("DAW_AZURE_TOKEN", "AZURE_DEVOPS_EXT_PAT"))
+# What a CLI would otherwise pick up from the person's shell: never the
+# worker's. Without a DAW_* value the CLI falls back to its own login.
+INHERITED = {"DAW_GITHUB_TOKEN": ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                                  "GITHUB_ENTERPRISE_TOKEN"),
+             "DAW_AZURE_TOKEN": ("AZURE_DEVOPS_EXT_PAT",)}
 
 
 def identity(repo):
@@ -77,6 +86,23 @@ def git_env(identity, base=None):
     env["GIT_AUTHOR_EMAIL"] = email
     env["GIT_COMMITTER_NAME"] = name
     env["GIT_COMMITTER_EMAIL"] = email
+    return env
+
+
+def forge_env(base=None):
+    """A copy of `base` (the process's environment by default) for a worker's
+    `gh` and `az`: `DAW_GITHUB_TOKEN` becomes `GH_TOKEN`, `DAW_AZURE_TOKEN`
+    becomes `AZURE_DEVOPS_EXT_PAT`. Every token the person's shell would have
+    handed the CLI is dropped first, so with no `DAW_*` value the CLI uses the
+    login of the operating-system account the worker runs as, and nothing
+    else. The `DAW_*` variables themselves are not passed on."""
+    env = dict(os.environ if base is None else base)
+    for daw_var, cli_var in CREDENTIALS:
+        value = env.pop(daw_var, None)
+        for inherited in INHERITED[daw_var]:
+            env.pop(inherited, None)
+        if value:
+            env[cli_var] = value
     return env
 
 

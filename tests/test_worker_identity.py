@@ -159,3 +159,84 @@ def test_c2_a_repository_level_cannot_set_the_identity(tmp_path, home):
     with pytest.raises(daw_config.Invalid) as err:
         daw_config.resolve(daw_config.levels_for(str(repo), workspace=str(ws)))
     assert "`worker`" in str(err.value) and "organization" in str(err.value)
+
+
+# ── C3: the forge's credential travels in the environment only ───────────────
+
+_ENV_GH = r'''#!{py}
+import json, os, sys
+with open({log!r}, "a") as fh:
+    fh.write(json.dumps({{"argv": sys.argv[1:], "token": os.environ.get("GH_TOKEN"),
+                         "github_token": os.environ.get("GITHUB_TOKEN")}}) + "\n")
+sys.stdout.write("[]")
+'''
+
+
+def env_gh(tmp_path, monkeypatch):
+    """A fake `gh` that records its argv and the token its environment holds,
+    and answers an empty list of pull requests."""
+    fake = FakeCLI(tmp_path, monkeypatch)
+    log = os.path.join(fake.bin, "gh.env.jsonl")
+    fake._write("gh", _ENV_GH.format(py=sys.executable, log=log))
+    def calls():
+        with open(log) as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+    return fake, calls
+
+
+def files_holding(top, value, skip):
+    hits = []
+    for base, dirs, files in os.walk(str(top)):
+        if os.path.abspath(base).startswith(skip):
+            continue
+        for name in files:
+            path = os.path.join(base, name)
+            try:
+                with open(path, "rb") as fh:
+                    if value.encode() in fh.read():
+                        hits.append(path)
+            except OSError:
+                continue
+    return hits
+
+
+def test_c3_the_token_reaches_gh_in_its_environment_never_its_argv(tmp_path, home, monkeypatch):
+    import forge
+    fake, calls = env_gh(tmp_path, monkeypatch)
+    _, repo = make_repo(tmp_path)
+    worker_config(repo)
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    monkeypatch.setenv("GITHUB_TOKEN", "the-persons-own-token")
+
+    env = daw_worker.forge_env()
+    assert forge.pr_list_by_head(str(repo), "feat/FEAT-007-x", env=env) == []
+
+    seen = calls()
+    assert seen, "the fake gh was asked"
+    assert all(c["token"] == TOKEN for c in seen)
+    assert all(c["github_token"] is None for c in seen), "the person's token was dropped"
+    assert not any(TOKEN in arg for c in seen for arg in c["argv"])
+    assert files_holding(tmp_path, TOKEN, os.path.abspath(fake.bin)) == []
+
+
+def test_c3_without_env_forge_inherits_the_environment_as_today(tmp_path, home, monkeypatch):
+    import forge
+    _, calls = env_gh(tmp_path, monkeypatch)
+    _, repo = make_repo(tmp_path)
+    monkeypatch.setenv("GH_TOKEN", "the-persons-own-token")
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    assert forge.pr_list_by_head(str(repo), "feat/FEAT-007-x") == []
+    assert calls()[-1]["token"] == "the-persons-own-token"
+
+
+def test_c3_forge_env_maps_and_drops():
+    base = {"PATH": "/bin", "DAW_GITHUB_TOKEN": TOKEN, "DAW_AZURE_TOKEN": AZ_TOKEN,
+            "GH_TOKEN": "x", "GITHUB_TOKEN": "y", "AZURE_DEVOPS_EXT_PAT": "z"}
+    env = daw_worker.forge_env(base)
+    assert env["GH_TOKEN"] == TOKEN and "GITHUB_TOKEN" not in env
+    assert env["AZURE_DEVOPS_EXT_PAT"] == AZ_TOKEN
+    assert base["GH_TOKEN"] == "x", "the base is not changed"
+
+    env = daw_worker.forge_env({"PATH": "/bin", "GH_TOKEN": "x", "GITHUB_TOKEN": "y",
+                                "AZURE_DEVOPS_EXT_PAT": "z", "DAW_GITHUB_TOKEN": ""})
+    assert env == {"PATH": "/bin"}, "no DAW_* value: the CLI's own login, nothing inherited"
