@@ -18,7 +18,7 @@ spec. A blocking gate.
   `gates.spec` is true).
 - The implemented code.
 - The tests, and their results.
-- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-07, W-VER-01 to
+- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-08, W-VER-01 to
   W-VER-03) — the single source of truth.
 - The `tier` from `daw/tickets/<ID>/state.json`.
 
@@ -43,6 +43,13 @@ spec. A blocking gate.
    - Lines ≥ 80%, branches ≥ 80%, functions ≥ 80% over the new/modified code. Below any of them is a
      FAIL, not a warning.
    - Core business logic between 80–90% is a WARNING (W-VER-02): it should be higher.
+   - With `tests.coverage` set in `.daw/config.yml`, the numbers are measured, not yours
+     (F-VER-08): `daw test green <block>` read the report the command wrote and recorded the
+     change's lines against the merge base, the totals and the merge base's total. The change's
+     lines must reach `tests.coverage.floor` (90 by default), and the total may not go down. A
+     receipt whose measured files changed since is **not measured**: run `daw test green` again.
+     A figure the format does not report (Cobertura's functions) is not asked for. Without
+     `tests.coverage`, the script warns that coverage is your report, not measured.
 
 4. **Verify sad paths** (F-VER-04):
    - Every endpoint or function accepting input needs at least one test with invalid input.
@@ -97,7 +104,9 @@ not start (`skipped`), it reports the tests as not proven, and refuses under
 `tests.local.required: true`. Everything else the script checks is that the verdict is
 **complete**: that no acceptance criterion is missing from it, no block is unaccounted for, the three
 coverage numbers are stated and clear the minimum, and lint and the sad paths have an answer instead
-of a silence. Those numbers remain your report of what you ran. Say that plainly to the
+of a silence. Those numbers remain your report of what you ran, except coverage when
+`tests.coverage` is set: F-VER-08 then reads the report the green run's command wrote, and F-VER-03
+uses its numbers instead of yours. Say that plainly to the
 user rather than letting the receipt imply more.
 
 **Every ❌ from the script is a mandatory loop** — but the loop is on the *report*, not the code:
@@ -184,8 +193,8 @@ Result: PASSED
 
 Every AC by its **identifier** (`AC-01`, not "the first criterion"), every block by its **number**,
 every test the spec promised by **name**, the three coverage numbers, and the floor quoted from the
-project. Those are what F-VER-01 to F-VER-07 look for, one rule each, except F-VER-07, which reads
-no report: it reads the green receipts `daw test green <block>` wrote.
+project. Those are what F-VER-01 to F-VER-08 look for, one rule each, except F-VER-07 and F-VER-08,
+which read no report: they read the receipts `daw test green <block>` wrote.
 
 For a FIX, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
 step by its number as `Step N`, each test by its `test_x` name or, when the plan only describes it,

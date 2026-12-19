@@ -97,6 +97,9 @@ that credential. For unattended runs:
   sharing one person's subscription with a server others use.
 - **Other tools**: their own login for unattended use (an organization key where they offer one).
 
+Which tools can run unattended at all, and what each needs before its hooks load without a person,
+is in [HEADLESS.md](HEADLESS.md).
+
 ## Isolation: `run.full-access`
 
 `run.full-access: true` starts the tool in its widest permission mode. A run with it starts only

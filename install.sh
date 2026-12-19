@@ -665,6 +665,16 @@ rsync -a --exclude 'skills/' --exclude 'agents/' --exclude '__pycache__/' \
   rm -rf "$TARGET/.daw/skills" "$TARGET/.daw/agents"
   find "$TARGET/.daw" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 }
+# The headless profiles (#110): `.daw/scripts/headless.py` reads them from
+# `.daw/adapters/<tool>/adapter.json` and from nowhere else in a drop-in, so
+# the project's own `adapters/` never supplies a run's command. Every adapter,
+# whatever the target, so `.daw/` stays the same for every tool.
+rm -rf "$TARGET/.daw/adapters"
+for d in "$SELF"/adapters/*/; do
+  [ -f "$d/adapter.json" ] || continue
+  mkdir -p "$TARGET/.daw/adapters/$(basename "$d")"
+  cp "$d/adapter.json" "$TARGET/.daw/adapters/$(basename "$d")/adapter.json"
+done
 echo "  ✓ .daw/                  the method: orchestrator, rules, graph, scripts"
 
 if [ -n "${METHOD_ONLY:-}" ]; then

@@ -4,7 +4,10 @@
 **Read this before assuming what the receipt means.** This script runs nothing.
 The one rule about runs, F-VER-07, reads the receipts `daw test green <block>`
 left when it ran the project's declared command (`tests.local`, #114): every
-block has one, and no production file changed after it. Without `tests.local`,
+block has one, and no production file changed after it. F-VER-08 (#155) reads
+the coverage receipt the same run wrote from the project's own coverage report
+(`tests.coverage`), and F-VER-03 then judges those numbers, not the report's.
+Without `tests.local`,
 or with a run that could not start, the tests are "not proven" (a refusal under
 `tests.local.required: true`). Everything else verifies that **the verdict was
 written and is complete** — that
@@ -13,8 +16,8 @@ step and test of the fix-plan) is accounted for,
 the three coverage numbers are stated and meet the minimum the rules set, and
 lint and the sad paths have an answer instead of a silence.
 
-That is a smaller claim than "verified", and it is the whole claim. The numbers
-in the report are still the model's report of what it ran. What changes is that
+That is a smaller claim than "verified", and it is the whole claim. The other
+numbers in the report are still the model's report of what it ran. What changes is that
 a VERIFY phase can no longer close with a verdict that never mentions half the
 acceptance criteria — which is what the `verify` boolean allowed, and what a
 reader six months later would have had no way to notice.
@@ -436,21 +439,42 @@ def main():
 
     # F-VER-03: the three numbers, and the floor they have to clear — the
     # PROJECT's floor, read from AGENTS.md §Testing, 80 when it states none.
+    # Since #155 the numbers are the ones DAW measured, when `tests.coverage`
+    # is set and its receipt holds: the model's are then ignored, and a figure
+    # the format does not carry is not asked for.
     minimum = _project_floor(args.report)
-    cov = _coverage(text)
-    absent = [k for k in ("line", "branch", "function") if k not in cov]
+    measured = None
+    try:
+        import daw_coverage  # same directory
+        _croot = daw_receipt.repo_root(args.report)
+        measured = daw_coverage.measured(_croot, ticket or daw_coverage.daw_tests.current_ticket(
+            _croot))
+    except Exception:                                         # noqa: BLE001
+        measured = None
+    if measured:
+        cov = {k: measured[k] for k in ("line", "branch", "function") if measured[k] is not None}
+        unmeasured = [k for k in ("line", "branch", "function") if measured[k] is None]
+        whose = "measured from the coverage report"
+        note = ("; %s not measured (the report does not carry it)" % ", ".join(unmeasured)
+                if unmeasured else "")
+    else:
+        cov = _coverage(text)
+        unmeasured = []
+        whose = "stated"
+        note = " (the report's numbers: reported by the model, not measured)"
+    absent = [k for k in ("line", "branch", "function") if k not in cov and k not in unmeasured]
     if absent:
         fail("F-VER-03", f"coverage not stated for: {', '.join(absent)} "
-                         f"(the report has to carry all three)")
+                         f"(the report has to carry all three){note}")
     else:
         below = [f"{k} {v:.0f}%" for k, v in cov.items() if v < minimum]
         if below:
             src = "AGENTS.md §Testing" if minimum != 80.0 else "the method default"
             fail("F-VER-03", f"coverage below the {minimum:.0f}% minimum ({src}): "
-                             + ", ".join(below))
+                             + ", ".join(below) + note)
         else:
-            ok("F-VER-03", "line, branch and function coverage all stated and ≥ %.0f%%"
-                           % minimum)
+            ok("F-VER-03", "%s coverage all %s and ≥ %.0f%%%s"
+               % (", ".join(cov) or "no", whose, minimum, note))
         business = [f"{k} {v:.0f}%" for k, v in cov.items() if minimum <= v < 90]
         if business:
             warn("W-VER-02", f"between {minimum:.0f}% and 90% — business logic should be "
@@ -485,8 +509,19 @@ def main():
     except Exception as exc:                                  # noqa: BLE001
         fail("F-VER-07", "the test runs could not be judged (%s)" % type(exc).__name__)
 
-    rows.append("  👁  Only F-VER-07 rests on runs DAW made (`daw test green`); the numbers above are")
-    rows.append("      the report's. What else is checked is that the verdict is COMPLETE — see the header.")
+    # F-VER-08 (#155): the coverage DAW measured from the report the command
+    # wrote at `daw test green`, against the floor and the merge base.
+    try:
+        import daw_coverage  # same directory
+        _root = daw_receipt.repo_root(args.report)
+        _tk = ticket or daw_coverage.daw_tests.current_ticket(_root)
+        for level, msg in daw_coverage.verify_findings(_root, _tk):
+            {"fail": fail, "warn": warn, "ok": ok}[level]("F-VER-08", msg)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("F-VER-08", "the coverage could not be judged (%s)" % type(exc).__name__)
+
+    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`); the other")
+    rows.append("      numbers are the report's. What else is checked is that the verdict is COMPLETE.")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     out = [f"/daw-verify-module {args.report} — {result}", "─" * 64]

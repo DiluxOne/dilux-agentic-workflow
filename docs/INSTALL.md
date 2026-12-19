@@ -402,13 +402,15 @@ worker:
     azure: daw-worker@your-org       # the service principal or account on Azure DevOps
 run:
   full-access: false                 # true: the tool's widest permission mode, only with DAW_ISOLATED=1
+  timeout-minutes: 20                # how long one run may last; a repository may only lower it
 ```
 
 A worker refuses to start without `worker.identity`. Its forge credentials never go in the file:
 they come from `DAW_GITHUB_TOKEN` and `DAW_AZURE_TOKEN` in its environment, or from the forge
 CLI's login of the account it runs as. Interactive sessions keep your own identity.
 [worker.md](worker.md) says how to create the identity on each forge, the permissions it needs, and
-the tool's own login for unattended runs.
+the tool's own login for unattended runs. [HEADLESS.md](HEADLESS.md) says how each tool runs
+without a person, whether its hooks load then, and what a run may do.
 
 ### Protecting the workspace's config
 
@@ -486,6 +488,31 @@ no green receipt or one a production file changed after. Without `tests.local`, 
 tests as not proven. DAW does not set up environments or services for the tests: a command that
 cannot start is recorded as `skipped`.
 
+### Measured coverage: `tests.coverage`
+
+Beside `tests.local`, `tests.coverage` names the coverage report your command writes, so coverage
+is measured instead of reported by the model. `/daw-init` proposes it when it recognises the tool
+(pytest-cov: `--cov --cov-branch --cov-report=xml:coverage.xml` on the command; a jest or vitest
+coverage provider, c8 or nyc: `coverage/lcov.info`), and installs nothing:
+
+```yaml
+tests:
+  coverage:
+    report: coverage.xml    # relative to the repository; never absolute, `..` or a symlink
+    format: cobertura       # or lcov
+    floor: 90               # the default; a lower level may only raise it
+```
+
+`daw test green <block>` then reads the report its whole-suite run wrote and records, in the
+receipt `test-coverage.json`, the lines the change adds or changes against its merge base with the
+default branch (covered or not, where the report lists them), the totals, and the merge base's own
+total, measured once per merge base by running the same command in a temporary worktree. VERIFY
+(F-VER-08) refuses the change's lines under the floor, naming the lines; a total lower than the merge
+base's, with both numbers; a floor lowered against the merge base's config; and, as **not
+measured**, a report that is missing, malformed, older than the run, or of files that changed
+since. Cobertura carries no function figure, so functions are not measured with it. Without
+`tests.coverage`, VERIFY says the coverage is the model's report, not measured.
+
 ## A required pull request check: `daw verify`
 
 A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes
@@ -512,6 +539,8 @@ pipeline runs on, knowing nothing about your project.
 
 > **Codex and Gemini quarantine project hooks.** Both fingerprint what a repo brings and refuse to
 > run it until you approve it. Run `/hooks` in either after installing, or the gates are decoration.
+> A headless run on a checkout whose hooks were never approved has no gates, so DAW refuses to run
+> either unattended ([HEADLESS.md](HEADLESS.md)).
 
 ## Tickets on origin: the push, the heartbeat and the lease
 

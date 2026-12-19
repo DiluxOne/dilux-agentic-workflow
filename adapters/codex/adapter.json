@@ -44,5 +44,29 @@
     "subagents": false,
     "model": false
   },
-  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero."
+  "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero.",
+  "headless": {
+    "argv": [
+      "codex",
+      "exec"
+    ],
+    "prompt": "stdin",
+    "prompt_args": [
+      "-"
+    ],
+    "permission_args": [
+      "--sandbox",
+      "workspace-write"
+    ],
+    "full_access_args": [
+      "--dangerously-bypass-approvals-and-sandbox"
+    ],
+    "model_arg": [
+      "-m",
+      "{model}"
+    ],
+    "hooks_headless": false,
+    "hooks_needs": "a login (`codex login` or CODEX_API_KEY), and a person approving DAW's project hooks with /hooks in an interactive Codex session on this checkout; until then `codex exec` runs with no gates",
+    "source": "https://developers.openai.com/codex/noninteractive"
+  }
 }

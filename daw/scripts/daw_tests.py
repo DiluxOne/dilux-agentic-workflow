@@ -21,8 +21,10 @@ module runs it and records what happened:
   `tests.local.required: true` skipped is not proven, at the hook and at
   VERIFY; otherwise it is reported.
 
-What stays the model's report: coverage and the counts of `validate_tests.py`
-(F-VER-01/03/06 read the verdict it wrote).
+What stays the model's report: the counts of `validate_tests.py` (F-VER-01/06
+read the verdict it wrote), and coverage unless `tests.coverage` is set: then
+`green` hands the whole suite's run to `daw_coverage.record` (#155), which
+reads the report the command wrote, and F-VER-08 judges it.
 
 The command runs as an argument list, never through a shell; a test identifier
 is one argument, and one that starts with `-` or holds a NUL is refused. The
@@ -79,6 +81,15 @@ def settings(root):
     if not isinstance(local.get("command"), str) or not local["command"].strip():
         return None
     return local
+
+
+def settings_coverage(root):
+    """`tests.coverage` (#155), `floor` defaulted, or None when not set.
+
+    Raises `daw_config.Invalid` when the config cannot be read.
+    """
+    import daw_coverage  # same directory; it imports this module
+    return daw_coverage.settings(root)
 
 
 def required(root):
@@ -255,7 +266,12 @@ def write_receipt(root, ticket, name, body):
 def read_receipt(root, ticket, kind, number):
     """The receipt `test-<kind>-<number>.json` when the journal's last witness
     of it names its bytes, else None (absent, or no DAW run wrote it)."""
-    name = receipt_name(kind, number)
+    return read_named(root, ticket, receipt_name(kind, number))
+
+
+def read_named(root, ticket, name):
+    """The receipt `name` of the ticket's `receipts/`, read as `read_receipt`
+    reads one: None unless the journal's last witness of it names its bytes."""
     folder, _, _ = daw_receipt.location(root, ticket)
     try:
         with open(os.path.join(folder, name), "rb") as fh:
@@ -508,8 +524,9 @@ def green(root, number):
     root, local, ticket, block = _context(root, number)
     paths = local.get("paths") or []
     selected = selection(root, block, local)
-    stages = []
+    stages, started = [], time.time()
     for label, ids in (("the block's tests", selected), ("the whole suite", None)):
+        started = time.time()
         got = run(root, local, ids)
         if "skipped" in got:
             return _skip(root, ticket, "green", number, local, selected, got["skipped"])
@@ -529,6 +546,17 @@ def green(root, number):
     where = write_receipt(root, ticket, receipt_name("green", number), body)
     print("daw test green %s: the block's tests and the whole suite pass. Receipt: %s"
           % (number, where))
+    try:
+        cov = settings_coverage(root)
+    except daw_config.Invalid:
+        cov = None
+    if cov is not None:
+        # #155: the whole suite's run wrote the report; read it now.
+        import daw_coverage
+        print("daw test green %s: %s. Receipt: %s" % (
+            number, daw_coverage.record(root, ticket, local, cov, started),
+            os.path.relpath(os.path.join(daw_receipt.location(root, ticket)[0],
+                                         daw_coverage.RECEIPT), root).replace(os.sep, "/")))
     return 0
 
 

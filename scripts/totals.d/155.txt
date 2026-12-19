@@ -1,0 +1,4 @@
+# #155: coverage measured from the report the command writes. The faults of daw_coverage.py, of F-VER-08 and of the measured figures F-VER-03 and F-TEST-04 read, one or more for each rule.
+mutations +20
+# The suite checks that every script compiles, one check each: daw/scripts/daw_coverage.py is one more.
+checks source-integrity +1
