@@ -1,0 +1,290 @@
+"""#155: coverage is measured from the report the project's own command writes.
+
+`tests.coverage` (beside `tests.local`) names the report the command writes and
+its format, LCOV or Cobertura XML. `daw test green <block>` reads it after the
+whole suite ran and records, in a witnessed receipt, the lines the change adds
+or changes against its merge base with the default branch, covered or not, and
+the total against the merge base's own run. VERIFY's F-VER-08 judges that
+receipt, and F-VER-03 and F-TEST-04 use its numbers instead of the model's.
+
+Every test builds a small project in a temporary directory: a bare remote, so
+`origin/HEAD` and the merge base exist, a ticket's branch with its folder, and a
+fake test command that copies a fixture report (`cov-fixture.info` or
+`cov-fixture.xml`) to where a coverage tool would write it. No real coverage
+tool, no network, no paid model.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+DAW = os.path.join(SCRIPTS, "daw.py")
+VERIFY = os.path.join(SCRIPTS, "validate_verify.py")
+TESTS = os.path.join(SCRIPTS, "validate_tests.py")
+TICKET = "FEAT-001"
+BRANCH = "feat/FEAT-001-coverage"
+REPORT = "docs/daw/reports/verify-%s.md" % TICKET
+TEST_REPORT = "docs/daw/reports/tests-%s.md" % TICKET
+
+SPEC = """# Spec FEAT-001
+
+## Block 1 — the parser
+
+**Files**
+- `src/parser.py` — parses the input
+- `tests/test_parser.py` (new) — its tests
+
+**Required tests**
+- [ ] `tests/test_parser.py::test_parses` — validates AC-01
+"""
+
+# The fake runner: runs every `def test_*` of `tests/*.py` (all pass unless
+# `outcomes.json` says "fail"), then, as a coverage tool would, writes the
+# report: `cov-fixture.info` to `coverage/lcov.info`, `cov-fixture.xml` to
+# `coverage.xml`.
+RUNNER = r'''
+import json, os, re, shutil, sys
+try:
+    outcomes = json.load(open("outcomes.json"))
+except OSError:
+    outcomes = {}
+ids = sys.argv[1:]
+if not ids:
+    for name in sorted(os.listdir("tests")) if os.path.isdir("tests") else []:
+        if name.endswith(".py"):
+            text = open(os.path.join("tests", name)).read()
+            ids += ["tests/%s::%s" % (name, t) for t in re.findall(r"def (test_\w+)", text)]
+failed = 0
+for tid in ids:
+    if outcomes.get(tid) == "fail":
+        print("FAILED %s" % tid)
+        failed += 1
+for src, dst in (("cov-fixture.info", "coverage/lcov.info"), ("cov-fixture.xml", "coverage.xml")):
+    if os.path.exists(src):
+        os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+        shutil.copyfile(src, dst)
+if os.path.exists("runner-fails"):
+    sys.exit(1)
+sys.exit(1 if failed else 0)
+'''
+
+BASE_PARSER = "def parse(x):\n    return x\n"
+# Lines 3-10 are the change: 5, 7, 8, 9 and 10 can be covered; 3, 4 (blank)
+# and 6 (a comment) cannot.
+HEAD_PARSER = BASE_PARSER + ("\n\ndef strip(x):\n    # a comment\n    y = x\n    z = y\n"
+                             "    w = z\n    return w.strip()\n")
+CHANGED = (5, 7, 8, 9, 10)
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def write(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def lcov(files, branches=(), functions=((1, "parse", 1),)):
+    """An LCOV report: `files` is {path: {line: hits}}; `branches` is
+    [(line, taken)] and `functions` [(line, name, hits)], given for each file."""
+    out = ["TN:"]
+    for path, lines in files.items():
+        out.append("SF:%s" % path)
+        for ln, name, _ in functions:
+            out.append("FN:%d,%s" % (ln, name))
+        for _, name, hits in functions:
+            out.append("FNDA:%d,%s" % (hits, name))
+        out.append("FNF:%d" % len(functions))
+        out.append("FNH:%d" % sum(1 for f in functions if f[2]))
+        for i, (ln, taken) in enumerate(branches):
+            out.append("BRDA:%d,0,%d,%s" % (ln, i, taken))
+        for n, hits in sorted(lines.items()):
+            out.append("DA:%d,%d" % (n, hits))
+        out.append("LF:%d" % len(lines))
+        out.append("LH:%d" % sum(1 for h in lines.values() if h))
+        out.append("end_of_record")
+    return "\n".join(out) + "\n"
+
+
+def cobertura(files, source="."):
+    """A Cobertura report: `files` is {path: {line: hits}}."""
+    classes = []
+    for path, lines in files.items():
+        rows = "".join('<line number="%d" hits="%d"/>' % (n, h) for n, h in sorted(lines.items()))
+        classes.append('<class name="%s" filename="%s"><methods/><lines>%s</lines></class>'
+                       % (os.path.basename(path), path, rows))
+    return ('<?xml version="1.0" ?>\n<coverage version="7.4" line-rate="1" branch-rate="1">'
+            "<sources><source>%s</source></sources><packages><package name=\"src\"><classes>"
+            "%s</classes></package></packages></coverage>\n" % (source, "".join(classes)))
+
+
+def config_text(fmt="lcov", floor=None, coverage=True, command=None):
+    command = command or "%s runner.py" % sys.executable
+    lines = ["version: 2", "tests:", "  local:",
+             "    command: %s" % json.dumps(command),
+             '    select: "{tests}"',
+             "    timeout-minutes: 1",
+             '    paths: ["tests/**"]']
+    if coverage:
+        lines += ["  coverage:",
+                  "    report: %s" % ("coverage/lcov.info" if fmt == "lcov" else "coverage.xml"),
+                  "    format: %s" % ("lcov" if fmt == "lcov" else "cobertura")]
+        if floor is not None:
+            lines.append("    floor: %d" % floor)
+    return "\n".join(lines) + "\n"
+
+
+def full(lines, uncovered=()):
+    return {n: (0 if n in uncovered else 1) for n in lines}
+
+
+BASE_LINES = (1, 2)
+HEAD_LINES = (1, 2) + CHANGED
+
+
+@pytest.fixture()
+def project(tmp_path, monkeypatch):
+    """A project on its ticket's branch, cut from `origin/main`, with
+    `tests.local` set to the fake runner and `tests.coverage` to its LCOV."""
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    repo = tmp_path / "project"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "README.md", "# project\n")
+    write(repo, "runner.py", RUNNER)
+    write(repo, "src/parser.py", BASE_PARSER)
+    write(repo, "tests/test_parser.py", "def test_old():\n    assert True\n")
+    write(repo, "cov-fixture.info", lcov({"src/parser.py": full(BASE_LINES)}))
+    write(repo, ".gitignore", "coverage/\ncoverage.xml\n")
+    write(repo, ".daw/config.yml", config_text())
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "remote", "set-head", "origin", "main")
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    write(repo, "docs/daw/specs/spec-%s.md" % TICKET, SPEC)
+    write(repo, "daw/tickets/%s/state.json" % TICKET, json.dumps(
+        {"phase": "CODE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": []}))
+    write(repo, "src/parser.py", HEAD_PARSER)
+    write(repo, "tests/test_parser.py",
+          "def test_old():\n    assert True\n\n\ndef test_parses():\n    assert True\n")
+    return repo
+
+
+def head_report(repo, uncovered=(), fmt="lcov", lines=HEAD_LINES, **kw):
+    files = {"src/parser.py": full(lines, uncovered)}
+    if fmt == "lcov":
+        write(repo, "cov-fixture.info", lcov(files, **kw))
+    else:
+        (repo / "cov-fixture.info").unlink(missing_ok=True)
+        write(repo, "cov-fixture.xml", cobertura(files))
+        write(repo, ".daw/config.yml", config_text("cobertura"))
+
+
+def daw(repo, *argv):
+    return subprocess.run([sys.executable, DAW, *argv, "--repo", str(repo)],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def green(repo):
+    r = daw(repo, "test", "green", "1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+def receipts(repo):
+    return repo / "daw" / "tickets" / TICKET / "receipts"
+
+
+def receipt(repo, name="test-coverage.json"):
+    with open(receipts(repo) / name, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+MODEL_SAYS = "Line coverage 95%, branch coverage 95%, function coverage 95%.\n"
+
+
+def verify(repo, model=MODEL_SAYS):
+    """VERIFY's validator on a report; returns (exit, F-VER-08 rows, F-VER-03 rows)."""
+    write(repo, REPORT, "# Verify %s\n\nBlock 1: pass.\n\n%s" % (TICKET, model))
+    r = subprocess.run([sys.executable, VERIFY, str(repo / REPORT), "--tier", "FEATURE"],
+                       capture_output=True, text=True, cwd=str(repo))
+    rows = r.stdout.splitlines()
+    return (r.returncode, [ln for ln in rows if "F-VER-08:" in ln],
+            [ln for ln in rows if "F-VER-03:" in ln])
+
+
+def passed(rows):
+    return rows and all("❌" not in r for r in rows) and any("✅" in r for r in rows)
+
+
+# ── C1: the changed lines reach the floor, and VERIFY passes on the measured numbers ──
+
+def test_c1_measured_coverage_passes_whatever_the_model_says(project):
+    head_report(project, branches=((5, 1), (7, 1)))
+    green(project)
+    _, rows, cov = verify(project, model="Line coverage 20%, branch 20%, function 20%.\n")
+    assert passed(rows), rows
+    text = " ".join(rows)
+    assert "100" in text and "5/5" in text, rows
+    # F-VER-03 judges the measured numbers, not the model's 20%.
+    assert passed(cov), cov
+    assert "measured" in " ".join(cov), cov
+
+
+def test_c1_the_receipt_names_the_report_and_the_files_it_measures(project):
+    head_report(project)
+    green(project)
+    got = receipt(project)
+    import hashlib
+    want = hashlib.sha256((project / "src" / "parser.py").read_bytes()).hexdigest()
+    assert got["result"] == "measured"
+    assert got["files"] == {"src/parser.py": want}
+    assert got["report"]["sha256"] == hashlib.sha256(
+        (project / "coverage" / "lcov.info").read_bytes()).hexdigest()
+    assert got["change"]["covered"] == 5 and got["change"]["coverable"] == 5
+    assert got["totals"]["line"] == 100.0
+    assert got["base"]["line"] == 100.0 and len(got["base"]["sha"]) == 40
+    # Witnessed in the ticket's journal, as #114's receipts are.
+    journal = (project / "daw" / "tickets" / TICKET / "journal.jsonl").read_text()
+    assert "test-coverage.json" in journal
+
+
+def test_c1_cobertura_says_functions_are_not_reported(project):
+    head_report(project, fmt="cobertura")
+    green(project)
+    assert receipt(project)["totals"]["function"] is None
+    _, rows, cov = verify(project, model="Line coverage 95%, branch coverage 95%.\n")
+    assert passed(rows), rows
+    text = " ".join(rows)
+    assert "function" in text and "not measured" in text, rows
+    # F-VER-03 does not ask for a figure the format does not carry.
+    assert passed(cov), cov
+    assert "function" in " ".join(cov) and "not measured" in " ".join(cov), cov
+
+
+def test_c1_an_absolute_path_in_the_report_is_read_as_the_repository_s_file(project):
+    files = {str(project / "src" / "parser.py"): full(HEAD_LINES)}
+    write(project, "cov-fixture.info", lcov(files))
+    green(project)
+    assert list(receipt(project)["files"]) == ["src/parser.py"]
