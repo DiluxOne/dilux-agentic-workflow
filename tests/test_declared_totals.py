@@ -312,3 +312,67 @@ def test_c3_the_refusal_stops_the_suite_before_any_check(tmp_path):
     assert run.returncode == 2, run.stdout
     assert "ok " not in run.stdout, run.stdout
     assert "totals.d/203.txt:1" in run.stderr, run.stderr
+
+
+# ── C4: no variable in the environment changes a total ──────────────────────
+
+def softening_env():
+    """Every total named, each set to what would turn a short run green."""
+    return dict(os.environ, EXPECT_CHECKS="3", EXPECT_MUTATIONS="2", UNITS="alpha:1\nbeta:2",
+                _TOTALS="mutations 2\nchecks 3\nunit alpha 1\nunit beta 2")
+
+
+def rule_the_reader_ignores_the_environment(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "reader-env", reader=reader)
+    plain, soft = totals(root), totals(root, env=softening_env())
+    assert plain.returncode == soft.returncode == 0, plain.stderr + soft.stderr
+    assert soft.stdout == plain.stdout, (plain.stdout, soft.stdout)
+
+
+def rule_the_suite_ignores_the_environment(tmp_path, reader=READER, suite_text=None):
+    root = fixture_repo(tmp_path, "suite-env", reader=reader, suite_text=suite_text)
+    green, soft_green = run_suite(root), run_suite(root, env=softening_env())
+    assert green.returncode == soft_green.returncode == 0, green.stdout + soft_green.stdout
+    assert soft_green.stdout == green.stdout
+    # A check and a mutation lost with nothing declared: red, and red the same way
+    # with every total set from outside to the numbers that would hide them.
+    edit(root / "scripts" / "verify_install.sh", 'ok "alpha-2"\n', "")
+    write_mutate(root / "scripts" / "mutate.py", BASE_MUTATIONS[:-1])
+    red, soft_red = run_suite(root), run_suite(root, env=softening_env())
+    assert red.returncode != 0 and soft_red.returncode == red.returncode, soft_red.stdout
+    assert soft_red.stdout == red.stdout, (red.stdout, soft_red.stdout)
+
+
+def rule_the_suite_assigns_the_totals_only_from_the_reader(suite_text=None):
+    suite = suite_text or open(SUITE, encoding="utf-8").read()
+    code = [ln for ln in suite.splitlines() if not ln.lstrip().startswith("#")]
+    reader = [ln for ln in code if re.match(r"^_TOTALS=", ln)]
+    assert reader == ['_TOTALS="$(python3 "$SELF/scripts/suite_totals.py")" \\'], reader
+    for pin in ("EXPECT_CHECKS", "EXPECT_MUTATIONS", "UNITS"):
+        assigned = [ln for ln in code if re.match(r"^\s*(?:export\s+|declare\s+\S+\s+|local\s+)?%s=" % pin, ln)]
+        assert len(assigned) == 1, (pin, assigned)
+        assert assigned[0].startswith('%s="$(printf \'%%s\\n\' "$_TOTALS" | sed -n ' % pin), assigned
+        assert assigned[0].endswith(')"'), assigned
+        soft = [ln for ln in code if re.search(r"\$\{%s:?[-=+?]" % pin, ln)]
+        assert not soft, (pin, soft)
+    for name in ("_TOTALS",):
+        assert not [ln for ln in code if re.search(r"\$\{%s:?[-=+?]" % name, ln)], name
+
+
+def test_c4_the_reader_gives_the_same_totals_whatever_the_environment(tmp_path):
+    rule_the_reader_ignores_the_environment(tmp_path)
+
+
+def test_c4_the_suite_gives_the_same_verdict_whatever_the_environment(tmp_path):
+    rule_the_suite_ignores_the_environment(tmp_path)
+
+
+def test_c4_the_suite_assigns_the_totals_only_from_the_reader():
+    rule_the_suite_assigns_the_totals_only_from_the_reader()
+
+
+def test_c4_the_reader_takes_no_argument_and_reads_no_variable():
+    src = open(READER, encoding="utf-8").read()
+    assert not re.search(r"\benviron\b|getenv", src), "suite_totals.py reads the environment"
+    out = subprocess.run([sys.executable, READER, "--dir", "/tmp"], capture_output=True, text=True)
+    assert out.returncode == 2, out.stdout
