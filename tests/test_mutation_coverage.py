@@ -174,3 +174,60 @@ def test_the_tests_that_reach_a_forge_put_the_fakes_first_on_path():
     # The fake answers only the routes a test gave it; anything else fails.
     assert 'sys.stderr.write("no route for: %s\\n" % line)' in fake
     assert "if \"fetch\" in args:" in fake, "the fake git lets a fetch reach the network"
+
+
+# #105 C10: `daw verify`'s checks each have a fault the suite catches, and its
+# tests run on temporary repositories and fake forge CLIs: no paid model, no
+# real CI.
+REFUSALS_105 = (
+    "verify lets a branch that names no ticket pass",
+    "verify passes a receipt that is not the one its validator computes",
+    "verify does not read a validator's failure on the committed artifact as a failure",
+    "verify re-runs SAST without the day it is asked on",
+    "verify passes a gate the state claims with no receipt",
+    "verify passes a receipt no validator is recorded as writing",
+    "verify refuses a SAST receipt for the day it was earned",
+    "verify passes a journal that is not the state's history",
+    "verify passes a run that does not replay",
+    "verify passes a history.md that is not the journal's",
+    "verify passes an edited recorded config",
+    "verify asks the forge with a recorded workspace that is not {slug, sha}",
+    "verify passes a workspace commit the forge does not have",
+    "verify passes when the forge cannot be asked",
+    "a workspace repo the token cannot read reads as no such commit",
+    "gh's no-such-commit reads as no verdict",
+    "verify lets a legacy ticket pass where the config forbids it",
+    "a validator under --check still writes its receipt and journal line",
+    "a validator under --check still writes its report",
+    "a detached checkout ignores the branch verify names",
+    "the GitHub template checks the pull request out without its history",
+    "the Azure template hands the pipeline a secret beyond its own token",
+)
+# Each rule `daw verify` prints, and `--check`, named by at least one fault.
+RULES_105 = {"V0": "names no ticket", "V1": "its validator computes",
+             "V2": "claims with no receipt", "V3": "journal that is not the state's history",
+             "V4": "edited recorded config", "V5": "legacy ticket", "--check": "under --check"}
+
+
+def test_105_every_check_of_daw_verify_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in REFUSALS_105 if r not in listed]
+    assert not missing, "checks of #105 with no fault in scripts/mutate.py: %s" % missing
+    for rule, words in RULES_105.items():
+        assert any(words in r for r in REFUSALS_105), "%s has no fault" % rule
+
+
+def test_105_the_verify_tests_reach_no_real_forge_no_model_and_no_ci():
+    for name in ("test_daw_verify.py", "test_ci_templates.py"):
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude)["']""", src), name
+        # The templates' tests read the token's NAME out of the YAML; they
+        # run nothing.
+        assert "subprocess" not in src or name == "test_daw_verify.py", name
+    verify = _source("test_daw_verify.py")
+    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "AZURE" + "_DEVOPS")), verify)
+    assert "from fakecli import FakeCLI" in verify
+    assert "FakeCLI(tmp_path, monkeypatch)" in verify
+    assert "tmp_path_factory.mktemp(" in verify and "make_repo(base)" in verify

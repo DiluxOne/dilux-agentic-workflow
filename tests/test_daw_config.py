@@ -26,6 +26,10 @@ INIT = os.path.join(SCRIPTS, "daw_init.py")
 BOOT = os.path.join(SCRIPTS, "session-boot.py")
 
 
+# The defaults #105 added (`verify.*`): `load` carries them.
+VERIFY_DEFAULTS = {"verify": {"allow-no-ticket": False, "allow-legacy": True}}
+
+
 def _load(name, rel):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
     mod = importlib.util.module_from_spec(spec)
@@ -106,7 +110,7 @@ def test_init_writes_a_config_that_passes_its_schema(repo):
     path = repo / ".daw" / "config.yml"
     data = daw_config.parse(path.read_text())
     assert daw_config.validate(data, json.load(open(daw_config.SCHEMA))) == []
-    assert daw_config.load(str(repo)) == {"version": 1, **TICKETS}
+    assert daw_config.load(str(repo)) == {"version": 1, **VERIFY_DEFAULTS, **TICKETS}
 
 
 def test_init_never_replaces_a_config_without_force(repo):
@@ -116,7 +120,7 @@ def test_init_never_replaces_a_config_without_force(repo):
     assert out.returncode == 1 and "--force" in out.stderr
     assert daw_config.forge(str(repo)) == "azure"
     assert init(repo, "--force").returncode == 0
-    assert daw_config.load(str(repo)) == {"version": 1, **TICKETS}
+    assert daw_config.load(str(repo)) == {"version": 1, **VERIFY_DEFAULTS, **TICKETS}
 
 
 def test_init_refuses_while_a_ticket_is_running(repo):
@@ -192,7 +196,7 @@ def test_the_forge_key_validates(repo, value):
     (repo / ".daw").mkdir()
     (repo / ".daw" / "config.yml").write_text("version: 1\nforge: %s\n" % value)
     assert _forge(str(repo)) == value
-    assert daw_config.load(str(repo)) == {"version": 1, "forge": value, **TICKETS}
+    assert daw_config.load(str(repo)) == {"version": 1, "forge": value, **VERIFY_DEFAULTS, **TICKETS}
 
 
 def test_no_forge_key_lets_the_remote_decide(repo):

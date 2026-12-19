@@ -87,7 +87,7 @@ EXPECT_ADAPTERS=6
 # `--check-anchors`, `--cover` and every check in this file green, and the
 # published percentage went on being a percentage of a smaller list. The same
 # reason `EXPECT_CHECKS` exists, one file over.
-EXPECT_MUTATIONS=1129
+EXPECT_MUTATIONS=1151
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # EXPORTED, because the Python blocks below anchor their own temporary
@@ -5950,7 +5950,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -12412,10 +12412,22 @@ PYSECOND
 python3 - "$SELF" <<'PYPATHS' && ok "every gate's document path is the one its skill tells you to write, and its validator the one its skill tells you to run" || bad "a gate reads one path and its skill documents another — the gate is disarmed and nothing said so"
 import os, re, sys
 src = sys.argv[1]
+import importlib.util
 vt = open(os.path.join(src, "daw/scripts/validate-transition.py"), encoding="utf-8").read()
-calls = re.findall(
-    r'_receipt_missing\(root, state, "(\w+)", "(\w+)", "(\w+)", \(([^)]*)\),\s*"([\w.]+)"',
-    vt)
+# The gates read their documents' places from one table, RECEIPT_ARTIFACTS
+# (#105, shared with `daw verify`), and name none of their own.
+assert not re.search(r'_receipt_missing\(root, state, "\w+", "\w+"', vt), \
+    "a gate names its document's place outside RECEIPT_ARTIFACTS"
+spec = importlib.util.spec_from_file_location(
+    "vt_paths", os.path.join(src, "daw/scripts/validate-transition.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+calls = []
+for gate, row in mod.RECEIPT_ARTIFACTS.items():
+    for subdir in dict.fromkeys(d for d, _ in row["places"]):
+        stems = [stem for d, stem in row["places"] if d == subdir]
+        calls.append((gate, row["receipt"], subdir, ", ".join('"%s"' % x for x in stems),
+                      row["script"]))
 # One row per CALL SITE, and a gate may have several — `define` resolves a PRD,
 # a fix brief or an RCA depending on the tier. Six distinct gates, and every
 # call site checked against the skill that writes that document.

@@ -5,6 +5,7 @@
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> [--session <ID>] [--repo .]
+    python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
 
 `take` makes a ticket this session's on origin, and `release` clears its owner
@@ -25,9 +26,15 @@ names the workspace whose `.daw/config.yml` is the organization level; without
 it the repository's own file is. The reading is `daw_config`'s, the one reader.
 Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
+`verify` is the pull request check of a repository that uses DAW: it
+recomputes the ticket's proof committed in `daw/tickets/<ID>/` and prints each
+validator's table, one line per check (rules V0 to V5) and `PASSED` or
+`FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
+`daw_verify.py` holds it, and docs/CI.md says how to make it required.
+
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md). The later roadmap commands (`verify`, `list`,
-`run`, `worker`) are subparsers of this same entry point, on the shape
+recorded (docs/MEASURING.md). The later roadmap commands (`list`, `run`,
+`worker`) are subparsers of this same entry point, on the shape
 `ticket_worktree.py` uses.
 
 **The report only reads.** It opens the ticket's state and `.daw-journal.jsonl`,
@@ -422,6 +429,13 @@ def main(argv=None):
     release.add_argument("--session", default=None,
                          help="this session's id: a ticket another session owns is refused")
     release.add_argument("--repo", default=".")
+    check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
+    check.add_argument("--branch", default=None,
+                       help="the pull request's branch (default: the current branch); CI "
+                            "passes it, because its checkout is detached")
+    check.add_argument("--repo", default=".", help="the repository (default: .)")
+    check.add_argument("--json", action="store_true", help="print the checks as JSON")
+    check.add_argument("--today", default=None, help=argparse.SUPPRESS)
     new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
     new.add_argument("--tier", required=True,
                      help="FEATURE, FIX, QUICK-FIX or DISCOVERY (FREE takes no ID)")
@@ -433,6 +447,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd in ("take", "release"):
         return lease(args)
+    if args.cmd == "verify":
+        sys.path.insert(0, _HERE)
+        import daw_verify  # same directory
+        return daw_verify.main(args)
     if args.cmd == "report":
         return report(args.repo, args.ticket, args.json)
     if args.cmd == "new":

@@ -563,7 +563,9 @@ def _merge(dotted, rule, value, mine, theirs):
         order = rule["enum"]
         if order.index(value) < order.index(before):
             refuse("a lower level may only move it towards `%s` (`stricter-enum`: %s)"
-                   % (order[-1], ", ".join(order)))
+                   % (json.dumps(order[-1]) if isinstance(order[-1], bool) else order[-1],
+                      ", ".join(json.dumps(v) if isinstance(v, bool) else str(v)
+                                for v in order)))
 
 
 def _allowed(dotted, rule, setter, schema_defaults):
@@ -857,6 +859,34 @@ def record(repo, ticket):
             "digest": rec["digest"]}
 
 
+def _added_since(recorded_origin, origin):
+    """The dotted keys `origin` holds at the schema's default that a recorded
+    `origin` does not name at all: keys added to the schema after the record
+    was written."""
+    if not isinstance(recorded_origin, dict):
+        return set()
+    return {k for k, level in origin.items() if level == "default" and k not in recorded_origin}
+
+
+def _without(effective, dotted_keys):
+    """`effective` without `dotted_keys`, a mapping they emptied dropped too."""
+    out = json.loads(json.dumps(effective))
+    for dotted in dotted_keys:
+        parts, node, trail = dotted.split("."), out, []
+        for part in parts[:-1]:
+            if not isinstance(node, dict) or part not in node:
+                node = None
+                break
+            trail.append((node, part))
+            node = node[part]
+        if isinstance(node, dict):
+            node.pop(parts[-1], None)
+        for parent, part in reversed(trail):
+            if parent[part] == {}:
+                del parent[part]
+    return out
+
+
 def verify_record(repo, ticket, expected):
     """The recorded effective config of `ticket`, once it is the one the state
     recorded: `expected` is the state's `config`. Raises `Tampered` when the
@@ -903,8 +933,13 @@ def verify_record(repo, ticket, expected):
     # A record written before a key retired still carries it in `effective`
     # and `origin` (the schema's default, or a file's value): it does nothing
     # now, so it is no edit, and a ticket in flight at the update moves on.
-    if _without_retired(rec.get("effective")) != _jsonable(effective) \
-            or _without_retired(rec.get("origin")) != origin:
+    # …and one written before a key was ADDED lacks its default: the default
+    # is what it resolves to now, which no file of the record set, so it is
+    # no edit either (#105 added `verify.*`).
+    added = _added_since(rec.get("origin"), origin)
+    if _without_retired(rec.get("effective")) != _without(_jsonable(effective), added) \
+            or _without_retired(rec.get("origin")) != {k: v for k, v in origin.items()
+                                                       if k not in added}:
         raise Tampered("%s: its `effective` is not what its files resolve to: it was edited "
                        "after it was written" % where)
     return effective
