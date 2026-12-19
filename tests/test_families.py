@@ -406,3 +406,106 @@ def test_c4_every_import_is_from_the_standard_library():
     outside = sorted(n for n in names if n not in sys.stdlib_module_names)
     assert not outside, "imports outside the standard library: %s" % outside
     assert not names & {"socket", "urllib", "http", "subprocess", "os"}, sorted(names)
+
+
+# ── C5: each rule has its fault in the mutation list ──────────────────────────
+# Each fault below is an entry of `scripts/mutate.py`, which breaks one rule of
+# the reader; the rules it breaks are named beside it. The test applies each
+# to a copy of the reader and requires `reader_holds` to go red, so the suite
+# provably kills it, and the mutation run in CI says the same of the whole
+# suite.
+
+FAULTS = {
+    "the family reader parses before it reads the version": {"version-first"},
+    "the family reader takes any version for version 1": {"version-first", "unknown-version"},
+    "the family reader takes `version: true` for version 1": {"unknown-version"},
+    "the family reader calls YAML it does not read a bad shape": {"not-yaml-subset"},
+    "the family reader takes an unknown top-level key": {"unknown-key"},
+    "the family reader takes an unknown key in a family": {"unknown-key"},
+    "the family reader calls a family's bad name YAML it does not read": {"bad-name"},
+    "the family reader takes `..` as part of a repository's name": {"bad-name"},
+    "the family reader takes a name that starts with `-`": {"bad-name"},
+    "the family reader takes a full name in the other forge's shape": {"bad-name"},
+    "the family reader takes a repository in two families": {"duplicate-repo"},
+    "the family reader compares repositories with their case": {"duplicate-repo"},
+    "the family reader takes a file with no version": {"bad-shape"},
+    "the family reader takes a family with no repositories": {"bad-shape"},
+    "the family reader says nothing of a bare name with no holder": {"bad-shape"},
+    "the family reader leaves a bare name bare": {"normalisation"},
+    "the family reader prints the families in the file's order": {"normalisation"},
+    "a family without tickets takes the holder, not the file's tickets": {"normalisation"},
+    "the family reader exits 0 on an invalid file": {"exit codes"},
+    "the family reader exits 1 on a file it cannot read": {"exit codes"},
+    "the family reader reads a file over 64 KiB": {"exit codes"},
+}
+RULES = {"version-first", "normalisation", "exit codes"}
+
+
+def reader_holds(reader, tmp):
+    """Every rule of the reader at `reader`, by running it: the examples, the
+    versions, the exit codes and a bare name with no holder."""
+    for case in cases():
+        r = run_reader(case, reader=reader)
+        got = json.loads(r.stdout) if r.stdout.strip() else None
+        want = expected(case)
+        if case.startswith("valid-"):
+            assert (r.returncode, got) == (0, want), case
+        else:
+            assert r.returncode == 1, case
+            assert [{"code": e["code"], "line": e["line"]} for e in got["errors"]] \
+                == want["errors"], case
+    module = load(reader, "families_rule_%d" % abs(hash(reader)))
+    for value in ("2", "true", "'1'"):
+        _, errors = module.read("version: %s\nfamilies:\n  a:\n    repos: [b]\n" % value,
+                                DEFAULT_HOLDER)
+        assert [e["code"] for e in errors] == ["unknown-version"], value
+    _, errors = module.read("version: 1\nfamilies:\n  shop:\n    repos: [shop-api]\n")
+    assert [(e["code"], e["line"]) for e in errors] == [("bad-shape", 4)]
+    os.makedirs(tmp, exist_ok=True)
+    assert run([sys.executable, reader, os.path.join(tmp, "nothing.yml")]).returncode == 2
+    big = os.path.join(tmp, "big.yml")
+    with open(big, "w", encoding="utf-8") as fh:
+        fh.write("version: 1\n" + "#" * (64 * 1024) + "\n")
+    assert run([sys.executable, reader, "--holder", DEFAULT_HOLDER, big]).returncode == 2
+
+
+def mutation_list():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import mutate
+    finally:
+        sys.path.pop(0)
+    return dict(mutate.MUTATIONS)
+
+
+def test_c5_every_rule_has_a_fault_on_the_reader():
+    covered = set().union(*FAULTS.values())
+    missing = (set(families().CODES) | RULES) - covered
+    assert not missing, "no fault breaks: %s" % sorted(missing)
+
+
+def test_c5_every_fault_is_in_the_mutation_list_and_edits_the_reader():
+    listed = run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"]).stdout
+    labels = set(re.findall(r"^ *[0-9]+\. (.*)$", listed, re.M))
+    missing = [label for label in FAULTS if label not in labels]
+    assert not missing, "no fault in mutate.py --list for: %s" % missing
+    known = mutation_list()
+    for label in FAULTS:
+        probe = known[label].probe
+        assert probe[1] == "daw/scripts/families.py", (label, probe[1])
+
+
+def test_c5_the_rules_hold_without_a_fault(tmp_path):
+    reader_holds(READER, str(tmp_path))
+
+
+@pytest.mark.parametrize("label", sorted(FAULTS))
+def test_c5_each_fault_is_caught(tmp_path, label):
+    import shutil
+    root = tmp_path / "copy"
+    (root / "daw" / "scripts").mkdir(parents=True)
+    shutil.copy(READER, root / "daw" / "scripts" / "families.py")
+    fault = mutation_list()[label]
+    assert fault(str(root)) is None, "the fault no longer applies"
+    with pytest.raises((AssertionError, json.JSONDecodeError, KeyError, TypeError)):
+        reader_holds(str(root / "daw" / "scripts" / "families.py"), str(tmp_path / "work"))
