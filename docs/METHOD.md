@@ -194,7 +194,16 @@ journal.
 
 **The hooks** refuse a transition or a release by a session that is not the owner, with the
 remedies: wait, ask the owner, or take it over once it is orphaned. `daw.py release <ID> --session <S>`, a
-pause and the closeout clear `owner` and delete the heartbeat ref. Settings and what origin must
+pause and the closeout clear `owner` and delete the heartbeat ref.
+
+**The helper checks too.** The hooks guess the ticket and the write from the text of a shell
+line, and a second clone without hooks has none, so `transition.py --write` checks the owner
+itself: it reads `owner` from origin's branch and, on a ticket somebody owns, refuses a write
+that names no `--session` or another session than the owner, before any file, commit or push. A
+ticket nobody owns needs no session. A session id is a label, not a secret: this keeps two
+cooperating sessions from colliding, it does not authenticate anyone. Under the hooks the
+`--session` a command names must be the event's own session; without them, whoever runs the
+command chooses to act as that session, as with `daw release --session`. Settings and what origin must
 accept: [`docs/INSTALL.md`](INSTALL.md#tickets-on-origin-the-push-the-heartbeat-and-the-lease).
 
 ## Where the time went
