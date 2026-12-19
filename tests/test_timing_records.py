@@ -518,7 +518,7 @@ def _mutations():
 # and test_daw_report.py catch it.
 GUARDED = [
     ("daw/scripts/validate-transition.py", "line = dict(line, at=_now_at())"),
-    ("daw/scripts/daw_receipt.py", "if without_at(last) != without_at(record):"),
+    ("daw/scripts/daw_receipt.py", "if without_at(last) != without_at(json.loads(line)):"),
     ("daw/scripts/daw_receipt.py", 'record["at"] = at'),
     ("daw/scripts/transition.py", '"by": _author()}'),
     ("daw/scripts/transition.py", '"by": _author()}'),
