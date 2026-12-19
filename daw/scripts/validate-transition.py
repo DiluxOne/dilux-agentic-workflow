@@ -4047,6 +4047,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             reason = decisions_record_missing(root, old_state, new_state)
             if reason:
                 return reason
+            reason = facts_recheck_missing(root, old_state, new_state)
+            if reason:
+                return reason
             reason = family_split_pause_missing(root, old_state, new_state)
             if reason:
                 return reason
@@ -4361,6 +4364,39 @@ def impact_receipt_missing(root, old_state, new_state):
             "the impact verdict at .daw-work/%s has no receipt for its CURRENT "
             "content — it was never validated, or it was edited after. " % name) + ask
     return None
+
+
+def facts_recheck_missing(root, old_state, new_state):
+    """A Spec's facts still hold after the branch took the default branch (#152).
+
+    On every edge forward out of CODE or VERIFY: `daw_facts.refusal`, the one
+    answer `daw verify` also prints. When the merge base with the default
+    branch moved since the Spec was approved, check_facts runs again on the
+    Spec at HEAD, and a fact that held then and does not now is named as
+    unverified until the Spec is corrected in PLAN and validated again. A step
+    back (to PLAN, or VERIFY → CODE) is never refused: it is the way out.
+    A ticket approved before #152, or with no `spec` receipt, is not asked.
+    """
+    old_h = old_state.get("history") or []
+    new_h = new_state.get("history") or []
+    if len(new_h) != len(old_h) + 1:
+        return None
+    entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
+    if entry.get("from") not in ("CODE", "VERIFY") or entry.get("to") not in ("VERIFY",
+                                                                            "CLOSEOUT"):
+        return None
+    if entry.get("from") == entry.get("to"):
+        return None
+    ticket = new_state.get("ticket") or old_state.get("ticket") or entry.get("ticket")
+    if not ticket:
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_facts
+    except ImportError:
+        return ("daw_facts.py, which checks the Spec's facts again, could not be loaded: "
+                "the facts could not be checked again")
+    return daw_facts.refusal(root, ticket)
 
 
 def decisions_record_missing(root, old_state, new_state):

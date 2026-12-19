@@ -843,6 +843,19 @@ def main():
                                        openspec=change, facts=facts_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
+        # The facts as approved, and the merge base they were found at (#152):
+        # what the gates out of CODE and VERIFY check again once the branch
+        # takes the default branch (daw_facts.stale_facts).
+        if facts_value is not None and ticket and not args.check:
+            import daw_facts  # same directory
+            try:
+                rel = os.path.relpath(os.path.abspath(args.spec), repo).replace(os.sep, "/")
+                where = daw_facts.write_record(repo, ticket, rel, facts_report,
+                                               none=facts_value == "none")
+                print("Facts: %s" % _repo_relative(where))
+            except OSError as why:
+                print("Facts: not recorded (%s): the gates out of CODE and VERIFY will "
+                      "refuse until the Spec is validated again" % why)
 
     # The table above is for the USER, and it does not reach them by itself.
     #

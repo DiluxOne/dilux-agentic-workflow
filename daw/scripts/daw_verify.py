@@ -22,6 +22,8 @@ asked when it was written, with the same code:
   workspace commit it names exists at the forge with that organization file.
 - `V5-legacy`: a ticket whose state is outside its folder is not verifiable
   (`verify.allow-legacy`, true by default, lets it pass).
+- `V6-facts`: the facts the ticket's Spec rests on still hold, checked again
+  when the merge base with the default branch moved (#152, `daw_facts`).
 
 It only reads: nothing in the checkout is written, the validators run with
 `--check`, and the forge is asked through `forge.py`. A question nobody could
@@ -269,6 +271,27 @@ def _check_gates(run, root, ticket, state, receipts):
                     "each witnessed by the journal and not spent")
 
 
+# ── V6: the Spec's facts still hold against the default branch (#152) ───────
+
+def _check_facts(run, root, ticket):
+    """`daw_facts.refusal`, the answer the gates out of CODE and VERIFY give."""
+    try:
+        import daw_facts
+        if not daw_facts.applies(root, ticket):
+            run.add("V6-facts", PASS, ticket, "its Spec states no facts checked under #152")
+            return
+        why = daw_facts.refusal(root, ticket)
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V6-facts", NO_VERDICT, ticket, "the facts could not be checked again (%s)"
+                % type(exc).__name__)
+        return
+    if why:
+        run.add("V6-facts", FAIL, ticket, why)
+    else:
+        run.add("V6-facts", PASS, ticket, "the facts the Spec rests on still hold against the "
+                "default branch")
+
+
 # ── V3: the journal is the state's history, and replays ──────────────────────
 
 def _arrow(entry):
@@ -440,6 +463,7 @@ def verify(root, branch, as_json=False, today=None):
     if not receipts:
         run.add("V1-receipt", PASS, ticket, "no receipt to recompute")
     _check_gates(run, root, ticket, state, receipts)
+    _check_facts(run, root, ticket)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
     return run.finish(ticket)

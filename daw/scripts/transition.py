@@ -1411,6 +1411,7 @@ def main():
         _reason = (vt.context_check_missing(_root, old_state, new_state)
                    or vt.impact_receipt_missing(_root, old_state, new_state)
                    or vt.decisions_record_missing(_root, old_state, new_state)
+                   or vt.facts_recheck_missing(_root, old_state, new_state)
                    or vt.family_split_pause_missing(_root, old_state, new_state))
         _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         if _reason:
