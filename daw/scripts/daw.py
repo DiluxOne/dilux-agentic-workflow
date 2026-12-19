@@ -4,6 +4,8 @@
     python3 .daw/scripts/daw.py report <TICKET> [--json] [--repo DIR]
     python3 .daw/scripts/daw.py config show [--json] [--repo .] [--workspace DIR]
     python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
+    python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
+    python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
 
@@ -12,6 +14,10 @@
 runs them and then the whole suite, and requires both to pass. Each writes its
 receipt in the ticket's `receipts/` (`daw_tests`, #114). Exit: 0 = the receipt
 is written · 2 = refused · 3 = skipped, the command could not start.
+
+`take` makes a ticket this session's on origin, and `release` clears its owner
+(#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
+done · 2 = refused, with the reason and the remedies on stderr.
 
 `new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
 the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
@@ -380,6 +386,29 @@ def report(repo, ticket, as_json):
     return 0
 
 
+def lease(args):
+    """`daw take` and `daw release`: the rules are `daw_lease`'s."""
+    sys.path.insert(0, _HERE)
+    import daw_lease
+    import daw_state
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        if args.cmd == "take":
+            said = daw_lease.take(root, args.ticket, args.session, orphan=args.orphan)
+        else:
+            said = daw_lease.release(root, args.ticket, session=args.session)
+    except daw_lease.Refused as why:
+        print("daw %s: %s" % (args.cmd, why), file=sys.stderr)
+        return 2
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw %s: could not finish (%s: %s); check the ticket's state on origin before "
+              "going on." % (args.cmd, type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    print(said)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="daw")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -398,6 +427,19 @@ def main(argv=None):
     test.add_argument("kind", choices=("red", "green"))
     test.add_argument("block", type=int)
     test.add_argument("--repo", default=".", help="the repository (default: .)")
+    take = sub.add_parser("take", help="make a ticket this session's, on origin (#104)")
+    take.add_argument("ticket")
+    take.add_argument("--session", required=True,
+                      help="this session's id, as the session start printed it")
+    take.add_argument("--orphan", action="store_true",
+                      help="take over a ticket whose owner is orphaned: its worktree's "
+                           "leftovers are committed as a checkpoint and the attempt recorded")
+    take.add_argument("--repo", default=".")
+    release = sub.add_parser("release", help="clear a ticket's owner on origin (#104)")
+    release.add_argument("ticket")
+    release.add_argument("--session", required=True,
+                         help="this session's id: a ticket another session owns is refused")
+    release.add_argument("--repo", default=".")
     check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
     check.add_argument("--branch", default=None,
                        help="the pull request's branch (default: the current branch); CI "
@@ -414,6 +456,8 @@ def main(argv=None):
                           "without opening another")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
+    if args.cmd in ("take", "release"):
+        return lease(args)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
         import daw_verify  # same directory

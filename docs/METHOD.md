@@ -162,6 +162,39 @@ out of the loop.
 Every transition taken without a human carries `"autonomy": "minimal"` in its history entry. A record
 that reads the same for a run you watched and one that had nobody to watch it lies by omission.
 
+## Tickets on origin
+
+A ticket's state is on its branch, and every step DAW commits is pushed to origin, never forced.
+That push is what serialises machines: if another session moved the branch first, origin rejects
+the push, the step stops with the commit origin has instead (its subject and author), the local
+commit is undone and nothing is retried. DAW reads that from git's exit status and a re-read of
+origin, never from git's message.
+
+**Who works it.** `daw.py take <ID> --session <id>` writes `owner` into the ticket's state
+(`who`, the session, the host, the session's process and its start time, when) and pushes it.
+Two sessions taking it at once: exactly one push lands, and the other is told who has it. The
+owner exists in one place, `state.json` on origin: no label, no other file.
+
+**The heartbeat.** While a session owns a ticket, a background process moves
+`refs/daw/heartbeat/<ID>` on origin to a new empty commit, naming the session, every
+`tickets.heartbeat-minutes`. It says only whether the owner is alive; the ticket branch gets no
+keep-alive commits. It stops when the session's process ends, when origin names another owner,
+or at the release.
+
+**The lease and orphans.** A reservation is orphaned when its heartbeat is older than
+`tickets.lease-minutes` plus `tickets.clock-tolerance-minutes`, by the clock of the machine that
+wants the ticket, so machines are expected to keep their clocks synchronised. On the owner's own
+host it is orphaned at once when the session's process is gone or its process id now names
+another process (told apart by its start time). `daw.py take` refuses a live owner, naming it and
+its last heartbeat however old the last commit is; `daw.py take --orphan <ID>` takes an orphan
+over, committing what the worktree left as a checkpoint and recording an `attempt` in the
+journal.
+
+**The hooks** refuse a transition or a release by a session that is not the owner, with the
+remedies: wait, ask the owner, or take it over once it is orphaned. `daw.py release <ID> --session <S>`, a
+pause and the closeout clear `owner` and delete the heartbeat ref. Settings and what origin must
+accept: [`docs/INSTALL.md`](INSTALL.md#tickets-on-origin-the-push-the-heartbeat-and-the-lease).
+
 ## Where the time went
 
 Every transition names its author and every journal record its moment, so

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.10.0
+version: 2.11.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -32,9 +32,29 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   repository's own git hooks. If signing would need a prompt that cannot be shown, the step stops
   with that reason before anything is written; if the commit fails, the state is restored and the
   reason named. DAW never turns signing off.
+- **Each commit is pushed** to origin's ticket branch, never forced. A push origin rejects (another
+  session or machine moved the branch) stops the step with the reason: the commit is undone, the
+  folder is what it was, and nothing is retried. A repository with no `origin` keeps its commits
+  local and says so.
 - **From the claim of the `pr` gate on, DAW stops committing**, so its bookkeeping never moves the
   head CI and the reviewers saw. The closing records stay in the working tree and the local
-  journal.
+  journal. The one exception is the closeout freeing its owner: when the ticket has one, it commits the
+  committed state with `owner` null, and nothing else, and pushes it.
+- **Who works the ticket: `owner`.** `{who, session, host, pid, pid_started, taken_at}` or null,
+  only in `state.json`, and only the copy on origin counts. `daw.py take <ID> --session <id>` writes
+  it (the session start prints the id), commits and pushes it, and starts the heartbeat:
+  `refs/daw/heartbeat/<ID>` on origin moves every `tickets.heartbeat-minutes`. Two takers at once:
+  one push lands, the other is told who has it. `daw.py release <ID> --session <S>`, a pause and the closeout set
+  `owner` to null, push it and delete the heartbeat ref. While a ticket has an owner, the hooks
+  refuse `transition.py --write` and `daw.py release` (or the closeout) by any other session, naming the owner, the
+  last heartbeat and the remedies: wait, ask the owner, or `daw.py take --orphan <ID>` once it is
+  orphaned. A ticket nobody owns moves as before.
+- **Orphans.** A reservation is orphaned when its heartbeat is older than `tickets.lease-minutes`
+  plus `tickets.clock-tolerance-minutes` by the taker's clock, or, on the owner's own host, when its
+  session's process is gone or its pid names another process. `daw.py take --orphan <ID>` takes it
+  over: it commits what its worktree of the ticket left as a checkpoint
+  (`chore(daw): checkpoint of <ID> left by <session>`) and records an `attempt` in the journal. On
+  the owner's own host a dead process is taken over without `--orphan`.
 - **The agent's commits may carry the folder as DAW left it** (`git add -A` is fine): the commit gate
   does not count it as the agent's work, and refuses a staged copy that differs from DAW's.
 - **Pause and resume.** A pause commits the folder and checks out the default branch; the state stays

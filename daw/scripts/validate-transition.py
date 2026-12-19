@@ -3615,6 +3615,119 @@ def _method_write_denied(target, method, repo=None):
     )
 
 
+# ── The owner of a ticket (#104) ─────────────────────────────────────────────
+
+_TRANSITION_WRITE = re.compile(r"transition\.py\b")
+_LEASE_CMD = re.compile(r"\bdaw(?:\.py)?\s+(take|release)\b((?:\s+\S+)*)")
+# What separates the commands of one shell line: `;`, `&&`, `||`, `|`, `&`, a
+# newline, a subshell's parentheses and backticks. Split even inside quotes, so
+# a `bash -c "…; …"` is judged part by part too. A redirection's `&` (`2>&1`,
+# `&>`) separates nothing.
+_COMMAND_PARTS = re.compile(r"&&|\|\||(?<![<>])&(?!>)|[;|\n()`]")
+_RESUME_FLAG = re.compile(r"--resume(?:=|\s+)([A-Za-z0-9._-]+)")
+# The flags of `daw take` and `daw release` that take a value: the word after one
+# is its value, never the ticket (`release --session X FEAT-007` named X).
+_LEASE_VALUE_FLAGS = ("--session", "--repo")
+
+
+def _lease_args(words):
+    """A `daw take|release`'s arguments: its positional words, and its flags' values.
+
+    argparse takes `--session X`, `--session=X` and any unambiguous prefix of
+    the flag (`--sess X`) alike, so the hook reads all three the same way.
+    """
+    out, values, pending = [], {}, None
+    for word in words:
+        word = word.strip("'\"")
+        if pending:
+            values[pending], pending = word, None
+            continue
+        if word.startswith("-"):
+            name, eq, value = word.partition("=")
+            flag = next((f for f in _LEASE_VALUE_FLAGS if len(name) > 2 and f.startswith(name)),
+                        None)
+            if flag and eq:
+                values[flag] = value
+            elif flag:
+                pending = flag
+            continue
+        out.append(word)
+    return out, values
+
+
+def owner_refusal(repo, command, session_id, now=None):
+    """The hooks' refusal of a ticket's move by a session that is not its owner.
+
+    `transition.py --write` and `daw release` are refused when the ticket's
+    committed `state.json` names an owner whose session is not this one (the
+    ticket's local branch, else origin's as last fetched), `daw take` and
+    `daw release` with `--session X` when X is not this session, and a
+    `daw release` that names no session. A ticket nobody owns is
+    judged as before (#104, B1), and an event that names no session is not
+    judged here. The heartbeat is read as last fetched: a hook does not reach
+    the network. None, or the reason with the remedies.
+    """
+    if not isinstance(command, str) or not session_id or not repo:
+        return None
+    # Every part of a compound command is judged on its own: a `daw take` first
+    # must not let a `transition.py --write` after it go unjudged.
+    for part in _COMMAND_PARTS.split(command):
+        reason = _owner_refusal_one(repo, part, session_id, now)
+        if reason:
+            return reason
+    # The split does not read quotes, so a separator inside a quoted argument
+    # (`--action 'done (all green)' --write`) puts `transition.py` and its
+    # `--write` in different parts. The whole line is judged for a write too.
+    return _owner_refusal_one(repo, command, session_id, now, writes_only=True)
+
+
+def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
+    """owner_refusal for one simple command, no `;`, `&&`, `||` or pipe in it.
+
+    `writes_only` judges only a `transition.py --write`, for the whole line.
+    """
+    import daw_lease
+    session = daw_lease.safe_session(session_id)
+    ticket, verb = None, None
+    lease = None if writes_only else _LEASE_CMD.search(command)
+    if lease:
+        verb = lease.group(1)
+        words, values = _lease_args(lease.group(2).split())
+        named = values.get("--session")
+        if named is not None and daw_lease.safe_session(named) != session:
+            return ("`daw %s --session %s` names a session that is not this one (%s): a "
+                    "ticket is %s by the session that works it, with the id the session "
+                    "start printed." % (verb, daw_lease._clean(named), session,
+                                        "taken" if verb == "take" else "released"))
+        if verb == "take":
+            return None
+        ticket = next((w for w in words if daw_state.ticket_id_ok(w)), None)
+    elif _TRANSITION_WRITE.search(command) and "--write" in command:
+        resume = _RESUME_FLAG.search(command)
+        if resume:
+            ticket = resume.group(1)
+        else:
+            kind, _, ticket = daw_state.resolve(repo)[:3]
+            if kind != "ticket":
+                return None
+    if not daw_state.ticket_id_ok(ticket):
+        return None
+    # The ticket's own branch when the command names it, local or origin's as
+    # last fetched (a clone with no local branch of it); else this checkout.
+    ref = daw_lease.ticket_ref(repo, ticket) \
+        if (lease or _RESUME_FLAG.search(command)) else None
+    owner = daw_lease.owner_at(repo, ref or "HEAD", ticket)
+    if not owner or owner.get("session") == session:
+        if verb == "release" and named is None:
+            return ("`daw release %s` names no session: a ticket is released by the session "
+                    "that owns it, with `--session %s`." % (ticket, session))
+        return None
+    _, beat = daw_lease.local_heartbeat(repo, ticket)
+    now = daw_lease.real_clock() if now is None else now
+    return ("this session (%s) does not own the ticket. %s"
+            % (session, daw_lease.refusal(ticket, owner, beat, now)))
+
+
 def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, raw_tool=None,
                method=None):
     """PreToolUse: judge a pending write. `paths` is every path the event names.

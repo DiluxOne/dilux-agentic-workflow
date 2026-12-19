@@ -617,8 +617,14 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    new entry all go in **a single write**. Run `.daw/scripts/transition.py --to <PHASE>
    --action "<reason>" [--gate <g>...] [--tier <TIER>] [--ticket <ID>] [--title "<title>"]
    [--tracker <ref>] --write` (once per transition); leaving CLASSIFY also takes
-   `--branch-name <short-name>`. The helper validates, writes and commits the ticket's folder
-   itself; without `--write` it only prints a preview. `--tier` (an enum) and `--ticket` are the
+   `--branch-name <short-name>`. The helper validates, writes, commits and pushes the ticket's
+   folder itself; without `--write` it only prints a preview. **As soon as the ticket's folder
+   exists, reserve it:** `.daw/scripts/daw.py take <ID> --session <id>` with the session id the
+   session start printed. A refusal names the owner and the remedies (wait, ask the owner, or
+   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. A pause frees the ticket;
+   so do the closeout and, by hand, `daw.py release <ID> --session <S>` (the closeout's own step does it too).
+   A push origin rejects stops the transition with the reason: STOP and report it, never retry it
+   or force it. `--tier` (an enum) and `--ticket` are the
    metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
    gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
    updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any
