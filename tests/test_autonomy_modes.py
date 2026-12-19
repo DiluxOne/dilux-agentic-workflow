@@ -175,3 +175,129 @@ def test_c1_an_unreasoned_backward_edge_is_refused_under_step_by_step_only(tmp_p
     why = _goback(tmp_path / "a", "step-by-step")
     assert why and "under `step-by-step`" in why, why
     assert _goback(tmp_path / "b", "autopilot") is None
+
+
+# ── C2: a ticket under way with `minimal` goes on and closes as autopilot ───
+
+DAW = os.path.join(SCRIPTS, "daw.py")
+DISC = "DISC-001"
+DISC_BRANCH = "discovery/DISC-001-market-research"
+
+
+def _git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+@pytest.fixture()
+def gitenv(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.delenv("DAW_BRANCH", raising=False)
+    return home
+
+
+def _ticket_repo(tmp_path):
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from registry_seed import seed
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "project"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# project\n")
+    (repo / ".gitignore").write_text(".daw-sessions/\n.daw-work/\n.daw-journal.jsonl\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "fetch", "-q", "origin")
+    seed(repo, DISC)
+    return repo
+
+
+def _walk(repo, *args):
+    r = subprocess.run([sys.executable, TRANSITION, "--graph", GRAPH_PATH, *args, "--write"],
+                       capture_output=True, text=True, cwd=str(repo))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    return r
+
+
+def _folder(repo):
+    return repo / "daw" / "tickets" / DISC
+
+
+def _lines(path):
+    with open(path, "rb") as fh:
+        return fh.read().splitlines(keepends=True)
+
+
+def _open_with_minimal(repo):
+    """A ticket classified before #161 chose `minimal`: its CLASSIFY state
+    carries the old name, and every record after it was written with it."""
+    _walk(repo, "--to", "CLASSIFY", "--action", "classify: the research")
+    classify = repo / ".daw-sessions" / "classify.json"
+    state = json.loads(classify.read_text(encoding="utf-8"))
+    state["autonomy"] = "minimal"
+    classify.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    (repo / ".daw-work").mkdir(exist_ok=True)
+    (repo / ".daw-work" / ("context-check-%s.md" % DISC)).write_text("Nothing to report.\n")
+    _walk(repo, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", DISC,
+          "--title", "the research", "--branch-name", "market-research",
+          "--action", "classified: a discovery")
+
+
+def _commit_gate(repo, command='git commit -m "x"'):
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    return subprocess.run([sys.executable, GATE, "--mode", "commit", "--graph", GRAPH_PATH,
+                           "--repo", str(repo)], input=event, capture_output=True, text=True,
+                          cwd=str(repo))
+
+
+def test_c2_a_ticket_under_way_with_minimal_goes_on_and_closes_as_autopilot(tmp_path, gitenv):
+    repo = _ticket_repo(tmp_path)
+    _open_with_minimal(repo)
+    state = json.loads((_folder(repo) / "state.json").read_text(encoding="utf-8"))
+    assert state["autonomy"] == "minimal", state
+    assert daw_state.autonomy_mode(state["autonomy"]) == "autopilot"
+    journal_before = _lines(_folder(repo) / "journal.jsonl")
+    history_before = _lines(_folder(repo) / "history.md")
+    assert any(b"\xc2\xb7 minimal" in ln for ln in history_before), history_before
+
+    # It behaves as autopilot: a commit does not wait for a person.
+    r = _commit_gate(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # …and a merge still does.
+    assert _commit_gate(repo, "gh pr merge 7 --squash").returncode == 2
+
+    _walk(repo, "--claim", "commit")
+    _walk(repo, "--claim", "pr")
+    state = json.loads((_folder(repo) / "state.json").read_text(encoding="utf-8"))
+    assert state["autonomy"] == "minimal", "the ticket's value was rewritten: %r" % state
+    # The earlier records, byte for byte, and `daw verify` on the branch.
+    assert _lines(_folder(repo) / "journal.jsonl")[:len(journal_before)] == journal_before
+    assert _lines(_folder(repo) / "history.md")[:len(history_before)] == history_before
+    _git(repo, "checkout", "-q", "--detach")
+    v = subprocess.run([sys.executable, DAW, "verify", "--repo", str(repo),
+                        "--branch", DISC_BRANCH], capture_output=True, text=True,
+                       cwd=str(repo), timeout=300)
+    assert v.returncode == 0, v.stdout[-3000:] + v.stderr[-2000:]
+    _git(repo, "checkout", "-q", DISC_BRANCH)
+
+    # It closes: the last edge is stamped with the name the ticket kept.
+    _walk(repo, "--to", "IDLE", "--action", "done: the discovery closed")
+    journal = _lines(_folder(repo) / "journal.jsonl")
+    assert journal[:len(journal_before)] == journal_before
+    closing = [json.loads(ln) for ln in journal
+               if b'"to": "IDLE"' in ln or b'"to":"IDLE"' in ln]
+    assert closing and closing[-1].get("autonomy") == "minimal", closing
+    history = _lines(_folder(repo) / "history.md")
+    assert history[:len(history_before)] == history_before
+    assert history[-1].rstrip().endswith(b"\xc2\xb7 minimal"), history[-1]
