@@ -25,6 +25,8 @@ An error is never read as "no pull request". Read-only commands only, but for
 the one write `daw new` asks for under `tickets.id-source: issue` (#106):
 `create_issue` opens the ticket's issue or work item.
 """
+import contextlib
+import contextvars
 import json
 import os
 import re
@@ -40,6 +42,21 @@ STATES = ("OPEN", "MERGED", "CLOSED")
 # substring: `evil.example/dev.azure.com/...` is not Azure DevOps.
 _HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", re.I)
 _SCP = re.compile(r"^(?:[^@/]+@)?([^/:]+):(?!//)(.*)$")
+
+# The environment every `gh` and `az` of the question under way runs in (#111):
+# None, the process's own, unless a public question was handed `env` (a
+# worker's, from `daw_worker.forge_env`). A credential travels only there,
+# never on an argv.
+_ENV = contextvars.ContextVar("forge_env", default=None)
+
+
+@contextlib.contextmanager
+def _using(env):
+    token = _ENV.set(env)
+    try:
+        yield
+    finally:
+        _ENV.reset(token)
 
 
 def _strip_git(name):
@@ -198,7 +215,7 @@ def _run(argv, root, timeout):
         # An argv list, never a shell; every value is checked before it gets here.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         return subprocess.run(argv, cwd=root, capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
+                              timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())
     except Exception:
         return None
 
@@ -255,7 +272,7 @@ def _gh_mine(root, limit, timeout):
                               "--limit", str(limit),
                               "--json", "number,title,headRefName,reviewDecision,updatedAt"],
                              cwd=root, capture_output=True, text=True, timeout=timeout,
-                             stdin=subprocess.DEVNULL)
+                             stdin=subprocess.DEVNULL, env=_ENV.get())
     except FileNotFoundError:
         return None, "`gh` is not installed."
     except subprocess.TimeoutExpired:
@@ -366,7 +383,7 @@ def _az_call(argv, root, timeout):
         # An argv list, never a shell; every value is checked before it gets here.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
+                             timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())
     except FileNotFoundError:
         return None, "`az` is not installed."
     except subprocess.TimeoutExpired:
@@ -437,27 +454,29 @@ def _az_mine(root, remote, limit, timeout):
 
 # ── the questions ────────────────────────────────────────────────────────────
 
-def pr_list_by_head(root, branch):
+def pr_list_by_head(root, branch, env=None):
     """The PRs whose source branch is `branch`, any state, as
     `[{"number", "state": OPEN|MERGED|CLOSED|None, "head"}]`, or NO_VERDICT."""
-    target = _target(root)
-    if target is None:
-        return NO_VERDICT
-    provider, remote = target
-    if provider == "azure":
-        return _az_list(root, remote, branch)
-    return _gh_list(root, branch)
+    with _using(env):
+        target = _target(root)
+        if target is None:
+            return NO_VERDICT
+        provider, remote = target
+        if provider == "azure":
+            return _az_list(root, remote, branch)
+        return _gh_list(root, branch)
 
 
-def pr_view(root, number):
+def pr_view(root, number, env=None):
     """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT."""
-    target = _target(root)
-    if target is None:
-        return NO_VERDICT
-    provider, remote = target
-    if provider == "azure":
-        return _az_view(root, remote, number)
-    return _gh_view(root, number)
+    with _using(env):
+        target = _target(root)
+        if target is None:
+            return NO_VERDICT
+        provider, remote = target
+        if provider == "azure":
+            return _az_view(root, remote, number)
+        return _gh_view(root, number)
 
 
 # ── a file of another repository (#100) ──────────────────────────────────────
@@ -594,7 +613,7 @@ def _az_absent(project, repo, branch, common, cwd):
     return NO_VERDICT
 
 
-def file_at_default(slug, path, cwd=None):
+def file_at_default(slug, path, cwd=None, env=None):
     """The text of `path` in repository `slug` at its default branch, and the
     commit it was read at: `{"text": str|None, "sha"}`, or NO_VERDICT.
 
@@ -603,15 +622,16 @@ def file_at_default(slug, path, cwd=None):
     forge says the file is absent at that commit; a missing or failing CLI, a
     timeout, a malformed answer or a slug of another shape is NO_VERDICT.
     """
-    if not isinstance(slug, str) or not _safe_path(path):
+    with _using(env):
+        if not isinstance(slug, str) or not _safe_path(path):
+            return NO_VERDICT
+        cwd = cwd or os.getcwd()
+        n = len(slug.split("/"))
+        if n == 2:
+            return _gh_file(slug, path, cwd)
+        if n == 3:
+            return _az_file(slug, path, cwd)
         return NO_VERDICT
-    cwd = cwd or os.getcwd()
-    n = len(slug.split("/"))
-    if n == 2:
-        return _gh_file(slug, path, cwd)
-    if n == 3:
-        return _az_file(slug, path, cwd)
-    return NO_VERDICT
 
 
 # A commit the forge says it does not have (#105): an answer, not a failure.
@@ -681,7 +701,7 @@ def _az_file_at(slug, path, sha, cwd):
     return {"text": data["content"], "sha": sha}
 
 
-def file_at_commit(slug, path, sha, cwd=None):
+def file_at_commit(slug, path, sha, cwd=None, env=None):
     """The text of `path` in repository `slug` at commit `sha`:
     `{"text": str|None, "sha"}`, NO_COMMIT when the forge says the commit is
     not there, or NO_VERDICT.
@@ -691,16 +711,17 @@ def file_at_commit(slug, path, sha, cwd=None):
     the file is absent at that commit. `sha` is 40 hex characters and `path`
     passes `_safe_path`, or nothing is asked.
     """
-    if not isinstance(slug, str) or not _safe_path(path) \
-            or not isinstance(sha, str) or not _SHA.match(sha):
+    with _using(env):
+        if not isinstance(slug, str) or not _safe_path(path) \
+                or not isinstance(sha, str) or not _SHA.match(sha):
+            return NO_VERDICT
+        cwd = cwd or os.getcwd()
+        n = len(slug.split("/"))
+        if n == 2:
+            return _gh_file_at(slug, path, sha, cwd)
+        if n == 3:
+            return _az_file_at(slug, path, sha, cwd)
         return NO_VERDICT
-    cwd = cwd or os.getcwd()
-    n = len(slug.split("/"))
-    if n == 2:
-        return _gh_file_at(slug, path, sha, cwd)
-    if n == 3:
-        return _az_file_at(slug, path, sha, cwd)
-    return NO_VERDICT
 
 
 # ── a merged pull request of another repository (#107) ───────────────────────
@@ -809,16 +830,17 @@ def merged_pr_for(slug, ticket, cwd=None, why=None):
     return _az_merged_for(slug, ticket, cwd, why)
 
 
-def open_prs_by_me(root, limit=30, timeout=5):
+def open_prs_by_me(root, limit=30, timeout=5, env=None):
     """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
     `reviewDecision`, or `(None, why)` when the forge could not be asked."""
-    target = _target(root)
-    if target is None:
-        return None, ".daw/config.yml is invalid, so the forge it names is unknown."
-    provider, remote = target
-    if provider == "azure":
-        return _az_mine(root, remote, limit, timeout)
-    return _gh_mine(root, limit, timeout)
+    with _using(env):
+        target = _target(root)
+        if target is None:
+            return None, ".daw/config.yml is invalid, so the forge it names is unknown."
+        provider, remote = target
+        if provider == "azure":
+            return _az_mine(root, remote, limit, timeout)
+        return _gh_mine(root, limit, timeout)
 
 
 # ── issues and work items (#106) ─────────────────────────────────────────────
@@ -880,67 +902,69 @@ def _az_remote(root):
     return remote, None
 
 
-def create_issue(root, title, body, timeout=TIMEOUT):
+def create_issue(root, title, body, timeout=TIMEOUT, env=None):
     """Open an issue (gh) or a work item (az, a Task) titled `title`:
     `({"number", "url"}, None)` or `(None, why)`."""
-    if not (isinstance(title, str) and title.strip() and not title.startswith("-")
-            and "\n" not in title):
-        return None, "the title cannot be handed to the forge's CLI"
-    if not (isinstance(body, str) and body and not body.startswith("-")):
-        return None, "the body cannot be handed to the forge's CLI"
-    remote, why = _az_remote(root)
-    if why:
-        return None, why
-    if remote is not None:
-        out, why = _az_call(["az", "boards", "work-item", "create", "--title", title,
-                             "--type", AZ_WORK_ITEM_TYPE, "--description", body,
-                             "--org", _az_org(remote), "--project", remote["project"],
-                             "--detect", "false", "-o", "json"], root, timeout)
+    with _using(env):
+        if not (isinstance(title, str) and title.strip() and not title.startswith("-")
+                and "\n" not in title):
+            return None, "the title cannot be handed to the forge's CLI"
+        if not (isinstance(body, str) and body and not body.startswith("-")):
+            return None, "the body cannot be handed to the forge's CLI"
+        remote, why = _az_remote(root)
         if why:
             return None, why
-        item = _az_item(out, remote)
-        if item is None:
-            return None, "az answered with something that is not a work item."
-        return item, None
-    out, why = _gh_call(["gh", "issue", "create", "--title", title, "--body", body],
-                        root, timeout)
-    if why:
-        return None, why
-    lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
-    m = _GH_ISSUE_URL.match(lines[-1]) if lines else None
-    if not m:
-        return None, "gh answered with something that is not an issue's URL."
-    return {"number": int(m.group(1)), "url": lines[-1]}, None
-
-
-def issue_view(root, number, timeout=TIMEOUT):
-    """Issue or work item `number`, as `({"number", "url"}, None)`, or
-    `(None, why)` when the forge cannot say it is there."""
-    number = str(number)
-    if not _number_ok(number):
-        return None, "%r is not an issue's number" % number
-    remote, why = _az_remote(root)
-    if why:
-        return None, why
-    if remote is not None:
-        out, why = _az_call(["az", "boards", "work-item", "show", "--id", number,
-                             "--org", _az_org(remote), "--detect", "false", "-o", "json"],
+        if remote is not None:
+            out, why = _az_call(["az", "boards", "work-item", "create", "--title", title,
+                                 "--type", AZ_WORK_ITEM_TYPE, "--description", body,
+                                 "--org", _az_org(remote), "--project", remote["project"],
+                                 "--detect", "false", "-o", "json"], root, timeout)
+            if why:
+                return None, why
+            item = _az_item(out, remote)
+            if item is None:
+                return None, "az answered with something that is not a work item."
+            return item, None
+        out, why = _gh_call(["gh", "issue", "create", "--title", title, "--body", body],
                             root, timeout)
         if why:
             return None, why
-        item = _az_item(out, remote)
-        if item is None or str(item["number"]) != number:
-            return None, "az answered with something that is not work item %s." % number
-        return item, None
-    out, why = _gh_call(["gh", "issue", "view", number, "--json", "number,url"], root, timeout)
-    if why:
-        return None, why
-    try:
-        issue = json.loads(out or "")
-    except ValueError:
-        issue = None
-    if not isinstance(issue, dict) or str(issue.get("number")) != number \
-            or not isinstance(issue.get("url"), str) \
-            or not re.match(r"^https?://\S+$", issue["url"]):
-        return None, "gh answered with something that is not issue %s." % number
-    return {"number": int(number), "url": issue["url"]}, None
+        lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
+        m = _GH_ISSUE_URL.match(lines[-1]) if lines else None
+        if not m:
+            return None, "gh answered with something that is not an issue's URL."
+        return {"number": int(m.group(1)), "url": lines[-1]}, None
+
+
+def issue_view(root, number, timeout=TIMEOUT, env=None):
+    """Issue or work item `number`, as `({"number", "url"}, None)`, or
+    `(None, why)` when the forge cannot say it is there."""
+    with _using(env):
+        number = str(number)
+        if not _number_ok(number):
+            return None, "%r is not an issue's number" % number
+        remote, why = _az_remote(root)
+        if why:
+            return None, why
+        if remote is not None:
+            out, why = _az_call(["az", "boards", "work-item", "show", "--id", number,
+                                 "--org", _az_org(remote), "--detect", "false", "-o", "json"],
+                                root, timeout)
+            if why:
+                return None, why
+            item = _az_item(out, remote)
+            if item is None or str(item["number"]) != number:
+                return None, "az answered with something that is not work item %s." % number
+            return item, None
+        out, why = _gh_call(["gh", "issue", "view", number, "--json", "number,url"], root, timeout)
+        if why:
+            return None, why
+        try:
+            issue = json.loads(out or "")
+        except ValueError:
+            issue = None
+        if not isinstance(issue, dict) or str(issue.get("number")) != number \
+                or not isinstance(issue.get("url"), str) \
+                or not re.match(r"^https?://\S+$", issue["url"]):
+            return None, "gh answered with something that is not issue %s." % number
+        return {"number": int(number), "url": issue["url"]}, None

@@ -588,7 +588,7 @@ def record_session(repo, tool, measures, event):
         record = {"record": "session", "at": daw_receipt.now_iso(), "tool": tool,
                   "model": _model_from(event), "measures": measures}
         with open(os.path.join(repo, daw_receipt.JOURNAL), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, sort_keys=True) + "\n")
+            fh.write(daw_receipt._journal_line(record) + "\n")
     except Exception:                                         # noqa: BLE001
         pass
 

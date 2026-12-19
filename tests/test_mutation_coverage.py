@@ -271,3 +271,50 @@ def test_105_the_verify_tests_reach_no_real_forge_no_model_and_no_ci():
     assert "from fakecli import FakeCLI" in verify
     assert "FakeCLI(tmp_path, monkeypatch)" in verify
     assert "tmp_path_factory.mktemp(" in verify and "make_repo(base)" in verify
+
+
+# #111 C7: each rule of the worker's identity has a fault the suite catches,
+# and its tests run on a local bare repository and fake `gh`/`az`: no forge,
+# no network, no paid model.
+RULES_111 = (
+    "a worker's commit carries the person as its author",
+    "a worker's commit carries the person as its committer",
+    "the approving person is not journalled in `by`",
+    "a worker starts without worker.identity",
+    "forge_env does not hand DAW_GITHUB_TOKEN to the forge CLI",
+    "forge_env keeps the tokens the person's shell would pass on",
+    "a forge question drops the env it was handed",
+    "gh runs outside the worker's environment",
+    "the boot's gh runs outside the worker's environment",
+    "az runs outside the worker's environment",
+    "redact leaves the credential in the text",
+    "redact does not say it replaced anything",
+    "a journal line is written unredacted",
+    "the gate's journal append skips redaction",
+    "the journal's copy of the history skips redaction",
+    "a receipt's journal line skips redaction",
+    "a lease's journal line skips redaction",
+    "the state a transition writes skips redaction",
+    "the evidence copied into the ticket's folder skips redaction",
+    "daw report prints the credential",
+    "a run with full access starts without DAW_ISOLATED=1",
+    "the receipt dedupe compares the unredacted record with the redacted last line",
+)
+
+
+def test_111_every_rule_of_the_worker_identity_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_111 if r not in listed]
+    assert not missing, "rules of #111 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_111_the_worker_tests_reach_no_real_forge_and_no_model():
+    src = _source("test_worker_identity.py")
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex)["']""", src), \
+        "test_worker_identity.py runs a forge CLI or a model itself"
+    assert "from fakecli import FakeCLI" in src
+    assert "FakeCLI(tmp_path, monkeypatch)" in src
+    assert '"init", "-q", "--bare"' in src, "the push goes to a local bare repository"
+    assert not re.search("|".join(("ANTHROPIC" + "_API_KEY", "OPENAI" + "_API_KEY")), src)
