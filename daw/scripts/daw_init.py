@@ -7,6 +7,15 @@ deterministically, and is what the tests call — the same split as
 
     daw_init.py --repo . [--force]
     daw_init.py --repo . --family alone|family [--workspace <slug>] [--owners <@team>] [--force]
+    daw_init.py --repo . --tests yes
+
+Every run also proposes `tests.local`, the command DAW runs the project's
+tests with (#114), from the repository's files: `pyproject.toml`,
+`pytest.ini`, `setup.cfg` or `conftest.py` is pytest; `go.mod` is `go test`;
+a `package.json` with a `test` script is `npm test`. It prints the proposal
+and writes nothing; `--tests yes`, once the person confirmed it, adds it to
+`.daw/config.yml` (creating the file, or moving a `version: 1` one to
+`version: 2`). With no match it proposes nothing and says so.
 
 `--family family --workspace <slug>` records the workspace in the `## Repo
 family` section of AGENTS.md (the Field/Value table, Family and Workspace) and
@@ -145,6 +154,113 @@ def write_config(repo, force=False):
     return path
 
 
+# ── the test command (#114) ──────────────────────────────────────────────────
+
+PYTEST = {"command": "python3 -m pytest", "select": "{tests}",
+          "paths": ["tests/**", "**/test_*.py", "**/*_test.py"]}
+GO = {"command": "go test ./...", "select": "-run {tests}", "paths": ["**/*_test.go"]}
+NPM = {"command": "npm test --", "select": "{tests}", "paths": ["**/*.test.*", "**/*.spec.*"]}
+
+
+def propose_tests(repo):
+    """`(tests.local, why)` read from the repository's files, or `(None, None)`."""
+    for name in ("pyproject.toml", "pytest.ini", "setup.cfg", "conftest.py"):
+        if os.path.isfile(os.path.join(repo, name)):
+            return PYTEST, name
+    if os.path.isfile(os.path.join(repo, "go.mod")):
+        return GO, "go.mod"
+    try:
+        with open(os.path.join(repo, "package.json"), encoding="utf-8") as fh:
+            pkg = json.load(fh)
+    except (OSError, ValueError, UnicodeDecodeError):
+        pkg = None
+    if isinstance(pkg, dict) and isinstance(pkg.get("scripts"), dict) \
+            and isinstance(pkg["scripts"].get("test"), str):
+        return NPM, "package.json's `test` script"
+    return None, None
+
+
+def render_tests(local):
+    return ("tests:\n  local:\n    command: %s\n    select: %s\n    paths: [%s]\n"
+            % (json.dumps(local["command"]), json.dumps(local["select"]),
+               ", ".join(json.dumps(p) for p in local["paths"])))
+
+
+def write_tests(repo, local):
+    """Add `tests.local` to `.daw/config.yml` and read it back. Returns its path."""
+    phase = _phase(repo)
+    if phase != "IDLE":
+        raise Refused("the pipeline is in %s, not IDLE: a ticket's settings do not change "
+                      "under it" % (phase or "an unreadable state"))
+    folder = os.path.join(repo, ".daw")
+    path = os.path.join(repo, daw_config.CONFIG)
+    for p in (folder, path):
+        if os.path.lexists(p) and (os.path.islink(p) or not _inside(repo, p)):
+            raise Refused("%s is a symlink; the settings are written in the repository itself"
+                          % os.path.relpath(p, repo))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = fh.read()
+    except FileNotFoundError:
+        old = None
+    if old is None:
+        text = HEADER + "version: 2\n" + render_tests(local)
+    else:
+        if re.search(r"^tests\s*:", old, re.MULTILINE):
+            raise Refused("%s already sets `tests`; edit it there" % daw_config.CONFIG)
+        text = re.sub(r"^version:\s*1\s*$", "version: 2", old, count=1, flags=re.MULTILINE)
+        text = text.rstrip("\n") + "\n" + render_tests(local)
+    os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        daw_config.load(repo)
+    except daw_config.Invalid:
+        if old is None:
+            os.remove(path)
+        else:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(old)
+        raise
+    return path
+
+
+def tests_main(repo):
+    local, _ = propose_tests(repo)
+    if local is None:
+        print("daw_init: nothing written: no test command to propose (no pyproject.toml, "
+              "pytest.ini, setup.cfg, conftest.py, go.mod or package.json `test` script). Set "
+              "`tests.local` in %s by hand." % daw_config.CONFIG, file=sys.stderr)
+        return 1
+    try:
+        write_tests(repo, local)
+    except (Refused, OSError) as why:
+        print("daw_init: nothing written: %s" % why, file=sys.stderr)
+        return 1
+    except daw_config.Invalid as why:
+        print("daw_init: %s left as it was: with `tests` it does not validate: %s"
+              % (daw_config.CONFIG, why), file=sys.stderr)
+        return 2
+    print("Wrote `tests.local` to %s: DAW runs `%s` (`daw test red|green <block>`)."
+          % (daw_config.CONFIG, local["command"]))
+    return 0
+
+
+def print_tests_proposal(repo):
+    local, why = propose_tests(repo)
+    if local is None:
+        print("No test command proposed: none of pyproject.toml, pytest.ini, setup.cfg, "
+              "conftest.py, go.mod or a package.json `test` script is here. Set `tests.local` "
+              "in %s by hand to have DAW run the tests." % daw_config.CONFIG)
+        return
+    print("Proposed, from %s, the command DAW runs the tests with (not written):" % why)
+    print("")
+    for line in render_tests(local).splitlines():
+        print("    " + line)
+    print("")
+    print("Confirm it with `daw_init.py --repo . --tests yes`, or set `tests.local` by hand.")
+
+
 # ── the family question (#100) ───────────────────────────────────────────────
 
 FAMILY_SECTION = re.compile(r"^##\s+Repo family\s*$", re.MULTILINE | re.IGNORECASE)
@@ -251,10 +367,14 @@ def main():
                     help="with --family family: the workspace, owner/repo or org/project/repo")
     ap.add_argument("--owners", default=None,
                     help="with --family family: who owns the workspace's .daw/config.yml")
+    ap.add_argument("--tests", choices=("yes",),
+                    help="write the proposed `tests.local` to .daw/config.yml (once confirmed)")
     ap.add_argument("--force", action="store_true",
                     help="replace an existing .daw/config.yml, or `## Repo family` section")
     args = ap.parse_args()
     repo = os.path.abspath(args.repo)
+    if args.tests:
+        return tests_main(repo)
     if args.family:
         return family_main(repo, args.family, args.workspace, args.owners, args.force)
     try:
@@ -280,6 +400,7 @@ def main():
               "It is yours to run; DAW does not run it.")
     else:
         print("openspec/ is already here: left as it is.")
+    print_tests_proposal(repo)
     return 0
 
 

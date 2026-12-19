@@ -501,6 +501,59 @@ def test_c6_a_green_receipt_edited_by_hand_is_not_one(project):
     assert code == 2 and any("❌" in r and "Block 1" in r for r in rows), rows
 
 
+# ── /daw-init proposes `tests.local`, and writes it only when confirmed ─────
+
+INIT = os.path.join(SCRIPTS, "daw_init.py")
+
+
+def init(repo, *argv):
+    return subprocess.run([sys.executable, INIT, "--repo", str(repo), *argv],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def _load(repo):
+    sys.path.insert(0, SCRIPTS)
+    import daw_config
+    return daw_config.load(str(repo))
+
+
+@pytest.mark.parametrize("files,command,select,path", [
+    ({"pyproject.toml": "[project]\nname = 'x'\n"}, "python3 -m pytest", "{tests}", "tests/**"),
+    ({"go.mod": "module x\n"}, "go test ./...", "-run {tests}", "**/*_test.go"),
+    ({"package.json": json.dumps({"scripts": {"test": "jest"}})}, "npm test --", "{tests}",
+     "**/*.test.*"),
+])
+def test_init_proposes_tests_local_and_writes_it_on_yes(tmp_path, monkeypatch, files, command,
+                                                        select, path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "p"
+    repo.mkdir()
+    for rel, text in files.items():
+        write(repo, rel, text)
+    r = init(repo)
+    assert r.returncode == 0, r.stderr
+    assert command in r.stdout and "--tests yes" in r.stdout
+    assert "tests" not in (_load(repo) or {}), "the proposal was written without a yes"
+    r = init(repo, "--tests", "yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    local = _load(repo)["tests"]["local"]
+    assert local["command"] == command and local["select"] == select
+    assert path in local["paths"]
+
+
+def test_init_proposes_nothing_without_a_known_runner(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "p"
+    repo.mkdir()
+    write(repo, "package.json", json.dumps({"scripts": {"build": "tsc"}}))
+    r = init(repo)
+    assert r.returncode == 0
+    assert "no test command" in r.stdout.lower()
+    r = init(repo, "--tests", "yes")
+    assert r.returncode == 1
+    assert "tests" not in (_load(repo) or {})
+
+
 # ── C7: every rule has a fault the suite catches ─────────────────────────────
 
 def _mutations():
