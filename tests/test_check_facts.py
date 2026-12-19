@@ -206,3 +206,92 @@ def test_c1_a_checkout_that_is_not_a_repository_could_not_check(tmp_path, gitenv
     rc, data, _ = run(tmp_path, empty, section(quote("FACT-01", "a.py", 1, "x = 1")))
     assert rc == 2 and data["ok"] is False and data["commit"] is None
     assert fact(data, "FACT-01")["state"] == "unverified"
+
+
+# ── C2: an absent text, and its control search ─────────────────────────────
+
+def absent(fid, text, where, control, supports="C2"):
+    return "- %s absent supports: %s\n  text: `%s`\n  in: %s\n  control: `%s`" % (
+        fid, supports, text, where, control)
+
+
+TREE = {
+    "app/a.py": "import subprocess\nsubprocess.run(['ls'])\n",
+    "app/b.py": "import os\nos.system('ls')\n",
+    "lib/c.py": "import os\nos.system('pwd')\nos.system('id')\n",
+    "docs/x.md": "os.system is never called\n",
+}
+
+
+def test_c2_an_absent_text_that_appears_is_found_with_every_place(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "os.system(", "app/, lib", "import")))
+    assert rc == 1 and data["ok"] is False
+    f = fact(data, "FACT-01")
+    assert f["state"] == "refuted" and f["code"] == "E-FOUND"
+    assert f["found"] == [{"file": "app/b.py", "line": 2}, {"file": "lib/c.py", "line": 2},
+                          {"file": "lib/c.py", "line": 3}]
+    assert codes(data) == ["E-FOUND"]
+    for place in ("app/b.py:2", "lib/c.py:2", "lib/c.py:3"):
+        assert place in data["errors"][0]["message"]
+
+
+def test_c2_a_control_that_matches_nothing_is_control(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "eval(", "app/", "never_written(")))
+    assert rc == 1
+    f = fact(data, "FACT-01")
+    assert f["state"] == "refuted" and f["code"] == "E-CONTROL" and f["found"] == []
+    assert codes(data) == ["E-CONTROL"]
+
+
+def test_c2_found_and_control_are_both_reported_the_first_is_the_code(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "os.system(", "lib", "never_written(")))
+    assert rc == 1
+    assert fact(data, "FACT-01")["code"] == "E-FOUND"
+    assert codes(data) == ["E-FOUND", "E-CONTROL"]
+
+
+def test_c2_an_absent_that_holds_says_where_it_looked_never_nobody(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    text = section(absent("FACT-01", "os.system(", "app/a.py", "subprocess.run("))
+    rc, data, _ = run(tmp_path, repo, text)
+    assert rc == 0 and data["ok"] is True
+    f = fact(data, "FACT-01")
+    assert f["state"] == "confirmed" and f["code"] is None and f["found"] == []
+    rc, _, r = run(tmp_path, repo, text, as_json=False)
+    assert rc == 0
+    assert "this text does not appear in app/a.py" in r.stdout
+    assert "nobody" not in r.stdout.lower()
+
+
+def test_c2_the_search_is_literal_never_a_regular_expression(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"a.py": "x = 'a.c'\nimport os\n"})
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "a.*", "a.py", "import os")))
+    assert rc == 0, data
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "abc", "a.py", "a.c")))
+    assert rc == 0, data
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "x = 'a.c'", "a.py", "import os")))
+    assert rc == 1 and fact(data, "FACT-01")["code"] == "E-FOUND"
+
+
+def test_c2_a_place_to_look_that_is_not_in_head_is_no_file(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, TREE)
+    rc, data, _ = run(tmp_path, repo, section(absent("FACT-01", "eval(", "nowhere/", "import")))
+    assert rc == 1 and fact(data, "FACT-01")["code"] == "E-NO-FILE"
+
+
+def test_c2_a_binary_file_is_skipped_and_named(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/a.py": "import os\n", "app/blob.bin": b"\x00\x01os.system(\n"})
+    rc, data, r = run(tmp_path, repo, section(absent("FACT-01", "os.system(", "app", "import os")),
+                      as_json=False)
+    assert rc == 0, r.stdout
+    assert "app/blob.bin, binary" in r.stdout
