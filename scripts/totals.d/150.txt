@@ -1,0 +1,3 @@
+# #150: check_facts.py checks a text's facts about the code against HEAD.
+# The suite checks that every script compiles, one check each: daw/scripts/check_facts.py is one more.
+checks source-integrity +1

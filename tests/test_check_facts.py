@@ -1,0 +1,208 @@
+"""#150: `daw/scripts/check_facts.py` checks a text's facts about the code
+against the files of the checkout's `HEAD` commit.
+
+Every test builds a small repository in `tmp_path` (fixed author, committer and
+dates, the global and system git config isolated), runs the script as a
+subprocess with the interpreter running the suite, and reads its exit code and
+its JSON. No network, no model, no forge.
+"""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "daw", "scripts", "check_facts.py")
+
+
+@pytest.fixture()
+def gitenv(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n[safe]\n\tbareRepository = explicit\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
+                       ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t"),
+                       ("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z"),
+                       ("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")):
+        monkeypatch.setenv(var, value)
+    return home
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def make_repo(root, files, links=None, uncommitted=None):
+    """A repository at `root` with `files` committed, and its HEAD."""
+    root.mkdir(parents=True, exist_ok=True)
+    git(root, "init", "-q", "-b", "main")
+    for rel, body in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            path.write_bytes(body)
+        else:
+            path.write_text(body, encoding="utf-8")
+    for rel, target in (links or {}).items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, path)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "fixture")
+    for rel, body in (uncommitted or {}).items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    return git(root, "rev-parse", "HEAD")
+
+
+def section(*items, title="Facts about the code", level=2):
+    return "# A Spec\n\nSome prose.\n\n%s %s\n\n%s\n\n## Next\n\nMore prose.\n" % (
+        "#" * level, title, "\n".join(items))
+
+
+def run(tmp_path, repo, text, *args, as_json=True, script=SCRIPT):
+    path = tmp_path / "text.md"
+    path.write_text(text, encoding="utf-8")
+    argv = [sys.executable, str(script), "--text", str(path), "--checkout", str(repo), *args]
+    if as_json:
+        argv.append("--json")
+    r = subprocess.run(argv, capture_output=True, text=True)
+    data = json.loads(r.stdout) if as_json and r.stdout.strip() else None
+    return r.returncode, data, r
+
+
+def fact(data, fid):
+    return next(f for f in data["facts"] if f["id"] == fid)
+
+
+def codes(data):
+    return [e["code"] for e in data["errors"]]
+
+
+CODE = "import os\n\n\ndef main(argv=None):\n    return 0\n"
+
+
+def quote(fid, file, line, text, supports="C1"):
+    return "- %s quote supports: %s\n  file: %s\n  line: %s\n  text: `%s`" % (
+        fid, supports, file, line, text)
+
+
+# ── C1: a quote is confirmed, moved, missing or ambiguous ──────────────────
+
+def test_c1_a_quote_at_its_line_is_confirmed(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    sha = make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 4, "def main(argv=None):")))
+    assert rc == 0, data
+    assert data["format"] == 1 and data["commit"] == sha and data["ok"] is True
+    f = fact(data, "FACT-01")
+    assert f["state"] == "confirmed" and f["code"] is None
+    assert f["kind"] == "quote" and f["supports"] == ["C1"]
+    assert f["found"] == [{"file": "app/main.py", "line": 4}]
+    assert data["errors"] == []
+
+
+def test_c1_a_quote_once_at_another_line_is_moved_and_passes(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 1, "def main(argv=None):")))
+    assert rc == 0, data
+    assert data["ok"] is True
+    f = fact(data, "FACT-01")
+    assert f["state"] == "moved" and f["code"] is None
+    assert f["found"] == [{"file": "app/main.py", "line": 4}]
+
+
+def test_c1_a_quote_not_in_the_file_is_no_text_and_exit_1(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 4, "def run(argv):")))
+    assert rc == 1, data
+    assert data["ok"] is False
+    f = fact(data, "FACT-01")
+    assert f["state"] == "refuted" and f["code"] == "E-NO-TEXT" and f["found"] == []
+    assert codes(data) == ["E-NO-TEXT"]
+    assert data["errors"][0]["id"] == "FACT-01"
+
+
+def test_c1_a_quote_twice_and_not_at_its_line_is_ambiguous_and_exit_1(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE + "\n\ndef main(argv=None):\n    return 1\n"})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 2, "def main(argv=None):")))
+    assert rc == 1, data
+    f = fact(data, "FACT-01")
+    assert f["state"] == "refuted" and f["code"] == "E-AMBIGUOUS"
+    assert f["found"] == [{"file": "app/main.py", "line": 4}, {"file": "app/main.py", "line": 8}]
+
+
+def test_c1_a_quote_at_its_line_and_elsewhere_too_is_confirmed(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE + "\n\ndef main(argv=None):\n    return 1\n"})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 8, "def main(argv=None):")))
+    assert rc == 0, data
+    assert fact(data, "FACT-01")["state"] == "confirmed"
+
+
+def test_c1_a_quote_of_a_file_not_in_head_is_no_file(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/other.py", 4, "def main(")))
+    assert rc == 1, data
+    assert fact(data, "FACT-01")["code"] == "E-NO-FILE"
+
+
+def test_c1_the_text_report_names_each_fact_and_the_verdict(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, _, r = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 1, "def main(argv=None):")),
+                   as_json=False)
+    assert rc == 0
+    assert "FACT-01" in r.stdout and "moved" in r.stdout and "app/main.py:4" in r.stdout
+
+
+def test_c1_a_missing_section_could_not_check_and_exit_2(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    rc, data, _ = run(tmp_path, repo, "# A Spec\n\nNo facts here.\n")
+    assert rc == 2 and data["ok"] is False
+    assert codes(data) == ["E-SECTION"]
+
+
+def test_c1_a_malformed_item_is_form_and_exit_2_with_the_facts_unverified(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE})
+    text = section(quote("FACT-01", "app/main.py", 4, "def main(argv=None):"),
+                   quote("FACT-02", "app/main.py", "four", "def main(argv=None):"),
+                   quote("FACT-1", "app/main.py", 4, "def main(argv=None):"),
+                   quote("FACT-01", "app/main.py", 4, "def main(argv=None):"))
+    rc, data, _ = run(tmp_path, repo, text)
+    assert rc == 2 and data["ok"] is False
+    assert codes(data) == ["E-FORMAT", "E-ID", "E-ID"]
+    assert {f["id"]: f["state"] for f in data["facts"]} == {"FACT-01": "unverified",
+                                                           "FACT-02": "unverified"}
+
+
+def test_c1_head_is_read_never_the_working_tree(tmp_path, gitenv):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"app/main.py": CODE}, uncommitted={"app/main.py": "def run(argv):\n"})
+    rc, data, _ = run(tmp_path, repo, section(quote("FACT-01", "app/main.py", 1, "def run(argv):")))
+    assert rc == 1, data
+    assert fact(data, "FACT-01")["code"] == "E-NO-TEXT"
+
+
+def test_c1_a_checkout_that_is_not_a_repository_could_not_check(tmp_path, gitenv):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    rc, data, _ = run(tmp_path, empty, section(quote("FACT-01", "a.py", 1, "x = 1")))
+    assert rc == 2 and data["ok"] is False and data["commit"] is None
+    assert fact(data, "FACT-01")["state"] == "unverified"
