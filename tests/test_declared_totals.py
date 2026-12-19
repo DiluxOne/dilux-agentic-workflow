@@ -225,3 +225,90 @@ def test_c2_an_addition_nobody_declared_fails_too(tmp_path):
     run = run_suite(root)
     assert run.returncode != 0, run.stdout
     assert "bad unit beta ran 4 checks and is pinned to 2" in run.stdout, run.stdout
+
+
+# ── C3: a declared removal passes, and says what and why ────────────────────
+# Each rule is a function of the reader it judges, so C5 can hand it the reader
+# with the rule's fault applied and see it fail.
+
+def refused(root, declaration, name="203.txt"):
+    (root / "scripts" / "totals.d" / name).write_text(declaration, encoding="utf-8")
+    out = totals(root)
+    return out
+
+
+def rule_a_declared_removal_passes(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "declared", reader=reader)
+    edit(root / "scripts" / "verify_install.sh", 'ok "alpha-2"\n', "")
+    write_mutate(root / "scripts" / "mutate.py", BASE_MUTATIONS[:-1])
+    (root / "scripts" / "totals.d" / "203.txt").write_text(
+        '# #203: one check and one fault retired\n'
+        'checks alpha -1 "alpha-2, which asserted what alpha-1 does": a duplicate\n'
+        'mutations -1 "the third fault": the code it broke was deleted\n', encoding="utf-8")
+    out = totals(root)
+    assert out.returncode == 0, out.stderr
+    assert declared(out.stdout) == {"mutations": 2, "checks": 4, "units": {"alpha": 2, "beta": 2}}
+    run = run_suite(root)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "ok all 4 checks ran" in run.stdout and "ok 2 mutations" in run.stdout, run.stdout
+
+
+def rule_a_removal_needs_its_reason(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "no-reason", reader=reader)
+    for line in ('checks alpha -1 "alpha-2"\n', 'checks alpha -1 "alpha-2":\n',
+                 'checks alpha -1 "alpha-2":   \n', 'checks alpha -1\n'):
+        out = refused(root, "# a comment\n" + line)
+        assert out.returncode == 2, (line, out.stdout)
+        assert "totals.d/203.txt:2" in out.stderr, (line, out.stderr)
+
+
+def rule_a_removal_needs_its_name(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "no-name", reader=reader)
+    for line in ('checks alpha -1 "": a duplicate\n', 'checks alpha -1 " ": a duplicate\n',
+                 'mutations -1 "": the code is gone\n', "checks alpha -1: a duplicate\n"):
+        out = refused(root, line)
+        assert out.returncode == 2, (line, out.stdout)
+        assert "totals.d/203.txt:1" in out.stderr, (line, out.stderr)
+
+
+def rule_a_removed_mutation_is_gone_from_the_list(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "still-listed", reader=reader)
+    out = refused(root, 'mutations -1 "the second fault": no longer needed\n')
+    assert out.returncode == 2, out.stdout
+    assert "totals.d/203.txt:1" in out.stderr and "still in" in out.stderr, out.stderr
+
+
+def rule_no_pin_goes_below_zero(tmp_path, reader=READER):
+    root = fixture_repo(tmp_path, "negative", reader=reader)
+    out = refused(root, 'checks beta -3 "every beta check": the unit is gone\n')
+    assert out.returncode == 2, out.stdout
+    assert "totals.d/203.txt:1" in out.stderr and "below zero" in out.stderr, out.stderr
+
+
+def test_c3_a_declared_removal_passes(tmp_path):
+    rule_a_declared_removal_passes(tmp_path)
+
+
+def test_c3_a_removal_without_its_reason_is_refused(tmp_path):
+    rule_a_removal_needs_its_reason(tmp_path)
+
+
+def test_c3_a_removal_without_its_name_is_refused(tmp_path):
+    rule_a_removal_needs_its_name(tmp_path)
+
+
+def test_c3_a_mutation_declared_removed_and_still_listed_is_refused(tmp_path):
+    rule_a_removed_mutation_is_gone_from_the_list(tmp_path)
+
+
+def test_c3_a_removal_below_zero_is_refused(tmp_path):
+    rule_no_pin_goes_below_zero(tmp_path)
+
+
+def test_c3_the_refusal_stops_the_suite_before_any_check(tmp_path):
+    root = fixture_repo(tmp_path)
+    (root / "scripts" / "totals.d" / "203.txt").write_text('checks alpha -1 "alpha-2"\n')
+    run = run_suite(root)
+    assert run.returncode == 2, run.stdout
+    assert "ok " not in run.stdout, run.stdout
+    assert "totals.d/203.txt:1" in run.stderr, run.stderr
