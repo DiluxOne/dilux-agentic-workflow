@@ -18,6 +18,15 @@ and writes nothing; `--tests yes`, once the person confirmed it, adds it to
 `.daw/config.yml` (creating the file, or moving a `version: 1` one to
 `version: 2`). With no match it proposes nothing and says so.
 
+With it comes `tests.coverage` (#155) when the coverage tool is recognised:
+`pytest-cov` named in `pyproject.toml`, `setup.cfg`, `requirements*.txt` or
+`tox.ini` adds `--cov --cov-branch --cov-report=xml:coverage.xml` to the
+command and proposes `coverage.xml` in Cobertura; a coverage provider in
+`package.json` (`@vitest/coverage-*`, jest's `collectCoverage`, `c8`, `nyc`)
+proposes `coverage/lcov.info` in LCOV, with `--coverage` and the lcov reporter
+added for vitest and jest. Floor 90. Nothing for a tool it does not recognise
+(Go's cover profile is neither format), and it never installs anything.
+
 `--registry` creates the ticket registry (#106), the branch `daw/tickets` on
 the registry's remote (this repository's origin, or the workspace's in a
 family), when it is missing: an orphan commit holding `daw/tickets/README.md`,
@@ -191,14 +200,82 @@ def propose_tests(repo):
     return None, None
 
 
-def render_tests(local):
-    return ("tests:\n  local:\n    command: %s\n    select: %s\n    paths: [%s]\n"
+# ── the coverage report (#155) ───────────────────────────────────────────────
+
+PYTEST_COV = " --cov --cov-branch --cov-report=xml:coverage.xml"
+VITEST_COV = " --coverage --coverage.reporter=lcov"
+JEST_COV = " --coverage --coverageReporters=lcov"
+
+
+def _names_pytest_cov(repo):
+    names = ["pyproject.toml", "setup.cfg", "tox.ini"]
+    try:
+        names += sorted(n for n in os.listdir(repo) if re.match(r"^requirements.*\.txt$", n))
+    except OSError:
+        pass
+    for name in names:
+        try:
+            with open(os.path.join(repo, name), encoding="utf-8", errors="replace") as fh:
+                if re.search(r"\bpytest[-_]cov\b", fh.read(), re.IGNORECASE):
+                    return name
+        except OSError:
+            continue
+    return None
+
+
+def propose_coverage(repo, local):
+    """`(tests.local, tests.coverage, why)`: the command with the coverage flags
+    the recognised tool needs, and the report it then writes; `(local, None,
+    None)` for a tool it does not recognise. It installs nothing."""
+    if local is None:
+        return None, None, None
+    if local is PYTEST:
+        why = _names_pytest_cov(repo)
+        if why:
+            return (dict(local, command=local["command"] + PYTEST_COV),
+                    {"report": "coverage.xml", "format": "cobertura", "floor": 90},
+                    "pytest-cov in %s" % why)
+        return local, None, None
+    if local is NPM:
+        try:
+            with open(os.path.join(repo, "package.json"), encoding="utf-8") as fh:
+                pkg = json.load(fh)
+        except (OSError, ValueError, UnicodeDecodeError):
+            return local, None, None
+        deps = {}
+        for key in ("dependencies", "devDependencies"):
+            if isinstance(pkg.get(key), dict):
+                deps.update(pkg[key])
+        script = str((pkg.get("scripts") or {}).get("test") or "")
+        jest = pkg.get("jest") if isinstance(pkg.get("jest"), dict) else {}
+        lcov = {"report": "coverage/lcov.info", "format": "lcov", "floor": 90}
+        vitest = [d for d in deps if d.startswith("@vitest/coverage-")]
+        if vitest:
+            return dict(local, command=local["command"] + VITEST_COV), lcov, vitest[0]
+        if jest.get("collectCoverage") is True:
+            return (dict(local, command=local["command"] + JEST_COV), lcov,
+                    "jest's `collectCoverage`")
+        for tool in ("c8", "nyc"):
+            if tool in deps or re.search(r"(^|\s)%s(\s|$)" % tool, script):
+                # They wrap the runner inside the script, so the reporter is
+                # theirs to set there (`--reporter=lcov`): the command stays.
+                return local, lcov, "%s (run it with `--reporter=lcov`)" % tool
+    return local, None, None
+
+
+def render_tests(local, coverage=None):
+    text = ("tests:\n  local:\n    command: %s\n    select: %s\n    paths: [%s]\n"
             % (json.dumps(local["command"]), json.dumps(local["select"]),
                ", ".join(json.dumps(p) for p in local["paths"])))
+    if coverage:
+        text += ("  coverage:\n    report: %s\n    format: %s\n    floor: %d\n"
+                 % (json.dumps(coverage["report"]), coverage["format"], coverage["floor"]))
+    return text
 
 
-def write_tests(repo, local):
-    """Add `tests.local` to `.daw/config.yml` and read it back. Returns its path."""
+def write_tests(repo, local, coverage=None):
+    """Add `tests.local` (and `tests.coverage`, when given) to `.daw/config.yml`
+    and read it back. Returns its path."""
     phase = _phase(repo)
     if phase != "IDLE":
         raise Refused("the pipeline is in %s, not IDLE: a ticket's settings do not change "
@@ -215,12 +292,12 @@ def write_tests(repo, local):
     except FileNotFoundError:
         old = None
     if old is None:
-        text = HEADER + "version: 2\n" + render_tests(local)
+        text = HEADER + "version: 2\n" + render_tests(local, coverage)
     else:
         if re.search(r"^tests\s*:", old, re.MULTILINE):
             raise Refused("%s already sets `tests`; edit it there" % daw_config.CONFIG)
         text = re.sub(r"^version:\s*1\s*$", "version: 2", old, count=1, flags=re.MULTILINE)
-        text = text.rstrip("\n") + "\n" + render_tests(local)
+        text = text.rstrip("\n") + "\n" + render_tests(local, coverage)
     os.makedirs(folder, exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
@@ -243,8 +320,9 @@ def tests_main(repo):
               "pytest.ini, setup.cfg, conftest.py, go.mod or package.json `test` script). Set "
               "`tests.local` in %s by hand." % daw_config.CONFIG, file=sys.stderr)
         return 1
+    local, coverage, _ = propose_coverage(repo, local)
     try:
-        write_tests(repo, local)
+        write_tests(repo, local, coverage)
     except (Refused, OSError) as why:
         print("daw_init: nothing written: %s" % why, file=sys.stderr)
         return 1
@@ -254,6 +332,10 @@ def tests_main(repo):
         return 2
     print("Wrote `tests.local` to %s: DAW runs `%s` (`daw test red|green <block>`)."
           % (daw_config.CONFIG, local["command"]))
+    if coverage:
+        print("Wrote `tests.coverage`: `daw test green` reads `%s` (%s) and VERIFY holds the "
+              "change's lines to %d%% (F-VER-08)." % (coverage["report"], coverage["format"],
+                                                      coverage["floor"]))
     return 0
 
 
@@ -264,11 +346,19 @@ def print_tests_proposal(repo):
               "conftest.py, go.mod or a package.json `test` script is here. Set `tests.local` "
               "in %s by hand to have DAW run the tests." % daw_config.CONFIG)
         return
+    local, coverage, cov_why = propose_coverage(repo, local)
     print("Proposed, from %s, the command DAW runs the tests with (not written):" % why)
+    if coverage:
+        print("and the coverage report it writes, from %s, which VERIFY measures (F-VER-08):"
+              % cov_why)
     print("")
-    for line in render_tests(local).splitlines():
+    for line in render_tests(local, coverage).splitlines():
         print("    " + line)
     print("")
+    if not coverage:
+        print("No coverage report proposed: no coverage tool DAW recognises (pytest-cov, "
+              "@vitest/coverage-*, jest's collectCoverage, c8, nyc), so coverage stays the "
+              "model's report, not measured. Set `tests.coverage` by hand to measure it.")
     print("Confirm it with `daw_init.py --repo . --tests yes`, or set `tests.local` by hand.")
 
 

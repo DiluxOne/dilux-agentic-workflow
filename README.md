@@ -136,7 +136,11 @@ DAW does not scan your code. It runs your tests only through the command your pr
 (`tests.local` in `.daw/config.yml`): `daw test red <block>` shows a block's tests exist and fail
 before its code is written, which the pre hook asks for, and `daw test green <block>` shows they and
 the whole suite pass, which VERIFY asks for (F-VER-07) and calls stale once a production file
-changes after it. Coverage and the counts are still the model's report: the `tests` receipt says
+changes after it. With `tests.coverage` naming the report that command writes (LCOV or
+Cobertura), `daw test green` also measures coverage: VERIFY (F-VER-08) holds the lines the change
+adds or changes to a floor (90% by default) and the total to the merge base's, and refuses a report
+of files that changed since. Without it, coverage is the model's report, and the verdict says it
+was not measured. The counts are still the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
 identified, three coverage numbers against a floor quoted from your project, every skip explained.
 The `sast` receipt says the report judged every catalogued category, located what it found, and did
