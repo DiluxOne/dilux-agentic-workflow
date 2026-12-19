@@ -250,3 +250,60 @@ def test_c3_the_lease_is_measured_from_the_heartbeat_by_the_takers_clock():
     # The settings move it.
     assert daw_lease.orphaned(owner, hb, hb + 11 * 60, Procs(), "host-b", 10, 0)
     assert daw_lease.orphaned(owner, hb, hb + 10 * 60, Procs(), "host-b", 10, 0) is None
+
+
+# ── C4: an orphan is taken over, its leftovers saved as a checkpoint first ───
+
+def journal_on_origin(origin):
+    text = git(origin, "show", "%s:daw/tickets/FEAT-007/journal.jsonl" % BRANCH)
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def test_c4_take_orphan_checkpoints_the_leftovers_and_records_the_attempt(
+        tmp_path, env, monkeypatch):
+    origin, a, b = two_machines(tmp_path)
+    clock = Clock()
+    take_as_a(a, monkeypatch, clock() - 2 * HOUR)
+    # B's worktree of the ticket holds work nobody committed.
+    git(b, "checkout", "-q", "-b", BRANCH, "origin/" + BRANCH)
+    (b / "README.md").write_text("# project, half edited\n")
+    (b / "notes.md").write_text("where I was\n")
+    live(b, "session-b")
+
+    # Without --orphan, the refusal names the remedy.
+    with pytest.raises(daw_lease.Refused, match="daw take --orphan FEAT-007") as refused:
+        daw_lease.take(str(b), TICKET, "session-b", now=clock(), proc=Procs(), host="host-b",
+                       spawn=None)
+    assert "It is orphaned" in str(refused.value)
+    assert git(b, "status", "--porcelain") != ""
+
+    said = daw_lease.take(str(b), TICKET, "session-b", orphan=True, now=clock(), proc=Procs(),
+                          host="host-b", spawn=None)
+    assert "taken over" in said
+    log = git(origin, "log", "--format=%s", "-2", BRANCH).splitlines()
+    assert log[0].endswith("take FEAT-007 (session-b)")
+    assert log[1] == "chore(daw): checkpoint of FEAT-007 left by session-a"
+    checkpoint = git(origin, "show", "--name-only", "--format=", "%s~1" % BRANCH).splitlines()
+    assert set(checkpoint) == {"README.md", "notes.md"}
+    assert git(b, "status", "--porcelain") == ""
+    attempts = [r for r in journal_on_origin(origin) if r.get("kind") == "attempt"]
+    assert len(attempts) == 1
+    assert attempts[0]["previous_owner"]["session"] == "session-a"
+    assert "older than the lease of 30 minutes plus 5" in attempts[0]["reason"]
+    assert origin_state(origin)["owner"]["session"] == "session-b"
+    assert origin_state(origin)["owner"]["host"] == "host-b"
+    # The heartbeat moved on from A's: B's beat is a fast-forward of it.
+    beats = git(origin, "log", "--format=%s", "refs/daw/heartbeat/" + TICKET).splitlines()
+    assert beats == ["daw heartbeat FEAT-007 session=session-b",
+                     "daw heartbeat FEAT-007 session=session-a"]
+
+
+def test_c4_a_clean_worktree_takes_over_with_no_checkpoint(tmp_path, env, monkeypatch):
+    origin, a, b = two_machines(tmp_path)
+    clock = Clock()
+    take_as_a(a, monkeypatch, clock() - 2 * HOUR)
+    live(b, "session-b")
+    daw_lease.take(str(b), TICKET, "session-b", orphan=True, now=clock(), proc=Procs(),
+                   host="host-b", spawn=None)
+    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
+    assert not any("checkpoint" in s for s in log), log
