@@ -26,12 +26,21 @@ SHARDS = os.path.join(SCRIPTS, "suite_shards.py")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "verify.yml")
 
 
+# What the parts and the costs are asked through; each test asserts it exists
+# before it asks, so a tree without them fails on what it lacks.
+API = ("read_costs", "unit_weights", "part_items", "test_files", "guard_names", "GUARD_MARK",
+       "JOB_LIMIT_MINUTES", "WARN_FRACTION", "MINUTES_PER_CHECK", "SHARD_TARGET_MINUTES")
+
+
 def load_shards():
     sys.path.insert(0, SCRIPTS)
     try:
         import suite_shards
     finally:
         sys.path.pop(0)
+    missing = [name for name in API if not hasattr(suite_shards, name)]
+    assert not missing, "scripts/suite_shards.py has no %s: the suite is not split by measured " \
+        "time" % ", ".join(missing)
     return suite_shards
 
 
@@ -339,6 +348,7 @@ def test_c4_a_new_test_file_lands_in_one_part_by_itself(tmp_path):
 
 def test_c4_the_suite_lists_no_test_file():
     text = open(SUITE, encoding="utf-8").read()
+    assert "# ── parts: begin ──" in text and "# ── parts: end ──" in text, "the suite has no parts"
     block = text[text.index("# ── parts: begin ──"):text.index("# ── parts: end ──")]
     assert "--run-tests" in block
     assert not re.search(r"tests/test_\w+\.py", block), "the parts list test files by hand"
@@ -451,6 +461,7 @@ def test_c6_a_report_with_its_times_reads_back(tmp_path):
     p.write_text("shard: 1/2\nunits ran: a=1\nunit seconds: a=12\ntests ran: tests/t.py=3\n"
                  "test seconds: tests/t.py=1.5\nguards ran: g=0.2\njob seconds: 90\n")
     rep = load_shards().read_report(str(p))
+    assert isinstance(rep, dict), "the report reads back as %r, without its times" % (rep,)
     assert rep["unit seconds"] == {"a": 12} and rep["job seconds"] == 90
     assert rep["tests ran"] == {"tests/t.py": 3} and rep["guards ran"] == {"g": 0.2}
 

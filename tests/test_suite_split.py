@@ -129,6 +129,7 @@ def write_reports(tmp_path, n, drop=None, dup=None, off=None):
     ss = load_shards()
     table = ss.units()
     pins = dict(table)
+    assert hasattr(ss, "part_items"), "suite_shards.py cannot say what each part of tests/ runs"
     items = ss.part_items(table)
     paths = []
     for i, units in enumerate(ss.assign(table, n), 1):
@@ -448,6 +449,8 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     run, and the pull request links its `verify` run as the measurement."""
     ss = load_shards()
     limit = shard_job_limit()
+    for name in ("JOB_LIMIT_MINUTES", "WARN_FRACTION", "unit_weights"):
+        assert hasattr(ss, name), "suite_shards.py has no %s: shards are not weighed in minutes" % name
     assert ss.JOB_LIMIT_MINUTES == limit == 15
     assert limit * ss.WARN_FRACTION == 10
     table = ss.units()
@@ -471,7 +474,9 @@ def totals_without(tmp_path, issue):
     shutil.copytree(os.path.join(ROOT, "scripts", "totals.d"), scripts / "totals.d")
     shutil.copy(os.path.join(ROOT, "scripts", "suite_totals.py"), scripts / "suite_totals.py")
     shutil.copy(os.path.join(ROOT, "scripts", "mutate.py"), scripts / "mutate.py")
-    os.remove(scripts / "totals.d" / ("%s.txt" % issue))
+    declared = scripts / "totals.d" / ("%s.txt" % issue)
+    assert declared.is_file(), "scripts/totals.d/%s.txt declares nothing" % issue
+    os.remove(declared)
     out = subprocess.run([sys.executable, str(scripts / "suite_totals.py")], capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
