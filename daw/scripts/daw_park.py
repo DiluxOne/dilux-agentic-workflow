@@ -55,7 +55,9 @@ GOBACK = os.path.join(".daw-work", "goback-proposal.txt")
 # A review line that is a failure: `verifier:` or `arch:` followed by one of these.
 _REVIEW_LINE = re.compile(r"^[ \t]*[-*]?[ \t]*(verifier|arch)[ \t]*:(.*)$", re.IGNORECASE | re.MULTILINE)
 # The verdict is the value's first word: `FAIL`, `FAILED`, `REJECTED` or ❌.
-_FAILED_VERDICT = re.compile(r"^[\s*_`>\[(]*(❌|fail|reject)", re.IGNORECASE)
+# A whole word: `failover covered` or `rejects bad input` is no verdict.
+_FAILED_VERDICT = re.compile(r"^[\s*_`>\[(]*(❌|(?:fail|failed|failure|reject|rejected)\b)",
+                             re.IGNORECASE)
 _REVIEW_FILE = re.compile(r"^review-block-([0-9]+)\.md$")
 
 

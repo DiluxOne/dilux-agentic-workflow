@@ -5424,6 +5424,18 @@ MUTATIONS = [
      edit("daw/scripts/daw_park.py",
           "    if record_row:\n        _record_row(wt, ticket, reason)\n",
           "    if False:\n        _record_row(wt, ticket, reason)\n")),
+    ("a verdict word that only starts with fail is a failed round",
+     edit("daw/scripts/daw_park.py",
+          "(?:fail|failed|failure|reject|rejected)\\b)",
+          "(?:fail|failed|failure|reject|rejected))")),
+    ("an abandon leaves the ticket record's row parked",
+     edit("daw/scripts/transition.py",
+          "        _clear_parked_row(root, old_state or {}, state)\n",
+          "        pass\n")),
+    ("a repaired state leaves the ticket record's row at corrupt-state",
+     edit("daw/scripts/hook-gate.py",
+          "            clear_corrupt_row(args.state, _ticket)\n",
+          "            pass\n")),
     # #151: the family file's one reader, daw/scripts/families.py. Each rule
     # it holds has its fault here, and `tests/test_families.py` (`FAULTS`)
     # names the rules each one breaks and shows that the suite catches it.

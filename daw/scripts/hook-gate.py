@@ -398,12 +398,46 @@ def already_reported(state_path, reason):
     return False
 
 
+def _corrupt_row_marker(state_path, ticket):
+    return os.path.join(daw_state.root_of(state_path), ".daw-sessions",
+                        "corrupt-row-%s" % ticket)
+
+
 def record_corrupt_row(state_path, ticket):
     """`parked: corrupt-state` in the ticket record's row (#109), through
-    `daw_tickets`, the one writer. Bookkeeping: it never fails the hook."""
+    `daw_tickets`, the one writer. Bookkeeping: it never fails the hook. A
+    row that now says it leaves a marker, so the repair clears it again."""
     try:
         import daw_tickets
-        daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None, "corrupt-state")
+        said = daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None,
+                                      "corrupt-state")
+        if said is None:
+            marker = _corrupt_row_marker(state_path, ticket)
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("corrupt-state\n")
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def clear_corrupt_row(state_path, ticket):
+    """The state is legal again: the row this hook set to `corrupt-state`
+    shows what the state says now (its `parked` reason, or nothing). Once,
+    best effort: the marker goes whether or not the registry answered, so an
+    offline repository is not fetched on every tool call."""
+    marker = _corrupt_row_marker(state_path, ticket)
+    if not os.path.exists(marker):
+        return
+    try:
+        os.unlink(marker)
+    except OSError:
+        return
+    try:
+        with open(state_path, encoding="utf-8") as fh:
+            parked = json.load(fh).get("parked")
+        reason = parked.get("reason") if isinstance(parked, dict) else None
+        import daw_tickets
+        daw_tickets.set_parked(daw_state.root_of(state_path), ticket, None, reason)
     except Exception:                                         # noqa: BLE001
         pass
 
@@ -1007,6 +1041,10 @@ def main():
             refuse(args.dialect, corrupt_state_reason(exc, _ticket), corrupt=True)
         if reason:
             refuse(args.dialect, reason + STOP_AND_REPORT)
+        # Legal again: a row this hook said `corrupt-state` on says the
+        # state's own `parked` again (#109, review of #149).
+        if _ticket:
+            clear_corrupt_row(args.state, _ticket)
         # Block review rounds (#109): each new content of a failing
         # `.daw-work/review-block-N.md` is one round, and at
         # `limits.review-rounds` the ticket is parked. Bookkeeping: it never

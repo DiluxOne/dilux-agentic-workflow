@@ -609,6 +609,37 @@ def test_c7_a_corrupt_state_is_parked_corrupt_state_in_the_hook_the_report_and_t
     assert git(origin, "rev-list", "--count", "daw/tickets") == pushes
 
 
+def test_c7_a_repaired_state_clears_the_corrupt_state_row(tmp_path, env):
+    # Review of #149: the hook set the row to `corrupt-state` and nothing ever
+    # cleared it once the state was repaired.
+    origin, repo = open_ticket(tmp_path)
+    own_record(repo)
+    good = (repo / STATE).read_text()
+    (repo / STATE).write_text(json.dumps(dict(state(repo), phase="SOMEWHERE"), indent=2) + "\n")
+    post_hook(repo)
+    assert row(repo)["parked"] == "corrupt-state"
+    (repo / STATE).write_text(good)
+    r = post_hook(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "parked" not in row(repo), row(repo)
+    # Once: a later call pushes nothing more.
+    pushes = git(origin, "rev-list", "--count", "daw/tickets")
+    post_hook(repo)
+    assert git(origin, "rev-list", "--count", "daw/tickets") == pushes
+
+
+def test_c7_an_abandon_of_a_parked_ticket_clears_its_row(tmp_path, env):
+    # Review of #149: an abandon clears `parked` in the state, and the
+    # record's row kept saying `parked: question` for a dead ticket.
+    origin, repo = open_ticket(tmp_path)
+    own_record(repo)
+    assert daw(repo, "park", TICKET, "--question", "Which currency?").returncode == 0
+    assert row(repo)["parked"] == "question"
+    r = transition(repo, "--to", "IDLE", "--action", "abandon: wrong idea", "--write")
+    assert r.returncode == 0, r.stderr
+    assert "parked" not in row(repo), row(repo)
+
+
 def test_c7_a_park_shows_in_the_record_and_the_report_and_an_unpark_clears_them(
         tmp_path, env):
     origin, repo = open_ticket(tmp_path)
@@ -873,3 +904,16 @@ def test_the_replay_lets_the_end_of_a_parked_ticket_clear_it():
             dict(ended["history"][-1], action="pause: waiting")])
         with pytest.raises(vt.Block):
             vt._check_parked_journaled(paused, path)
+
+
+@pytest.mark.parametrize("text,failed", [
+    ("verifier: failover covered, PASS\n", False),
+    ("arch: rejects invalid input at the edge — PASS\n", False),
+    ("verifier: FAIL — nothing tested\n", True),
+    ("verifier: **FAILED**: AC-02\n", True),
+    ("arch: Rejected, it reaches into another module\n", True),
+    ("verifier: ❌ AC-02 untested\n", True),
+])
+def test_c2_a_failed_verdict_is_a_whole_word(text, failed):
+    # Review of #149: a bare prefix counted `failover covered, PASS` a failure.
+    assert (daw_park.review_failed(text) is not None) is failed

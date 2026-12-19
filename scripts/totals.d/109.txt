@@ -1,4 +1,4 @@
 # #109: machine-readable stops and retry limits. The faults of daw_park.py and of the parked-state, limit and unpark refusals in the hooks, transitions and validators.
-mutations +35
+mutations +38
 # The suite checks that every script compiles, one check each: daw/scripts/daw_park.py is one more.
 checks source-integrity +1

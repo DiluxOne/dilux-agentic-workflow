@@ -702,6 +702,7 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
                       "folder did not land: %s" % reason, file=sys.stderr)
                 sys.exit(2)
             after("done")
+        _clear_parked_row(root, old_state or {}, state)
     print(emitted)
     if args.write and vt is not None:
         # On stderr, like every note here: stdout is the state, and the box is
@@ -733,6 +734,24 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
               "because that is the door PreToolUse guards. It has NOT been written yet: copy "
               "the JSON into that Write. A shell redirect (`>`, tee, sed -i) bypasses the guard "
               "and is refused.", file=sys.stderr)
+
+
+def _clear_parked_row(root, old_state, new_state):
+    """An edge that clears `parked` without `daw unpark` (an abandon, #109)
+    clears the ticket record's row too, best effort: a dead ticket's row must
+    not say it waits on a person. A notice, never a failed transition."""
+    if not isinstance(old_state.get("parked"), dict) or new_state.get("parked") is not None:
+        return
+    ticket = old_state.get("ticket")
+    if not daw_state.ticket_id_ok(ticket):
+        return
+    try:
+        import daw_tickets
+        said = daw_tickets.set_parked(root, ticket, None, None)
+    except Exception as exc:                  # noqa: BLE001 — bookkeeping
+        said = "the ticket record's row was not updated (%s)" % exc
+    if said:
+        print("daw-transition: %s" % said, file=sys.stderr)
 
 
 def _snapshot(paths):
