@@ -13,14 +13,16 @@ callers, the transition gate (any edge forward out of CODE or VERIFY) and
 - the merge base the same as at approval: nothing came from the default
   branch, and only what the record already lists as stale is stale (a fact
   the branch's own commits moved is the branch's business, never re-judged);
-- a new merge base: check_facts runs again on the Spec at HEAD, and every fact
-  that held at approval and no longer holds is written back into the record
-  as `unverified`, with its ID and code, and returned;
+- a new merge base: check_facts runs again on the Spec, against that merge
+  base (the default branch the branch took, never HEAD, whose code the
+  branch's own blocks rewrite), and every fact that held at approval and no
+  longer holds is written back into the record as `unverified`, with its ID
+  and code, and returned;
 - no default branch to compare with: the facts could not be checked again,
   which is a refusal, never a pass.
 
 The record is never the verdict by itself: on a new base the list is
-recomputed from the Spec at HEAD, so clearing it by hand clears nothing.
+recomputed from the Spec at that base, so clearing it by hand clears nothing.
 
 A ticket whose Spec was approved before #152 (its `spec` receipts carry no
 `facts:` line) is not asked, nor one that never had a `spec` receipt with one
@@ -61,6 +63,40 @@ def merge_base(root):
     coverage gate finds it (`daw_coverage.merge_base`), or `(None, why)`."""
     import daw_coverage  # the one lookup of the merge base
     return daw_coverage.merge_base(root)
+
+
+def run_at(spec_path, root, commit):
+    """check_facts's run of the Spec's facts against `commit`, not HEAD.
+
+    The facts describe the code before the change, and CODE rewrites that
+    code: read at HEAD, a line the branch itself rewrote would read as drift.
+    Read at the new merge base, they see what the default branch changed and
+    nothing the branch did. check_facts reads its tree through `read_head`,
+    its one seam, which this points at `commit` for the one run."""
+    real = check_facts.read_head
+
+    def read_commit(checkout):
+        head, entries = real(checkout)
+        if head is None:
+            return head, entries
+        tree = check_facts.git(checkout, ["ls-tree", "-r", "-z", "--full-tree", commit])
+        if tree.returncode != 0:
+            return None, "git ls-tree could not list %s" % commit[:12]
+        entries = {}
+        for item in tree.stdout.split(b"\x00"):
+            if not item:
+                continue
+            meta, _, name = item.partition(b"\t")
+            mode, _, rest = meta.partition(b" ")
+            _, _, oid = rest.partition(b" ")
+            entries[name.decode("utf-8", "surrogateescape")] = (mode.decode(), oid.decode())
+        return commit, entries
+
+    check_facts.read_head = read_commit
+    try:
+        return check_facts.run(spec_path, root, check_facts.DEFAULT_SECTION)
+    finally:
+        check_facts.read_head = real
 
 
 def write_record(root, ticket, spec_rel, report, none=False, path=None):
@@ -112,7 +148,7 @@ def stale_facts(root, ticket):
 
     Raises CannotCheck when the record is missing or unreadable, when there is
     no default branch to compare with, or when check_facts cannot read the
-    Spec at HEAD."""
+    Spec's facts at the new merge base."""
     path = record_path(root, ticket)
     try:
         with open(path, encoding="utf-8") as fh:
@@ -134,17 +170,16 @@ def stale_facts(root, ticket):
     spec = data.get("spec") or ""
     if not check_facts.valid_path(spec):
         raise CannotCheck("the record names no Spec inside the checkout")
-    report = check_facts.run(os.path.join(root, *spec.split("/")), root,
-                             check_facts.DEFAULT_SECTION)
+    report = run_at(os.path.join(root, *spec.split("/")), root, base)
     form = [e for e in report.errors if e["code"] in check_facts.UNCHECKED
             and e["code"] != "E-PATH"]
     if form or report.commit is None:
         raise CannotCheck("the facts could not be checked again: check_facts cannot read %s "
-                          "at HEAD (%s)" % (spec, "; ".join(
-                              e["code"] for e in (form or report.errors)) or "no HEAD"))
+                          "at the merge base %s (%s)" % (spec, base[:12], "; ".join(
+                              e["code"] for e in (form or report.errors)) or "no commit"))
     # Every fact held at approval (F-SPEC-21 refuses a receipt otherwise), so
-    # every one of the sealed Spec's facts that does not hold now is stale:
-    # read from the Spec at HEAD, never from the record's own states.
+    # every one of the sealed Spec's facts that does not hold at the new base
+    # is stale: read from a new run, never from the record's own states.
     stale = [{"id": f["id"], "code": f["code"] or f["state"]} for f in report.facts
              if f["state"] not in HELD]
     for s in listed:

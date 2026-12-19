@@ -115,6 +115,24 @@ def test_c3_the_same_base_is_not_checked_again(tmp_path, gitenv):
     assert vt.facts_recheck_missing(str(repo), *edge("CODE", "VERIFY")) is None
 
 
+def test_c3_the_branch_rewriting_a_quoted_line_is_not_stale_when_it_takes_main(tmp_path, gitenv):
+    """The facts are about the code before the change: on a new base they are
+    read at that base (the default branch the branch took), never at HEAD,
+    so a line the branch itself rewrote is not drift."""
+    repo = approved(tmp_path)
+    (repo / "app" / "main.py").write_text(SF.CODE.replace("def main(argv=None):", "def go():"),
+                                          encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "the branch's own change")
+    git(repo, "checkout", "-q", "main")
+    (repo / "app" / "other.py").write_text("X = 1\n", encoding="utf-8")
+    git(repo, "add", "app/other.py")
+    git(repo, "commit", "-q", "-m", "main moves on elsewhere")
+    git(repo, "checkout", "-q", "work")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    assert facts_mod().stale_facts(str(repo), "T-1") == []
+    assert vt.facts_recheck_missing(str(repo), *edge("CODE", "VERIFY")) is None
+
+
 def test_c3_a_cleared_list_does_not_hide_a_stale_fact(tmp_path, gitenv):
     repo = approved(tmp_path)
     main_moves_on(repo, SF.CODE.replace("def main(argv=None):", "def run(argv):"))
