@@ -4673,6 +4673,55 @@ MUTATIONS = [
     ("Azure DevOps: boot: votes asking for changes are no longer called out",
      edit("daw/scripts/forge.py", '    if any(r["vote"] <= -5 for r in votes):',
           '    if False:')),
+    # ── The family's reads on Azure DevOps (#90) ──
+    ("Azure DevOps: the default branch `az repos show` names is replaced by a guessed main",
+     edit("daw/scripts/forge.py",
+          '        branch = _az_head(json.loads(out).get("defaultBranch")) if err is None else None',
+          '        branch = "main" if err is None else None')),
+    ("Azure DevOps: `az repos list` without --detect false, so az infers an organisation "
+     "from the cwd",
+     edit("daw/scripts/forge.py",
+          '                         "--detect", "false", "-o", "json"], cwd, LIST_TIMEOUT)',
+          '                         "-o", "json"], cwd, LIST_TIMEOUT)')),
+    ("Azure DevOps: a `repos list` entry with no name is skipped, so the sweep reads a "
+     "smaller project in green",
+     edit("daw/scripts/forge.py",
+          '            return _say(why, "az listed a repository of %s/%s with no name" % (org, project))',
+          "            continue")),
+    ("Azure DevOps: the zip export at the branch, not the commit the head named",
+     edit("daw/scripts/forge.py",
+          '                         "versionDescriptor.version=%s" % sha,\n'
+          '                         "versionDescriptor.versionType=commit",\n'
+          '                         "$format=zip"',
+          '                         "versionDescriptor.version=main",\n'
+          '                         "versionDescriptor.versionType=branch",\n'
+          '                         "$format=zip"')),
+    ("Azure DevOps: a zip member that escapes the scratch directory is unpacked",
+     edit("daw/scripts/forge.py",
+          "            if not _inside(root, info.filename):\n"
+          "                return _say(why, ESCAPE)\n",
+          "")),
+    ("Azure DevOps: a zip link is unpacked as a file",
+     edit("daw/scripts/forge.py",
+          "            if _zip_link(info):\n                continue\n", "")),
+    ("Azure DevOps: the zip's declared-size cap is gone, so a bomb is unpacked",
+     edit("daw/scripts/forge.py",
+          "        if sum(i.file_size for i in infos) > MAX_TREE_BYTES:",
+          "        if False:")),
+    ("Azure DevOps: a file read the forge could not make is an empty file again",
+     edit("daw/scripts/family_impact.py",
+          "        if got is forge.NO_VERDICT or got is forge.NO_COMMIT:\n"
+          "            return None,",
+          "        if got is forge.NO_VERDICT or got is forge.NO_COMMIT:\n"
+          "            files[path] = \"\"\n"
+          "            continue\n"
+          "            return None,")),
+    ("Azure DevOps: the sweep's Azure listing goes back to gh",
+     edit("daw/scripts/family_catalog.py",
+          "        names = forge.repos_of(org, why=why)",
+          "        names = sorted(n.strip() for n in (_gh(\"api\", \"orgs/%s/repos\" % org, "
+          "\"--paginate\", \"--jq\", \".[].name\") or \"\").splitlines() if n.strip()) "
+          "or forge.NO_VERDICT")),
     # ── The suite stops depending on the user's global git config (#124) ──
     #
     # Each test that reads its own bare remote back scopes
