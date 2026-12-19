@@ -459,6 +459,10 @@ Ninguno — el bloque crea una ruta nueva y no se apoya en codigo existente.
 **Logic**
 Implementa FR-01.
 
+**Runs it**
+- run by: la tabla de rutas de la app, que monta `app/routes/public.py` al arrancar.
+- dead if: el router no se monta, y `POST /tickets` responde 404 sin ningun error.
+
 **API contract**
 - Method + path: `POST /tickets`
 - Request: titulo (str), email (str)
@@ -477,7 +481,7 @@ Implementa FR-01.
 - 422 cuando el email tiene formato invalido.
 
 **Required tests**
-- [ ] test_form_visible — validates AC-01
+- [ ] test_form_visible — validates AC-01, entry point: abre el formulario en la app corriendo
 - [ ] test_campo_faltante_devuelve_400 — validates AC-02, campo requerido faltante
 - [ ] test_email_invalido_devuelve_422 — email con formato invalido
 

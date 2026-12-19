@@ -306,3 +306,82 @@ def test_c2_a_declared_fact_no_block_cites_fails_naming_it(tmp_path, gitenv):
     r, refused = validate(repo, spec(facts, cites="FACT-01"))
     rows = refused_by(refused, "F-SPEC-25")
     assert r.returncode == 2 and rows and "FACT-02" in rows[0], r.stdout[-1500:]
+
+
+# ── C5: a block that adds a piece says what runs it ──────────────────────────
+
+NEW_BLOCK = """
+## Block 1 — Entry
+
+**Files**
+- `app/cli.py` (new) — the command line entry
+- `tests/test_cli.py` (new) — its tests
+
+**Logic**
+Implements FR-01 on top of `main` (FACT-01).
+{runs}
+**Error handling**
+- 400 when the argument is missing.
+
+**Required tests**
+- [ ] test_cli_runs — validates AC-01{entry}
+- [ ] test_missing_argument_returns_400 — validates AC-02, missing argument
+
+**Completion criterion**
+Both tests pass.
+"""
+
+RUNS = ("\n**Runs it**\n- run by: the `console_scripts` entry `demo = app.cli:run`.\n"
+        "- dead if: the entry is not declared, and `demo` is not found with no error.\n")
+
+
+def new_block(runs=RUNS, entry=", entry point: runs `demo` as installed"):
+    return NEW_BLOCK.format(runs=runs, entry=entry)
+
+
+def test_c5_a_new_piece_that_says_what_runs_it_passes(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=new_block()))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]
+    assert "✅ F-SPEC-26" in r.stdout
+
+
+def test_c5_a_new_piece_that_does_not_say_what_runs_it_fails_naming_the_block(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=new_block(runs="")))
+    rows = refused_by(refused, "F-SPEC-26")
+    assert r.returncode == 2 and rows, r.stdout[-1500:]
+    assert "Block 1 (Entry)" in rows[0] and "Runs it" in rows[0], rows
+    assert receipts(repo) == []
+
+
+def test_c5_runs_it_owes_both_bullets(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    half = "\n**Runs it**\n- run by: the `console_scripts` entry.\n"
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=new_block(runs=half)))
+    rows = refused_by(refused, "F-SPEC-26")
+    assert rows and "dead if" in rows[0] and "run by" not in rows[0].split("Block 1")[1], rows
+
+
+def test_c5_a_new_piece_owes_a_test_through_its_entry_point(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=new_block(entry="")))
+    rows = refused_by(refused, "F-SPEC-26")
+    assert rows and "entry point" in rows[0], r.stdout[-1500:]
+
+
+def test_c5_a_new_piece_label_counts_as_a_new_piece(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    block = BLOCK.format(cites="FACT-01", tests_extra="").replace(
+        "**Logic**", "**New piece**\nA hook registered on start.\n\n**Logic**")
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=block))
+    assert refused_by(refused, "F-SPEC-26"), r.stdout[-1500:]
+
+
+def test_c5_a_new_test_file_alone_is_not_a_piece(tmp_path, gitenv):
+    repo = make_repo(tmp_path)
+    block = BLOCK.format(cites="FACT-01", tests_extra="").replace(
+        "- `app/main.py` — the entry it changes",
+        "- `app/main.py` — the entry it changes\n- `tests/test_main.py` (new) — its test")
+    r, refused = validate(repo, spec(QUOTE_OK, blocks=block))
+    assert r.returncode == 0 and not refused, r.stdout[-1500:]

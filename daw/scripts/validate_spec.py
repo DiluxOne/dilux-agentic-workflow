@@ -153,6 +153,36 @@ DECISION = re.compile(r"^[ \t]*(?:[-*][ \t]+)?`?(ASSUME-\d{2,})`?[ \t]*(?:→|->
 DECIDED = re.compile(r"^decisi(?:on|ón)\s*:\s*\S", re.IGNORECASE)
 CHANGES_PRD = re.compile(r"^(?:changes the PRD|cambia el PRD)\b", re.IGNORECASE)
 MITIGATION = re.compile(r"mitigation|risk|rollback|riesgo|mitigaci[oó]n", re.IGNORECASE)
+# F-SPEC-26: what a block adds that something must run, and the test that
+# enters the way it will be entered.
+NEW_FILE = re.compile(r"\((?:new|nuevo|nueva)\)", re.IGNORECASE)
+TEST_FILE = re.compile(r"(?:^|[/`\s])(?:tests?|__tests__|spec)/|(?:^|[/`\s])test_[\w.-]*|"
+                       r"_test\.\w+|\.(?:test|spec)\.\w+", re.IGNORECASE)
+NEW_PIECE = re.compile(r"^[ \t]*\*\*New piece\*\*", re.MULTILINE | re.IGNORECASE)
+RUN_BY = re.compile(r"^[ \t]*[-*][ \t]+run by[ \t]*:[ \t]*\S", re.MULTILINE | re.IGNORECASE)
+DEAD_IF = re.compile(r"^[ \t]*[-*][ \t]+dead if[ \t]*:[ \t]*\S", re.MULTILINE | re.IGNORECASE)
+ENTRY_POINT = re.compile(r"\bentry[ -]point\b|\bpunto de entrada\b", re.IGNORECASE)
+
+
+def _new_piece_missing(body, files, tests):
+    """What a block that adds a piece leaves unsaid, or [] (F-SPEC-26)."""
+    added = [f for f in files if NEW_FILE.search(f) and not TEST_FILE.search(f)]
+    if not added and not NEW_PIECE.search(body):
+        return []
+    runs = _part(body, "Runs it")
+    missing = []
+    if not runs:
+        missing.append("no **Runs it** part (`run by: …`, `dead if: …`)")
+    else:
+        if not RUN_BY.search(runs):
+            missing.append("no `run by: …` (what calls or starts it)")
+        if not DEAD_IF.search(runs):
+            missing.append("no `dead if: …` (what could leave it dead with no error)")
+    if not any(ENTRY_POINT.search(t) for t in tests):
+        missing.append("no Required test marked `entry point`")
+    return missing
+
+
 HEADING_LINE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.*?)[ \t]*$")
 
 
@@ -602,6 +632,7 @@ def main():
     no_files, no_criterion, no_tests, no_errors = [], [], [], []
     bad_api, bad_model, no_input_rules, untested_errors = [], [], [], []
     no_fr, oversized = [], []
+    no_runner = []
 
     for label, body in units:
         files = _bullets(_part(body, "Files"))
@@ -698,6 +729,9 @@ def main():
             text, re.MULTILINE)
         if not is_fix and not re.search(r"\bFR-\d+\b", body) and not covered_here:
             no_fr.append(label)
+        missing = _new_piece_missing(body, files, tests)
+        if missing:
+            no_runner.append("%s (%s)" % (label, "; ".join(missing)))
         if len(files) > 5 or len(body.split()) > 500:
             oversized.append(f"{label} ({len(files)} files, {len(body.split())} words)")
 
@@ -749,6 +783,9 @@ def main():
     if facts_value == "none" or (facts_report is not None and not any(
             e["code"] in FACTS_FORM for e in facts_report.errors)):
         _facts_citations(text, facts_report, units, is_fix, fail, ok)
+    verdict("F-SPEC-26", no_runner, "every block that adds a piece says what runs it, what could "
+            "leave it dead, and tests it through its entry point",
+            "a block adds a piece and does not say what runs it")
 
     if no_fr:
         warn("W-SPEC-01", f"block referencing no FR — enabler or gold-plating?: {', '.join(no_fr)}")
