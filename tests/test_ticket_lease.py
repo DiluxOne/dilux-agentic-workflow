@@ -195,3 +195,58 @@ def test_c2_take_refuses_without_origin_and_without_a_live_record(tmp_path, env)
     git(a, "remote", "remove", "origin")
     with pytest.raises(daw_lease.Refused, match="no remote `origin`"):
         daw_lease.take(str(a), TICKET, "session-a", spawn=None)
+
+
+# ── C3: a live heartbeat keeps the ticket, however old the folder commit ─────
+
+HOUR = 3600
+
+
+def take_as_a(a, monkeypatch, at, host="host-a"):
+    """A takes the ticket at `at`, its folder commit stamped then too."""
+    live(a, "session-a")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "@%d +0000" % at)
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "@%d +0000" % at)
+    daw_lease.take(str(a), TICKET, "session-a", now=at, proc=Procs(), host=host, spawn=None)
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    monkeypatch.delenv("GIT_AUTHOR_DATE")
+
+
+def test_c3_a_heartbeat_two_minutes_old_refuses_another_host(tmp_path, env, monkeypatch):
+    origin, a, b = two_machines(tmp_path)
+    clock = Clock()
+    take_as_a(a, monkeypatch, clock() - 5 * HOUR)
+    assert int(git(origin, "log", "-1", "--format=%ct", BRANCH)) == clock() - 5 * HOUR
+    # A's heartbeat moved two minutes ago; the folder commit is five hours old.
+    assert daw_lease.beat(str(a), TICKET, "session-a", clock() - 120) is None
+    live(b, "session-b")
+    with pytest.raises(daw_lease.Refused) as refused:
+        daw_lease.take(str(b), TICKET, "session-b", now=clock(), proc=Procs(), host="host-b",
+                       spawn=None)
+    said = str(refused.value)
+    assert "taken by t <t@t> (session session-a, on host-a)" in said, said
+    assert "last heartbeat %s, 2m00s ago" % daw_lease.iso(clock() - 120) in said, said
+    assert "daw take --orphan FEAT-007" in said and "ask its owner" in said, said
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+    # --orphan does not take a live owner's ticket either.
+    with pytest.raises(daw_lease.Refused, match="taken by"):
+        daw_lease.take(str(b), TICKET, "session-b", orphan=True, now=clock(), proc=Procs(),
+                       host="host-b", spawn=None)
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+
+
+def test_c3_the_lease_is_measured_from_the_heartbeat_by_the_takers_clock():
+    owner = {"who": "t", "session": "s", "host": "host-a", "pid": 1, "pid_started": "1",
+             "taken_at": "2033-01-01T00:00:00Z"}
+    hb = 1_000_000
+    limit = (30 + 5) * 60
+    assert daw_lease.orphaned(owner, hb, hb + limit, Procs(), "host-b") is None
+    assert "older than the lease" in daw_lease.orphaned(owner, hb, hb + limit + 1, Procs(),
+                                                         "host-b")
+    # With no heartbeat yet, the owner is aged from `taken_at`.
+    taken = daw_lease._epoch(owner["taken_at"])
+    assert daw_lease.orphaned(owner, None, taken + limit, Procs(), "host-b") is None
+    assert daw_lease.orphaned(owner, None, taken + limit + 1, Procs(), "host-b")
+    # The settings move it.
+    assert daw_lease.orphaned(owner, hb, hb + 11 * 60, Procs(), "host-b", 10, 0)
+    assert daw_lease.orphaned(owner, hb, hb + 10 * 60, Procs(), "host-b", 10, 0) is None
