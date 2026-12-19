@@ -1902,6 +1902,11 @@ def ticket_repo(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
     repo = walk.make_repo(tmp_path)
+    # The C6 check compares every byte under `.git` before and after a run: a
+    # background `git maintenance` or auto-gc started by a commit would rewrite
+    # `.git` between the two snapshots and fail it with no validator at fault.
+    for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+        subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
     walk.to_plan(repo)
     walk.write(repo, walk.SPEC, walk.SPEC_TEXT)
     docs = {
@@ -1961,6 +1966,16 @@ def test_c6_every_validator_under_check_changes_no_file_passing_or_failing(ticke
             seen["fail"].add(validator)
             assert "Receipt-check:" not in r.stdout
     assert len(seen["pass"]) >= 4 and len(seen["fail"]) == 6, seen
+
+
+def test_c6_fixture_repo_runs_no_background_git_maintenance(ticket_repo):
+    """The no-file-changed check above is only sound when nothing else writes
+    `.git` meanwhile: the fixture's own repository turns auto-maintenance off."""
+    repo, _ = ticket_repo
+    for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+        got = subprocess.run(["git", "-C", str(repo), "config", "--local", key],
+                             capture_output=True, text=True)
+        assert got.stdout.strip() == value, (key, got.stdout, got.stderr)
 
 
 def test_c6_without_check_the_same_run_writes_what_check_does_not(ticket_repo):
