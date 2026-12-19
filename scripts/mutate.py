@@ -3805,7 +3805,7 @@ MUTATIONS = [
      # Anchored to the COMPARISON, not the number: anchored to the number,
      # adding a fault breaks this fault, and what breaks is precisely the
      # verification that no faults were deleted. The only line that has to be
-     # touched when adding one is `EXPECT_MUTATIONS`, and no other.
+     # written when adding one is its declaration in `scripts/totals.d/`.
      # With `edit_re`, over the PIN. Re-anchoring it to the comparison was a
      # mistake and the run said so: making the comparison trivially true turns
      # the check OFF, and a check turned off puts nothing in red — the fault
