@@ -13,6 +13,9 @@ import sys
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
@@ -47,6 +50,7 @@ def repo(tmp_path, monkeypatch):
     git(d, "remote", "add", "origin", str(origin))
     git(d, "push", "-q", "origin", "main")
     git(d, "fetch", "-q", "origin")
+    seed(d, "FEAT-007")
     stub = tmp_path / "gpg-no-tty"
     stub.write_text("#!/bin/sh\necho '%s' >&2\nexit 2\n" % PINENTRY)
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
