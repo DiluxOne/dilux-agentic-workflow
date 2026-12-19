@@ -329,3 +329,41 @@ def test_c2_every_duplicate_is_reported_and_distinct_repos_are_not(tmp_path):
     assert code == 1
     assert [(e["code"], e["line"], e["repo"]) for e in out["errors"]] == [
         ("duplicate-repo", 6, "acme/one"), ("duplicate-repo", 8, "acme/two")]
+
+
+# ── C3: an unknown version is refused for its version, first ──────────────────
+
+
+def test_c3_version_2_gives_unknown_version_with_its_line(tmp_path):
+    code, out = read_file(tmp_path, "# later\nversion: 2\nfamilies:\n  shop:\n    repos: [a]\n")
+    assert code == 1
+    assert [(e["code"], e["line"]) for e in out["errors"]] == [("unknown-version", 2)]
+
+
+@pytest.mark.parametrize("text, line", [
+    # Unknown keys, a list of mappings, an anchor and a tab: all badly
+    # written for version 1, and none of it is what is wrong.
+    ("owners: &x [a]\nversion: 2\nfamilies:\n  shop:\n    members:\n      - name: a\n"
+     "\tbad: yes\n", 2),
+    ("families: [not, a, mapping]\nextra: 1\nversion: 2 # a later format\n", 3),
+    ("families:\n  9shop:\n    repos: [../x]\nversion: 3\n", 4),
+])
+def test_c3_version_2_with_v1_invalid_content_gives_only_unknown_version(tmp_path, text, line):
+    code, out = read_file(tmp_path, text)
+    assert code == 1
+    assert [(e["code"], e["line"]) for e in out["errors"]] == [("unknown-version", line)]
+
+
+@pytest.mark.parametrize("value", ["true", "'1'", "1.0", "[1]", "v1", "0"])
+def test_c3_only_the_integer_1_is_version_1(value):
+    _, errors = families().read("version: %s\nfamilies:\n  shop:\n    repos: [a]\n" % value,
+                                DEFAULT_HOLDER)
+    assert [(e["code"], e["line"]) for e in errors] == [("unknown-version", 1)]
+
+
+def test_c3_version_1_is_read_and_a_missing_version_is_bad_shape():
+    reader = families()
+    data, errors = reader.read("version: 1\nfamilies:\n  shop:\n    repos: [a]\n", DEFAULT_HOLDER)
+    assert errors == [] and data["version"] == 1
+    _, errors = reader.read("families:\n  shop:\n    repos: [a]\n", DEFAULT_HOLDER)
+    assert [(e["code"], e["line"]) for e in errors] == [("bad-shape", 1)]
