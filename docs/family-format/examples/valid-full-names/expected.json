@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "provider": "github",
+  "holder": "acme/factory",
+  "tickets": "acme/factory",
+  "families": [
+    {
+      "name": "shop",
+      "description": "Catalogue, checkout and the payment provider's SDK",
+      "tickets": "acme/factory",
+      "repos": [
+        "acme/shop-api",
+        "partner/payments-sdk",
+        "Acme/Shop.Web"
+      ]
+    }
+  ]
+}

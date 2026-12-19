@@ -1,0 +1,7 @@
+version: 1
+families:
+  billing:
+    description: Invoices
+    repos: [invoices, contoso/finance/ledger]
+  shop:
+    repos: [shop-api]

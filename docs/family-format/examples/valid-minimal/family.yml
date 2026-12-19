@@ -1,0 +1,5 @@
+version: 1
+families:
+  shop:
+    description: Catalogue and checkout
+    repos: [shop-api, shop-web]

@@ -1,0 +1,8 @@
+version: 1
+families:
+  shop:
+    description: Catalogue, checkout and the payment provider's SDK
+    repos:
+      - shop-api
+      - partner/payments-sdk
+      - Acme/Shop.Web
