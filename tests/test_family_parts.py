@@ -300,3 +300,94 @@ def test_c4_an_unknown_row_a_bad_status_and_done_going_back_are_refused(
     assert r.returncode == 2 and "does not go back" in r.stderr
     r = daw(repo, "part", TICKET, "owner/api", "--status", "dropped: given up after all")
     assert r.returncode == 0, r.stderr
+
+
+# ── C5: one checker: slugs of two or three segments, no unknown dependency,
+#        no cycle, and one row is a split ────────────────────────────────────
+
+RECORD = """# FEAT-009: split across repositories
+
+- Tier: FEATURE
+- Created by: t <t@t>
+- Created: 2026-01-01T00:00:00Z
+
+| Repo | Depends on | Status |
+|------|------------|--------|
+{rows}"""
+
+
+def record(*rows):
+    return RECORD.format(rows="".join(r + "\n" for r in rows))
+
+
+def test_c5_an_org_project_repo_slug_parses_and_renders():
+    import daw_tickets
+    text = record("| org/project/api | - | active |",
+                  "| org/project/web | org/project/api | pending |")
+    rec = daw_tickets.parse(text, "r.md")
+    assert rec["parts"][0]["repo"] == "org/project/api"
+    assert rec["parts"][1]["depends"] == ["org/project/api"]
+    assert daw_tickets.is_split(rec)
+    assert daw_tickets.render(rec, "r.md") == text
+
+
+@pytest.mark.parametrize("rows,line,said", [
+    (["| owner/api | - | active |", "| owner/web | owner/nope | pending |"], 10, "owner/nope"),
+    (["| owner/api | owner/web | active |", "| owner/web | owner/api | pending |"], 10,
+     "owner/api -> owner/web -> owner/api"),
+    (["| owner/a | owner/c | active |", "| owner/b | owner/a | pending |",
+      "| owner/c | owner/b | pending |"], 11, "cycle"),
+    (["| owner/api | - | active |", "| owner/-web | - | pending |"], 10, "-web"),
+    (["| owner/api | - | active |", "| o/p/r/s | - | pending |"], 10, "o/p/r/s"),
+    (["| owner/api | - | active |", "| owner/.hidden | - | pending |"], 10, ".hidden"),
+])
+def test_c5_an_unknown_dependency_a_cycle_or_a_bad_slug_is_refused_by_line(rows, line, said):
+    import daw_tickets
+    with pytest.raises(daw_tickets.Invalid) as exc:
+        daw_tickets.parse(record(*rows), "r.md")
+    assert "r.md:%d" % line in str(exc.value), str(exc.value)
+    assert said in str(exc.value), str(exc.value)
+
+
+def test_c5_a_cycle_is_refused_by_the_split_and_nothing_written(tmp_path, env):
+    repo, origin = make_repo(tmp_path)
+    before = record_text(origin)
+    r = daw(repo, "split", TICKET, "--part", "owner/api:owner/web",
+            "--part", "owner/web:owner/api")
+    assert r.returncode == 2 and "cycle" in r.stderr
+    assert record_text(origin) == before
+
+
+def test_c5_a_one_row_split_is_accepted(tmp_path, env):
+    repo, origin = make_repo(tmp_path)
+    r = daw(repo, "split", TICKET, "--part", "org/project/api")
+    assert r.returncode == 0, r.stderr
+    assert parts_on(origin) == [{"repo": "org/project/api", "depends": [], "status": "active"}]
+    assert _pause(repo) is None
+
+
+LEGACY = """# Parent PRD: Checkout
+
+| Metric | Value |
+|--------|-------|
+| Ticket | CHK-1 |
+| Status | Multirepo split |
+
+## Repos
+
+| Repo | Ticket | Scope | Depends on | Status |
+|---|---|---|---|---|
+{rows}"""
+
+
+def test_c5_the_legacy_index_reads_org_project_repo_and_takes_one_row(tmp_path):
+    vt = _load("vt_family_parts_c5", "daw/scripts/validate-transition.py")
+    one = LEGACY.format(rows="| org/project/api | CHK-1 | the api | none | active |\n")
+    rows = vt.parse_family_rows(one)
+    assert [r["repo"] for r in rows] == ["org/project/api"]
+    index = tmp_path / "prd-CHK-1.md"
+    index.write_text(one)
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), str(index),
+                        "--tier", "FEATURE"], capture_output=True, text=True, cwd=str(tmp_path))
+    assert r.returncode == 0, r.stdout
+    assert "F-PRD-12" in r.stdout

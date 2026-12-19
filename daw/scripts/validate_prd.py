@@ -730,10 +730,10 @@ def main():
     if re.search(r"^\|\s*Status\s*\|\s*Multirepo", text, re.MULTILINE | re.IGNORECASE):
         rows_found = _family_parser()(text)
         problems = []
-        if len(rows_found) < 2:
-            problems.append(
-                "a multirepo initiative names at least two repos (one repo is an ordinary "
-                "ticket); found %d well-formed row(s)" % len(rows_found))
+        # One row is a split (#107), as the ticket record's parts take it.
+        if not rows_found:
+            problems.append("a multirepo initiative names at least one repo; found no "
+                            "well-formed row")
         listed = {r["repo"] for r in rows_found} | {r["repo"].rsplit("/", 1)[-1]
                                                     for r in rows_found}
         # The double close with the family map: when daw-family.md sits in this
@@ -779,7 +779,7 @@ def main():
                     "status in other words asserts a state no gate reads: `merged` sounds "
                     "like done and is checked by nobody" % (r["repo"], r["status"]))
         malformed = [ln for ln in re.findall(r"^\|.*$", text, re.MULTILINE)
-                     if re.match(r"^\|\s*[\w.-]+/[\w.-]+\s*\|", ln)
+                     if re.match(r"^\|\s*[\w.-]+/[\w.-]+(?:/[\w.-]+)?\s*\|", ln)
                      and not any(r["raw"] == ln for r in rows_found)]
         if malformed:
             problems.append("unreadable repo row(s): " + " · ".join(m[:60] for m in malformed))

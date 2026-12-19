@@ -186,6 +186,38 @@ def _check_parts(parts, rows_at, where, split=False):
             if dep not in names or dep == part["repo"]:
                 raise Invalid("%s: `%s` depends on `%s`, which is not another row of the table"
                               % (at, part["repo"], dep))
+    cycle = _cycle(parts)
+    if cycle:
+        line = max(rows_at[names.index(name)] for name in cycle)
+        raise Invalid("%s:%d: the dependencies are a cycle, `%s`: no part could start"
+                      % (where, line, " -> ".join(cycle)))
+
+
+def _cycle(parts):
+    """A dependency cycle among `parts`, as the names along it with the first
+    repeated at the end, or None. Every dependency names a row by now."""
+    deps = {p["repo"]: p["depends"] for p in parts}
+    done, path = set(), []
+
+    def walk(name):
+        if name in path:
+            return path[path.index(name):] + [name]
+        if name in done:
+            return None
+        path.append(name)
+        for dep in deps.get(name, []):
+            found = walk(dep)
+            if found:
+                return found
+        path.pop()
+        done.add(name)
+        return None
+
+    for p in parts:
+        found = walk(p["repo"])
+        if found:
+            return found
+    return None
 
 
 def render(rec, where="the record"):

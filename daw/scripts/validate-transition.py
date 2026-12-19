@@ -4183,7 +4183,9 @@ def block_review_missing(root, old_block, new_block):
 # be dragged to the Done column — which is the whole reason the parent exists.
 FAMILY_MARKER = re.compile(r"^\|\s*Status\s*\|\s*Multirepo", re.MULTILINE | re.IGNORECASE)
 
-_FAMILY_ROW = re.compile(r"^\|\s*(?P<repo>[\w.-]+/[\w.-]+)\s*\|(?P<rest>.*)$")
+# `owner/repo` (GitHub) or `org/project/repo` (Azure DevOps), as the ticket
+# record's parts read a slug (#107): the two paths agree on what a slug is.
+_FAMILY_ROW = re.compile(r"^\|\s*(?P<repo>[\w.-]+/[\w.-]+(?:/[\w.-]+)?)\s*\|(?P<rest>.*)$")
 
 
 def parse_family_rows(text):
@@ -4193,8 +4195,8 @@ def parse_family_rows(text):
     below reads verdicts through it; two parsers of one table is how a row
     validates under one reading and slips the gate under another.
 
-    A row is `| owner/repo | TICKET | scope | depends on | status |`. Rows
-    whose first cell is not an owner/repo slug are not family rows (headers,
+    A row is `| owner/repo | TICKET | scope | depends on | status |` (or
+    `org/project/repo`). Rows whose first cell is not a slug are not family rows (headers,
     separators, prose tables). Returns dicts with: repo, ticket, scope, deps
     (list), status (lowercased), drop_reason, unverified_reason, done, raw.
     """
