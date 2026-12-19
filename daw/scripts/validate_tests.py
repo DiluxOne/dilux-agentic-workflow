@@ -70,9 +70,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("report")
     ap.add_argument("--tier", default="FEATURE", choices=daw_receipt.TIERS)
+    ap.add_argument("--check", action="store_true",
+                    help="run the same rules and print the same table and the receipt it would "
+                         "write, writing nothing (no receipt, no journal line, no report): "
+                         "what `daw verify` runs")
     ap.add_argument("--floor", type=float, default=80.0,
                     help="coverage floor when the report does not quote its own")
     args = ap.parse_args()
+    daw_receipt.CHECK = args.check
 
     try:
         text = open(args.report, encoding="utf-8").read()
@@ -310,20 +315,21 @@ def main():
           "coverage numbers against a quoted floor,\n       skips explained. The numbers remain "
           "your model's account. A complete report can still be a false one.")
 
-    try:
-        report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
-        with open(report_path, "w", encoding="utf-8") as fh:
-            fh.write("```\n" + "\n".join(report) + "\n"
-                     + f"Total: {passed_rows} passed, {fails} failed, {warns} warnings\n"
-                     + f"Result: {verdict}\n```\n")
-        print(f"Report: {_repo_relative(report_path)}")
-    except OSError:
-        pass
+    if not args.check:
+        try:
+            report_path = re.sub(r"\.md$", "", os.path.abspath(args.report)) + ".validation.md"
+            with open(report_path, "w", encoding="utf-8") as fh:
+                fh.write("```\n" + "\n".join(report) + "\n"
+                         + f"Total: {passed_rows} passed, {fails} failed, {warns} warnings\n"
+                         + f"Result: {verdict}\n```\n")
+            print(f"Report: {_repo_relative(report_path)}")
+        except OSError:
+            pass
 
     if fails == 0:
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print("Receipt: " + daw_receipt.shown(args.report, "tests", text, args.tier))
+        print(daw_receipt.receipt_line(args.report, "tests", text, args.tier))
 
     print("Show the user this table IN FULL — every rule ID, every ✅ / ⚠️ / ❌ — "
           "and the Report line above it.\n"

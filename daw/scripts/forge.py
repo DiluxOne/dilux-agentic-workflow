@@ -613,6 +613,89 @@ def file_at_default(slug, path, cwd=None):
     return NO_VERDICT
 
 
+# A commit the forge says it does not have (#105): an answer, not a failure.
+# `daw verify` names the SHA a ticket recorded for its workspace, and a forge
+# that answers "no such commit" says the record names nothing real; one that
+# cannot be asked says nothing, which is NO_VERDICT.
+NO_COMMIT = object()
+
+
+def _gh_file_at(slug, path, sha, cwd):
+    parts = slug.split("/")
+    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
+        return NO_VERDICT
+    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha), "--jq", ".sha"], cwd)
+    if why == "absent" or (why and "HTTP 422" in why):
+        return NO_COMMIT
+    if raw is None or raw.strip() != sha:
+        return NO_VERDICT
+    raw, why = _gh_api(["repos/%s/contents/%s?ref=%s" % (slug, path, sha)], cwd)
+    if why == "absent":
+        return {"text": None, "sha": sha}
+    if raw is None:
+        return NO_VERDICT
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return NO_VERDICT
+    if not isinstance(data, dict) or data.get("type") != "file" \
+            or data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+        return NO_VERDICT
+    return _decoded(data["content"], sha)
+
+
+def _az_file_at(slug, path, sha, cwd):
+    parts = slug.split("/")
+    if len(parts) != 3 or not _az_safe(*parts):
+        return NO_VERDICT
+    org, project, repo = parts
+    common = ["--org", _az_org({"org": org}), "--detect", "false", "-o", "json"]
+    out, why = _az_call(["az", "devops", "invoke", "--area", "git", "--resource", "items",
+                         "--route-parameters", "project=%s" % project, "repositoryId=%s" % repo,
+                         "--query-parameters", "path=/%s" % path,
+                         "versionDescriptor.version=%s" % sha,
+                         "versionDescriptor.versionType=commit", "includeContent=true",
+                         *common], cwd, TIMEOUT)
+    if why is not None:
+        if "TF401175" in why:
+            return NO_COMMIT            # the version (this commit) cannot be resolved
+        if "TF401174" in why:
+            return {"text": None, "sha": sha}
+        return NO_VERDICT
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return NO_VERDICT
+    if not isinstance(data, dict) or not isinstance(data.get("content"), str) \
+            or str(data.get("commitId") or "") != sha:
+        return NO_VERDICT
+    if len(data["content"].encode("utf-8")) > MAX_FILE_BYTES:
+        return NO_VERDICT
+    return {"text": data["content"], "sha": sha}
+
+
+def file_at_commit(slug, path, sha, cwd=None):
+    """The text of `path` in repository `slug` at commit `sha`:
+    `{"text": str|None, "sha"}`, NO_COMMIT when the forge says the commit is
+    not there, or NO_VERDICT.
+
+    The same three answers as `file_at_default`, asked at a commit rather than
+    the default branch, and one more: `text` is None only when the forge says
+    the file is absent at that commit. `sha` is 40 hex characters and `path`
+    passes `_safe_path`, or nothing is asked.
+    """
+    if not isinstance(slug, str) or not _safe_path(path) \
+            or not isinstance(sha, str) or not _SHA.match(sha):
+        return NO_VERDICT
+    cwd = cwd or os.getcwd()
+    n = len(slug.split("/"))
+    if n == 2:
+        return _gh_file_at(slug, path, sha, cwd)
+    if n == 3:
+        return _az_file_at(slug, path, sha, cwd)
+    return NO_VERDICT
+
+
 def open_prs_by_me(root, limit=30, timeout=5):
     """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
     `reviewDecision`, or `(None, why)` when the forge could not be asked."""

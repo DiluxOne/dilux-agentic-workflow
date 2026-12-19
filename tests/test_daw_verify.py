@@ -1,0 +1,158 @@
+"""#105: `daw verify`, the pull request check that recomputes a ticket's proof.
+
+One ticket is built once, with the real `transition.py` and the real
+validators (the walk `tests/test_ticket_proof.py` already makes: an OpenSpec
+change validated and its define gate claimed, a spec validated and its gate
+claimed), plus a SAST report validated against a fixed day. Every case copies
+that repository, changes one thing, and runs `daw verify` on a detached
+checkout, as CI does, naming the pull request's branch. No model, no real CI:
+a forge, when one is asked, is a fake `gh` on PATH (`tests/fakecli.py`).
+"""
+import base64
+import datetime
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from fakecli import FakeCLI
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "daw", "scripts")
+DAW = os.path.join(SCRIPTS, "daw.py")
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(
+        "verify_fixture_" + name, os.path.join(ROOT, "tests", name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _load("test_ticket_proof")          # the ticket walk, read rather than copied
+V = _load("test_validators")            # the SAST report and its suppression block
+TICKET, BRANCH = P.TICKET, P.BRANCH
+SAST = "docs/daw/security/sast-%s.md" % TICKET
+# The day the SAST report was validated on, and the last day its one
+# suppression is in date: verify on the day after it is past its review date.
+EARNED = datetime.date(2026, 3, 2)
+DUE = datetime.date(2026, 3, 10)
+
+
+def _sast_report():
+    skill = open(os.path.join(ROOT, "skills", "daw-security-sast", "SKILL.md"),
+                 encoding="utf-8").read()
+    at = skill.index("### The report, in the shape the validator reads")
+    body = re.search(r"```markdown\n(.*?)```", skill[at:], re.S).group(1)
+    body = body.replace("{ticket}", TICKET)
+    return V._with(body, V._suppression(EARNED.isoformat(), DUE.isoformat()))
+
+
+def _set_env(home, mp):
+    cfg = home / ".gitconfig"
+    cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
+                   "[init]\n\tdefaultBranch = main\n")
+    mp.setenv("HOME", str(home))
+    mp.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    mp.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    mp.delenv("DAW_BRANCH", raising=False)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The one ticket every case copies: built once (the suite's time budget, #138)."""
+    base = tmp_path_factory.mktemp("verify")
+    home = base / "home"
+    home.mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        _set_env(home, mp)
+        repo = P.make_repo(base)
+        P.to_plan(repo)
+        P.earn_spec(repo)
+        P.write(repo, SAST, _sast_report())
+        P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE",
+                   "--today", EARNED.isoformat()))
+        P.commit_docs(repo, "docs: the SAST report")
+        P.git(repo, "add", "--", "daw/tickets")
+        P.git(repo, "commit", "-q", "-m", "chore(daw): the SAST receipt")
+    return base
+
+
+@pytest.fixture()
+def repo(built, tmp_path, monkeypatch):
+    """A copy of the built ticket, checked out detached, as CI checks it out."""
+    work = tmp_path / "w"
+    shutil.copytree(str(built), str(work), symlinks=True)
+    _set_env(work / "home", monkeypatch)
+    r = work / "first"
+    P.git(r, "checkout", "-q", "--detach")
+    return r
+
+
+def verify(repo, *extra, branch=BRANCH, today=EARNED):
+    argv = [sys.executable, DAW, "verify", "--repo", str(repo)]
+    if branch is not None:
+        argv += ["--branch", branch]
+    if today is not None:
+        argv += ["--today", today.isoformat()]
+    return subprocess.run(argv + list(extra), capture_output=True, text=True, cwd=str(repo),
+                          timeout=300)
+
+
+def status(repo):
+    return P.git(repo, "status", "--porcelain", "--untracked-files=all")
+
+
+def lines(r, verdict):
+    return [ln for ln in r.stdout.splitlines() if ln.startswith(verdict + " ")]
+
+
+def folder(repo):
+    return repo / "daw" / "tickets" / TICKET
+
+
+def receipt(repo, prefix):
+    names = [n for n in os.listdir(folder(repo) / "receipts") if n.startswith(prefix + "-")]
+    assert len(names) == 1, names
+    return folder(repo) / "receipts" / names[0]
+
+
+def commit_all(repo, message):
+    P.git(repo, "add", "-A")
+    P.git(repo, "commit", "-q", "-m", message)
+
+
+# ── C1: an unedited ticket passes, and every validator's table is printed ────
+
+def test_c1_an_unedited_ticket_passes_and_prints_every_validators_table(repo):
+    before = status(repo)
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    out = r.stdout
+    assert out.rstrip().splitlines()[-1] == "PASSED", out[-1500:]
+    # Each receipt's validator, its table in full.
+    for header in ("/daw-validate-prd openspec/changes/", "/daw-validate-spec ",
+                   "/daw-validate-sast "):
+        assert header in out, header + " is not in the output:\n" + out[-3000:]
+    assert "F-SAST-19" in out and "F-PRD-LOOP" in out, out[-3000:]
+    # One line per check, each with its rule.
+    for rule in ("V1-receipt", "V2-gate", "V3-journal", "V4-config"):
+        assert any(rule in ln for ln in lines(r, "PASS")), rule + " passed nowhere:\n" + out[-2000:]
+    assert not lines(r, "FAIL") and not lines(r, "NO VERDICT"), out[-2000:]
+    # It only reads: nothing in the checkout changed.
+    assert status(repo) == before
+
+
+def test_c1_json_says_the_same_for_machines(repo):
+    r = verify(repo, "--json")
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    data = json.loads(r.stdout)
+    assert data["ticket"] == TICKET and data["result"] == "PASSED"
+    assert {c["verdict"] for c in data["checks"]} == {"PASS"}
+    assert all({"rule", "verdict", "subject", "reason"} <= set(c) for c in data["checks"])

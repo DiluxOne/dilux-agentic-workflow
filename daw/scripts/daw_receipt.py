@@ -389,14 +389,60 @@ def witness(root, name, extra=None):
         pass
 
 
+# Check mode (#105). `daw verify` asks every validator what receipt it WOULD
+# write for the committed artifact, and compares that with the receipt the
+# ticket carries. Set by a validator's `--check`, in its own process only:
+# `shown` then writes nothing (no receipt, no journal line) and says what it
+# computed instead.
+CHECK = False
+
+
+def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
+    """The receipt `write` would write, as `(name, body)`, writing nothing.
+
+    `body` is every line but `at:`, the moment, which only a write has: the
+    filename the receipt names, then `tier:`, `asof:` and `openspec:` when
+    given. `write` writes exactly this, so a receipt and its recomputation
+    cannot disagree on anything but the moment."""
+    name = "%s-validated-%s" % (prefix, digest_of(text))
+    filename = os.path.basename(os.path.abspath(artifact_path))
+    body = filename + "\n"
+    if tier:
+        body += "tier: %s\n" % tier
+    if asof:
+        body += "asof: %s\n" % asof
+    if openspec:
+        body += "openspec: %s\n" % openspec
+    return name, body
+
+
 def shown(*args, **kwargs):
     """`write`, and the receipt's place as a person reads it: relative to the
     repository, `daw/tickets/<ID>/receipts/<name>` on a ticket's branch,
-    `.daw-sessions/<name>` otherwise. What the validators print."""
+    `.daw-sessions/<name>` otherwise. What the validators print.
+
+    Under `CHECK`, nothing is written and the place is where it would be."""
     root = kwargs.get("root") or repo_root(args[0])
-    name = write(*args, **kwargs)
+    name = compute(*args, **kwargs)[0] if CHECK else write(*args, **kwargs)
     folder, _, _ = location(root)
     return os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+
+
+def receipt_line(*args, **kwargs):
+    """The line a validator prints for its receipt: `Receipt: <path>`, after
+    writing it; under `CHECK`, `Receipt (check): <path>` and one machine line,
+    `Receipt-check: {"name", "file", "tier", "asof", "openspec"}`, the receipt
+    it would have written, which `daw verify` reads."""
+    path = shown(*args, **kwargs)
+    if not CHECK:
+        return "Receipt: " + path
+    name, body = compute(*args, **kwargs)
+    fields = {"name": name, "file": body.splitlines()[0], "tier": None, "asof": None,
+              "openspec": None}
+    for line in body.splitlines()[1:]:
+        key, _, value = line.partition(": ")
+        fields[key] = value
+    return "Receipt (check): %s\nReceipt-check: %s" % (path, json.dumps(fields, sort_keys=True))
 
 
 def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
@@ -423,7 +469,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     gate can ask; unrecorded, there was nothing to ask.
     """
     root = root or repo_root(artifact_path)
-    name = "%s-validated-%s" % (prefix, digest_of(text))
+    name, body = compute(artifact_path, prefix, text, tier, asof, openspec, root)
     # Where: the ticket's folder on a ticket's branch, so the receipt is
     # committed with the ticket and a clone reads it (#103); `.daw-sessions/`
     # for a legacy ticket and outside a ticket, as before.
@@ -432,13 +478,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     filename = os.path.basename(os.path.abspath(artifact_path))
     at = now_iso()
     with open(os.path.join(sess, name), "w", encoding="utf-8") as fh:
-        fh.write(filename + "\n")
-        if tier:
-            fh.write("tier: %s\n" % tier)
-        if asof:
-            fh.write("asof: %s\n" % asof)
-        if openspec:
-            fh.write("openspec: %s\n" % openspec)
+        fh.write(body)
         # The moment it was written: read by people and by `daw report`,
         # never by a gate, which judges a receipt by its bytes (and SAST's
         # by its `asof`).

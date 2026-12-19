@@ -239,13 +239,24 @@ def display(path):
         return os.path.basename(path)
 
 
+# The branch a DETACHED checkout stands for (#105). CI checks a pull request out
+# detached, so no branch names its ticket; `daw verify --branch` sets this for
+# itself and the validators it runs. Read only when HEAD names no branch: on a
+# branch, the branch is the answer, whatever the environment says.
+DETACHED_BRANCH_ENV = "DAW_BRANCH"
+_BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$")
+
+
 def current_branch(root):
     try:
         out = subprocess.run(["git", "-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"],
                              capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
-    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+    if out.returncode == 0 and out.stdout.strip():
+        return out.stdout.strip()
+    named = os.environ.get(DETACHED_BRANCH_ENV) or ""
+    return named if _BRANCH_NAME.match(named) and ".." not in named else None
 
 
 def _read_json(path):
