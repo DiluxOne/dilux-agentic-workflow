@@ -329,6 +329,27 @@ def test_c4_a_journal_line_holding_the_token_is_redacted(tmp_path, home, monkeyp
     assert TOKEN not in open(path).read()
 
 
+def test_c4_a_repeated_receipt_holding_the_token_is_journalled_once(tmp_path, home,
+                                                                     monkeypatch):
+    """The repeat check compares like with like: the record as it is written,
+    redacted, against the last line, which was written redacted."""
+    import daw_receipt
+    art = tmp_path / "docs" / "daw" / "prd" / ("prd-%s.md" % TOKEN)
+    art.parent.mkdir(parents=True)
+    art.write_text("# PRD\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
+    monkeypatch.setattr(daw_receipt, "now_iso", lambda: "2026-01-01T10:00:00Z")
+    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEATURE")
+    monkeypatch.setattr(daw_receipt, "now_iso", lambda: "2026-01-01T10:00:42Z")
+    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEATURE")
+    text = (tmp_path / ".daw-journal.jsonl").read_text()
+    recs = [json.loads(line) for line in text.splitlines() if line.strip()]
+    recs = [r for r in recs if r.get("record") == "receipt"]
+    assert TOKEN not in text
+    assert len(recs) == 1, "a repeat holding the token was journalled again: %r" % recs
+
+
 def test_c4_a_transition_redacts_its_state_journal_history_and_evidence(tmp_path, home,
                                                                          monkeypatch):
     proof = _module("proof_worker_identity", "tests/test_ticket_proof.py")

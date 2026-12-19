@@ -258,6 +258,7 @@ RULES_111 = (
     "the evidence copied into the ticket's folder skips redaction",
     "daw report prints the credential",
     "a run with full access starts without DAW_ISOLATED=1",
+    "the receipt dedupe compares the unredacted record with the redacted last line",
 )
 
 

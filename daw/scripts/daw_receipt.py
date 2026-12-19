@@ -526,7 +526,9 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
                 last = json.loads(tail) if tail.strip() else None
             except ValueError:
                 last = None
-            if without_at(last) != without_at(record):
+            # Like with like: the last line was written redacted (#111), so
+            # the record is compared as it would be written, not as held.
+            if without_at(last) != without_at(json.loads(line)):
                 fh.write(line + "\n")
     except OSError:
         pass
