@@ -1,0 +1,10 @@
+{
+  "kind": "merge-decision",
+  "pull_request": 180,
+  "decided": "policy",
+  "rule": "policy/autonomy.yml#lanes.org-sync.merge",
+  "head": "afd230e529504f7d168f72186248ca304fb3d3c3",
+  "policy": "DiluxOne/.github@2f5070016728ab3c939dd1b7110704c5eef5c459",
+  "at": "2026-12-20T09:30:51Z",
+  "run": "https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/50607566363"
+}
