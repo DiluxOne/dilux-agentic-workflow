@@ -151,7 +151,7 @@ def test_c1_a_unit_weighs_what_the_costs_file_measured(tmp_path):
                                      "unit alpha 3.25\nunit beta 0.10\n")
     ss = load_shards()
     weights = ss.unit_weights(FIXTURE_UNITS, str(suite))
-    assert weights["alpha"] == 3.25 and weights["beta"] == 0.10, weights
+    assert weights["alpha"] == 3250 and weights["beta"] == 100, weights
 
 
 def test_c1_a_part_weighs_the_sum_of_its_items(tmp_path):
@@ -160,8 +160,8 @@ def test_c1_a_part_weighs_the_sum_of_its_items(tmp_path):
     suite, _script, _ = fixture_tree(tmp_path, costs=costs)
     ss = load_shards()
     weights = ss.unit_weights(FIXTURE_UNITS, str(suite))
-    assert weights["tests-1"] == weights["tests-2"] == 3.0, weights
-    assert sorted([weights["guards-1"], weights["guards-2"]]) == [0.75, 1.5], weights
+    assert weights["tests-1"] == weights["tests-2"] == 3000, weights
+    assert sorted([weights["guards-1"], weights["guards-2"]]) == [750, 1500], weights
 
 
 def test_c1_the_plan_balances_minutes_not_checks(tmp_path):
@@ -179,6 +179,26 @@ def test_c1_the_plan_balances_minutes_not_checks(tmp_path):
     assert not any({"tests-1", "tests-2"} <= set(s) for s in slices), slices
 
 
+def test_c1_every_weight_is_an_int_so_every_python_plans_the_same(tmp_path):
+    """0.1 + 0.2 + 0.3 is 0.6000000000000001 added left to right, as `sum()`
+    does on Python 3.11, and 0.6 with the compensation 3.12's `sum()` adds: a
+    part of those three files and a unit measured at 0.6 tie on one Python and
+    not on the other, and the shards split differently. In thousandths they
+    are 600 and 600 on every Python, and the tie goes to the suite's order."""
+    tests = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+    units = [("alpha", 1), ("tests-1", 1), ("beta", 1)]
+    costs = ("run r\nunit alpha 0.6\nunit beta 0.6\ntest tests/test_a.py 0.1\n"
+             "test tests/test_b.py 0.2\ntest tests/test_c.py 0.3\n")
+    suite, _script, _ = fixture_tree(tmp_path, units=units, tests=tests, costs=costs, guards=[])
+    ss = load_shards()
+    weights = ss.unit_weights(units, str(suite))
+    for uid, w in weights.items():
+        assert type(w) is int, "unit %s weighs %r, not a whole number of thousandths" % (uid, w)
+    assert weights == {"alpha": 600, "tests-1": 600, "beta": 600}, weights
+    assert ss.assign(units, 2, weights) == [["alpha", "beta"], ["tests-1"]]
+    assert all(type(x) is int for x in ss.loads(units, 2, weights))
+
+
 def test_c1_a_malformed_costs_line_is_refused(tmp_path):
     suite, script, _ = fixture_tree(tmp_path, costs="run r\nunit alpha lots\n")
     out = shards_cli("--suite", str(suite), "--plan", script=str(script))
@@ -194,6 +214,64 @@ def cover(paths, suite=SUITE, script=SHARDS):
 def test_c3_cover_passes_on_a_complete_run(tmp_path):
     out = cover(full_reports(tmp_path, load_shards()))
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def in_suite_order(paths, extra=None):
+    """The reports with each shard's units in the order the suite runs them,
+    where the parts of tests/ and of the guards sit in the middle, not last as
+    in the plan; `extra` {report index: unit} adds a unit to that report."""
+    text = open(SUITE, encoding="utf-8").read()
+
+    def where(uid):
+        m = re.search(r"^if unit %s;" % re.escape(uid), text, re.M)
+        return m.start() if m else len(text)
+    moved = False
+    for k, path in enumerate(paths):
+        lines = open(path, encoding="utf-8").read().splitlines()
+        for j, line in enumerate(lines):
+            key, _, value = line.partition(": ")
+            if key in ("units ran", "unit seconds"):
+                items = value.split()
+                ordered = sorted(items, key=lambda it: where(it.split("=")[0]))
+                moved |= ordered != items
+                if extra and k in extra and key == "units ran":
+                    ordered.append(next(it for it in items if it.startswith(extra[k] + "=")))
+                lines[j] = "%s: %s" % (key, " ".join(ordered))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    return moved
+
+
+def test_c3_cover_passes_when_a_shard_ran_its_units_in_the_suites_order(tmp_path):
+    ss = load_shards()
+    paths = full_reports(tmp_path, ss)
+    assert in_suite_order(paths), "no shard's units run in another order than the plan's"
+    out = cover(paths)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_c3_cover_in_any_order_still_refuses_a_unit_run_twice_or_missing(tmp_path):
+    ss = load_shards()
+    table = ss.units()
+    first = ss.assign(table, ss.plan(table))[0]
+    paths = full_reports(tmp_path, ss)
+    in_suite_order(paths, extra={0: first[0]})
+    out = cover(paths)
+    assert out.returncode != 0
+    assert re.search(r"shard 1/\d+ ran .*, and the plan assigns it", out.stdout), out.stdout
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    paths = full_reports(missing, ss)
+    with open(paths[0], encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    lines = [" ".join(w for w in ln.split() if not w.startswith(first[-1] + "="))
+             if ln.startswith("units ran:") else ln for ln in lines]
+    with open(paths[0], "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    in_suite_order(paths)
+    out = cover(paths)
+    assert out.returncode != 0
+    assert "unit %s ran in no shard" % first[-1] in out.stdout, out.stdout
 
 
 def test_c3_a_test_file_that_ran_in_no_part_fails_naming_it(tmp_path):
@@ -426,7 +504,7 @@ def test_c5_an_unmeasured_unit_takes_the_estimate_and_is_named(tmp_path):
     assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
     ss = load_shards()
     w = ss.unit_weights(FIXTURE_UNITS, str(suite))
-    assert w["alpha"] == pytest.approx(40 * ss.MINUTES_PER_CHECK), w
+    assert w["alpha"] == 40 * ss.MILLI_PER_CHECK, w
 
 
 def test_c5_the_estimate_is_never_lower_than_what_the_checks_cost_today(tmp_path):
@@ -435,8 +513,8 @@ def test_c5_the_estimate_is_never_lower_than_what_the_checks_cost_today(tmp_path
     ss = load_shards()
     w = ss.unit_weights(FIXTURE_UNITS, str(suite))
     for uid, pin in FIXTURE_UNITS:
-        assert w[uid] >= pin * ss.MINUTES_PER_CHECK, (uid, w[uid])
-    assert ss.MINUTES_PER_CHECK == 1.5 / 100
+        assert w[uid] >= pin * ss.MILLI_PER_CHECK, (uid, w[uid])
+    assert ss.MINUTES_PER_CHECK == 1.5 / 100 and ss.MILLI_PER_CHECK == 15
 
 
 def test_c5_an_unmeasured_test_file_or_guard_is_named_and_takes_the_largest_of_its_kind(tmp_path):

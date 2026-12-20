@@ -459,7 +459,11 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   minutes `scripts/suite_costs.txt` measured on macOS, the slowest system (#173); a unit with no
   measured cost takes what its checks cost today (`MINUTES_PER_CHECK`, a minute and a half per
   hundred), never less, and `--plan` names it on stderr. Add checks, and the count follows; a
-  single unit too heavy for any shard is refused with the reason: split it.
+  single unit too heavy for any shard is refused with the reason: split it. Every weight is a
+  whole number of thousandths of a minute: `sum()` of floats differs between Python 3.11 and
+  3.12, and a plan that broke a tie differently on the shards' Python than on the gate's ran a
+  split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
+  repeated still refused): the suite runs them in its own order, not the plan's.
 - **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
   … `tests-4`: `suite_shards.py --tests I/4` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it

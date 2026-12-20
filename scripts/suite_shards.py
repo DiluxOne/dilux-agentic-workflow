@@ -24,7 +24,10 @@ The two checks that outgrew a shard run in parts, units of their own (#173):
 
 The units are weighed in minutes, measured on macOS and kept in
 `suite_costs.txt`; a unit with no measured cost takes what its checks cost
-today, and is named on stderr.
+today, and is named on stderr. Every weight is a whole number of thousandths
+of a minute: a sum of floats differs between Python versions (3.12 sums with
+compensation, 3.11 does not), and a tie the plan breaks one way on one Python
+and the other way on another runs a split the gate refuses.
 
 Always asked of the whole table, so a pull request runs in the shards main
 runs, and a shard's slice is the same on every machine.
@@ -49,6 +52,17 @@ SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
 # minute and a half per hundred checks once those left the job. It is what a
 # unit costs today, and a unit with no measured cost never costs less (#173).
 MINUTES_PER_CHECK = 1.5 / 100
+# The plan's unit of weight: a thousandth of a minute, so every weight is an
+# int and every sum the same on every Python (#173).
+MILLI = 1000
+
+
+def milli(minutes):
+    """`minutes` as a whole number of thousandths of a minute."""
+    return int(round(minutes * MILLI))
+
+
+MILLI_PER_CHECK = milli(MINUTES_PER_CHECK)
 # What every shard pays before its first check: the checkout, Python, Node, the
 # Claude CLI and pyyaml, and the fixtures a unit builds on first use.
 PREFLIGHT_MINUTES = 2.5
@@ -112,8 +126,9 @@ def units(suite=SUITE):
 # ── Costs: measured minutes, and the estimate when there is none (#173) ──────
 
 def read_costs(suite=SUITE):
-    """{"run": url, "unit": {id: min}, "test": {path: min}, "guard": {name: min}}
-    from `suite_costs.txt` beside the suite; empty when there is no file."""
+    """{"run": url, "unit": {id: w}, "test": {path: w}, "guard": {name: w}}
+    from `suite_costs.txt` beside the suite, each weight `w` in thousandths of
+    a minute (an int); empty when there is no file."""
     costs = {"run": None, "unit": {}, "test": {}, "guard": {}}
     path = os.path.join(os.path.dirname(os.path.abspath(suite)), COSTS_NAME)
     if not os.path.isfile(path):
@@ -134,7 +149,7 @@ def read_costs(suite=SUITE):
                 except ValueError:
                     minutes = -1
                 if minutes >= 0:
-                    costs[parts[0]][parts[1]] = minutes
+                    costs[parts[0]][parts[1]] = milli(minutes)
                     continue
             raise SystemExit("%s:%d: %r is not `run <url>`, or `unit|test|guard <name> <minutes>`"
                              % (path, no, raw.rstrip("\n")))
@@ -142,14 +157,15 @@ def read_costs(suite=SUITE):
 
 
 def item_cost(kind, name, costs, notes):
-    """Minutes one test file or guard costs: measured, or the largest measured
-    cost of its kind (a fixed half minute when none is), named in `notes`."""
+    """What one test file or guard weighs, in thousandths of a minute: measured,
+    or the largest measured cost of its kind (a fixed half minute when none
+    is), named in `notes`."""
     if name in costs[kind]:
         return costs[kind][name]
     known = costs[kind].values()
-    minutes = max(known) if known else UNMEASURED_ITEM_MINUTES
-    notes.append("%s %s has no measured cost: it takes %.2f minutes" % (kind, name, minutes))
-    return minutes
+    weight = max(known) if known else milli(UNMEASURED_ITEM_MINUTES)
+    notes.append("%s %s has no measured cost: it takes %.2f minutes" % (kind, name, weight / MILLI))
+    return weight
 
 
 def greedy(items, n):
@@ -214,8 +230,9 @@ def parts_of(kind, names, count, costs, notes):
 
 
 def unit_weights(table, suite=SUITE, notes=None):
-    """{unit: minutes}. A measured unit costs what it was measured at; one with
-    no measured cost takes what its checks cost today, `pins × MINUTES_PER_CHECK`,
+    """{unit: thousandths of a minute, an int}. A measured unit costs what it
+    was measured at; one with no measured cost takes what its checks cost today,
+    `pins × MILLI_PER_CHECK`,
     and is named in `notes`; a part of `tests/` or of the guards costs the sum of
     its items, never less than its checks cost today."""
     notes = [] if notes is None else notes
@@ -228,7 +245,7 @@ def unit_weights(table, suite=SUITE, notes=None):
         if n:
             parts[kind] = parts_of(kind[:-1], names(), n, costs, notes)
     for uid, pin in table:
-        today = pin * MINUTES_PER_CHECK
+        today = pin * MILLI_PER_CHECK
         m = PART_UNIT.match(uid)
         if m and m.group(1) in parts and int(m.group(2)) <= len(parts[m.group(1)]):
             kind = m.group(1)[:-1]
@@ -239,7 +256,7 @@ def unit_weights(table, suite=SUITE, notes=None):
         else:
             weights[uid] = today
             notes.append("unit %s has no measured cost: it takes the estimate, %.2f minutes "
-                         "(%d checks)" % (uid, today, pin))
+                         "(%d checks)" % (uid, today / MILLI, pin))
     return weights
 
 
@@ -254,9 +271,10 @@ def part_items(table, suite=SUITE):
     return out
 
 
-def estimate(minutes):
-    """Minutes a shard of `minutes` of units takes, its preflight included."""
-    return PREFLIGHT_MINUTES + minutes
+def estimate(load):
+    """Minutes a shard whose units weigh `load` thousandths takes, its
+    preflight included."""
+    return (milli(PREFLIGHT_MINUTES) + load) / MILLI
 
 
 def assign(table, n, weights=None, suite=SUITE):
@@ -268,7 +286,7 @@ def assign(table, n, weights=None, suite=SUITE):
 
 
 def loads(table, n, weights=None, suite=SUITE):
-    """The minutes of units each of `n` shards runs."""
+    """The thousandths of a minute of units each of `n` shards runs."""
     w = weights if weights is not None else unit_weights(table, suite)
     return [sum(w[u] for u in s) for s in assign(table, n, w)]
 
@@ -277,12 +295,13 @@ def plan(table, weights=None, suite=SUITE):
     """The fewest shards whose heaviest one stays under the target time."""
     w = weights if weights is not None else unit_weights(table, suite)
     for n in range(1, MAX_SHARDS + 1):
-        if estimate(max(loads(table, n, w))) <= SHARD_TARGET_MINUTES:
+        # In thousandths, as ints: the same answer on every Python.
+        if milli(PREFLIGHT_MINUTES) + max(loads(table, n, w)) <= SHARD_TARGET_MINUTES * MILLI:
             return n
     heaviest = max(table, key=lambda u: w[u[0]])
     raise SystemExit("no plan of at most %d shards keeps every shard under %d minutes: unit %s "
                      "alone takes %.1f minutes. Split the unit." % (
-                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0], w[heaviest[0]]))
+                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0], w[heaviest[0]] / MILLI))
 
 
 def parse_shard(spec):
@@ -372,7 +391,11 @@ def cover(table, reports, suite=SUITE, warnings=None):
             shards[shard] = path
             want = assign(table, n, weights)[i - 1]
             got = [u for u, _ in ran]
-            if got != want:
+            # The same units, in any order: the plan lists a shard's units in
+            # the table's order, where the parts come last, and the suite runs
+            # them in its own, where they sit in the middle. A unit missing,
+            # extra or run twice still differs.
+            if sorted(got) != sorted(want):
                 problems.append("shard %s ran %s, and the plan assigns it %s"
                                 % (shard, " ".join(got) or "nothing", " ".join(want)))
         for uid, count in ran:
