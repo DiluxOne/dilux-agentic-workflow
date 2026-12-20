@@ -37,6 +37,7 @@ verify:
 	python3 scripts/suite_shards.py --plan
 	bash scripts/verify_install.sh --report "$(SUITE_REPORT)"
 	python3 scripts/suite_shards.py --cover "$(SUITE_REPORT)"
+	python3 scripts/suite_shards.py --measure --run local "$(SUITE_REPORT)"
 
 # The shard list the plan computes, which the coverage job is handed by the
 # plan job in CI: here the same list, checked the same way.
