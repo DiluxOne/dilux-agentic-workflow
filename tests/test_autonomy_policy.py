@@ -233,3 +233,33 @@ def test_c2_the_engines_controls_are_still_a_persons_merge_with_all_the_evidence
                      widening=widening, second=SECOND)
     assert ok is False, f"{case}: {why}"
     assert "a person merges it" in why and named in why, f"{case}: {why}"
+
+
+# C3 -------------------------------------------------------------------------
+
+# What no longer needs a person: each case with the evidence it asks for.
+# (decide()'s keyword arguments; C4 takes one piece of each away.)
+MERGES = {
+    "high-risk-high-complexity": {},
+    "workflow-widens-nothing": {"files": ("daw/scripts/greeting.py", ".github/workflows/x.yml"), "widening": ()},
+    "critical": {"text": "critical", "second": SECOND},
+    "security": {"labels": ("security",), "second": SECOND_ACCESS, "tests": (ACCESS_TEST,)},
+}
+
+
+def asked(case, **change):
+    """decide()'s arguments for MERGES' CASE, with CHANGE over them."""
+    kwargs = dict(MERGES[case], **change)
+    if kwargs.get("text") == "critical":
+        kwargs["text"] = body("Critical")
+    return kwargs
+
+
+@pytest.mark.parametrize("case", sorted(MERGES))
+def test_c3_with_its_evidence_it_merges_on_its_own(case):
+    autonomy = with_engine()
+    if autonomy is None:
+        return
+    ok, why = decide(merged_policy(autonomy, repo_file()), **asked(case))
+    assert ok is True, f"{case}: {why}"
+    assert why.startswith("merges by policy"), f"{case}: {why}"
