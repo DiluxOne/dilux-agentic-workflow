@@ -2915,6 +2915,10 @@ MUTATIONS = [
     # suite priced at the fast layer's two minutes.
     ("a whole run of the suite is priced at the fast layer's two minutes again",
      edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 9", "WHOLE_SUITE_MINUTES = 2", last=True)),
+    # …and 13 of its 116 shards still ran past 75 at a target of 66: an
+    # estimate with no margin under the timeout is cancelled by the spread.
+    ("the kill map's shard target leaves no margin under its timeout again",
+     edit("scripts/mutate.py", '"kill-map": 48}', '"kill-map": 66}', last=True)),
     ("the kill map's shards are sized by the mutations job's arithmetic",
      edit("scripts/mutate.py",
           '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
@@ -6403,7 +6407,14 @@ SUITE_RUN_MINUTES = 2
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
 # (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
-SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
+SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 48}
+# Under its 75-minute timeout, a shard's estimate keeps a third of it as margin.
+# The estimate is a mean, and GitHub's runners spread wide around it: at a
+# kill-map target of 66 (12 faults a shard), 13 of #178's 116 shards still ran
+# past 75, shards of 11 faults among them, while the same 11 faults took 25
+# minutes on a 4-core runner of the autopilot's. 48 is 8 faults a shard, and a
+# shard now has to run half again over its estimate to be cancelled.
+# `tests/test_shard_plan.py` holds every target at two thirds of its timeout.
 # `kill-map` is not priced at SUITE_RUN_MINUTES, and pricing it there is what
 # took every one of its shards to the 75-minute limit on pull request #178: the
 # two minutes were measured when the suite was a fraction of what it is, and a

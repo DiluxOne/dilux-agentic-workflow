@@ -407,7 +407,9 @@ Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (about two min
 target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The
 kill map was once priced at the two minutes too, and every one of its shards ran to the 75-minute
 limit (#178); `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what
-`scripts/suite_costs.txt` says a whole run costs. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+`scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards
+still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps
+a third of its job's timeout as margin (48 for the kill map, 8 faults a shard), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is

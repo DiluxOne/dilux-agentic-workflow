@@ -117,7 +117,8 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+# 2048: the longest list the plan still takes, 256 kill-map shards of 8 faults.
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2048)
 
 
 def test_the_plan_grows_with_the_list():
@@ -179,6 +180,18 @@ def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():
     # Two whole runs at a time: a shard of 32 faults, what the old arithmetic
     # gave, is about two hours, and is refused here.
     assert mod.shard_minutes("kill-map", 32) > timeout
+
+
+def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
+    """#178: at a kill-map target of 66 under a 75-minute timeout, 13 of 116
+    shards were still cancelled. The estimate is a mean, and the runners spread."""
+    mod = mutate_module()
+    jobs = workflow()["jobs"]
+    for job, target in mod.SHARD_TARGET_MINUTES.items():
+        timeout = int(jobs[job]["timeout-minutes"])
+        assert target * 3 <= timeout * 2, (
+            "`%s` aims a shard at %d minutes under a timeout of %d: keep a third of it as margin"
+            % (job, target, timeout))
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
