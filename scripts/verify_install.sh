@@ -544,9 +544,9 @@ _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 # of the mutation job died at exactly 45:00 and reported "cancelled", which is
 # the shape this repository already named as not an answer: the coverage number
 # CI publishes was unobtainable, on the pull request that carried the growth,
-# and every check on the branch was green. The budget below is measured, not
-# guessed: a suite run costs about ninety seconds on a GitHub runner, and two
-# minutes is that with room. A shard also pays for one unmutated baseline.
+# and every check on the branch was green. The budget below is each job's
+# minutes a fault, `SUITE_RUN_MINUTES` in mutate.py, held to the measured suite
+# by tests/test_shard_plan.py. A shard also pays for one unmutated baseline.
 import math
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
@@ -572,11 +572,15 @@ for _name, _job in sorted(_sharded.items()):
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
-    assert _per_shard * 2 < _ceiling, (
+    # What a fault costs THIS job (#152): the kill map pays the whole suite for
+    # each, and at the mutations job's two minutes every one of its shards died
+    # at the ceiling while this check said it fit.
+    _run = _mut.SUITE_RUN_MINUTES[_which.group(1)]
+    assert _per_shard * _run < _ceiling, (
         "in `%s`, a shard runs %d suite runs (%d faults over %d shards, plus the baseline), "
         "which is about %d minutes against a timeout of %d. It will be killed and reported as "
         "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                                         _shards, _per_shard * 2, _ceiling))
+                                                         _shards, _per_shard * _run, _ceiling))
 
 # And no job that measures the list may be conditional. `--cover` already refuses
 # a conditional `mutations` job — a job that does not run is not coverage — and

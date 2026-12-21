@@ -6148,6 +6148,10 @@ MUTATIONS = [
      edit('daw/scripts/daw_verify.py',
           '    if impact_scan.receipt_name(content) != name:',
           '    if False:')),
+    ('#152 the kill map is planned at the mutations job\'s two minutes a fault',
+     edit('scripts/mutate.py',
+          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 5}',
+          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 2}', last=True)),
 ]
 
 
@@ -6521,10 +6525,17 @@ def slice_of(spec, count):
 # It sat in three places: the workflow's matrix, the workflow's comments and
 # `verify_install.sh`, and the count was edited by hand in a workflow, the one
 # file the autopilot cannot push, by every pull request that added enough faults
-# (#130). One full run of the suite is about two minutes on a GitHub runner
-# (ninety seconds measured, with room), and every shard also pays for one
-# unmutated baseline before its first fault.
-SUITE_RUN_MINUTES = 2
+# (#130). What one fault costs a shard is not the same in both jobs, and every
+# shard also pays for one unmutated baseline before its first fault.
+# `mutations` asks tests/ first and stops the suite at its first ✗, so most
+# faults end in seconds: two minutes a fault still holds it. `kill-map` pays the
+# WHOLE suite for every fault, and the whole suite is no longer ninety seconds:
+# since tests/ runs inside it (#173) it is about ten minutes on a Linux runner
+# (`scripts/suite_costs.txt`, doubled for macOS, adds up to about twenty), two
+# faults at a time on a four-core runner. At two minutes a fault its 45 shards
+# of 33 runs each were cancelled at 75 minutes, every one of them (#152).
+# `tests/test_shard_plan.py` holds the kill map's figure to the measured suite.
+SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 5}
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
 # (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
@@ -6542,7 +6553,7 @@ def shard_plan(count):
     """
     plan = {}
     for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES - 1
+        per_shard = target // SUITE_RUN_MINUTES[job] - 1
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "

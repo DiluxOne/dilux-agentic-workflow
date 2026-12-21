@@ -141,7 +141,37 @@ def test_a_shard_stays_under_its_target_time():
     for n in GROWING:
         for job, count in mod.shard_plan(n).items():
             per_shard = -(-n // count) + 1
-            assert per_shard * mod.SUITE_RUN_MINUTES <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+            assert per_shard * mod.SUITE_RUN_MINUTES[job] <= mod.SHARD_TARGET_MINUTES[job], (
+                job, n, count)
+
+
+# The kill map pays the WHOLE suite for every fault (`--no-fast`, no stop at the
+# first ✗), two faults at a time on ubuntu-latest's four cores (mutate.py runs
+# half the cores). Its minutes a fault were the mutations job's two, written
+# when the suite took ninety seconds; with tests/ inside the suite (#173) every
+# one of its 45 shards was cancelled at 75 minutes (#152). The suite's measured
+# costs are macOS minutes, a Linux run doubled (`scripts/suite_costs.txt`).
+KILL_MAP_FAULTS_AT_ONCE = 2
+MACOS_OVER_LINUX = 2
+
+
+def test_the_kill_maps_minutes_a_fault_cover_the_measured_suite():
+    mod = mutate_module()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "daw_suite_shards_plan", os.path.join(ROOT, "scripts", "suite_shards.py"))
+    ss = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ss)
+    whole = sum(ss.unit_weights(ss.units()).values()) / ss.MILLI
+    a_fault = whole / MACOS_OVER_LINUX / KILL_MAP_FAULTS_AT_ONCE
+    assert mod.SUITE_RUN_MINUTES["kill-map"] >= a_fault, (
+        "the whole suite measures %.1f minutes on macOS, %.1f on Linux, so a fault costs the kill "
+        "map about %.1f minutes at %d at a time, and mutate.py plans it at %s: its shards will run "
+        "into their timeout" % (whole, whole / MACOS_OVER_LINUX, a_fault,
+                                KILL_MAP_FAULTS_AT_ONCE, mod.SUITE_RUN_MINUTES["kill-map"]))
+    assert mod.SUITE_RUN_MINUTES["kill-map"] > mod.SUITE_RUN_MINUTES["mutations"], (
+        "the kill map runs the whole suite for every fault, and the mutations job stops at the "
+        "first failure: a fault cannot cost them the same")
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
@@ -156,7 +186,7 @@ def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
 
 def test_a_plan_past_the_matrix_limit_is_refused():
     mod = mutate_module()
-    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES - 1
+    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES["mutations"] - 1
     with pytest.raises(SystemExit) as exc:
         mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
     assert "256" in str(exc.value)
