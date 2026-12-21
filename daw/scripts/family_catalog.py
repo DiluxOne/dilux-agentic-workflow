@@ -58,9 +58,10 @@ them, for terminals where the user's SSH agent is live.
         # a seed daw-family.md as a one-approve PR per family with no map;
         # an existing map is never rewritten — its drift is reported.
 
-    python3 family_catalog.py --sweep --org ACME [--facts-out FILE]
+    python3 family_catalog.py --sweep --org ACME|ORG/PROJECT [--facts-out FILE]
         # the MECHANICAL sweep, the deterministic half of the derived store:
-        # every repo's tree read from its TARBALL (never a clone), and the
+        # every repo's tree read from its archive (never a clone): GitHub's
+        # tarball, or Azure DevOps' zip export for an ORG/PROJECT, and the
         # facts a row of prose may lean on recorded with THE PATH each one
         # came from and the SHA the repo was read at. No model runs here and
         # no prose is written: this is what the prose is later held to.
@@ -91,6 +92,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import forge                                                  # noqa: E402
 
 BEGIN = "<!-- BEGIN DAW CATALOG -->"
 END = "<!-- END DAW CATALOG -->"
@@ -381,19 +385,21 @@ def write_members(root, local, ws_slug, push=False):
 
 
 def _org_repos(org):
-    """EVERY repository of `org`, from the forge's own paginated listing.
+    """EVERY repository of GitHub owner `org`, from the forge's own paginated
+    listing (`forge.repos_of`).
 
     The completeness of the whole sweep rests on this list being the forge's,
     not anyone's memory — 200-repo pages walked to the end. Returns (names,
-    None) or (None, why)."""
-    raw = _gh("api", "orgs/%s/repos" % org, "--paginate", "--jq", ".[].name",
-              timeout=300)
-    if raw is None:
-        raw = _gh("api", "users/%s/repos" % org, "--paginate", "--jq", ".[].name",
-                  timeout=300)
-    if raw is None:
-        return None, "gh could not list %s's repositories" % org
-    return sorted({n.strip() for n in raw.splitlines() if n.strip()}), None
+    None) or (None, why). The catalog and bootstrap modes it serves read
+    GitHub only; an Azure DevOps `org/project` is the sweep's (#90)."""
+    if "/" in (org or ""):
+        return None, ("%s is an Azure DevOps org/project; only --sweep reads Azure "
+                      "DevOps (#90), this mode reads GitHub" % org)
+    why = []
+    names = forge.repos_of(org, why=why)
+    if names is forge.NO_VERDICT:
+        return None, "; ".join(why) or "gh could not list %s's repositories" % org
+    return names, None
 
 
 # ── The mechanical sweep: what a SCRIPT can know about a repo ────────────────
@@ -406,7 +412,8 @@ def _org_repos(org):
 # not enter the store") and what makes the refresh cheap ("re-read this repo
 # only when one of the paths its row cites has moved").
 #
-# Read from a TARBALL, never a clone: looking at a repository needs its files,
+# Read from an archive (GitHub's tarball, Azure DevOps' zip export, both
+# through `forge.tree_at`), never a clone: looking at a repository needs its files,
 # not its history, and at organisation scale the history is the whole cost.
 
 STRUCTURAL = (
@@ -419,47 +426,6 @@ MANIFESTS = ("package.json", "pyproject.toml", "go.mod", "pom.xml",
              "Cargo.toml", "composer.json", "build.gradle")
 
 _STRUCTURAL_CAP = 200
-
-
-def _gh_bytes(*args, timeout=300):
-    """gh, for an answer that is not text. None when it could not answer."""
-    try:
-        out = subprocess.run(["gh", *args], capture_output=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
-    except Exception:
-        return None
-    return out.stdout if out.returncode == 0 else None
-
-
-def _tarball_tree(slug, dest):
-    """Extract the repo's default branch under `dest`. (root, None) or (None, why).
-
-    Guarded on the way in: a member of the archive whose path escapes `dest`
-    is refused and the whole extraction fails. A sweep that can be made to
-    write outside its scratch directory by the repository it is reading is not
-    a sweep, it is a delivery mechanism.
-    """
-    blob = _gh_bytes("api", "repos/%s/tarball" % slug)
-    if not blob:
-        return None, "the forge did not send a tarball"
-    import io
-    import tarfile
-    try:
-        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
-            root = os.path.realpath(dest)
-            for m in tf.getmembers():
-                target = os.path.realpath(os.path.join(dest, m.name))
-                if target != root and not target.startswith(root + os.sep):
-                    return None, "the tarball tried to write outside the sweep"
-                if m.issym() or m.islnk():
-                    continue
-            tf.extractall(dest)
-    except Exception as exc:                                  # noqa: BLE001
-        return None, "unreadable tarball: %s" % str(exc)[:120]
-    tops = [d for d in os.listdir(dest) if os.path.isdir(os.path.join(dest, d))]
-    if len(tops) != 1:
-        return None, "the tarball did not unpack into one directory"
-    return os.path.join(dest, tops[0]), None
 
 
 def _read_head(path, limit=400):
@@ -501,36 +467,40 @@ def sweep_tree(root):
 
 
 def sweep_repo(slug):
-    """One repo's facts, read at its default branch from the forge.
+    """One repo's facts, read at the head of its default branch from the forge
+    (`owner/repo` on GitHub, `org/project/repo` on Azure DevOps).
 
     The SHA is recorded beside the facts and is the whole point of the refresh:
     a row read at a commit can be compared with the commit the repo is on now,
     so "this row is 200 commits behind" is a fact the gate can state instead of
-    a freshness nobody ever checks.
+    a freshness nobody ever checks. The tree is the one at that SHA, so the
+    facts and the SHA cannot describe different commits.
     """
     import shutil
     import tempfile
-    meta = _gh("api", "repos/%s" % slug,
-               "--jq", "{default_branch, language, description}")
-    head = _gh("api", "repos/%s/commits?per_page=1" % slug, "--jq", ".[0].sha")
-    facts = {"slug": slug, "name": slug.rsplit("/", 1)[-1],
-             "sha": (head or "").strip()[:7] or None,
+    facts = {"slug": slug, "name": slug.rsplit("/", 1)[-1], "sha": None,
              "default_branch": None, "language": None, "description": None,
              "read_at": _now_iso(), "unreadable": None}
-    if meta:
+    why = []
+    head = forge.head_at_default(slug, why=why)
+    if head is forge.NO_VERDICT:
+        facts["unreadable"] = "the forge did not name a head commit (%s)" % (
+            "; ".join(why) or "no reason given")
+        return facts
+    facts["sha"], facts["default_branch"] = head["sha"][:7], head["branch"]
+    if len(slug.split("/")) == 2:
+        # GitHub's own fields, best-effort; Azure DevOps has no such fields.
+        meta = _gh("api", "repos/%s" % slug, "--jq", "{language, description}")
         try:
-            facts.update({k: v for k, v in json.loads(meta).items()
-                          if k in ("default_branch", "language", "description")})
+            facts.update({k: v for k, v in json.loads(meta or "{}").items()
+                          if k in ("language", "description")})
         except Exception:                                     # noqa: BLE001
             pass
-    if not facts["sha"]:
-        facts["unreadable"] = "the forge did not name a head commit"
-        return facts
     tmp = tempfile.mkdtemp(prefix="daw-sweep-")
     try:
-        root, why = _tarball_tree(slug, tmp)
-        if root is None:
-            facts["unreadable"] = why
+        root = forge.tree_at(slug, head["sha"], tmp, why=why)
+        if root is forge.NO_VERDICT:
+            facts["unreadable"] = "; ".join(why) or "the forge did not send the tree"
             return facts
         facts.update(sweep_tree(root))
     finally:
@@ -549,9 +519,11 @@ def sweep(org, repos, out_path):
     if repos:
         names = [r.strip() for r in repos.split(",") if r.strip()]
     else:
-        names, why = _org_repos(org)
-        if names is None:
-            print("family_catalog: %s" % why, file=sys.stderr)
+        why = []
+        names = forge.repos_of(org, why=why)
+        if names is forge.NO_VERDICT:
+            print("family_catalog: cannot list %s's repositories: %s"
+                  % (org, "; ".join(why) or "the forge did not answer"), file=sys.stderr)
             return 2
     owner = org or (names[0].split("/", 1)[0] if names and "/" in names[0] else None)
     report = {"owner": owner, "generated_at": _now_iso(), "repos": []}
@@ -1078,7 +1050,9 @@ def main():
     ap.add_argument("--push", action="store_true",
                     help="with --write-members: also push each member commit")
     ap.add_argument("--org", default=None,
-                    help="organization sweep: list EVERY repo at the forge, read "
+                    help="a GitHub owner (ACME), or with --sweep also an Azure "
+                         "DevOps ORG/PROJECT. Alone: the organization sweep: list "
+                         "EVERY repo at the forge, read "
                          "each AGENTS.md by API (no clones), report families / "
                          "standalones / unreachables — re-run any time; that IS "
                          "the refresh")
@@ -1087,7 +1061,8 @@ def main():
                          "one-approve PR for each family that has no map yet")
     ap.add_argument("--sweep", action="store_true",
                     help="the MECHANICAL sweep: read every repo's tree from its "
-                         "tarball (never a clone) and record the facts a row of "
+                         "archive (GitHub's tarball, Azure DevOps' zip export; "
+                         "never a clone) and record the facts a row of "
                          "prose is allowed to lean on, each one with the path it "
                          "came from and the SHA it was read at")
     ap.add_argument("--facts-out", default=".daw-work/org-facts.json",

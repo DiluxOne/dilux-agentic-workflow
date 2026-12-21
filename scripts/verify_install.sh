@@ -572,9 +572,6 @@ for _name, _job in sorted(_sharded.items()):
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
-    # Priced per job (`shard_minutes`): a kill-map fault is a whole suite run,
-    # not the mutations job's two minutes, and pricing it that way is how all
-    # forty-four kill-map shards ran out of time at once (PR #175).
     _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
     assert _minutes < _ceiling, (
         "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "

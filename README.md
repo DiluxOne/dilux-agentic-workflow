@@ -211,8 +211,12 @@ a repository may only lower.
 - **Azure DevOps Repos** — the `pr` gate and the open-PR line ask `az` (with the `azure-devops`
   extension) when the origin remote is on Azure DevOps. Every Azure path is tested against a fake
   `az`, each with a mutation the suite catches; no run against a real Azure DevOps organisation has
-  been made yet, so it is *verified at the boundary, unverified in the wild*. The repo-family flow
-  is still GitHub-only (#90). Setup: [`docs/INSTALL.md`](docs/INSTALL.md#pull-requests-on-azure-devops).
+  been made yet, so it is *verified at the boundary, unverified in the wild*. The repo-family
+  flow's reads work there too: the impact analysis (`family_impact.py`) reads every member at the
+  head of its own default branch through `az`, and `family_catalog.py --sweep --org <org>/<project>`
+  lists the project and reads each tree from its zip export, *verified at the boundary, unverified
+  in the wild* as well. The family catalog, its bootstrap, `--stale` and the legacy multirepo
+  index stay GitHub-only. Setup: [`docs/INSTALL.md`](docs/INSTALL.md#pull-requests-on-azure-devops).
 
 ```bash
 bash scripts/verify_install.sh    # the full suite: install, FSM, and every adapter's enforcement
