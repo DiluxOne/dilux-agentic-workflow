@@ -401,12 +401,15 @@ run's creation.)
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (the minutes a fault costs each
-job, `SUITE_RUN_MINUTES`: two for `mutations`, which stops at the first failure, and seven for
-`kill-map`, which runs the whole suite for every fault, two at a time, and is held to the measured
-suite with a quarter in hand for its growth by `tests/test_shard_plan.py`; the baseline each shard
-runs first, `BASELINE_RUNS`, which costs the kill map two faults' minutes because it runs alone; a
-target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (about two minutes a fault for
+`mutations`, which asks `tests/` first; for `kill-map`, which pays the whole suite for every fault,
+`WHOLE_SUITE_MINUTES` a run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`; a
+target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The
+kill map was once priced at the two minutes too, and every one of its shards ran to the 75-minute
+limit (#178); `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what
+`scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards
+still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps
+a third of its job's timeout as margin (48 for the kill map, 8 faults a shard), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is

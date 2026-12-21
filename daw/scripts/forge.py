@@ -491,6 +491,21 @@ _PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # A GitHub owner or repository name: no `/`, no leading `-` or `.`, so no `..`.
 _GH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# A GitHub repository name, which may start with `.` (`.github`), never `-`,
+# and is never `.` or `..`: a name the forge lists is one it can be asked for.
+_GH_REPO = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")
+
+
+def _gh_repo_ok(name):
+    return bool(_GH_REPO.match(name)) and name not in (".", "..")
+
+
+def _gh_slug_ok(slug):
+    """True for an `owner/repo` gh may be given: the owner as `_GH_PART`, the
+    repository as GitHub names it, `.github` included."""
+    parts = slug.split("/") if isinstance(slug, str) else []
+    return (len(parts) == 2 and bool(_GH_PART.match(parts[0])) and ".." not in parts[0]
+            and _gh_repo_ok(parts[1]))
 # Far above any config file; a file past it is not one (`daw_config.MAX_BYTES`).
 MAX_FILE_BYTES = 64 * 1024
 
@@ -514,22 +529,33 @@ def _gh_api(argv, cwd):
     return out.stdout, None
 
 
-def _gh_file(slug, path, cwd):
-    parts = slug.split("/")
-    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
-        return NO_VERDICT
-    raw, why = _gh_api(["repos/%s" % slug], cwd)
+def _gh_head(slug, cwd, why=None):
+    """`{"sha", "branch"}` of the default branch GitHub names, or NO_VERDICT
+    (the reason appended to `why`). The branch is the forge's, never `main`."""
+    if not _gh_slug_ok(slug):
+        return _say(why, "`%s` is not owner/repo" % slug)
+    raw, err = _gh_api(["repos/%s" % slug], cwd)
     try:
         branch = json.loads(raw).get("default_branch") if raw is not None else None
     except (ValueError, AttributeError):
         branch = None
     if not (isinstance(branch, str) and branch and _az_safe(branch)
             and re.match(r"^[A-Za-z0-9._/-]+$", branch)):
-        return NO_VERDICT
-    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, branch), "--jq", ".sha"], cwd)
+        return _say(why, "%s: gh named no default branch (%s)"
+                    % (slug, "not found" if err == "absent" else err or "malformed answer"))
+    raw, err = _gh_api(["repos/%s/commits/%s" % (slug, branch), "--jq", ".sha"], cwd)
     sha = (raw or "").strip()
     if not _SHA.match(sha):
+        return _say(why, "%s: gh named no head commit of `%s` (%s)"
+                    % (slug, branch, err or "malformed answer"))
+    return {"sha": sha, "branch": branch}
+
+
+def _gh_file(slug, path, cwd):
+    head = _gh_head(slug, cwd)
+    if head is NO_VERDICT:
         return NO_VERDICT
+    sha = head["sha"]
     raw, why = _gh_api(["repos/%s/contents/%s?ref=%s" % (slug, path, sha)], cwd)
     if why == "absent":
         return {"text": None, "sha": sha}
@@ -564,13 +590,8 @@ def _az_file(slug, path, cwd):
     org, project, repo = parts
     remote = {"org": org}
     common = ["--org", _az_org(remote), "--detect", "false", "-o", "json"]
-    out, why = _az_call(["az", "repos", "show", "--repository", repo, "--project", project,
-                         *common], cwd, TIMEOUT)
-    try:
-        branch = _az_head(json.loads(out).get("defaultBranch")) if why is None else None
-    except (ValueError, AttributeError):
-        branch = None
-    if not (branch and _az_safe(branch)):
+    branch = _az_default_branch(project, repo, common, cwd)
+    if branch is NO_VERDICT:
         return NO_VERDICT
     out, why = _az_call(["az", "devops", "invoke", "--area", "git", "--resource", "items",
                          "--route-parameters", "project=%s" % project, "repositoryId=%s" % repo,
@@ -595,22 +616,46 @@ def _az_file(slug, path, cwd):
     return {"text": data["content"], "sha": data["commitId"]}
 
 
-def _az_absent(project, repo, branch, common, cwd):
-    """`text: None` at the branch's commit, or NO_VERDICT when it cannot be named."""
-    out, why = _az_call(["az", "repos", "ref", "list", "--repository", repo,
+def _az_default_branch(project, repo, common, cwd, why=None):
+    """The default branch `az repos show` names, or NO_VERDICT (the reason
+    appended to `why`). The branch is the forge's, never a guessed `main`."""
+    out, err = _az_call(["az", "repos", "show", "--repository", repo, "--project", project,
+                         *common], cwd, TIMEOUT)
+    try:
+        branch = _az_head(json.loads(out).get("defaultBranch")) if err is None else None
+    except (ValueError, AttributeError, TypeError):
+        branch = None
+    if not (branch and _az_safe(branch)):
+        return _say(why, "%s/%s: az named no default branch (%s)"
+                    % (project, repo, err or "malformed answer"))
+    return branch
+
+
+def _az_ref(project, repo, branch, common, cwd, why=None):
+    """The commit `refs/heads/<branch>` points at, or NO_VERDICT."""
+    out, err = _az_call(["az", "repos", "ref", "list", "--repository", repo,
                          "--project", project, "--filter", "heads/%s" % branch, *common],
                         cwd, TIMEOUT)
     try:
-        refs = json.loads(out) if why is None else None
+        refs = json.loads(out) if err is None else None
     except ValueError:
         refs = None
     if not isinstance(refs, list):
-        return NO_VERDICT
+        return _say(why, "%s/%s: az named no head of `%s` (%s)"
+                    % (project, repo, branch, err or "malformed answer"))
     for ref in refs:
         if isinstance(ref, dict) and ref.get("name") == "refs/heads/%s" % branch \
                 and _SHA.match(str(ref.get("objectId") or "")):
-            return {"text": None, "sha": ref["objectId"]}
-    return NO_VERDICT
+            return ref["objectId"]
+    return _say(why, "%s/%s: az named no head of `%s`" % (project, repo, branch))
+
+
+def _az_absent(project, repo, branch, common, cwd):
+    """`text: None` at the branch's commit, or NO_VERDICT when it cannot be named."""
+    sha = _az_ref(project, repo, branch, common, cwd)
+    if sha is NO_VERDICT:
+        return NO_VERDICT
+    return {"text": None, "sha": sha}
 
 
 def file_at_default(slug, path, cwd=None, env=None):
@@ -642,8 +687,7 @@ NO_COMMIT = object()
 
 
 def _gh_file_at(slug, path, sha, cwd):
-    parts = slug.split("/")
-    if len(parts) != 2 or not all(_GH_PART.match(p) for p in parts):
+    if not _gh_slug_ok(slug):
         return NO_VERDICT
     # GitHub answers 404 both for a commit it lacks and for a repository the
     # token cannot see (a private workspace under `github.token`): only once
@@ -828,6 +872,305 @@ def merged_pr_for(slug, ticket, cwd=None, why=None):
     if len(slug.split("/")) == 2:
         return _gh_merged_for(slug, ticket, cwd, why)
     return _az_merged_for(slug, ticket, cwd, why)
+
+
+# ── a repository's head, the repositories of an owner, a whole tree (#90) ────
+#
+# The family's reads (`family_impact`, `family_catalog --sweep`) ask these, on
+# GitHub and on Azure DevOps alike, by the slug's shape as `file_at_default`
+# does. Each answers a value or NO_VERDICT, with the reason appended to `why`:
+# a failure is never an empty list, an empty tree or a guessed `main`.
+
+# Listing an organisation and downloading a tree take longer than one read.
+LIST_TIMEOUT = 300
+TREE_TIMEOUT = 300
+# The declared uncompressed size past which an archive is refused unread.
+MAX_TREE_BYTES = 2 * 1024 ** 3
+ESCAPE = "the archive tried to write outside the sweep"
+
+
+def _az_slug(slug):
+    """(org, project, repo) of an `org/project/repo` slug az may be given, or None.
+    Azure DevOps names may hold spaces (`My Project`), as `file_at_default` takes."""
+    parts = slug.split("/") if isinstance(slug, str) else []
+    if len(parts) != 3 or not _az_safe(*parts) or any(p in (".", "..") for p in parts):
+        return None
+    return tuple(parts)
+
+
+def _shape(slug):
+    """2 for an `owner/repo` gh may be given, 3 for an `org/project/repo` az
+    may be given, None for anything else: nothing is asked."""
+    parts = slug.split("/") if isinstance(slug, str) else []
+    if _gh_slug_ok(slug):
+        return 2
+    if _az_slug(slug) is not None:
+        return 3
+    return None
+
+
+def head_at_default(slug, cwd=None, env=None, why=None):
+    """`{"sha": <40 hex>, "branch": <default branch>}` of repository `slug`,
+    or NO_VERDICT. `owner/repo` is GitHub, `org/project/repo` Azure DevOps;
+    the branch is whatever the forge names as its default."""
+    with _using(env):
+        shape = _shape(slug)
+        if shape is None:
+            return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
+        cwd = cwd or os.getcwd()
+        if shape == 2:
+            return _gh_head(slug, cwd, why)
+        org, project, repo = _az_slug(slug)
+        common = ["--org", _az_org({"org": org}), "--detect", "false", "-o", "json"]
+        branch = _az_default_branch(project, repo, common, cwd, why)
+        if branch is NO_VERDICT:
+            return NO_VERDICT
+        sha = _az_ref(project, repo, branch, common, cwd, why)
+        if sha is NO_VERDICT:
+            return NO_VERDICT
+        return {"sha": sha, "branch": branch}
+
+
+def _gh_repos(owner, cwd, why):
+    if not _GH_PART.match(owner):
+        return _say(why, "`%s` is not a GitHub organisation or user" % owner)
+    out, err = _gh_call(["gh", "api", "orgs/%s/repos" % owner, "--paginate",
+                         "--jq", ".[].name"], cwd, LIST_TIMEOUT)
+    if err:
+        out, err = _gh_call(["gh", "api", "users/%s/repos" % owner, "--paginate",
+                             "--jq", ".[].name"], cwd, LIST_TIMEOUT)
+    if err:
+        return _say(why, "gh could not list %s's repositories (%s)" % (owner, err))
+    names = [n.strip() for n in (out or "").splitlines() if n.strip()]
+    if not all(_gh_repo_ok(n) for n in names):
+        return _say(why, "gh listed %s's repositories in a shape it should not" % owner)
+    return sorted(set(names))
+
+
+def _az_repos(org, project, cwd, why):
+    if not _az_safe(org, project):
+        return _say(why, "`%s/%s` cannot be handed to az" % (org, project))
+    out, err = _az_call(["az", "repos", "list", "--project", project,
+                         "--org", _az_org({"org": org}),
+                         "--detect", "false", "-o", "json"], cwd, LIST_TIMEOUT)
+    if err:
+        return _say(why, "az could not list %s/%s's repositories (%s)" % (org, project, err))
+    try:
+        repos = json.loads(out or "")
+    except ValueError:
+        return _say(why, "az listed %s/%s's repositories as something that is not JSON"
+                    % (org, project))
+    if not isinstance(repos, list):
+        return _say(why, "az listed %s/%s's repositories as something that is not a list"
+                    % (org, project))
+    names = []
+    for repo in repos:
+        name = repo.get("name") if isinstance(repo, dict) else None
+        if not (isinstance(name, str) and name.strip()):
+            # Dropping it would sweep a smaller project in green.
+            return _say(why, "az listed a repository of %s/%s with no name" % (org, project))
+        # A disabled repository cannot be read, so it is no member of the
+        # sweep: listed, it came back as an outage that is not one.
+        if repo.get("isDisabled") is True:
+            continue
+        names.append(name)
+    return sorted(set(names))
+
+
+def repos_of(owner, cwd=None, env=None, why=None):
+    """The sorted names of every repository of `owner`, or NO_VERDICT.
+
+    `owner` is a GitHub organisation or user (`acme`), or an Azure DevOps
+    `org/project`. A malformed answer, or an entry with no name, is
+    NO_VERDICT, never a shorter list."""
+    with _using(env):
+        cwd = cwd or os.getcwd()
+        parts = owner.split("/") if isinstance(owner, str) else []
+        if len(parts) == 1 and parts[0]:
+            return _gh_repos(parts[0], cwd, why)
+        if len(parts) == 2:
+            return _az_repos(parts[0], parts[1], cwd, why)
+        return _say(why, "`%s` is neither a GitHub owner nor an Azure DevOps org/project"
+                    % (owner,))
+
+
+def _inside(root, name):
+    """Whether archive member `name`, unpacked under `root`, stays there.
+    An absolute name, a `..` or a symlinked directory all resolve outside."""
+    target = os.path.realpath(os.path.join(root, name))
+    return target == root or target.startswith(root + os.sep)
+
+
+def _copy(src, target, budget):
+    """Copy `src` to `target`, refusing to write past `budget` bytes. The bytes
+    written, or None past the budget."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    written = 0
+    with open(target, "wb") as fh:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                return written
+            written += len(chunk)
+            if written > budget:
+                return None
+            fh.write(chunk)
+
+
+def _untar(path, dest, why):
+    import tarfile
+    root = os.path.realpath(dest)
+    with tarfile.open(path, mode="r:*") as tf:
+        members = tf.getmembers()
+        if sum(m.size for m in members if m.isfile()) > MAX_TREE_BYTES:
+            return _say(why, "the archive declares more than %d bytes" % MAX_TREE_BYTES)
+        keep = []
+        for m in members:
+            if not _inside(root, m.name):
+                return _say(why, ESCAPE)
+            if m.issym() or m.islnk():
+                continue
+            if m.isdir() or m.isfile():
+                keep.append(m)
+        budget = MAX_TREE_BYTES
+        for m in keep:
+            target = os.path.join(root, m.name)
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            got = _copy(tf.extractfile(m), target, budget)
+            if got is None:
+                return _say(why, "the archive unpacks past %d bytes" % MAX_TREE_BYTES)
+            budget -= got
+    tops = [d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))]
+    if len(tops) != 1:
+        return _say(why, "the tarball did not unpack into one directory")
+    return os.path.join(root, tops[0])
+
+
+def _zip_link(info):
+    mode = (info.external_attr >> 16) & 0o170000
+    return mode == 0o120000
+
+
+def _unzip(path, dest, why):
+    import zipfile
+    root = os.path.realpath(dest)
+    with zipfile.ZipFile(path) as zf:
+        infos = zf.infolist()
+        if sum(i.file_size for i in infos) > MAX_TREE_BYTES:
+            return _say(why, "the archive declares more than %d bytes" % MAX_TREE_BYTES)
+        keep = []
+        for info in infos:
+            if not _inside(root, info.filename):
+                return _say(why, ESCAPE)
+            if _zip_link(info):
+                continue
+            keep.append(info)
+        budget = MAX_TREE_BYTES
+        for info in keep:
+            target = os.path.join(root, info.filename)
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            with zf.open(info) as src:
+                got = _copy(src, target, budget)
+            if got is None:
+                return _say(why, "the archive unpacks past %d bytes" % MAX_TREE_BYTES)
+            budget -= got
+    return root
+
+
+def _unpack(kind, path, dest, why):
+    """The directory holding the tree, or NO_VERDICT. A member that escapes
+    `dest` fails the whole extraction before anything is written."""
+    try:
+        if kind == "zip":
+            return _unzip(path, dest, why)
+        return _untar(path, dest, why)
+    except Exception as exc:                                  # noqa: BLE001
+        return _say(why, "unreadable archive: %s" % str(exc)[:120])
+
+
+def _gh_tarball(slug, sha, archive, cwd, why):
+    if not _gh_slug_ok(slug):
+        return _say(why, "`%s` is not owner/repo" % slug)
+    try:
+        # Straight to the file, never through memory: a tarball can be as large
+        # as MAX_TREE_BYTES, which `tree_at` checks on the file once it is here.
+        # An argv list, never a shell; every value is checked before it gets here.
+        with open(archive, "wb") as fh:
+            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+            out = subprocess.run(["gh", "api", "repos/%s/tarball/%s" % (slug, sha)], cwd=cwd,
+                                 stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT,
+                                 stdin=subprocess.DEVNULL, env=_ENV.get())
+    except Exception as exc:                                  # noqa: BLE001
+        return _say(why, "gh could not send %s's tarball (%s)" % (slug, type(exc).__name__))
+    if out.returncode != 0 or not os.path.getsize(archive):
+        err = (out.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        return _say(why, "gh did not send %s's tarball (%s)"
+                    % (slug, err[0][:120] if err else "exited %d" % out.returncode))
+    return "tar"
+
+
+def _az_zip(slug, sha, archive, cwd, why):
+    parts = _az_slug(slug)
+    if parts is None:
+        return _say(why, "`%s` cannot be handed to az" % slug)
+    org, project, repo = parts
+    out, err = _az_call(["az", "devops", "invoke", "--area", "git", "--resource", "items",
+                         "--route-parameters", "project=%s" % project, "repositoryId=%s" % repo,
+                         "--query-parameters", "path=/", "recursionLevel=full",
+                         "versionDescriptor.version=%s" % sha,
+                         "versionDescriptor.versionType=commit",
+                         "$format=zip", "download=true",
+                         "--accept-media-type", "application/zip", "--out-file", archive,
+                         "--org", _az_org({"org": org}), "--detect", "false"],
+                        cwd, TREE_TIMEOUT)
+    if err:
+        return _say(why, "az did not export %s's tree (%s)" % (slug, err))
+    if not os.path.isfile(archive) or not os.path.getsize(archive):
+        return _say(why, "az exported no zip of %s" % slug)
+    return "zip"
+
+
+def tree_at(slug, sha, dest, cwd=None, env=None, why=None):
+    """Unpack repository `slug`'s tree at commit `sha` into the scratch
+    directory `dest`, and return the directory that holds the tree, or
+    NO_VERDICT.
+
+    GitHub sends a tarball (`gh api repos/<slug>/tarball/<sha>`), which
+    unpacks to its single top directory; Azure DevOps the zip export of its
+    `items` endpoint, which unpacks to `dest` itself. Both pass one guard: a
+    member that resolves outside `dest` fails the whole extraction before
+    anything is written, links are never unpacked, and an archive declaring
+    more than MAX_TREE_BYTES is refused."""
+    import shutil
+    import tempfile
+    with _using(env):
+        shape = _shape(slug)
+        if shape is None:
+            return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
+        if not (isinstance(sha, str) and _SHA.match(sha)):
+            return _say(why, "`%s` is not a commit" % (sha,))
+        if not (isinstance(dest, str) and os.path.isdir(dest)):
+            return _say(why, "the scratch directory `%s` is not there" % (dest,))
+        cwd = cwd or os.getcwd()
+        # The archive lives outside the tree it unpacks into.
+        scratch = tempfile.mkdtemp(prefix="daw-archive-")
+        try:
+            archive = os.path.join(scratch, "export")
+            if shape == 2:
+                kind = _gh_tarball(slug, sha, archive, cwd, why)
+            else:
+                kind = _az_zip(slug, sha, archive, cwd, why)
+            if kind is NO_VERDICT:
+                return NO_VERDICT
+            if os.path.getsize(archive) > MAX_TREE_BYTES:
+                return _say(why, "the archive is larger than %d bytes" % MAX_TREE_BYTES)
+            return _unpack(kind, archive, dest, why)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def open_prs_by_me(root, limit=30, timeout=5, env=None):
