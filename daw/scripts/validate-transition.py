@@ -4044,7 +4044,13 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             reason = impact_receipt_missing(root, old_state, new_state)
             if reason:
                 return reason
+            reason = impact_scan_receipt_missing(root, old_state, new_state)
+            if reason:
+                return reason
             reason = decisions_record_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = facts_recheck_missing(root, old_state, new_state)
             if reason:
                 return reason
             reason = family_split_pause_missing(root, old_state, new_state)
@@ -4361,6 +4367,94 @@ def impact_receipt_missing(root, old_state, new_state):
             "the impact verdict at .daw-work/%s has no receipt for its CURRENT "
             "content — it was never validated, or it was edited after. " % name) + ask
     return None
+
+
+def facts_recheck_missing(root, old_state, new_state):
+    """A Spec's facts still hold after the branch took the default branch (#152).
+
+    On every edge forward out of CODE or VERIFY: `daw_facts.refusal`, the one
+    answer `daw verify` also prints. When the merge base with the default
+    branch moved since the Spec was approved, check_facts runs again on the
+    Spec at the new merge base (never at HEAD, whose code the branch's own
+    blocks rewrite), and a fact that held then and does not now is named as
+    unverified until the Spec is corrected in PLAN and validated again. A step
+    back (to PLAN, or VERIFY → CODE) is never refused: it is the way out.
+    A ticket approved before #152, or with no `spec` receipt, is not asked.
+    """
+    old_h = old_state.get("history") or []
+    new_h = new_state.get("history") or []
+    if len(new_h) != len(old_h) + 1:
+        return None
+    entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
+    if entry.get("from") not in ("CODE", "VERIFY") or entry.get("to") not in ("VERIFY",
+                                                                            "CLOSEOUT"):
+        return None
+    if entry.get("from") == entry.get("to"):
+        return None
+    ticket = new_state.get("ticket") or old_state.get("ticket") or entry.get("ticket")
+    if not ticket:
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_facts
+    except ImportError:
+        return ("daw_facts.py, which checks the Spec's facts again, could not be loaded: "
+                "the facts could not be checked again")
+    return daw_facts.refusal(root, ticket)
+
+
+def impact_scan_receipt_missing(root, old_state, new_state):
+    """A new Spec leaves PLAN with the impact scanner's result, validated (#152).
+
+    On PLAN → CODE, for a ticket whose Spec was approved under #152 (its
+    `spec` receipt carries `facts:`): the scan `daw-impact-scanner` wrote to
+    `.daw-work/impact-scan-<ticket>.md` (or the copy in the ticket's
+    evidence), of the Spec as it is sealed now, with the receipt
+    `impact_scan.py --validate` writes for its current content. Follows
+    `impact_receipt_missing`: a verdict file, a content-hashed receipt and an
+    edge. A ticket approved before #152 is not asked.
+    """
+    old_h = old_state.get("history") or []
+    new_h = new_state.get("history") or []
+    if len(new_h) != len(old_h) + 1:
+        return None
+    entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
+    if entry.get("from") != "PLAN" or entry.get("to") != "CODE":
+        return None
+    ticket = new_state.get("ticket") or old_state.get("ticket") or entry.get("ticket")
+    if not ticket:
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import daw_facts
+        import impact_scan
+    except ImportError:
+        return "impact_scan.py, which checks the impact scan, could not be loaded"
+    if not daw_facts.applies(root, ticket):
+        return None
+    name = impact_scan.scan_name(ticket)
+    path = _evidence_path(root, ticket, name)
+    try:
+        content = open(path, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError):
+        content = ""
+    ask = ("Run the `daw-impact-scanner` agent on the Spec (the file, not the conversation): "
+           "it writes `.daw-work/%s`. Validate it with `python3 .daw/scripts/impact_scan.py "
+           "--validate .daw-work/%s --spec <the Spec>`, answer what it asks in the Spec "
+           "(`IMP-NN → …`, which means scanning again), then take this edge again."
+           % (name, name))
+    if not content.strip():
+        return "a new Spec leaves PLAN with the impact scanner's result, and none is on disk. " + ask
+    why = impact_scan.header_problem(root, content, ticket)
+    if why:
+        return why + ". " + ask
+    receipt = impact_scan.receipt_name(content)
+    if not any(os.path.exists(os.path.join(where, receipt)) for where in (
+            _receipts_dir(root, ticket),
+            daw_state.evidence_dir(root, daw_state.proof_ticket_for(root, ticket)))):
+        return ("the impact scan at .daw-work/%s has no receipt for its CURRENT content: it was "
+                "never validated, or it was edited after. " % name) + ask
+    return _receipt_unwitnessed(root, receipt, ticket)
 
 
 def decisions_record_missing(root, old_state, new_state):

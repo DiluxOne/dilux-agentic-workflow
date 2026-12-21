@@ -799,6 +799,10 @@ def _evidence_for_edge(root, vt, old_state, new_state):
             if entry.get("to") == "DEFINE":
                 # The one edge `impact_receipt_missing` reads the verdict on.
                 names.append("impact-%s.md" % ticket)
+        if entry.get("from") == "PLAN" and entry.get("to") == "CODE":
+            # The impact scanner's result (#152), which
+            # `impact_scan_receipt_missing` reads on this edge.
+            names.append("impact-scan-%s.md" % ticket)
     # Moving the block marker inside CODE spends the finished block's reviews
     # (`block_review_missing`): `--block N/M` is an in-phase update, with no
     # history entry, and the file is named by the block number alone.
@@ -1412,6 +1416,9 @@ def main():
                    or vt.impact_receipt_missing(_root, old_state, new_state)
                    or vt.decisions_record_missing(_root, old_state, new_state)
                    or vt.family_split_pause_missing(_root, old_state, new_state))
+        # #152: the impact scan on PLAN -> CODE, the facts out of CODE and VERIFY.
+        _reason = _reason or vt.impact_scan_receipt_missing(_root, old_state, new_state)
+        _reason = _reason or vt.facts_recheck_missing(_root, old_state, new_state)
         _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)

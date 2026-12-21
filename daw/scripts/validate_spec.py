@@ -25,6 +25,7 @@ Exit: 0 = PASSED (warnings allowed) · 2 = FAILED · 3 = cannot read/parse.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import sys
@@ -33,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
+import check_facts  # noqa: E402 — the one parser of `Facts about the code` (#150)
 
 # A block opens with `## Block N — name`; a fix-plan's unit is a numbered step
 # under `## Solution — steps`. Both are what the create-spec templates emit.
@@ -41,8 +43,8 @@ BLOCK_HEAD = re.compile(r"^##\s+Block\s+(\d+)\s*[—\-:]?\s*(.*)$", re.MULTILINE
 # The template labels every part of a block in bold. Parsing on the label rather
 # than on position is what lets a spec add prose without the parser losing the
 # thread.
-LABELS = ("Files", "Logic", "API contract", "Data model", "Input validation",
-          "Error handling", "Required tests", "Completion criterion")
+LABELS = ("Files", "Logic", "Runs it", "New piece", "API contract", "Data model",
+          "Input validation", "Error handling", "Required tests", "Completion criterion")
 
 # Vocabulary, in both languages the templates are written in. A spec written in
 # Spanish is not a spec with no error handling, and a matcher that only knows
@@ -81,9 +83,242 @@ NO_ERRORS = re.compile(r"^[ \t]*(?:"
                        r"(?:errors?|errores|failure modes?|fallos?|fallas?|"
                        r"condici[oó]n(?:es)?\s+de\s+error|error conditions?)\b"
                        r")", re.IGNORECASE)
+# W-SPEC-03, widened by #152: what reverting the pull request does not undo
+# (data written, a format others read, something already sent), in both
+# languages, and the section that says how to go back instead.
+NO_UNDO = re.compile(r"\b(migrations?|migraci[oó]n(?:es)?|persist\w*|writes?|written|writing|"
+                     r"escrib\w*|formats?|formatos?|schemas?|esquemas?|send\w*|sent|"
+                     r"env[ií]\w*|publish\w*|publica\w*|notif\w*|webhooks?|e-?mails?|"
+                     r"correos?)\b", re.IGNORECASE)
+GOING_BACK = ("going back", "rollback", "volver atr", "vuelta atr", "reversa")
 REGRESSION = re.compile(r"\bregression|regresi[oó]n\b", re.IGNORECASE)
 ROLLBACK = re.compile(r"\brollback|revert|reversa|reverse migration|migraci[oó]n inversa\b",
                       re.IGNORECASE)
+
+# ── Facts about the code (#152, F-SPEC-20…26) ─────────────────────────────────
+#
+# A Spec states what it rests on in the code, in check_facts's syntax, under
+# one heading. The section is parsed by check_facts itself, never by a second
+# reader here, and checked against the checkout's HEAD before the receipt is
+# written. A Spec that rests on no fact says so in one line, in the shape
+# NO_ERRORS accepts for a block with no error conditions.
+FACTS_TITLE = check_facts.DEFAULT_SECTION
+NO_FACTS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:none|n/?a|ninguno|ninguna|ning[uú]n)\b"
+                      r"[ \t]*[—–:-]", re.IGNORECASE)
+# What check_facts says when it cannot read the section: the Spec's form, which
+# is F-SPEC-20. Every other code is about the code at HEAD, which is F-SPEC-21.
+FACTS_FORM = ("E-SECTION", "E-FORMAT", "E-ID", "E-QUOTE", "E-ASSUMPTION", "E-SECRET")
+
+
+def _approved_at(repo, ticket):
+    """The commit the ticket's facts were checked at when its Spec was
+    approved, from its record `facts-<ticket>.json`, or None.
+
+    `daw verify` re-runs this validator with `--check` at the branch tip, where
+    CODE has rewritten the code the facts quote: read at HEAD, every fact a
+    block changed would refute a receipt that passed. Under `--check` the facts
+    are read at this commit instead; what the default branch changed since is
+    daw_facts.stale_facts's question, at the merge base."""
+    if not ticket:
+        return None
+    import daw_facts  # same directory
+    try:
+        with open(daw_facts.record_path(repo, ticket), encoding="utf-8") as fh:
+            commit = json.load(fh).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
+        return commit
+    return None
+
+
+def _facts_form_and_head(spec_path, text, repo, fail, ok, rows, at=None):
+    """F-SPEC-20 and F-SPEC-21: the section is there and readable, and every
+    fact it states holds at HEAD, or at `at` (the commit of approval, under
+    `--check`). Returns `(value, report)`: the receipt's `facts:` value
+    (`none`, or how many facts and assumptions it states) and check_facts's
+    report, or `(None, report)` when the section failed."""
+    where = "HEAD" if at is None else "the commit of approval"
+    body, why = check_facts.find_section(text.split("\n"), FACTS_TITLE)
+    if body is None:
+        fail("F-SPEC-20", "E-SECTION: %s. A new Spec carries `## %s`: the facts it rests "
+                          "on, in check_facts's form, or one line `None — <why>` when it "
+                          "rests on none" % (why, FACTS_TITLE))
+        return None, None
+    content = [ln for _, ln in body if ln.strip()]
+    if len(content) == 1 and NO_FACTS.match(content[0]):
+        ok("F-SPEC-20", "the Spec says, in one line, that it rests on no fact about the code")
+        rows.append("  ·  F-SPEC-21: no fact to check against %s" % where)
+        return "none", None
+    if at is None:
+        report = check_facts.run(spec_path, repo, FACTS_TITLE)
+    else:
+        import daw_facts  # same directory
+        report = daw_facts.run_at(spec_path, repo, at)
+    form = [e for e in report.errors if e["code"] in FACTS_FORM]
+    if form:
+        fail("F-SPEC-20", "check_facts cannot read the section: " + "; ".join(
+            "%s %s" % (e["code"], e["message"]) for e in form[:5]))
+        rows.append("  ·  F-SPEC-21: not run, the section is not readable")
+        return None, report
+    ok("F-SPEC-20", "the section states %d fact(s) and %d assumption(s) check_facts reads"
+       % (len(report.facts), len(report.assumptions)))
+    held = True
+    if report.commit is None:
+        held = False
+        fail("F-SPEC-21", "the facts could not be checked against %s: " % where + "; ".join(
+            e["message"] for e in report.errors if e["code"] == "E-PATH") +
+            ". A fact nobody checked is not a fact that holds")
+    else:
+        bad = [f for f in report.facts if f["state"] in ("refuted", "unverified")]
+        if bad:
+            held = False
+            msgs = {(e["id"], e["code"]): e["message"] for e in report.errors}
+            fail("F-SPEC-21", "a fact does not hold at %s %s: %s. Correct the fact, or "
+                              "the design that rests on it" % (where, report.commit[:12], "; ".join(
+                                  "%s %s (%s)" % (f["id"], f["code"] or f["state"],
+                                                  msgs.get((f["id"], f["code"]), f["state"]))
+                                  for f in bad)))
+        else:
+            ok("F-SPEC-21", "every fact holds at %s %s" % (where, report.commit[:12]))
+    return (len(report.facts) + len(report.assumptions)) if held else None, report
+
+
+FACT_REF = re.compile(r"\b(?:FACT|ASSUME)-\d{2,}\b")
+DECISION = re.compile(r"^[ \t]*(?:[-*][ \t]+)?`?(ASSUME-\d{2,})`?[ \t]*(?:→|->)[ \t]*(.*?)[ \t]*$",
+                      re.MULTILINE)
+DECIDED = re.compile(r"^decisi(?:on|ón)\s*:\s*\S", re.IGNORECASE)
+CHANGES_PRD = re.compile(r"^(?:changes the PRD|cambia el PRD)\b", re.IGNORECASE)
+# Whole words (#152 review): a heading such as "Risky inputs" or "Brisk path" is
+# not where a mitigation lives.
+MITIGATION = re.compile(r"\b(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)\b",
+                        re.IGNORECASE)
+# F-SPEC-26: what a block adds that something must run, and the test that
+# enters the way it will be entered.
+NEW_FILE = re.compile(r"\((?:new|nuevo|nueva)\)", re.IGNORECASE)
+TEST_FILE = re.compile(r"(?:^|[/`\s])(?:tests?|__tests__|spec)/|(?:^|[/`\s])test_[\w.-]*|"
+                       r"_test\.\w+|\.(?:test|spec)\.\w+", re.IGNORECASE)
+NEW_PIECE = re.compile(r"^[ \t]*\*\*New piece\*\*", re.MULTILINE | re.IGNORECASE)
+RUN_BY = re.compile(r"^[ \t]*[-*][ \t]+run by[ \t]*:[ \t]*\S", re.MULTILINE | re.IGNORECASE)
+DEAD_IF = re.compile(r"^[ \t]*[-*][ \t]+dead if[ \t]*:[ \t]*\S", re.MULTILINE | re.IGNORECASE)
+ENTRY_POINT = re.compile(r"\bentry[ -]point\b|\bpunto de entrada\b", re.IGNORECASE)
+
+
+def _new_piece_missing(body, files, tests):
+    """What a block that adds a piece leaves unsaid, or [] (F-SPEC-26)."""
+    added = [f for f in files if NEW_FILE.search(f) and not TEST_FILE.search(f)]
+    if not added and not NEW_PIECE.search(body):
+        return []
+    runs = _part(body, "Runs it")
+    missing = []
+    if not runs:
+        missing.append("no **Runs it** part (`run by: …`, `dead if: …`)")
+    else:
+        if not RUN_BY.search(runs):
+            missing.append("no `run by: …` (what calls or starts it)")
+        if not DEAD_IF.search(runs):
+            missing.append("no `dead if: …` (what could leave it dead with no error)")
+    if not any(ENTRY_POINT.search(t) for t in tests):
+        missing.append("no Required test marked `entry point`")
+    return missing
+
+
+HEADING_LINE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.*?)[ \t]*$")
+
+
+def _outside_facts(text):
+    """The Spec's lines, as (number, line), with the facts section left out:
+    where a block, a step or a mitigation cites what the section declares."""
+    lines = text.split("\n")
+    body, _ = check_facts.find_section(lines, FACTS_TITLE)
+    inside = {n for n, _ in body or []}
+    for i, ln in enumerate(lines, 1):
+        if HEADING_LINE.match(ln) and ln.strip().lstrip("#").strip() == FACTS_TITLE:
+            inside.add(i)
+    return [(i, ln) for i, ln in enumerate(lines, 1) if i not in inside]
+
+
+def _facts_citations(text, report, units, is_fix, fail, ok):
+    """F-SPEC-22…25: what the Spec does with what its section declares.
+
+    `report` is check_facts's report, or None for a Spec that rests on no
+    fact, which declares nothing and so may cite nothing."""
+    facts = report.facts if report else []
+    assumptions = report.assumptions if report else []
+    declared = {f["id"] for f in facts} | {a["id"] for a in assumptions}
+    outside = _outside_facts(text)
+
+    # F-SPEC-22: a false assumption owes the decision that replaces it.
+    false = [a["id"] for a in assumptions if a["state"] == "false"]
+    decisions = _section_body(text, ("decisions", "decisiones"))
+    said = {}
+    for m in DECISION.finditer(decisions):
+        said.setdefault(m.group(1), m.group(2))
+    undecided, back = [], []
+    for aid in false:
+        answer = said.get(aid, "")
+        if CHANGES_PRD.match(answer):
+            back.append(aid)
+        elif not DECIDED.match(answer):
+            undecided.append(aid)
+    if back:
+        fail("F-SPEC-22", "%s is false and changes what the PRD asks for: the ticket goes back "
+                          "to DEFINE with the go-back (write `goback-proposal.txt`, then `daw park "
+                          "--go-back`); this validator does not move the phase"
+             % ", ".join(back))
+    if undecided:
+        fail("F-SPEC-22", "false assumption with no decision: %s. Write `ASSUME-NN → decision: "
+                          "<what replaces it>` under `## Decisions`" % ", ".join(undecided))
+    if not back and not undecided:
+        ok("F-SPEC-22", "every false assumption has its decision (%d)" % len(false))
+
+    # F-SPEC-23: an unverified assumption is settled by a block's test.
+    unverified = [a["id"] for a in assumptions if a["state"] == "unverified"]
+    tests = []
+    for _, body in units:
+        tests.append(_part(body, "Required tests"))
+        if is_fix:
+            tests.append(_section_body(body, ("tests", "pruebas")))
+    pool = "\n".join(tests)
+    unsettled = [aid for aid in unverified if not re.search(r"\b%s\b" % aid, pool)]
+    if unsettled:
+        fail("F-SPEC-23", "unverified assumption no block's Required tests name: %s. Name the "
+                          "test that settles it" % ", ".join(unsettled))
+    else:
+        ok("F-SPEC-23", "every unverified assumption is named by a block's test (%d)"
+           % len(unverified))
+
+    # F-SPEC-24: a mitigation never rests on what nobody checked.
+    shaky = set(unverified) | {f["id"] for f in facts if f["state"] == "unverified"}
+    in_mitigation, bad = False, []
+    for number, ln in outside:
+        h = HEADING_LINE.match(ln)
+        if h and len(h.group(1)) >= 2:
+            in_mitigation = bool(MITIGATION.search(h.group(2)))
+            continue
+        if in_mitigation:
+            for ref in sorted(set(FACT_REF.findall(ln)) & shaky):
+                bad.append("line %d \"%s\" cites %s" % (number, ln.strip()[:80], ref))
+    if bad:
+        fail("F-SPEC-24", "a mitigation rests on what was not verified: %s" % "; ".join(bad))
+    else:
+        ok("F-SPEC-24", "no mitigation rests on an unverified fact or assumption")
+
+    # F-SPEC-25: what is cited is declared, and what is declared is cited.
+    cited = set()
+    for _, ln in outside:
+        cited |= set(FACT_REF.findall(ln))
+    undeclared = sorted(cited - declared)
+    uncited = sorted(declared - cited)
+    if undeclared:
+        fail("F-SPEC-25", "cited and not declared in `%s`: %s" % (FACTS_TITLE,
+                                                                  ", ".join(undeclared)))
+    if uncited:
+        fail("F-SPEC-25", "declared and cited by no block, step or mitigation: %s. Cite the ID "
+                          "where the design rests on it" % ", ".join(uncited))
+    if not undeclared and not uncited:
+        ok("F-SPEC-25", "every cited ID is declared, and every declared one is cited (%d)"
+           % len(declared))
 
 
 def _section_body(text, names):
@@ -437,6 +672,7 @@ def main():
     no_files, no_criterion, no_tests, no_errors = [], [], [], []
     bad_api, bad_model, no_input_rules, untested_errors = [], [], [], []
     no_fr, oversized = [], []
+    no_runner = []
 
     for label, body in units:
         files = _bullets(_part(body, "Files"))
@@ -533,6 +769,9 @@ def main():
             text, re.MULTILINE)
         if not is_fix and not re.search(r"\bFR-\d+\b", body) and not covered_here:
             no_fr.append(label)
+        missing = _new_piece_missing(body, files, tests)
+        if missing:
+            no_runner.append("%s (%s)" % (label, "; ".join(missing)))
         if len(files) > 5 or len(body.split()) > 500:
             oversized.append(f"{label} ({len(files)} files, {len(body.split())} words)")
 
@@ -579,12 +818,36 @@ def main():
         else:
             fail("F-SPEC-15", "no rollback plan (mandatory for FIX, even to say reverting is trivial)")
 
+    # ── Facts about the code (F-SPEC-20…26, #152) ────────────────────────────
+    # A Spec approved before #152 (its receipts carry no `facts:` line) goes
+    # on under the rules it was approved under, and its receipt stays today's.
+    facts_value, facts_report = None, None
+    if daw_receipt.approved_before_facts(repo, filename=os.path.basename(args.spec)):
+        rows.append("  ·  F-SPEC-20…26 do not apply: the Spec was approved before #152")
+    else:
+        facts_value, facts_report = _facts_form_and_head(
+            args.spec, text, repo, fail, ok, rows,
+            at=_approved_at(repo, ticket) if args.check else None)
+        if facts_value == "none" or (facts_report is not None and not any(
+                e["code"] in FACTS_FORM for e in facts_report.errors)):
+            _facts_citations(text, facts_report, units, is_fix, fail, ok)
+        verdict("F-SPEC-26", no_runner, "every block that adds a piece says what runs it, what "
+                "could leave it dead, and tests it through its entry point",
+                "a block adds a piece and does not say what runs it")
+
     if no_fr:
         warn("W-SPEC-01", f"block referencing no FR — enabler or gold-plating?: {', '.join(no_fr)}")
     if oversized:
         warn("W-SPEC-02", f"large block, consider splitting: {', '.join(oversized)}")
     if not is_fix and SCHEMA.search(text) and not ROLLBACK.search(text):
         warn("W-SPEC-03", "schema changes with no rollback or reverse-migration consideration")
+    elif not is_fix and facts_value is not None and not _section_body(text, GOING_BACK):
+        undo = NO_UNDO.search(text)
+        if undo:
+            warn("W-SPEC-03", "the Spec writes data, changes a format others read or sends "
+                              "something (`%s`), and has no `Going back` section saying how to "
+                              "go back when reverting the pull request is not enough"
+                 % undo.group(0))
 
     # ── The OpenSpec bridge (F-SPEC-OS-01/02) ──────────────────────────────────
     # A new FEATURE's spec (`what: openspec`) owes a change. A FIX answers to an
@@ -669,9 +932,22 @@ def main():
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
         print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
-                                       openspec=change))
+                                       openspec=change, facts=facts_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
+        # The facts as approved, and the merge base they were found at (#152):
+        # what the gates out of CODE and VERIFY check again once the branch
+        # takes the default branch (daw_facts.stale_facts).
+        if facts_value is not None and ticket and not args.check:
+            import daw_facts  # same directory
+            try:
+                rel = os.path.relpath(os.path.abspath(args.spec), repo).replace(os.sep, "/")
+                where = daw_facts.write_record(repo, ticket, rel, facts_report,
+                                               none=facts_value == "none")
+                print("Facts: %s" % _repo_relative(where))
+            except OSError as why:
+                print("Facts: not recorded (%s): the gates out of CODE and VERIFY will "
+                      "refuse until the Spec is validated again" % why)
 
     # The table above is for the USER, and it does not reach them by itself.
     #

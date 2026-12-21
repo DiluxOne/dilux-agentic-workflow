@@ -387,3 +387,39 @@ def test_111_the_worker_tests_reach_no_real_forge_and_no_model():
     assert "FakeCLI(tmp_path, monkeypatch)" in src
     assert '"init", "-q", "--bare"' in src, "the push goes to a local bare repository"
     assert not re.search("|".join(("ANTHROPIC" + "_API_KEY", "OPENAI" + "_API_KEY")), src)
+
+
+# ── #152: a new Spec's facts, the impact scan and the re-check (C7) ──────────
+#
+# Every rule F-SPEC-20 to F-SPEC-26, the widened W-SPEC-03, the old-ticket rule
+# (C6), the record and re-check of the facts (C3) and the impact scan's
+# validator and gate (C4), each named by at least one fault, and their tests
+# run on temporary git repositories with fixtures standing in for the scanner:
+# no forge, no paid model.
+RULES_152 = ("F-SPEC-20", "F-SPEC-21", "F-SPEC-22", "F-SPEC-23", "F-SPEC-24", "F-SPEC-25",
+             "F-SPEC-26", "W-SPEC-03", "C3", "C4", "C6")
+TESTS_152 = ("test_spec_facts.py", "test_facts_recheck.py", "test_impact_scan.py")
+
+
+def test_152_every_rule_and_gate_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = [re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()]
+    mine = [name for name in listed if name.startswith("#152 ")]
+    for rule in RULES_152:
+        assert any(name.startswith("#152 %s:" % rule) for name in mine), \
+            "%s of #152 has no fault in scripts/mutate.py" % rule
+    for gate in ("the facts gate disappears from the hook",
+                 "the facts gate disappears from the sanctioned helper",
+                 "the impact scan gate disappears from the hook",
+                 "the impact scan gate disappears from the sanctioned helper",
+                 "daw verify passes a stale fact"):
+        assert any(gate in name for name in mine), "no fault removes: %s" % gate
+
+
+def test_152_the_tests_reach_no_forge_and_no_model():
+    for name in TESTS_152:
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex)["']""", src), name
+        assert "tmp_path" in src, name
+        assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC")), src), name

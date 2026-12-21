@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.17.0
+version: 1.18.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -143,12 +143,13 @@ because:
 cannot present a plan without this step.
 
 **Delegate this check to the `daw-impact-scanner` subagent** via the Agent tool with
-`subagent_type="daw-impact-scanner"`, passing it the draft plan, the spec and the conventions. Do
+`subagent_type="daw-impact-scanner"`, passing it the path of the spec file and the conventions —
+the file, never a summary of the conversation. Do
 not run it inline: these are exhaustive searches across the whole codebase, and its intermediate
 work — dozens of files read — would pollute the context right before the part that needs the most
 reasoning. The subagent returns only the verdict.
 
-The scanner runs these 5 checks:
+The scanner runs these 6 checks (the sixth is #152's):
 
 1. **File existence:** for every file listed in every block, verify it exists in the codebase (or is
    marked "new"). If a file does not exist → the plan has an error.
@@ -169,6 +170,25 @@ The scanner runs these 5 checks:
 5. **Similar patterns:** if the plan modifies a pattern in one file (e.g. adding a permission check
    in `routes/users.py`), look for other files with the same pattern that also need the change (e.g.
    `routes/people.py`, `routes/auth.py`). Search with grep/glob, not from memory.
+
+6. **The Spec's facts:** it tries to refute every `FACT-NN` and `ASSUME-NN` the spec declares in
+   `## Facts about the code`, adds the claims the spec relies on and does not declare (`IMP-NN`), and
+   judges each `writers` search (right, or too narrow with the search that should replace it).
+
+**For a new spec, PLAN does not end without the scan's file and its receipt.** The scanner writes
+its result to `.daw-work/impact-scan-{ticket}.md` (the spec's digest, one `holds|refuted` line per
+declared ID, `Undeclared:` and `Writers:`). Validate it:
+
+```bash
+python3 .daw/scripts/impact_scan.py --validate .daw-work/impact-scan-{ticket}.md --spec docs/daw/specs/spec-{ticket}.md
+```
+
+It passes when the header names the ticket's own spec (`docs/daw/specs/spec-<ticket>.md` or
+`fix-<ticket>.md`), the digest is that spec's as sealed now, every declared ID has its line, nothing is
+refuted, and every undeclared claim and every writers search judged wrong has its reply in the spec
+(`IMP-NN → …`, under `## Decisions`). A reply edits the spec, so validate the spec again and run the
+scanner again. The PLAN → CODE edge refuses a new spec with no receipt for the scan's current content
+(`impact_scan_receipt_missing`). A spec approved before #152 is not asked.
 
 **Format of the report the scanner returns (include it when presenting the plan):**
 
@@ -270,7 +290,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 
 ### Post-write validation
 - The skill automatically runs `daw-validate-spec` at the end of its execution, applying **every
-  rule in section 2 of `.daw/rules/validation-rules.instructions.md`** (F-SPEC-01 to F-SPEC-16,
+  rule in section 2 of `.daw/rules/validation-rules.instructions.md`** (F-SPEC-01 to F-SPEC-26,
   W-SPEC-01 to W-SPEC-03). The rules are evaluated mechanically — no subjective interpretation.
   **100% coverage of the PRD's FRs is mandatory (F-SPEC-01): if an FR is not covered by any block →
   FAIL, not WARNING.**
@@ -299,7 +319,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 2. Identify the root cause.
 3. Identify the files affected.
 4. Design the correction.
-5. **Impact check** (apply the same 5 checks as FEATURE — see the section above). For FIX, the most
+5. **Impact check** (apply the same 6 checks as FEATURE — see the section above). For FIX, the most
    relevant checks are: siblings (other implementations), callers (functions with a modified
    signature), and similar patterns.
 6. Run `daw-threat-modeling` on the proposed design.
@@ -341,7 +361,7 @@ path is `docs/daw/specs/fix-{ticket}.md`.
 
 Requirements to advance:
 1. The spec/fix-plan file exists on disk.
-2. `daw-validate-spec` returned **PASSED** (0 FAILs per rules F-SPEC-01 to F-SPEC-16 of
+2. `daw-validate-spec` returned **PASSED** (0 FAILs per rules F-SPEC-01 to F-SPEC-26 of
    `.daw/rules/validation-rules.instructions.md`), which leaves
    `.daw-sessions/spec-validated-<hash>` — and the `spec` gate asks for a receipt matching the
    spec's **current** bytes, so an edit after validating means validating again.

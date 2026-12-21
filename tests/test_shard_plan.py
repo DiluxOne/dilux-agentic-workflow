@@ -167,7 +167,7 @@ def test_a_kill_map_fault_is_priced_at_a_whole_run_of_the_suite():
         % (mod.WHOLE_SUITE_MINUTES, suite_cost_minutes()))
     assert mod.WHOLE_SUITE_MINUTES > mod.SUITE_RUN_MINUTES
     assert mod.KILL_MAP_BASELINE_MINUTES > mod.WHOLE_SUITE_MINUTES, \
-        "the baseline is a whole run AND tests/ alone"
+        "the baseline is a whole run alone, before the pool, and is priced with room"
 
 
 def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():
@@ -192,6 +192,36 @@ def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
         assert target * 3 <= timeout * 2, (
             "`%s` aims a shard at %d minutes under a timeout of %d: keep a third of it as margin"
             % (job, target, timeout))
+
+
+# The plan's own arithmetic can agree with itself and still not fit: this asks
+# a kill-map shard the way it actually runs (#152). The whole suite was
+# measured on ubuntu-latest's machine (a four-core AMD EPYC 7763) on
+# 21-Dec-2026: one run alone took 618 seconds and two at once 641, because the
+# suite already shards itself over the cores. The baseline runs alone, then the
+# faults two at a time (an odd one last, alone), with a quarter in hand for the
+# suite's growth and the setup every shard pays first. The suite's measured
+# costs are macOS minutes, a Linux run doubled (`scripts/suite_costs.txt`).
+KILL_MAP_FAULTS_AT_ONCE = 2
+MACOS_OVER_LINUX = 2
+TWO_AT_ONCE_OVER_ONE = 641 / 618
+ROOM_TO_GROW = 1.25
+# Checkout, Python, Node and the Claude CLI's install, before the first run.
+SHARD_SETUP_MINUTES = 3
+
+
+def test_a_kill_map_shard_of_the_real_list_fits_its_timeout_at_the_measured_suite():
+    mod = mutate_module()
+    timeout = int(workflow()["jobs"]["kill-map"]["timeout-minutes"])
+    alone = suite_cost_minutes() / MACOS_OVER_LINUX
+    n = mod.shard_plan(len(mod.MUTATIONS))["kill-map"]
+    faults = -(-len(mod.MUTATIONS) // n)
+    rounds = -(-faults // KILL_MAP_FAULTS_AT_ONCE)
+    minutes = (alone + rounds * alone * TWO_AT_ONCE_OVER_ONE) * ROOM_TO_GROW + SHARD_SETUP_MINUTES
+    assert minutes <= timeout, (
+        "a kill-map shard of %d faults (%d shards) runs the baseline alone and %d rounds of two: "
+        "about %.0f minutes with room to grow, against a timeout of %d. It will be cancelled."
+        % (faults, n, rounds, minutes, timeout))
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():

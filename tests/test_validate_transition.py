@@ -1811,13 +1811,16 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
     today = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     receipts = os.listdir(root / ".daw-sessions")
     assert receipts == ["spec-validated-" + today], receipts
+    # `facts:` (#152) is the one line added since: the suite's Spec is a new
+    # one, and says in one line that it rests on no fact about the code.
     assert (root / ".daw-sessions" / receipts[0]).read_text(encoding="utf-8") == \
-        "spec-FEAT-001.md\ntier: FEATURE\n"
+        "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\n"
     journal = [json.loads(ln) for ln in open(root / ".daw-journal.jsonl", encoding="utf-8")]
     # Its moment (#97) is the one key added since; the record is otherwise today's.
     assert all(__import__("re").match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", r.pop("at", "")) for r in journal)
     assert journal == [{"record": "receipt", "name": "spec-validated-" + today,
-                        "file": "spec-FEAT-001.md", "tier": "FEATURE"}], journal
+                        "file": "spec-FEAT-001.md", "tier": "FEATURE",
+                        "facts": "none"}], journal
 
     # The gate hashes the same bytes, so it opens on that receipt — and one
     # byte later it refuses exactly as it always did.

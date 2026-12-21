@@ -407,13 +407,15 @@ def witness(root, name, extra=None):
 CHECK = False
 
 
-def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
+def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None,
+            facts=None):
     """The receipt `write` would write, as `(name, body)`, writing nothing.
 
     `body` is every line but `at:`, the moment, which only a write has: the
     filename the receipt names, then `tier:`, `asof:` and `openspec:` when
-    given. `write` writes exactly this, so a receipt and its recomputation
-    cannot disagree on anything but the moment."""
+    given, and `facts:` (#152: how many facts and assumptions a Spec states,
+    or `none`) when given. `write` writes exactly this, so a receipt and its
+    recomputation cannot disagree on anything but the moment."""
     name = "%s-validated-%s" % (prefix, digest_of(text))
     filename = os.path.basename(os.path.abspath(artifact_path))
     body = filename + "\n"
@@ -423,6 +425,8 @@ def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, ro
         body += "asof: %s\n" % asof
     if openspec:
         body += "openspec: %s\n" % openspec
+    if facts is not None:
+        body += "facts: %s\n" % facts
     return name, body
 
 
@@ -441,21 +445,22 @@ def shown(*args, **kwargs):
 def receipt_line(*args, **kwargs):
     """The line a validator prints for its receipt: `Receipt: <path>`, after
     writing it; under `CHECK`, `Receipt (check): <path>` and one machine line,
-    `Receipt-check: {"name", "file", "tier", "asof", "openspec"}`, the receipt
+    `Receipt-check: {"name", "file", "tier", "asof", "openspec", "facts"}`, the receipt
     it would have written, which `daw verify` reads."""
     path = shown(*args, **kwargs)
     if not CHECK:
         return "Receipt: " + path
     name, body = compute(*args, **kwargs)
     fields = {"name": name, "file": body.splitlines()[0], "tier": None, "asof": None,
-              "openspec": None}
+              "openspec": None, "facts": None}
     for line in body.splitlines()[1:]:
         key, _, value = line.partition(": ")
         fields[key] = value
     return "Receipt (check): %s\nReceipt-check: %s" % (path, json.dumps(fields, sort_keys=True))
 
 
-def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None):
+def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None,
+          facts=None):
     """Write the receipt for `artifact_path` and record having written it.
 
     Returns the receipt's name, so the caller can print it.
@@ -479,7 +484,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     gate can ask; unrecorded, there was nothing to ask.
     """
     root = root or repo_root(artifact_path)
-    name, body = compute(artifact_path, prefix, text, tier, asof, openspec, root)
+    name, body = compute(artifact_path, prefix, text, tier, asof, openspec, root, facts)
     # Where: the ticket's folder on a ticket's branch, so the receipt is
     # committed with the ticket and a clone reads it (#103); `.daw-sessions/`
     # for a legacy ticket and outside a ticket, as before.
@@ -507,6 +512,8 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
             record["asof"] = asof
         if openspec:
             record["openspec"] = openspec
+        if facts is not None:
+            record["facts"] = str(facts)
         record["at"] = at
         line = _journal_line(record)
         os.makedirs(os.path.dirname(journal), exist_ok=True)
@@ -533,3 +540,49 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     except OSError:
         pass
     return name
+
+
+# ── A Spec approved before its facts were checked (#152) ─────────────────────
+#
+# Since #152 the `spec` receipt carries `facts: <n>|none`. A ticket whose
+# receipts hold a `spec` receipt and none with that line was approved before
+# the update: its Spec is held to the rules it was approved under, and the
+# facts gates do not apply to it. A ticket with no `spec` receipt is new.
+
+SPEC_RECEIPT = "spec-validated-"
+
+
+def approved_before_facts(root, ticket=None, filename=None):
+    """True when the receipts folder of this checkout holds a `spec` receipt
+    for this Spec and none of them carries a `facts:` line.
+
+    `filename` (`spec-<ticket>.md` or `fix-<ticket>.md`) narrows a shared
+    folder (`.daw-sessions/`) to this Spec's receipts; with only `ticket`,
+    either name counts. A receipt that cannot be read counts as new: the
+    newer rules are the safe side to be wrong on."""
+    if ticket:
+        ds = _state_module()
+        folder = ds.receipts_dir(root, ds.proof_ticket_for(root, ticket))
+    else:
+        folder = location(root)[0]
+    names = ({filename} if filename else
+             {"spec-%s.md" % ticket, "fix-%s.md" % ticket} if ticket else None)
+    try:
+        listed = sorted(os.listdir(folder))
+    except OSError:
+        return False
+    found = False
+    for entry in listed:
+        if not entry.startswith(SPEC_RECEIPT):
+            continue
+        try:
+            with open(os.path.join(folder, entry), encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            return False
+        if not lines or (names is not None and lines[0] not in names):
+            continue
+        if any(ln.startswith("facts:") for ln in lines[1:]):
+            return False
+        found = True
+    return found

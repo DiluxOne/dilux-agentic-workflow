@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.23.0
+version: 1.24.0
 ---
 
 # Validation Rules — Central Catalog
@@ -206,6 +206,32 @@ completeness principle (every design decision must be documented).
 | F-SPEC-14 | Fix with no regression test | Every fix-plan must include at least one test reproducing the original bug. If there is no regression test → FAIL. | A fix with no regression test will break again. The test must fail BEFORE the fix and pass AFTER. Standard practice in every engineering team. |
 | F-SPEC-15 | Fix-plan with no rollback plan | For tier FIX: the fix-plan must include rollback steps and the indicators for when to apply them. If reverting really is trivial, the section still has to exist and say so explicitly. Absent → FAIL. | A fix that reaches production with no thought about reverting it can end up worse than the defect. Standard in incident management (ITIL, Google SRE). If a change is too small to deserve a rollback plan, it is a QUICK-FIX, not a FIX. |
 
+### 2.5b Facts about the code and new pieces (#152)
+
+They hold every new Spec and fix-plan: one whose ticket holds no `spec` receipt approved before
+#152 (a receipt with no `facts:` line). For a ticket approved before, the seven print one `·` row
+and do not apply, and neither do the PLAN-exit impact scan and the re-check below. The section is
+parsed by `check_facts.py` (#150), never by a second reader; F-SPEC-17 to F-SPEC-19 belong to #118.
+
+| ID | Check | Precise description | Basis |
+|---|---|---|---|
+| F-SPEC-20 | Facts section | The Spec carries `## Facts about the code`, readable by `check_facts.py`, or one line saying it rests on no fact (`None — …` / `Ninguno — …`). Missing, or a form `check_facts` refuses (`E-SECTION`, `E-FORMAT`, `E-ID`, `E-QUOTE`, `E-ASSUMPTION`, `E-SECRET`) → FAIL with its code. | A claim about the code nobody wrote down is a claim nobody can check. |
+| F-SPEC-21 | A fact that does not hold | Every fact is checked against the checkout's HEAD before the receipt is written; under `--check` (what `daw verify` runs at the branch tip, where CODE has rewritten the code the facts quote) against the commit they were approved at, from the ticket's `facts-<ticket>.json`. A `refuted` fact (or one that could not be checked) → FAIL naming its ID and code, and no receipt. | A design that rests on a line that is not there is implemented on a claim nobody read. |
+| F-SPEC-22 | False assumption with no decision | Each `false` assumption (also one `confirmed` on a fact that does not hold) has a line `ASSUME-NN → decision: …` under `## Decisions`. None → FAIL. `ASSUME-NN → changes the PRD` → FAIL that sends the ticket back to DEFINE with the go-back (`goback-proposal.txt`, `daw park --go-back`); the validator never moves the phase. | A false assumption left standing is a design that knows it is wrong. |
+| F-SPEC-23 | Unverified assumption with no test | Each `unverified` assumption is named by some block's (or step's) **Required tests**. None → FAIL naming it. | What nobody could check before the code exists is checked by the test that settles it. |
+| F-SPEC-24 | Mitigation on what was not verified | No line under a heading containing the word Mitigation, Risk, Rollback, Riesgo or Mitigación (whole words, plural too) cites an `unverified` assumption or a fact the check left `unverified`. Otherwise → FAIL naming the line and the ID. | A mitigation is what is left when things go wrong; resting it on a guess makes it a hope. |
+| F-SPEC-25 | Cited and declared | Every `FACT-`/`ASSUME-` ID cited outside the section is declared in it, and every declared one is cited by a block, step or mitigation. Otherwise → FAIL naming the ID. | A fact no block rests on is decoration; a cited ID nobody declared was never checked. |
+| F-SPEC-26 | New piece with nothing that runs it | A block whose **Files** marks a file that is not a test `(new)`/`(nuevo)`, or that carries a **New piece** label, has a **Runs it** part with `run by: …` (what calls or starts it) and `dead if: …` (what could leave it dead with no error), and a **Required tests** item marked `entry point`. Otherwise → FAIL naming the block and what is missing. | A new piece nothing calls passes every unit test and does nothing; only a test through the real entry point notices. |
+
+**Before PLAN ends.** For a new Spec, `daw-impact-scanner` writes `.daw-work/impact-scan-<ticket>.md`
+(the ticket's own Spec, `docs/daw/specs/spec-<ticket>.md` or `fix-<ticket>.md`, and its digest,
+one `holds|refuted` line per declared ID, `Undeclared:` and `Writers:`), and
+`impact_scan.py --validate` writes its receipt; the PLAN → CODE edge refuses without it, or with a
+scan of any other file (`impact_scan_receipt_missing`). **After.** On every edge forward out of CODE or VERIFY, and in
+`daw verify` (`V6-facts`), the facts are checked again when the branch's merge base with the default
+branch moved, against that new merge base (never HEAD, whose code the branch's own blocks rewrite); a fact that no longer holds is named `unverified` until the Spec is corrected in PLAN
+and validated again (`daw_facts.py`).
+
 ### 2.6 The OpenSpec bridge
 
 Like `F-SPEC-LOOP`, these sit outside the numbered rules and the summary below. They hold every
@@ -224,7 +250,7 @@ held to them only when its spec names a change itself. A state that cannot be re
 | ID | Check | Precise description | Basis |
 |---|---|---|---|
 | W-SPEC-02 | Large block | A block modifies more than 5 files or has more than 500 words of description. It may indicate it should be split. | Maintainability. Does not block, because some blocks (refactoring, infra) legitimately touch many files. |
-| W-SPEC-03 | No rollback (FEATURE) | For tier FEATURE: the spec includes no rollback or reverse-migration considerations. Does not apply if there are no schema changes or data migrations. | Good practice. Not always necessary for pure features with no migration. |
+| W-SPEC-03 | No way back (FEATURE) | For tier FEATURE: the spec includes no rollback or reverse-migration considerations while it changes a schema; or (#152) it writes data, changes a format others read or sends something (`migration`, `persist`, `write`, `format`, `schema`, `send`, `publish`, `notify`, `webhook`, `email`, in both languages) and has no `Going back` / `Rollback` section saying how to go back when reverting the pull request is not enough. | Good practice. Reverting the code does not unwrite data, unsend a message or un-change what a consumer already parsed. A WARNING: some changes legitimately need nothing beyond the revert, and saying so is the section. |
 
 ---
 
@@ -473,13 +499,13 @@ orders instead — a document no gate reads, competing with the spec for authori
 | Area | FAIL rules | WARNING rules | Total |
 |---|---|---|---|
 | PRD | 12 | 6 | 18 |
-| Spec / Fix-Plan | 16 | 3 | 19 |
+| Spec / Fix-Plan | 23 | 3 | 26 |
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
 | Module Verify | 8 | 3 | 11 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **75** | **18** | **93** |
+| **Total** | **82** | **18** | **100** |
 
 ---
 

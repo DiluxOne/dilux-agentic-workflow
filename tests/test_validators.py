@@ -459,11 +459,15 @@ QUIETO = """
 **Logic**
 Renderiza un texto fijo. No recibe nada del usuario ni toca la base.
 
+**Runs it**
+- run by: la ruta `/ayuda`, que la vista registra al arrancar.
+- dead if: la plantilla no se encuentra y la ruta cae al 404 generico.
+
 **Error handling**
 - Sin condiciones de error propias: el render es estatico.
 
 **Required tests**
-- [ ] test_ayuda_devuelve_200 — validates AC-01
+- [ ] test_ayuda_devuelve_200 — validates AC-01, entry point: pide /ayuda a la app
 
 **Completion criterion**
 Pasa test_ayuda_devuelve_200.

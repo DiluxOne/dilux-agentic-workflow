@@ -219,7 +219,7 @@ pass: no gate is missing, and the sequencing that is the entire point of a state
 | Agent | Role |
 |---|---|
 | `daw-implementer` | Implements ONE block of the spec in an isolated context (CODE phase) |
-| `daw-impact-scanner` | Runs the 5 impact checks over the codebase (PLAN phase) |
+| `daw-impact-scanner` | Runs the 6 impact checks over the codebase, the sixth on the Spec's facts, and writes `.daw-work/impact-scan-<ticket>.md` (PLAN phase) |
 | `daw-arch-auditor` | Architecture auditor (PLAN and CODE phases) |
 | `daw-sec-auditor` | Security auditor (CODE and VERIFY phases) |
 | `daw-module-verifier` | Module verifier (VERIFY phase) |

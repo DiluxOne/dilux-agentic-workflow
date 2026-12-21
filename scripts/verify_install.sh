@@ -878,6 +878,9 @@ Formulario publico con persistencia.
 ## Dependencies between blocks
 Block 1 no depende de nadie.
 
+## Facts about the code
+Ninguno — el bloque crea una ruta nueva y no se apoya en codigo existente.
+
 ## Block 1 — Formulario publico
 
 **Files**
@@ -885,6 +888,10 @@ Block 1 no depende de nadie.
 
 **Logic**
 Implementa FR-01.
+
+**Runs it**
+- run by: la tabla de rutas de la app, que monta `app/routes/public.py` al arrancar.
+- dead if: el router no se monta, y `POST /tickets` responde 404 sin ningun error.
 
 **API contract**
 - Method + path: `POST /tickets`
@@ -904,7 +911,7 @@ Implementa FR-01.
 - 422 cuando el email tiene formato invalido.
 
 **Required tests**
-- [ ] test_form_visible — validates AC-01
+- [ ] test_form_visible — validates AC-01, entry point: abre el formulario en la app corriendo
 - [ ] test_campo_faltante_devuelve_400 — validates AC-02, campo requerido faltante
 - [ ] test_email_invalido_devuelve_422 — email con formato invalido
 
@@ -1166,10 +1173,15 @@ PYEOF
 # The implementer is the exception and the reason the list is spelled out rather
 # than inferred: it writes code, that IS its job, and what stops it from writing
 # DAW's own files is the hook rather than its tool list.
-python3 - "$SELF" <<'PYAGENTTOOLS' && ok "the four agents that only judge cannot write, and the one that implements is the only one that can" || bad "an agent spawned to audit something carries a tool that edits it"
+#
+# The impact scanner (#152) writes its result to one file, which PLAN asks
+# for: it carries `Write` and nothing else that edits, and its text limits
+# that Write to `.daw-work/impact-scan-<ticket>.md` and forbids `Edit`.
+python3 - "$SELF" <<'PYAGENTTOOLS' && ok "the agents that only judge cannot write, the impact scanner writes only its own result, and the one that implements is the only one that can edit" || bad "an agent spawned to audit something carries a tool that edits it"
 import glob, os, sys, yaml
 root = sys.argv[1]
 WRITERS = {"daw-implementer"}
+SCOPED = {"daw-impact-scanner": ".daw-work/impact-scan-{ticket}.md"}
 FORBIDDEN = {"write", "edit", "notebookedit", "multiedit", "apply_patch", "patch"}
 seen = set()
 for path in sorted(glob.glob(os.path.join(root, "agents", "*.md"))):
@@ -1180,6 +1192,13 @@ for path in sorted(glob.glob(os.path.join(root, "agents", "*.md"))):
     writes = sorted(tools & FORBIDDEN)
     if name in WRITERS:
         assert writes, "%s is the agent that implements and carries no writing tool" % name
+        continue
+    if name in SCOPED:
+        body = open(path, encoding="utf-8").read()
+        assert writes == ["write"], "%s carries %s; it writes one file, with Write alone" % (
+            name, ", ".join(writes))
+        assert SCOPED[name] in body and "never use `Edit`" in body, (
+            "%s carries Write and its text no longer limits it to %s" % (name, SCOPED[name]))
         continue
     assert not writes, (
         "%s is spawned to judge and carries %s. It can edit the thing it was asked to report on."
@@ -2280,6 +2299,9 @@ El handler construye un contexto nuevo en vez de reusar el body recibido.
 
 ## Dependencies between steps
 Ninguna: es un solo paso.
+
+## Facts about the code
+None — the step is one line and rests on no claim about other code.
 
 ## Error handling
 - 422 con el formulario repoblado cuando el email es invalido.
@@ -5024,6 +5046,26 @@ PYRULES
 # record — a different gate than the one under test here, satisfied up front.
 printf 'No decisions were approved outside the spec during this ticket.\n' \
   > "$VP/docs/daw/specs/decisions-FEAT-001.md"
+# A new Spec leaves PLAN with the impact scanner's result (#152), and its
+# receipt: this file stands in for the model, answering the Spec as it is
+# sealed now (it states no fact, so the scan declares none).
+vp_scan() {
+  python3 - "$SELF" "$VP" <<'PYSCAN'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "daw", "scripts"))
+import impact_scan
+root = sys.argv[2]
+spec = os.path.join(root, "docs/daw/specs/spec-FEAT-001.md")
+digest = impact_scan.spec_digest(spec, open(spec, encoding="utf-8").read(), root)
+os.makedirs(os.path.join(root, ".daw-work"), exist_ok=True)
+open(os.path.join(root, ".daw-work/impact-scan-FEAT-001.md"), "w", encoding="utf-8").write(
+    "Spec: docs/daw/specs/spec-FEAT-001.md sha256:%s\nUndeclared:\n- none\nWriters:\n- none\n"
+    % digest)
+PYSCAN
+  ( cd "$VP" && python3 "$SELF/daw/scripts/impact_scan.py" \
+      --validate .daw-work/impact-scan-FEAT-001.md --spec docs/daw/specs/spec-FEAT-001.md \
+      >/dev/null 2>&1 )
+}
 for RCP_ROW in spec:specs:spec:PLAN:CODE threat:security:threat:PLAN:CODE sast:security:sast:CODE:VERIFY tests:reports:tests:CODE:VERIFY verify:reports:verify:VERIFY:CLOSEOUT; do
   RCP_GATE="${RCP_ROW%%:*}"; RCP_REST="${RCP_ROW#*:}"
   RCP_DIR="${RCP_REST%%:*}"; RCP_REST="${RCP_REST#*:}"
@@ -5074,6 +5116,7 @@ PYGATE
   # or the filename convention, and this is also the check that it can.
   python3 "$SELF/daw/scripts/validate_$RCP_GATE.py" \
     "$VP/docs/daw/$RCP_DIR/$RCP_STEM-FEAT-001.md" --tier FEATURE >/dev/null 2>&1
+  [ "$RCP_TO" = "CODE" ] && vp_scan
   python3 "$SELF/daw/scripts/validate-transition.py" --mode pre --state "$VP/.daw-state.json" \
     --graph "$SELF/daw/rules/transition-graph.json" --repo "$VP" < "$VP/gev.json" >/dev/null 2>&1 \
     && ok "and validating again opens it — the receipt is what the $RCP_GATE gate is asking for" \
@@ -7512,11 +7555,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **75** | **18** | **93** |", "| **Total** | **79** | **18** | **97** |")
+        "| **Total** | **82** | **18** | **100** |", "| **Total** | **86** | **18** | **104** |")
 code, out = lint()
-assert code != 0 and "75" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "82" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **79** | **18** | **97** |", "| **Total** | **75** | **18** | **93** |")
+        "| **Total** | **86** | **18** | **104** |", "| **Total** | **82** | **18** | **100** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
@@ -7604,10 +7647,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 93 validation rules", "The 95 validation rules")
+rewrite("daw/rules/README.md", "The 100 validation rules", "The 102 validation rules")
 code, out = lint()
-assert code != 0 and "93" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 95 validation rules", "The 93 validation rules")
+assert code != 0 and "100" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 102 validation rules", "The 100 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]
@@ -14008,13 +14051,13 @@ const out = {}
 const dropin = await load("$ALL/.opencode/plugins/daw.js", "$ALL")
 const d = draft([
   { id: "build", mode: "primary", permissions: [{ action: "*", resource: "*", effect: "allow" }] },
-  ...["daw-arch-auditor", "daw-impact-scanner", "daw-module-verifier", "daw-sec-auditor"]
+  ...["daw-arch-auditor", "daw-module-verifier", "daw-sec-auditor"]
     .map((id) => ({ id, mode: "subagent", permissions: [deny] })),
   { id: "daw-implementer", mode: "subagent", permissions: [] },
   { id: "reviewer", mode: "subagent", permissions: [] },
 ])
 await dropin.transforms.agent(d)
-out.readonly = ["daw-arch-auditor", "daw-impact-scanner", "daw-module-verifier", "daw-sec-auditor"]
+out.readonly = ["daw-arch-auditor", "daw-module-verifier", "daw-sec-auditor"]
   .every((id) => rules(d.get(id)) === want)
 out.reloaded = dropin.reloads.agent === true
 out.writer = rules(d.get("daw-implementer")) === "[]"

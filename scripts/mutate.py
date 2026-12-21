@@ -3233,7 +3233,8 @@ MUTATIONS = [
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*)\\b\",",
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*|clean)\\b\",")),
     ("the run stops asking whether the suite passes before anything is injected",
-     edit("scripts/mutate.py", "    if baseline() != 0:", "    if False:", last=True)),
+     edit("scripts/mutate.py", "    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:",
+          "    if False:", last=True)),
     ("the mutation job goes back to running the suite on a machine its preflight refuses",
      edit(".github/workflows/mutations.yml",
           "          npm install -g @anthropic-ai/claude-code\n", "")),
@@ -3838,7 +3839,7 @@ MUTATIONS = [
      edit("daw/rules/validation-rules.instructions.md",
           "| SAST | 19 | 1 | 20 |", "| Static Analysis | 19 | 1 | 20 |")),
     ("the rules README restates a total the catalog does not define",
-     edit("daw/rules/README.md", "The 93 validation rules", "The 94 validation rules")),
+     edit("daw/rules/README.md", "The 100 validation rules", "The 101 validation rules")),
     ("F-PRD-02 teaches Given/When/Then again, beside F-PRD-09's EARS (#85)",
      edit("daw/rules/validation-rules.instructions.md",
           "its response names an observable, measurable result. Its shape is EARS (F-PRD-09); this rule judges what the shape holds.",
@@ -6027,6 +6028,221 @@ MUTATIONS = [
     ("a run without its phase starts anyway",
      edit("daw/scripts/headless.py", '    for name, value in (("ticket", ticket), ("phase", phase)):\n',
           '    for name, value in (("ticket", ticket),):\n')),
+    # #152: a new Spec lists its facts, validate_spec.py checks them, the impact
+    # scan's receipt closes PLAN, and the facts are checked again once the branch
+    # takes main. Each rule and gate, killed by tests/test_spec_facts.py,
+    # tests/test_facts_recheck.py and tests/test_impact_scan.py (C7).
+    ('#152 F-SPEC-20: a new Spec with no facts section passes',
+     edit('daw/scripts/validate_spec.py',
+          '    if body is None:\n        fail("F-SPEC-20", "E-SECTION:',
+          '    if body is None:\n        return "none", None\n        fail("F-SPEC-20", "E-SECTION:')),
+    ('#152 F-SPEC-20: a section check_facts cannot read passes',
+     edit('daw/scripts/validate_spec.py',
+          '    form = [e for e in report.errors if e["code"] in FACTS_FORM]\n',
+          '    form = []\n')),
+    ('#152 F-SPEC-20: a one-line None no longer stands for no fact',
+     edit('daw/scripts/validate_spec.py',
+          '    if len(content) == 1 and NO_FACTS.match(content[0]):',
+          '    if False:')),
+    ('#152 F-SPEC-21: a refuted fact earns the receipt',
+     edit('daw/scripts/validate_spec.py',
+          '        bad = [f for f in report.facts if f["state"] in ("refuted", "unverified")]',
+          '        bad = []')),
+    ('#152 the spec receipt drops its facts line',
+     edit('daw/scripts/daw_receipt.py',
+          '    if facts is not None:\n        body += "facts: %s\\n" % facts',
+          '    if False:\n        body += "facts: %s\\n" % facts')),
+    ('#152 F-SPEC-22: a false assumption with no decision passes',
+     edit('daw/scripts/validate_spec.py',
+          '        elif not DECIDED.match(answer):\n            undecided.append(aid)',
+          '        elif False:\n            undecided.append(aid)')),
+    ('#152 F-SPEC-22: an assumption that changes the PRD is not sent back to DEFINE',
+     edit('daw/scripts/validate_spec.py',
+          '        if CHANGES_PRD.match(answer):\n            back.append(aid)',
+          '        if False:\n            back.append(aid)')),
+    ('#152 F-SPEC-23: an unverified assumption no test settles passes',
+     edit('daw/scripts/validate_spec.py',
+          '    unsettled = [aid for aid in unverified if not re.search(r"\\b%s\\b" % aid, pool)]',
+          '    unsettled = []')),
+    ('#152 F-SPEC-24: a mitigation may rest on an unverified assumption',
+     edit('daw/scripts/validate_spec.py',
+          '            in_mitigation = bool(MITIGATION.search(h.group(2)))',
+          '            in_mitigation = False')),
+    ('#152 F-SPEC-25: an ID cited and never declared passes',
+     edit('daw/scripts/validate_spec.py',
+          '    undeclared = sorted(cited - declared)',
+          '    undeclared = []')),
+    ('#152 F-SPEC-25: a declared fact no block cites passes',
+     edit('daw/scripts/validate_spec.py',
+          '    uncited = sorted(declared - cited)',
+          '    uncited = []')),
+    ('#152 F-SPEC-26: a new piece with no Runs it part passes',
+     edit('daw/scripts/validate_spec.py',
+          '    if not runs:\n        missing.append("no **Runs it** part',
+          '    if False:\n        missing.append("no **Runs it** part')),
+    ('#152 F-SPEC-26: Runs it with no dead if passes',
+     edit('daw/scripts/validate_spec.py',
+          '        if not DEAD_IF.search(runs):',
+          '        if False:')),
+    ('#152 F-SPEC-26: a new piece with no entry-point test passes',
+     edit('daw/scripts/validate_spec.py',
+          '    if not any(ENTRY_POINT.search(t) for t in tests):',
+          '    if False:')),
+    ('#152 F-SPEC-26: a new test file counts as a piece',
+     edit('daw/scripts/validate_spec.py',
+          '    added = [f for f in files if NEW_FILE.search(f) and not TEST_FILE.search(f)]',
+          '    added = [f for f in files if NEW_FILE.search(f)]')),
+    ('#152 F-SPEC-26: a New piece label is not read',
+     edit('daw/scripts/validate_spec.py',
+          '    if not added and not NEW_PIECE.search(body):',
+          '    if not added:')),
+    ('#152 C6: a Spec approved before is held to the new rules',
+     edit('daw/scripts/validate_spec.py',
+          '    if daw_receipt.approved_before_facts(repo, filename=os.path.basename(args.spec)):',
+          '    if False:')),
+    ('#152 C6: a new Spec validated again is read as approved before',
+     edit('daw/scripts/daw_receipt.py',
+          '        if any(ln.startswith("facts:") for ln in lines[1:]):\n            return False\n        found = True',
+          '        found = True')),
+    ("#152 C6: another ticket's old receipt makes this Spec old",
+     edit('daw/scripts/daw_receipt.py',
+          '        if not lines or (names is not None and lines[0] not in names):\n            continue',
+          '        if not lines:\n            continue')),
+    ('#152 W-SPEC-03: a Spec that sends something is not asked how to go back',
+     edit('daw/scripts/validate_spec.py',
+          '        undo = NO_UNDO.search(text)',
+          '        undo = None')),
+    ('#152 W-SPEC-03: a Going back section is not read',
+     edit('daw/scripts/validate_spec.py',
+          '    elif not is_fix and facts_value is not None and not _section_body(text, GOING_BACK):',
+          '    elif not is_fix and facts_value is not None:')),
+    ('#152 C3: the facts at approval are not recorded',
+     edit('daw/scripts/validate_spec.py',
+          '        if facts_value is not None and ticket and not args.check:',
+          '        if False:')),
+    ('#152 C3: the same merge base is checked again',
+     edit('daw/scripts/daw_facts.py',
+          '    if base == data.get("base"):\n        return listed',
+          '    if False:\n        return listed')),
+    ('#152 C3: with no default branch the facts pass unchecked',
+     edit('daw/scripts/daw_facts.py',
+          '    if base is None:\n        raise CannotCheck(',
+          '    if base is None:\n        return listed\n        raise CannotCheck(')),
+    ('#152 C3: a fact the default branch changed is not named',
+     edit('daw/scripts/daw_facts.py',
+          '    stale = [{"id": f["id"], "code": f["code"] or f["state"]} for f in report.facts\n             if f["state"] not in HELD]',
+          '    stale = []')),
+    ('#152 C3: facts that could not be checked again pass',
+     edit('daw/scripts/daw_facts.py',
+          '    except CannotCheck as why:\n        return "%s. %s." % (why, SETTLE)',
+          '    except CannotCheck as why:\n        return None')),
+    ('#152 C3: no ticket is asked to check its facts again',
+     edit('daw/scripts/daw_facts.py',
+          '    return bool(ticket) and _facts_receipt(root, ticket)',
+          '    return False')),
+    ('#152 C3: the facts gate disappears from the hook',
+     edit('daw/scripts/validate-transition.py',
+          '            reason = facts_recheck_missing(root, old_state, new_state)\n            if reason:\n                return reason\n',
+          '')),
+    ('#152 C3: the facts gate disappears from the sanctioned helper',
+     edit('daw/scripts/transition.py',
+          '        _reason = _reason or vt.facts_recheck_missing(_root, old_state, new_state)\n',
+          '')),
+    ('#152 C3: a step back out of CODE is refused for a stale fact',
+     edit('daw/scripts/validate-transition.py',
+          '    if entry.get("from") not in ("CODE", "VERIFY") or entry.get("to") not in ("VERIFY",\n                                                                            "CLOSEOUT"):',
+          '    if entry.get("from") not in ("CODE", "VERIFY"):')),
+    ('#152 C3: daw verify passes a stale fact',
+     edit('daw/scripts/daw_verify.py',
+          '    if why:\n        run.add("V6-facts", FAIL, ticket, why)',
+          '    if False:\n        run.add("V6-facts", FAIL, ticket, why)')),
+    ('#152 C4: PLAN ends with no impact scan on disk',
+     edit('daw/scripts/validate-transition.py',
+          '    if not content.strip():\n        return "a new Spec leaves PLAN',
+          '    if not content.strip():\n        return None\n        return "a new Spec leaves PLAN')),
+    ('#152 C4: an impact scan with no receipt opens the edge',
+     edit('daw/scripts/validate-transition.py',
+          '    receipt = impact_scan.receipt_name(content)\n    if not any(',
+          '    return None\n    receipt = impact_scan.receipt_name(content)\n    if not any(')),
+    ('#152 C4: a scan of another version of the Spec opens the edge',
+     edit('daw/scripts/validate-transition.py',
+          '    why = impact_scan.header_problem(root, content, ticket)\n    if why:\n        return why + ". " + ask',
+          '    why = None')),
+    ('#152 C4: the scan gate accepts a scan of another file than the ticket\'s Spec',
+     edit('daw/scripts/validate-transition.py',
+          '    why = impact_scan.header_problem(root, content, ticket)\n',
+          '    why = impact_scan.header_problem(root, content)\n')),
+    ('#152 C4: the scan validator accepts a scan of another file than the ticket\'s Spec',
+     edit('daw/scripts/impact_scan.py',
+          '    if rel in own_specs(ticket):\n        return None',
+          '    if True:\n        return None')),
+    ('#152 C4: daw verify accepts a scan of another file than the ticket\'s Spec',
+     edit('daw/scripts/daw_verify.py',
+          '    elif why:\n        run.add("V1-receipt", FAIL, rel, why)',
+          '    elif False:\n        run.add("V1-receipt", FAIL, rel, why)')),
+    ('#152 C3: the facts are checked again at HEAD, where the branch rewrote them',
+     edit('daw/scripts/daw_facts.py',
+          '    report = run_at(os.path.join(root, *spec.split("/")), root, base)',
+          '    report = check_facts.run(os.path.join(root, *spec.split("/")), root,\n                             check_facts.DEFAULT_SECTION)')),
+    ('#152 C4: the impact scan gate disappears from the hook',
+     edit('daw/scripts/validate-transition.py',
+          '            reason = impact_scan_receipt_missing(root, old_state, new_state)\n            if reason:\n                return reason\n',
+          '')),
+    ('#152 C4: the impact scan gate disappears from the sanctioned helper',
+     edit('daw/scripts/transition.py',
+          '        _reason = _reason or vt.impact_scan_receipt_missing(_root, old_state, new_state)\n',
+          '')),
+    ('#152 C4: the scan validator accepts a stale digest',
+     edit('daw/scripts/impact_scan.py',
+          '    if now != digest:',
+          '    if False:')),
+    ('#152 C4: the scan validator accepts a declared ID with no line',
+     edit('daw/scripts/impact_scan.py',
+          '    missing = [i for i in declared if i not in data["verdicts"]]',
+          '    missing = []')),
+    ('#152 C4: the scan validator accepts a refuted fact',
+     edit('daw/scripts/impact_scan.py',
+          '    refuted = [i for i, v in sorted(data["verdicts"].items()) if v == "refuted"]',
+          '    refuted = []')),
+    ('#152 C4: an undeclared claim needs no reply',
+     edit('daw/scripts/impact_scan.py',
+          '        elif not set(ids) & replied:\n            out.append("the undeclared claim',
+          '        elif False:\n            out.append("the undeclared claim')),
+    ('#152 C4: a writers search judged wrong needs no reply',
+     edit('daw/scripts/impact_scan.py',
+          '        elif not set(ids) & replied:\n            out.append("%s\'s search is judged wrong and',
+          '        elif False:\n            out.append("%s\'s search is judged wrong and')),
+    ('#152 C4: a writers search nobody judged passes',
+     edit('daw/scripts/impact_scan.py',
+          '    unjudged = [w for w in writers if w not in judged]',
+          '    unjudged = []')),
+    ('#152 C4: the scan validator reads a path outside the repository',
+     edit('daw/scripts/impact_scan.py',
+          '    return full if full == top or full.startswith(top + os.sep) else None',
+          '    return full')),
+    ('#152 C4: daw verify passes a scan receipt for other content',
+     edit('daw/scripts/daw_verify.py',
+          '    if impact_scan.receipt_name(content) != name:',
+          '    if False:')),
+    ('#152 F-SPEC-21: daw verify reads the facts at HEAD, where CODE rewrote them',
+     edit('daw/scripts/validate_spec.py',
+          '            at=_approved_at(repo, ticket) if args.check else None)',
+          '            at=None)')),
+    ('#152 F-SPEC-24: any heading with "risk" inside a word is a mitigation section',
+     edit('daw/scripts/validate_spec.py',
+          'MITIGATION = re.compile(r"\\b(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)\\b",',
+          'MITIGATION = re.compile(r"(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)",')),
+    # The kill map's baseline runs tests/ alone again after the whole suite,
+    # five minutes of every shard its faults never use, and the shards run into
+    # their 75 minutes again.
+    ('#152 the baseline asks tests/ alone even when no fault takes a kill from it',
+     edit('scripts/mutate.py',
+          '                if fast and HAVE_PYTEST else None)',
+          '                if HAVE_PYTEST else None)', last=True)),
+    ('#152 the kill map asks its baseline for the fast layer its faults skip',
+     edit('scripts/mutate.py',
+          '    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:',
+          '    if baseline() != 0:', last=True)),
 ]
 
 
@@ -6073,8 +6289,11 @@ def failure_report(stdout):
     return report
 
 
-def baseline():
+def baseline(fast=True):
     """Does the suite pass on a copy nobody mutated?
+
+    FAST says whether this run's faults take a kill from the fast layer, and
+    so whether tests/ is asked again on its own after the suite.
 
     `run_one` reads a non-zero exit as "the suite caught the fault", and it has
     no way to tell that verdict apart from a suite that exits non-zero for a
@@ -6131,9 +6350,14 @@ def baseline():
         # asks it, so a baseline that refuses over its absence refuses a run that
         # was never going to use it. Measured in CI, which installs pyyaml and
         # not pytest: twenty-four shards refused to inject anything.
+        # …and only when this run's faults are asked it (#152). The kill map
+        # (`--kill-map`, `--no-fast`) never takes a kill from the fast layer,
+        # and the suite above already ran tests/ inside it (#173): asking it
+        # again cost every kill-map shard about five minutes for a question none
+        # of its faults is asked, and the shards ran into their 75 minutes.
         fast = (subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q"],
                                capture_output=True, text=True, cwd=repo)
-                if HAVE_PYTEST else None)
+                if fast and HAVE_PYTEST else None)
         if fast is not None and fast.returncode != 0:
             print("`tests/` does not pass on an UNMUTATED copy of this tree, and the runner "
                   "takes a kill\nfrom it. Nothing was injected. pytest said:\n")
@@ -6295,6 +6519,20 @@ def pytest_failures(output):
     return named
 
 
+def child_env(**extra):
+    """This process's environment for a child that runs in a copy of the tree,
+    with EXTRA on top and each PYTHONPATH entry made absolute against the
+    folder this process runs in. A relative entry (`build/dx-py`, where the
+    Test first sandbox installs pytest) names nothing from the copy's folder,
+    and the child's `python -m pytest` found no pytest there."""
+    env = dict(os.environ, **extra)
+    if env.get("PYTHONPATH"):
+        here = os.getcwd()
+        env["PYTHONPATH"] = os.pathsep.join(os.path.join(here, p) if p else here
+                                            for p in env["PYTHONPATH"].split(os.pathsep))
+    return env
+
+
 def flake_check_fast(rounds, jobs):
     """`tests/` alone, N times, under the load of a mutation shard (#139).
 
@@ -6333,10 +6571,15 @@ def flake_check_fast(rounds, jobs):
         with tempfile.TemporaryDirectory() as tmp:
             repo = os.path.join(tmp, "daw")
             shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            # pytest cuts each FAILED line to the terminal's width, 80 columns
+            # when there is none (a CI runner, a sandbox): the error that says
+            # WHY the test went red was lost after its first words. A width no
+            # line reaches keeps it whole.
             r = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "-rfE",
                                 "-p", "no:cacheprovider"],
                                capture_output=True, text=True, cwd=repo,
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL,
+                               env=child_env(COLUMNS="100000"))
             out = r.stdout + r.stderr
             if r.returncode != 0:
                 keep = os.path.join(tempfile.gettempdir(), "daw-flake-fast-%d.log" % n)
@@ -6421,8 +6664,9 @@ SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 48}
 # kill-map fault pays the WHOLE suite, never the fast layer. Measured on a
 # GitHub 4-core runner on 21-Dec-2026: one whole run alone, 7.6 minutes; two at
 # once (the default `--jobs` there), 8.3 minutes each. So a whole run is priced
-# at 9 minutes, two at a time, and the shard's baseline (a whole run, then
-# tests/ alone) at 12. `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
+# at 9 minutes, two at a time, and the shard's baseline at 12: a whole run
+# alone, with room, and no longer tests/ alone after it, which no kill-map
+# fault is asked (#152). `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
 # or above what `scripts/suite_costs.txt` says the suite costs, so a suite that
 # grows past it asks for a new measurement instead of a cancelled job.
 WHOLE_SUITE_MINUTES = 9
@@ -6922,7 +7166,9 @@ def main():
 
     # …and the same question about the instrument itself, before the first
     # injection: a suite that is already red measures nothing below.
-    if baseline() != 0:
+    # The fast layer is asked of the baseline exactly when `run_one` takes a
+    # kill from it, and the kill map never does.
+    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:
         return 1
 
     killed, survived, broken = 0, [], []

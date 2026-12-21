@@ -481,8 +481,14 @@ refusing to ship.
 - **Critical rule:** the Impact Scan is MANDATORY before presenting the plan (existence, siblings,
   callers, exports, patterns). Delegated to `daw-impact-scanner`. Details in
   `.daw/rules/plan.instructions.md`.
-- **Exit:** spec/fix-plan on disk + `/daw-validate-spec` PASSED + `/daw-threat-modeling` run + user
-  confirms → `phase`→`CODE`, `gates.spec`=true, `gates.threat`=true.
+- **Facts (#152):** a new spec lists its facts about the code under `## Facts about the code`, and
+  `validate_spec.py` checks them against HEAD before the receipt (F-SPEC-20 to F-SPEC-26). The scanner
+  writes `.daw-work/impact-scan-{ticket}.md`, and `impact_scan.py --validate` its receipt, which the
+  PLAN → CODE edge asks for. After PLAN, every edge forward out of CODE or VERIFY checks the facts again
+  when the branch took the default branch, and names a fact that no longer holds.
+- **Exit:** spec/fix-plan on disk + `/daw-validate-spec` PASSED + `/daw-threat-modeling` run + the
+  impact scan validated (a new spec) + user confirms → `phase`→`CODE`, `gates.spec`=true,
+  `gates.threat`=true.
 
 ---
 
