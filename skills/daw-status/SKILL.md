@@ -38,7 +38,7 @@ no file.
 │  Ticket: [ticket] — [title]                              │
 │  Tracker: [tracker or "—"]                               │
 │  Block: [block or "—"]  (FEATURE, during CODE)           │
-│  Autonomy: [assisted | minimal]                          │
+│  Autonomy: [step-by-step | autopilot]                    │
 │                                                          │
 │  Gates:                                                  │
 │    [✅/⬜] define                                        │
@@ -86,3 +86,7 @@ stays empty forever and teaches you to ignore the panel. QUICK-FIX has `define`,
 ## Language
 
 Write the summary in the language the user is working in.
+The autonomy mode too: `step-by-step` and `autopilot` are the names the state stores, and the
+summary shows them in that language ("paso a paso", "piloto automático"). A state that still
+carries a name from before these two shows the mode it means, and absent or null shows
+`step-by-step`.

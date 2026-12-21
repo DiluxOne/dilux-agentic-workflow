@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Hook PreToolUse (Bash) — DAW.
 #
-# Hands a `git commit` to the user for approval while autonomy is `assisted`.
+# Hands a `git commit` to the user for approval while autonomy is `step-by-step`.
 # `daw-commit` has always said "present the message for approval; only after
-# approval create the commit", and `assisted` says every step waits — but the
+# approval create the commit", and `step-by-step` says every step waits — but the
 # pre matcher only ever covered Edit|Write|NotebookEdit, so a commit is the one
 # act in the pipeline that nothing enforced. It ran, and the user read the hash
 # afterwards. The decision is the method's and is made once for every tool in

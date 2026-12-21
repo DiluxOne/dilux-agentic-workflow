@@ -12,9 +12,9 @@ You ask for something in plain language. You never invoke a phase by hand.
    spec, and the verdict written to a report. If it fails, back to CODE. Never patched here.
 6. **CLOSEOUT** — CHANGELOG, PR, ticket, closeout.
 
-Every arrow needs your explicit approval — unless you asked for `minimal` autonomy when the work was
-classified, in which case the arrows stop asking and nothing else changes (see *Minimal
-intervention*, below). The machine closes the phase, shows you a summary, and
+Every arrow needs your explicit approval — unless you asked for `autopilot` autonomy when the work was
+classified, in which case the arrows stop asking and nothing else changes (see *Autopilot*,
+below). The machine closes the phase, shows you a summary, and
 waits.
 
 **Each phase commits what it produced, as it closes it.** The PRD lands before the spec, the spec
@@ -137,13 +137,17 @@ Where the line falls and what the industry calls this ladder is
 
 ---
 
-## Minimal intervention
+## Autopilot
 
-Classification records **how much of the run waits for you**, alongside the tier.
+Classification records **how much of the run waits for you**, alongside the tier. `autopilot` here
+is a mode of DAW, not the autopilot of DiluxOne's GitHub engine: it decides whether DAW's arrows
+wait for a person, not who writes the change. Both modes are shown in your language ("paso a paso",
+"piloto automático") and stored by their English name; a ticket opened under the names before these
+keeps them until it closes.
 
-**`assisted`** is the default and is everything above: every arrow asks.
+**`step-by-step`** is the default and is everything above: every arrow asks.
 
-**`minimal`** stops the arrows asking. Nothing else changes — the same eight gates, the same
+**`autopilot`** stops the arrows asking. Nothing else changes — the same eight gates, the same
 receipts, refused by the same hook over the same bytes. What goes away is being asked to approve a
 transition whose evidence is already on disk, which is a rubber stamp, and rubber stamps are how
 approvals come to mean nothing.
@@ -161,7 +165,11 @@ out of the loop.
 2. **A corrective loop at its ceiling** — `PRD loops`, `Spec loops`, CODE's three attempts.
 3. **A corrupt state.**
 
-Every transition taken without a human carries `"autonomy": "minimal"` in its history entry. A record
+The box where `autopilot` is chosen says what it still asks: a decision nobody wrote down, a limit
+reached, and what leaves the repository, such as a merge. A backward edge is announced with its
+reason and taken, not asked.
+
+Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry. A record
 that reads the same for a run you watched and one that had nobody to watch it lies by omission.
 
 ## Tickets on origin

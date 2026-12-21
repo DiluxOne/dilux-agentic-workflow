@@ -270,8 +270,8 @@ MUTATIONS = [
           "    if False:")),
     ("the banner goes back to promising the chain the hook will refuse",
      edit("daw/orchestrator.md",
-          "**And under `assisted` it promises at most ONE arrow.**",
-          "**And under `assisted` it may promise the whole of what follows.**")),
+          "**And under `step-by-step` it promises at most ONE arrow.**",
+          "**And under `step-by-step` it may promise the whole of what follows.**")),
     ("the split child is sent back through the CLASSIFY that decides nothing",
      edit("daw/rules/define.instructions.md",
           "2. **Open the sub-ticket, directly in the phase the split paused from.**",
@@ -453,9 +453,9 @@ MUTATIONS = [
           "            reason = second_arrow_in_one_turn(root, old_state, new_state)",
           "        if False:\n"
           "            reason = second_arrow_in_one_turn(root, old_state, new_state)")),
-    ("minimal gets caught by the rule it opted out of",
+    ("autopilot gets caught by the rule it opted out of",
      edit("daw/scripts/validate-transition.py",
-          '    if autonomy == "minimal":\n        return None\n    turn = _turn_now(root)',
+          '    if daw_state.is_autopilot(autonomy):\n        return None\n    turn = _turn_now(root)',
           '    if autonomy == "never-happens":\n        return None\n    turn = _turn_now(root)')),
     # Both halves together: without a counter, `_turn_now` returns 0 instead of
     # None and `_record_arrow` writes anyway, so the first arrow leaves a mark
@@ -1988,16 +1988,16 @@ MUTATIONS = [
           '- Reuses `ticket` from Block 2 — no schema change; constraints as declared there: NOT NULL,\n'
           '  default "Pendiente", index on estado.',
           "- Same table as Block 2.")),
-    ("the commit skill's minimal carve-out disappears and every commit waits again",
+    ("the commit skill's autopilot carve-out disappears and every commit waits again",
      edit("skills/daw-commit/SKILL.md",
-          "   Under `assisted`, **end your turn**: the file is the message, it is what will be committed, so\n"
+          "   Under `step-by-step`, **end your turn**: the file is the message, it is what will be committed, so\n"
           "   what they read and what lands are the same bytes, and the gate holds the commit until that\n"
-          "   exact text was on screen before their answer. Under `minimal`, the showing still happens and\n"
+          "   exact text was on screen before their answer. Under `autopilot`, the showing still happens and\n"
           "   the asking does not (`.daw/orchestrator.md` § Autonomy — a commit is local and reversible, not\n"
           "   one of the acts that keep their confirmation in both modes): present the message and continue\n"
-          "   to step 8 in the same response. This step used to read as unconditional, and a live `minimal`\n"
+          "   to step 8 in the same response. This step used to read as unconditional, and a live `autopilot`\n"
           "   run stopped at every one of its commits waiting for an \"ok\" the mode had already given —\n"
-          "   `assisted` with different words, in the exact place the orchestrator's exemption was not.",
+          "   `step-by-step` with different words, in the exact place the orchestrator's exemption was not.",
           "   **end your turn.** The file is the message: it is what will be committed, so what they\n"
           "   read and what lands are the same bytes.")),
     ("--block stops reaching the state and the marker silently stays stale",
@@ -2189,14 +2189,15 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           '"pr": _pr_evidence_missing}',
           '}')),
-    # The field itself: absent has to read as assisted, or every repo that
+    # The field itself: absent has to read as step-by-step, or every repo that
     # upgrades is reported broken by its own self-check. The schema is where the
     # field lives since #102: no session materialises an IDLE template any more,
     # so the fault that deleted it from one edited a dict nothing read.
     ("the state schema forgets the autonomy field",
      edit("daw/state.schema.json",
-          '    "autonomy": {"description": "assisted, minimal, or null (assisted).",\n'
-          '                 "type": ["string", "null"], "enum": ["assisted", "minimal", null]},\n',
+          '    "autonomy": {"description": "step-by-step, autopilot, or null (step-by-step). The names before #161, still read for tickets that chose them, are the last two of the enum (daw_state.LEGACY_MODES).",\n'
+          '                 "type": ["string", "null"],\n'
+          '                 "enum": ["step-by-step", "autopilot", "assisted", "minimal", null]},\n',
           "")),
 
     # ── What the user actually reads ─────────────────────────────────────────
@@ -2911,6 +2912,15 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
           'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
+    # #170: the kill map pays a whole run of the suite per fault, and planned at
+    # the mutations job's two minutes every one of its shards was cancelled at
+    # 75. `tests/test_shard_plan.py` holds its costs to the suite's measured ones.
+    ("the kill map plans a fault at two minutes again, and every shard runs out of time",
+     edit("scripts/mutate.py", 'FAULT_MINUTES = {"mutations": 2, "kill-map": 5}',
+          'FAULT_MINUTES = {"mutations": 2, "kill-map": 2}', last=True)),
+    ("the kill map plans its baseline as one more fault, not a whole run and tests/",
+     edit("scripts/mutate.py", 'BASELINE_MINUTES = {"mutations": 2, "kill-map": 15}',
+          'BASELINE_MINUTES = {"mutations": 2, "kill-map": 5}', last=True)),
     ("`--shard` goes back to a written count",
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
@@ -3175,9 +3185,9 @@ MUTATIONS = [
      edit("daw/rules/tracker.instructions.md",
           "**One stop, not a chain.**",
           '**Ask first:** "Do you want me to propose one so you can file it later?" Then,')),
-    ("a backward edge under assisted is taken first and explained after again",
+    ("a backward edge under step-by-step is taken first and explained after again",
      edit("daw/rules/state.instructions.md",
-          "**Under `assisted`, the question comes BEFORE the edge.**",
+          "**Under `step-by-step`, the question comes BEFORE the edge.**",
           "**And taking one is not a question.**")),
     ("the PLAN corrective loop stops asking before it transitions",
      edit("daw/rules/plan.instructions.md",
@@ -4319,7 +4329,7 @@ MUTATIONS = [
           "            continue                                 # not earned yet")),
     ("the per-response arrow limit goes back to being stated as universal",
      edit("daw/orchestrator.md",
-          "**One arrow\n  per RESPONSE** is `assisted` only.",
+          "**One arrow\n  per RESPONSE** is `step-by-step` only.",
           "**One arrow\n  per RESPONSE** holds either way.")),
     ("the autonomy section stops naming the guard that exempts `minimal`",
      edit("daw/orchestrator.md",
@@ -4327,11 +4337,11 @@ MUTATIONS = [
           "hook agrees — the enforcement exempts this mode")),
     ("CLASSIFY goes back to reading as an exit that waits in every mode",
      edit("daw/rules/classify.instructions.md",
-          '> **Under `autonomy: "minimal"` this arrow does not wait.** The mode was chosen\n',
+          '> **Under `autonomy: "autopilot"` this arrow does not wait.** The mode was chosen\n',
           "")),
     ("the banner's arrow limit goes back to naming no autonomy mode at all",
      edit("daw/orchestrator.md",
-          "**And under `assisted` it promises at most ONE arrow.** There the hook lands",
+          "**And under `step-by-step` it promises at most ONE arrow.** There the hook lands",
           "**And it promises at most ONE arrow.** The hook lands")),
     ("regenerating the ledger goes back to keeping one line of each written reason",
      edit("scripts/lint_kill_map.py",
@@ -4355,7 +4365,7 @@ MUTATIONS = [
           "   │  Do we proceed with the corrective loop?                 │")),
     ("going back a phase stops being described as the mandatory move it is",
      edit("daw/rules/state.instructions.md",
-          '**Under `assisted`, the question comes BEFORE the edge.** A backward edge exists because something\nalready approved turned out to be wrong — and what there is to ask is never permission to correct\na known defect (that is a rubber stamp; the corrective loop is mandatory everywhere the catalog\ndescribes one, `validation-rules.instructions.md` §2) but the decision that MOTIVATES the\ncorrection: which of two contradicting stacks stands, whether the too-big scope splits, the answer\nnobody wrote down. Measured on a live run: the helper took `PLAN→DEFINE` first and asked which\nstack should prevail after, so a user answering "neither — drop the ticket" would have answered\ninto a phase already re-entered and a gate already spent. Where such a decision exists, announce\nthe reason, put the question to the user, and take the edge WITH their answer in hand. Where\nnothing is theirs to decide before the fix — CODE finding a block that names the wrong file has no\nquestion in it, only a correction (`code.instructions.md` § When the spec is the thing that is\nwrong) — announce with the flag up and go; inventing a question there is the rubber stamp again.\nUnder `minimal` the pause goes away like every other arrow\'s, and the move is announced with its\nreason.\n\n**The lane is enforced, not promised — through a file.** Before taking a backward edge under\n`assisted`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with\nthe lane: `correction: <the defect a validator or review named>`, or `ask: <the question>`. A\n`correction:` announces and goes, with the file as its durable record. An `ask:` is held by the\nhook until the sealed copy of that exact question matches — which can only be true if it was on\nscreen before the user answered — so executing the loop first and asking after now bounces instead\nof landing (this paragraph alone did not stop it; the fix that introduced it touched only prose,\nand a later run took the edge first anyway). Where no turn hook is wired, the gate stands down and\nsays so here rather than reading as coverage. In both modes what waits at the far end is unchanged:\nthe corrected artifact re-earning the gate the edge just cleared, from a banner that says where it\ncame back from — an approval\nthat does not know it is a re-approval is the same rubber stamp one document later.\n\n',
+          '**Under `step-by-step`, the question comes BEFORE the edge.** A backward edge exists because something\nalready approved turned out to be wrong — and what there is to ask is never permission to correct\na known defect (that is a rubber stamp; the corrective loop is mandatory everywhere the catalog\ndescribes one, `validation-rules.instructions.md` §2) but the decision that MOTIVATES the\ncorrection: which of two contradicting stacks stands, whether the too-big scope splits, the answer\nnobody wrote down. Measured on a live run: the helper took `PLAN→DEFINE` first and asked which\nstack should prevail after, so a user answering "neither — drop the ticket" would have answered\ninto a phase already re-entered and a gate already spent. Where such a decision exists, announce\nthe reason, put the question to the user, and take the edge WITH their answer in hand. Where\nnothing is theirs to decide before the fix — CODE finding a block that names the wrong file has no\nquestion in it, only a correction (`code.instructions.md` § When the spec is the thing that is\nwrong) — announce with the flag up and go; inventing a question there is the rubber stamp again.\nUnder `autopilot` the pause goes away like every other arrow\'s, and the move is announced with its\nreason.\n\n**The lane is enforced, not promised — through a file.** Before taking a backward edge under\n`step-by-step`, write its reason to `.daw-work/goback-proposal.txt`, naming the edge and opening with\nthe lane: `correction: <the defect a validator or review named>`, or `ask: <the question>`. A\n`correction:` announces and goes, with the file as its durable record. An `ask:` is held by the\nhook until the sealed copy of that exact question matches — which can only be true if it was on\nscreen before the user answered — so executing the loop first and asking after now bounces instead\nof landing (this paragraph alone did not stop it; the fix that introduced it touched only prose,\nand a later run took the edge first anyway). Where no turn hook is wired, the gate stands down and\nsays so here rather than reading as coverage. In both modes what waits at the far end is unchanged:\nthe corrected artifact re-earning the gate the edge just cleared, from a banner that says where it\ncame back from — an approval\nthat does not know it is a re-approval is the same rubber stamp one document later.\n\n',
           "")),
     # The twin of the fault above, which only touched the update message: the
     # suite's `case` has three arms and the third — the one that says the run
@@ -5892,6 +5902,48 @@ MUTATIONS = [
      edit("daw/scripts/families.py", "        print(exc, file=sys.stderr)\n        return 2\n", "        print(exc, file=sys.stderr)\n        return 1\n")),
     ("the family reader reads a file over 64 KiB",
      edit("daw/scripts/families.py", "    if len(raw) > MAX_BYTES:\n", "    if False:\n")),
+    # #161: the two modes, `step-by-step` and `autopilot`, read through one
+    # translator (daw_state.autonomy_mode). Each rule has its fault here, and
+    # `tests/test_autonomy_modes.py` (`FAULTS`) shows the suite catches it.
+    ("the translator reads the old name of autopilot as step-by-step",
+     edit("daw/scripts/daw_state.py",
+          'LEGACY_MODES = {"assisted": STEP_BY_STEP, "minimal": AUTOPILOT}',
+          'LEGACY_MODES = {"assisted": STEP_BY_STEP, "minimal": STEP_BY_STEP}')),
+    ("the translator reads an unknown mode as autopilot",
+     edit("daw/scripts/daw_state.py", "    return LEGACY_MODES.get(value)\n",
+          "    return LEGACY_MODES.get(value, AUTOPILOT)\n")),
+    ("the translator reads no mode as autopilot",
+     edit("daw/scripts/daw_state.py", "    if value is None:\n        return STEP_BY_STEP\n",
+          "    if value is None:\n        return AUTOPILOT\n")),
+    ("the commit gate compares the mode's text, so a ticket that kept the old name waits",
+     edit("daw/scripts/hook-gate.py",
+          "        if daw_state.is_autopilot(autonomy):\n            allow(args.dialect)\n",
+          '        if autonomy == "autopilot":\n            allow(args.dialect)\n')),
+    ("the one-arrow guard compares the mode's text, so the old name of autopilot waits",
+     edit("daw/scripts/validate-transition.py",
+          "    if daw_state.is_autopilot(autonomy):\n        return None\n    turn = _turn_now(root)",
+          '    if autonomy == "autopilot":\n        return None\n    turn = _turn_now(root)')),
+    ("a backward edge under autopilot waits for its reason like step-by-step",
+     edit("daw/scripts/validate-transition.py",
+          "    if daw_state.is_autopilot(autonomy):\n        return None                     # opted",
+          "    if False:\n        return None                     # opted")),
+    ("--autonomy stores the old name it was given",
+     edit("daw/scripts/transition.py", "        args.autonomy = _mode\n", "        pass\n")),
+    ("the validator refuses a ticket under way that kept an old name",
+     edit("daw/scripts/validate-transition.py",
+          "    if raw_new is not None and daw_state.autonomy_mode(raw_new) is None:",
+          "    if raw_new is not None and raw_new not in daw_state.MODES:")),
+    ("history.md marks every edge attended",
+     edit("daw/scripts/validate-transition.py",
+          '    return stamp if daw_state.is_autopilot(stamp) else "attended"',
+          '    return "attended"')),
+    ("an edge of a ticket that kept the old name is stamped with the new one",
+     edit("daw/scripts/transition.py", '        entry["autonomy"] = run_auto\n',
+          '        entry["autonomy"] = daw_state.autonomy_mode(run_auto)\n')),
+    ("naming the mode a legacy ticket has again rewrites its stored name",
+     edit("daw/scripts/transition.py",
+          "isinstance(_stored, str) and daw_state.autonomy_mode(_stored) == autonomy):",
+          "False):")),
     # #110: headless profiles and the runner. Each rule of daw/scripts/headless.py,
     # of the run's scope in the hooks and of the turn hook under a run, killed by
     # tests/test_headless.py (C8).
@@ -6325,17 +6377,40 @@ def slice_of(spec, count):
 # It sat in three places: the workflow's matrix, the workflow's comments and
 # `verify_install.sh`, and the count was edited by hand in a workflow, the one
 # file the autopilot cannot push, by every pull request that added enough faults
-# (#130). One full run of the suite is about two minutes on a GitHub runner
-# (ninety seconds measured, with room), and every shard also pays for one
-# unmutated baseline before its first fault.
-SUITE_RUN_MINUTES = 2
-# What a shard of each job should take. `mutations` asks tests/ first and stops
-# at the first failure; `kill-map` pays the whole suite for every fault
-# (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
+# (#130). Every shard pays one unmutated baseline before its first fault, then
+# its faults, two at a time on a GitHub runner's four cores (`--jobs`' default).
+#
+# What one fault and one baseline cost, per job, in minutes of a shard's wall
+# clock. They are two jobs' costs, not one: `mutations` asks tests/ first and
+# stops the suite at the first failure, so most faults cost seconds and two
+# minutes is their mean with room. `kill-map` pays the WHOLE suite for every
+# fault (`--no-fast`, no stop): a whole run took 9.2 minutes on a GitHub
+# runner in December 2026 (`tests/` in its four parts is 5.3 of them), alone
+# or two side by side, so five minutes a fault at two at a time; its baseline
+# is a whole run and then `tests/` again, about 14.5. Both jobs were planned
+# at two minutes a fault from when a whole run took ninety seconds, and every
+# kill-map shard of #170 ran into its 75-minute limit at thirty-two faults.
+# `tests/test_shard_plan.py` holds the kill map's costs to the suite's
+# measured ones in `scripts/suite_costs.txt`, so a suite that grows past them
+# goes red there and not as forty-four cancelled shards.
+FAULT_MINUTES = {"mutations": 2, "kill-map": 5}
+BASELINE_MINUTES = {"mutations": 2, "kill-map": 15}
+# What a shard of each job should take, under the same 75-minute ceiling, with
+# room for the checkout and the installs the job pays first.
 SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
 MAX_SHARDS = 256
+
+
+def faults_per_shard(job):
+    """How many faults one shard of `job` runs inside its target time."""
+    return max(1, (SHARD_TARGET_MINUTES[job] - BASELINE_MINUTES[job]) // FAULT_MINUTES[job])
+
+
+def shard_minutes(job, faults):
+    """About how long a shard of `job` that runs `faults` faults takes."""
+    return BASELINE_MINUTES[job] + faults * FAULT_MINUTES[job]
 
 
 def shard_plan(count):
@@ -6345,8 +6420,8 @@ def shard_plan(count):
     request runs in the same shards as main and every shard knows its N.
     """
     plan = {}
-    for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES - 1
+    for job in SHARD_TARGET_MINUTES:
+        per_shard = faults_per_shard(job)
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "

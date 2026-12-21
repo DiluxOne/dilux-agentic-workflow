@@ -401,9 +401,13 @@ run's creation.)
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (about two minutes a suite run,
-one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over
-the whole list. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (what a fault and a baseline
+cost each job, `FAULT_MINUTES` and `BASELINE_MINUTES`, and a target time per shard for each job,
+`SHARD_TARGET_MINUTES`), always over the whole list. The costs are each job's own: a fault of
+`mutations` is mostly answered by `tests/` in seconds, while the kill map pays a whole run of the
+suite for every fault, and planned at the same two minutes every kill-map shard of #170 ran into
+its 75-minute limit; `tests/test_shard_plan.py` holds the kill map's costs to the suite's measured
+ones in `scripts/suite_costs.txt`. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is

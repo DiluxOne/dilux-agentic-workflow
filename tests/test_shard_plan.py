@@ -117,13 +117,17 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+def growing():
+    """Lists of every size up to the longest every job can plan under GitHub's matrix limit."""
+    mod = mutate_module()
+    top = min(mod.faults_per_shard(job) for job in SHARDED) * mod.MAX_SHARDS
+    return (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, top)
 
 
 def test_the_plan_grows_with_the_list():
     mod = mutate_module()
     previous = None
-    for n in GROWING:
+    for n in growing():
         plan = mod.shard_plan(n)
         assert set(plan) == set(SHARDED), plan
         for job, count in plan.items():
@@ -138,15 +142,56 @@ def test_the_plan_grows_with_the_list():
 
 def test_a_shard_stays_under_its_target_time():
     mod = mutate_module()
-    for n in GROWING:
+    for n in growing():
         for job, count in mod.shard_plan(n).items():
-            per_shard = -(-n // count) + 1
-            assert per_shard * mod.SUITE_RUN_MINUTES <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+            per_shard = -(-n // count)
+            assert mod.shard_minutes(job, per_shard) <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+
+
+def _measured_linux_minutes():
+    """The suite's measured costs (`scripts/suite_costs.txt`, macOS minutes, about
+    twice Linux's, as its header says) as Linux minutes: a whole run, and tests/."""
+    whole = tests = 0.0
+    with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) == 3 and parts[0] in ("unit", "test", "guard"):
+                whole += float(parts[2])
+                if parts[0] == "test":
+                    tests += float(parts[2])
+    assert whole > 0, "scripts/suite_costs.txt measures nothing"
+    return whole / 2, tests / 2
+
+
+def test_the_kill_maps_costs_are_at_least_what_the_suite_measures():
+    # #170: the kill map pays the whole suite for every fault, and it was planned
+    # at two minutes a fault from when a whole run took ninety seconds. A whole
+    # run had grown to nine, and all forty-four shards were cancelled at their
+    # 75-minute limit. A fault costs at least a whole run over the faults run at
+    # once, and the baseline a whole run and tests/ again.
+    mod = mutate_module()
+    whole, tests = _measured_linux_minutes()
+    at_once = 2          # `--jobs`' default on a GitHub runner's four cores
+    assert mod.FAULT_MINUTES["kill-map"] >= whole / at_once, (
+        "the kill map plans %s minutes a fault, and the suite measures %.1f a whole run, "
+        "%d at a time" % (mod.FAULT_MINUTES["kill-map"], whole, at_once))
+    assert mod.BASELINE_MINUTES["kill-map"] >= whole + tests, (
+        "the kill map plans %s minutes for its baseline, and the suite measures %.1f for a "
+        "whole run and tests/" % (mod.BASELINE_MINUTES["kill-map"], whole + tests))
+
+
+def test_a_kill_map_shard_of_todays_list_fits_its_job():
+    mod = mutate_module()
+    n = len(mod.MUTATIONS)
+    count = mod.shard_plan(n)["kill-map"]
+    timeout = int(workflow()["jobs"]["kill-map"]["timeout-minutes"])
+    minutes = mod.shard_minutes("kill-map", -(-n // count))
+    assert minutes <= mod.SHARD_TARGET_MINUTES["kill-map"] < timeout, (minutes, timeout)
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
     mod = mutate_module()
-    for n in GROWING:
+    for n in growing():
         for job, count in mod.shard_plan(n).items():
             seen = []
             for i in range(1, count + 1):
@@ -156,7 +201,7 @@ def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
 
 def test_a_plan_past_the_matrix_limit_is_refused():
     mod = mutate_module()
-    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES - 1
+    per_shard = mod.faults_per_shard("mutations")
     with pytest.raises(SystemExit) as exc:
         mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
     assert "256" in str(exc.value)

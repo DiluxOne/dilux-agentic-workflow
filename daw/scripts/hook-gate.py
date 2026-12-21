@@ -607,11 +607,11 @@ def commit_verdict(repo, command, require_seal=True):
     # text is needed — and none can be got wrong. `-m` through the shell is the
     # same quoting problem that took `--set` out of the transition helper.
     if not re.search(r"(?:^|\s)(?:-F|--file)[=\s]+\S*\.daw-work/commit-message\.txt", command):
-        return ("DAW (assisted): a commit takes its message from the file the user was shown."
+        return ("DAW (step-by-step): a commit takes its message from the file the user was shown."
                 + howto)
     digest = _digest(proposal)
     if digest is None:
-        return ("DAW (assisted): `%s` does not exist, so nothing says the user has seen this "
+        return ("DAW (step-by-step): `%s` does not exist, so nothing says the user has seen this "
                 "message." % rel) + howto
     try:
         with open(seal, encoding="utf-8") as fh:
@@ -620,13 +620,13 @@ def commit_verdict(repo, command, require_seal=True):
         sealed = ""
     if require_seal and sealed != digest:
         return (
-            "DAW (assisted): this message has not been in front of the user yet — it was written "
+            "DAW (step-by-step): this message has not been in front of the user yet — it was written "
             "during the turn you are still in.\n"
             "`daw-commit` step 7 is to present it and step 8 is to commit only after they "
-            "approve, and `assisted` means every step waits for a person. Show it, end your turn, "
+            "approve, and `step-by-step` means every step waits for a person. Show it, end your turn, "
             "and run the same command once they have answered. Do NOT reach for a different "
             "command: the refusal is the pause, not an obstacle to route around.\n"
-            "If the user wants commits to stop waiting, that is `autonomy: minimal`, decided in "
+            "If the user wants commits to stop waiting, that is `autonomy: autopilot`, decided in "
             "CLASSIFY with the cost stated, not something to infer from impatience.")
     # The trailers, which is the only part of the message a gate can judge.
     #
@@ -680,7 +680,7 @@ def merge_verdict(repo, command, require_seal=True):
     """None to allow a `gh pr merge`, or the reason to refuse.
 
     Unlike the commit gate, this one applies under BOTH autonomy modes — the
-    method has said so in prose from the day `minimal` existed ("merging a pull
+    method has said so in prose from the day `autopilot` existed ("merging a pull
     request keeps its confirmation in both modes") and this is the hook that
     makes the sentence true. And nothing is consumed here: the commit gate
     taught that lesson — the permission is spent by the act EXISTING, which for
@@ -692,7 +692,7 @@ def merge_verdict(repo, command, require_seal=True):
         "\nHow this works: write what is about to happen — `merge PR #<n> into <base>` and the "
         "PR's title — to `%s`, show it to the user, and END YOUR TURN. When they answer, run "
         "the same `gh pr merge` again. A merge leaves the repository and nobody here can "
-        "revert it, so it waits for a person in EVERY autonomy mode: `minimal` removes the "
+        "revert it, so it waits for a person in EVERY autonomy mode: `autopilot` removes the "
         "pauses on arrows, not this. A picker choice is not the answer — no hook receives "
         "one; the message is." % rel)
     digest = _digest(proposal)
@@ -1168,16 +1168,18 @@ def main():
         reason = staged_ticket_folder_altered(args.repo)
         if reason:
             deny(args.dialect, reason)
-        # `minimal` was opted into with the cost stated out loud, and what it
+        # `autopilot` was opted into with the cost stated out loud, and what it
         # removes is the asking, not the showing. A commit is local and
         # reversible, so it is not one of the acts that keep their confirmation
-        # in both modes — those are the ones that leave the repository.
+        # in both modes — those are the ones that leave the repository. The
+        # mode is daw_state's answer, so a ticket that chose it under its old
+        # name is read the same (#161).
         try:
             with open(args.state, encoding="utf-8") as fh:
                 autonomy = (json.load(fh) or {}).get("autonomy")
         except (OSError, ValueError, AttributeError):
-            autonomy = None              # unreadable reads as assisted, like absent
-        if autonomy == "minimal":
+            autonomy = None              # unreadable reads as step-by-step, like absent
+        if daw_state.is_autopilot(autonomy):
             allow(args.dialect)
         reason = commit_verdict(args.repo, command)
         if reason:
@@ -1206,7 +1208,7 @@ def main():
                         _autonomy = (json.load(fh) or {}).get("autonomy")
                 except (OSError, ValueError, AttributeError):
                     _autonomy = None
-                if _autonomy != "minimal":
+                if not daw_state.is_autopilot(_autonomy):
                     reason = commit_verdict(args.repo, _cmd, require_seal=False)
                     if reason:
                         deny(args.dialect, reason)

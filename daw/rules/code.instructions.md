@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.7.0
+version: 2.8.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -237,7 +237,7 @@ So, on finding it:
 2. **Say it out loud, with the flag up — and on disk.** Name the discrepancy, what the spec says,
    what the code needs, and that you are going back to PLAN because of it. Write that reason to
    `.daw-work/goback-proposal.txt` as `correction: <the discrepancy> — CODE -> PLAN`: the hook
-   reads it before letting the edge through under `assisted`, and it is the move's durable record.
+   reads it before letting the edge through under `step-by-step`, and it is the move's durable record.
    (If what you found is a DECISION rather than a defect — two valid designs, an answer nobody
    wrote — that is the `ask:` lane, and the edge waits for the user's turn:
    `state.instructions.md` § Going back.) This is the signpost — the user is about to approve a
@@ -384,7 +384,7 @@ Present the summary to the user:
 └─────────────────────────────────────────────────────────┘
 ```
 
-> **Under `autonomy: "minimal"` this arrow does not wait.** The state is still
+> **Under `autonomy: "autopilot"` this arrow does not wait.** The state is still
 > written, the gates are still owed and still refused by the hook, and the
 > closing box is still shown — what goes away is the pause for a confirmation of
 > something a receipt already attests. Three things stop the run anyway, in

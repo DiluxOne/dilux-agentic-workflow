@@ -815,12 +815,12 @@ def check_autonomy_prose_matches_the_hook(root):
     """The per-response arrow limit, as the prose states it and as the hook applies it.
 
     These drifted apart and the prose won, because the prose is what the model
-    reads. `second_arrow_in_one_turn` exempts `minimal` by name — the arrows are
+    reads. `second_arrow_in_one_turn` exempts `autopilot` by name — the arrows are
     meant to run with nobody between them, which is what that mode is — while
     the orchestrator said the limit held "either way". Measured on a live
-    `minimal` run: one arrow, end of turn, a 🙋 banner asking to continue, and a
-    person paying an ok for every step the mode was chosen to stop asking about.
-    `minimal` was `assisted` with different wording, and nothing was broken —
+    `autopilot` run (under its old name): one arrow, end of turn, a 🙋 banner
+    asking to continue, and a person paying an ok for every step the mode was chosen to stop asking about.
+    `autopilot` was `step-by-step` with different wording, and nothing was broken —
     the enforcement was right the whole time and unreachable.
 
     So the claim is checked against the guard itself, driven, not read: a repo
@@ -853,12 +853,12 @@ def check_autonomy_prose_matches_the_hook(root):
                    "autonomy": mode, "gates": {}, "history": []}
             return vt.second_arrow_in_one_turn(tmp, old, dict(nxt, autonomy=mode))
 
-        if asked("assisted") is None:
+        if asked("step-by-step") is None:
             fail(rel(root, path),
-                 "the guard lets a second arrow through under `assisted`, so the limit the method "
+                 "the guard lets a second arrow through under `step-by-step`, so the limit the method "
                  "states everywhere is not enforced anywhere")
             return
-        exempt = asked("minimal") is None
+        exempt = asked("autopilot") is None
 
     orch = os.path.join(root, "daw/orchestrator.md")
     text = read(orch)
@@ -869,17 +869,17 @@ def check_autonomy_prose_matches_the_hook(root):
     names_guard = "second_arrow_in_one_turn" in section
     if exempt and not names_guard:
         fail(rel(root, orch),
-             "the hook exempts `minimal` from the one-arrow-per-turn refusal and the mode's own "
+             "the hook exempts `autopilot` from the one-arrow-per-turn refusal and the mode's own "
              "section does not say so. A reader who has only the prose stops at every arrow and "
-             "pays a turn for each — which is `assisted`, under another name")
+             "pays a turn for each — which is `step-by-step`, under another name")
     if not exempt and names_guard:
         fail(rel(root, orch),
-             "the section says the hook lifts the per-turn limit for `minimal` and the guard "
+             "the section says the hook lifts the per-turn limit for `autopilot` and the guard "
              "refuses there too, so the mode promises a run nothing will let it take")
 
     # …and no statement of the limit may read as universal — neither by leaving
     # the mode out nor by spelling out that it holds anyway. Both shapes were on
-    # the page at once: one paragraph said the limit applied under `minimal` too
+    # the page at once: one paragraph said the limit applied under `autopilot` too
     # ("either way"), the next stated it with no mode at all, and the run obeyed
     # them.
     limit = re.compile(r"transition per response|phase transition in a single response"
@@ -901,22 +901,22 @@ def check_autonomy_prose_matches_the_hook(root):
                 if limit.search(sentence) and universal.search(sentence):
                     fail(where,
                          "states the one-arrow-per-response limit as holding in every mode. It is "
-                         "`assisted` only — the hook exempts `minimal` — and this is the sentence "
+                         "`step-by-step` only — the hook exempts `autopilot` — and this is the sentence "
                          "a measured run cited while paying a turn per arrow in a mode chosen to "
                          "stop asking")
                     break
             else:
-                if not re.search(r"assisted|minimal", flat, re.I):
+                if not re.search(r"step-by-step|autopilot", flat, re.I):
                     fail(where,
                          "states the one-arrow-per-response limit without saying which autonomy "
-                         "mode it belongs to. It is `assisted` only, and read as universal it "
-                         "turns `minimal` into `assisted` with a different banner")
+                         "mode it belongs to. It is `step-by-step` only, and read as universal it "
+                         "turns `autopilot` into `step-by-step` with a different banner")
 
 
-def check_minimal_exemption_reaches_the_phase_rules(root):
+def check_autopilot_exemption_reaches_the_phase_rules(root):
     """Every exit the orchestrator exempts from waiting says so where it is read.
 
-    The orchestrator lists them — "user confirms (not under `minimal` — see
+    The orchestrator lists them — "user confirms (not under `autopilot` — see
     § Autonomy)" — but the phase's own rules file is what the model has open at
     the moment it decides whether to stop, and that file's line is "Wait for the
     user's explicit confirmation." Five of the six carried the exemption as a
@@ -927,10 +927,10 @@ def check_minimal_exemption_reaches_the_phase_rules(root):
     text = read(orch)
     exempt = []
     for m in re.finditer(r"^## Router: Phase `([A-Z-]+)`\n(.*?)(?=^## |\Z)", text, re.M | re.S):
-        if "not under `minimal`" in m.group(2):
+        if "not under `autopilot`" in m.group(2):
             exempt.append(m.group(1))
     if not exempt:
-        fail(rel(root, orch), "no phase exit says it is exempt from waiting under `minimal`, so "
+        fail(rel(root, orch), "no phase exit says it is exempt from waiting under `autopilot`, so "
                               "the mode changes nothing anywhere the phases are described")
         return
     for phase in exempt:
@@ -941,15 +941,15 @@ def check_minimal_exemption_reaches_the_phase_rules(root):
         waits = [m for m in re.finditer(r"^Wait for .{0,80}(confirmation|approval)", body, re.M)]
         if not waits:
             continue                      # this phase does not state the wait in its own words
-        if not any("minimal" in body[m.end():m.end() + 700] for m in waits):
+        if not any("autopilot" in body[m.end():m.end() + 700] for m in waits):
             fail(f"{rel(root, rules)}:{body[:waits[0].start()].count(chr(10)) + 1}",
-                 "tells the reader to wait for a confirmation and never says that `minimal` does "
+                 "tells the reader to wait for a confirmation and never says that `autopilot` does "
                  "not — and this file, not the orchestrator, is what is open when the model "
                  "decides whether to stop")
 
     # The skills are the other place a wait is written, and the commit skill is
     # the one every phase invokes. Its step 7 read "present it to the user, and
-    # end your turn" with no mode named, and a live `minimal` run obeyed it at
+    # end your turn" with no mode named, and a live `autopilot` run obeyed it at
     # every commit — the exemption existed in the orchestrator and the hook, and
     # the file the model actually had open said to stop. Same defect as CLASSIFY
     # above, one layer over: the exemption has to be readable where the wait is.
@@ -957,9 +957,9 @@ def check_minimal_exemption_reaches_the_phase_rules(root):
     if os.path.exists(commit_skill):
         body = read(commit_skill)
         m = re.search(r"^7\.\s.*$", body, re.M)
-        if m and "minimal" not in body[m.start():m.start() + 1200]:
+        if m and "autopilot" not in body[m.start():m.start() + 1200]:
             fail(f"{rel(root, commit_skill)}:{body[:m.start()].count(chr(10)) + 1}",
-                 "the commit skill's present-and-wait step never names `minimal`, so a minimal "
+                 "the commit skill's present-and-wait step never names `autopilot`, so an autopilot "
                  "run reads an unconditional stop in the one file it has open at commit time")
 
 
@@ -1171,7 +1171,7 @@ def main():
     check_compaction_envelopes(root)
     check_ticket_retarget(root)
     check_autonomy_prose_matches_the_hook(root)
-    check_minimal_exemption_reaches_the_phase_rules(root)
+    check_autopilot_exemption_reaches_the_phase_rules(root)
     check_corrective_loops_are_not_asked(root)
 
     if not FINDINGS:

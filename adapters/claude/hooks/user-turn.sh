@@ -2,7 +2,7 @@
 # Hook UserPromptSubmit — DAW.
 #
 # Counts the turns the user takes. Nothing else reads a human's presence: the
-# commit gate holds a commit until this counter moves, which is what "assisted
+# commit gate holds a commit until this counter moves, which is what "step-by-step
 # waits for the user" means once it has to be enforced rather than asked for.
 #
 # Prints nothing, ever: whatever a UserPromptSubmit hook writes to stdout is

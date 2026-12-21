@@ -83,7 +83,7 @@ None of these is fixed by a better prompt. They are structural.
 
 `CLASSIFY → DEFINE → PLAN → CODE → VERIFY → CLOSEOUT`, one phase at a time, with a gate between each
 pair and your approval on every arrow — or, if you ask for it at classification time, on none of
-them (see *Minimal intervention* below). Only the current phase's rules enter the context. Every phase
+them (see *Autopilot* below). Only the current phase's rules enter the context. Every phase
 commits what it produced. The state lives on disk, so closing the terminal costs you nothing.
 
 And the ceremony matches the size of the request: a question gets an answer, a ten-line fix gets a
@@ -155,10 +155,10 @@ assume the better of the two.
 
 → [**Which gate rests on what, and why**](docs/RATIONALE.md#16-a-gate-is-an-attestation-and-they-are-not-all-the-same-strength)
 
-### Minimal intervention
+### Autopilot
 
-Classification records **how much of the run waits for you**. The default, `assisted`, is what this
-README describes: every arrow asks. Say so at classification time and you get `minimal` instead —
+Classification records **how much of the run waits for you**. The default, `step-by-step`, is what this
+README describes: every arrow asks. Say so at classification time and you get `autopilot` instead —
 the arrows stop asking, and **nothing else changes**. The same eight gates, the same receipts,
 refused by the same hook over the same bytes. What goes away is being asked to approve a transition
 whose evidence is already on disk, which is a rubber stamp, and rubber stamps are how approvals come
@@ -187,7 +187,7 @@ a repository may only lower.
 ## Status
 
 - **Claude Code** — exercised end to end, and **five of the six acceptance checks pass against the
-  live tool** (2.1.220, 2026-08-02; the record is in `scripts/acceptance.md`). The sixth is minimal
+  live tool** (2.1.220, 2026-08-02; the record is in `scripts/acceptance.md`). The sixth is autopilot
   mode, which has not been driven against the live tool in either install shape — the record says
   so with a dash, and this line says so too. Told to write source with no approved spec, the write
   is refused by the hook rather than declined by the model. That session found four defects, none

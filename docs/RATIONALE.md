@@ -587,7 +587,7 @@ question a gate answers is about the work as it stands, not as it stood.
 second moment to choose it the setting is simply lost across a pause — and the only way back would
 be abandoning the ticket and classifying it again, which throws away the work to recover a
 preference. So resuming is the one other place that field may be set, and the pause protocol makes
-the assistant put it to the user: *this ticket was running in `minimal`, two days have passed, keep
+the assistant put it to the user: *this ticket was running in `autopilot`, two days have passed, keep
 it?*
 
 Narrow, because a resume cannot be manufactured. It needs a real, unresumed pause **of this ticket**,

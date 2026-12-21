@@ -15,6 +15,10 @@ specs, ADRs, reports, commit messages, status lines — in that same language, r
 language these instructions are written in. If `AGENTS.md` declares a working language, that one
 wins.
 
+**The two autonomy modes too.** Show `step-by-step` and `autopilot` in the person's language ("paso
+a paso", "piloto automático" for a Spanish speaker), and take them when the person names them in
+theirs. What you pass to `--autonomy` and what the state stores is always the English name.
+
 ## Boot Sequence (run ALWAYS, SILENTLY, in this order)
 
 1. Read the state where `.daw/scripts/daw_state.py` finds it (`python3 .daw/scripts/daw_state.py`
@@ -23,12 +27,12 @@ wins.
    (`docs/LEGACY-STATE.md`). If there is **none**, ASSUME `phase: "IDLE"` — the state is
    materialized when the pipeline transitions to `CLASSIFY`. If it **does exist**, extract `phase`, `tier`, `ticket`,
    `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
-   `assisted`.**
+   `step-by-step`.**
    Extract `config` too: it names the config the ticket recorded when it left CLASSIFY, and it is
    the helper's, never yours to write.
    It was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
-   put the run back to asking. The runs `minimal` exists for are the long ones, and the long ones
+   put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones
    are the ones that compact.
 2. Load `.daw/rules/state.instructions.md` (state schema and management — loaded ALWAYS, regardless
    of phase).
@@ -164,16 +168,17 @@ When the user wants to resume a paused ticket:
 2. The user picks which one to resume.
 3. **Ask about the mode, before restoring anything.** `autonomy` does NOT come back on its own: it
    is the setting that decides whether a person is asked before each step, and days have passed.
-   Read what the ticket was walked under — the last history entry of that ticket carrying
-   `"autonomy": "minimal"`, and `assisted` if there is none — and put it to the user:
+   Read what the ticket was walked under — the last history entry of that ticket carrying an
+   `autonomy` stamp (`"autopilot"`, or the old name a ticket opened before it keeps), and
+   `step-by-step` if there is none — and put it to the user, in their language:
 
-   > This ticket was running in `minimal` (no confirmation between steps). Two days have passed.
+   > This ticket was running in `autopilot` (no confirmation between steps). Two days have passed.
    > Keep it, or go back to confirming each step?
 
    Their answer is what you pass as `--autonomy` on the resume. Resuming is the only edge outside
    CLASSIFY where that field may be set, and it may only be set by asking — the hook can see that a
    real pause is being resumed, it cannot see whether you asked. Do not skip the question because
-   the previous value was `minimal`; that is exactly the answer that needs re-confirming.
+   the previous value was `autopilot`; that is exactly the answer that needs re-confirming.
 4. Run `.daw/scripts/transition.py --resume <ticket> --autonomy <their answer> --write`. It checks
    the ticket's branch out, takes back what the ticket held when it was paused — `tier`, `title`,
    `tracker`, `block`, `gates` — and appends the `IDLE → <phase>` entry with
@@ -227,7 +232,7 @@ the corresponding Skill.`
 - NEVER load files belonging to a phase other than the current `phase` according to the router.
 - NEVER run skills or agents not listed for the active phase.
 - NEVER advance a phase without: (a) exit conditions met, (b) state updated, (c) explicit user
-  approval — **unless `autonomy` is `"minimal"`**, in which case (a) and (b) still hold and the
+  approval — **unless `autonomy` is `"autopilot"`**, in which case (a) and (b) still hold and the
   arrow does not wait. See *Autonomy* below; the exceptions there are not optional.
 - NEVER write source code in the IDLE, CLASSIFY, DEFINE, PLAN, VERIFY or DISCOVERY
   phases — the six the hook refuses it in. CODE writes it, CLOSEOUT may touch it, and
@@ -246,20 +251,20 @@ the corresponding Skill.`
 - If the user asks for something belonging to another phase, answer: "That action belongs to phase
   [X]. We are currently in [Y]. Let's finish this phase first."
 - NEVER resume work automatically without asking the user.
-- Under `assisted`, NEVER run more than one phase transition in a single response. Finish the
+- Under `step-by-step`, NEVER run more than one phase transition in a single response. Finish the
   current phase, show the closing summary, wait for EXPLICIT confirmation, and only then start the
   next phase. Phrases like "go ahead", "next one", "continue" approve ONLY the immediate step
   proposed — they do NOT approve a classification, a transition, or skipping steps.
 
-  **Under `minimal` that limit is lifted, and the hook is what lifts it** —
-  `second_arrow_in_one_turn` returns nothing when `autonomy` is `minimal`, and the commit gate
+  **Under `autopilot` that limit is lifted, and the hook is what lifts it** —
+  `second_arrow_in_one_turn` returns nothing when `autonomy` is `autopilot`, and the commit gate
   allows there too. Keep going: take the next arrow in the same response until the work runs out
   or one of the three stops below is reached.
 
   Two limits live here and they are not the same one. **One arrow per WRITE** holds in both modes:
   the state is written once per arrow, and the hook refuses a write that appends two. **One arrow
-  per RESPONSE** is `assisted` only. Reading the second as the first is what a measured `minimal`
-  run did: one arrow, end of turn, a 🙋 banner asking to continue — `assisted` with different
+  per RESPONSE** is `step-by-step` only. Reading the second as the first is what a measured `autopilot`
+  run did: one arrow, end of turn, a 🙋 banner asking to continue — `step-by-step` with different
   wording, and a person paying an ok for every step the mode was chosen to stop asking about.
 
 ## Asking
@@ -283,7 +288,7 @@ Free text is still right where the answer is genuinely open — a title, a reaso
 has framed yet. The rule is about the questions whose answers you could list.
 
 **The approvals the hooks measure are answered with a message, never with the picker.** An arrow
-under `assisted`, and the commit whose message the user was shown, are held by hooks that count the
+under `step-by-step`, and the commit whose message the user was shown, are held by hooks that count the
 user's turns — and the only turn a hook can see is a submitted message. A picker answer fires no
 event any hook receives: the user would click "yes" and the enforcement would still be waiting for
 a person, refusing the very act they just approved. So the picker is for decisions about content —
@@ -297,10 +302,10 @@ execution waits for the message that seals it, in both autonomy modes.
 When a response ends waiting on the user — an arrow to approve, a commit to confirm, a question a
 gate hangs on — its last lines are this banner, and nothing comes after it.
 
-**Under `minimal` an arrow is not one of those.** A response that took one is not waiting on
+**Under `autopilot` an arrow is not one of those.** A response that took one is not waiting on
 anybody: there the banner is for the three stops in § Autonomy and for the acts that leave the
 repository, and for nothing else. A 🙋 over a transition that needs no approval is the rubber stamp
-that mode exists to remove — and it costs the user the same turn `assisted` would have.
+that mode exists to remove — and it costs the user the same turn `step-by-step` would have.
 
 ```
 ────────────────────────────────────────
@@ -317,7 +322,7 @@ needed. The second line exists so that approving is never approving blind: it na
 confirmation sets in motion, which is also the bound on what it approves — the immediate step, not
 the pipeline behind it.
 
-**And under `assisted` it promises at most ONE arrow.** There the hook lands one transition per
+**And under `step-by-step` it promises at most ONE arrow.** There the hook lands one transition per
 response, so a banner promising a chain — "commit + close the run + open the sub-ticket" — promises what the enforcement
 will refuse: the first arrow lands, the rest sit, and the user pays extra oks for the difference.
 Measured, on the run that made this a rule. A commit, a validation, a file written are not arrows
@@ -325,35 +330,37 @@ and may share the promise; the arrows themselves go one per banner, one per ok.
 
 ## Autonomy
 
-`daw/tickets/<ID>/state.json` carries `autonomy`, set in CLASSIFY. Absent or `null` reads as `"assisted"`.
+`daw/tickets/<ID>/state.json` carries `autonomy`, set in CLASSIFY. Absent or `null` reads as `"step-by-step"`.
+`autopilot` is a mode of DAW, not the autopilot of DiluxOne's GitHub engine: it decides whether
+DAW's arrows wait for a person, not who writes the change.
 
-**`assisted`** — what everything above describes: every arrow waits for the user. The arrow the
+**`step-by-step`** — what everything above describes: every arrow waits for the user. The arrow the
 user's own message just took — `IDLE→CLASSIFY` in the response to the request that names it — is
 the waiting already answered, not skipped: asking permission to classify what was just asked of you
 is a rubber stamp, and the section below says what rubber stamps do to approvals.
 
-**`minimal`** — the arrows stop waiting, and **nothing else changes**. Same eight gates, same
+**`autopilot`** — the arrows stop waiting, and **nothing else changes**. Same eight gates, same
 receipts, refused by the same hook over the same bytes. What goes away is asking a person to
 approve a transition whose evidence is already on disk, which is a rubber stamp, and rubber stamps
 are how approvals come to mean nothing.
 
 **Stopping is what goes away, not only asking.** An arrow that waits for a message it does not need
-is the same interruption under another name, so under `minimal` the arrows CHAIN: one response
+is the same interruption under another name, so under `autopilot` the arrows CHAIN: one response
 carries as many as the work reaches, each written on its own, each with its evidence on disk. The
 hook agrees — `second_arrow_in_one_turn` exempts this mode from the one-arrow-per-turn
 refusal by name, and the commit gate does the same.
 
-**What `minimal` does NOT touch: acts that leave the repository.** Merging a pull request and
+**What `autopilot` does NOT touch: acts that leave the repository.** Merging a pull request and
 closing a tracker ticket are not arrows in this graph — they are irreversible things done to systems
 other people read, and no receipt attests that the user wanted them. They keep their confirmation in
-both modes, and the skills that perform them say so. `minimal` removes the pause on a transition
+both modes, and the skills that perform them say so. `autopilot` removes the pause on a transition
 whose evidence is already on disk; it does not hand the model the merge button.
 
 **And the gates are earned by their receipts, not by the approval.** `gates.define` turns true
 because `validate_prd.py` passed and left a receipt bound to those bytes — the approval was never
 what made it true, which is why removing the approval leaves the gate chain intact. A skill that
 says "set the gate once the user approves" means "once the validation passed and you showed them";
-under `minimal` the showing still happens and the asking does not.
+under `autopilot` the showing still happens and the asking does not.
 
 **Stop and ask anyway, in either mode:**
 
@@ -365,8 +372,13 @@ under `minimal` the showing still happens and the asking does not.
    record.
 3. **A corrupt state.** Unchanged: stop, report, repair nothing.
 
-**Every transition taken without a human carries `"autonomy": "minimal"` in its history entry.** A
-record that reads identically for a run somebody watched and one that had nobody to watch it is a
+The CLASSIFY box says it where `autopilot` is chosen, so nobody picks it believing it asks nothing:
+a decision nobody wrote down, a limit reached, and what leaves the repository, such as a merge. A
+backward edge is announced with its reason and taken, not asked (`state.instructions.md`).
+
+**Every transition taken without a human carries `"autonomy": "autopilot"` in its history entry**
+(a ticket opened before these names keeps its old name there until it closes, and is read as
+`autopilot`). A record that reads identically for a run somebody watched and one that had nobody to watch it is a
 record that lies by omission — and this is the one field that says which happened.
 - DAW's skills and any the project brings coexist in `.claude/skills/`. **NEVER invoke a skill that
   is not listed in the active phase's router**, whether it belongs to DAW or to the project. If the
@@ -437,7 +449,7 @@ refusing to ship.
 - **Skills:** `/daw-context-check`, `/daw-status`, `/daw-self-check`, `/daw-help`
 - **Blocked:** 🔒 writing code. Creating the PRD, creating specs, running tests, committing.
 - **Status line:** `🔍 Classifying request...`
-- **Exit:** stack read + tier classified + ticket assigned + user confirms (not under `minimal` — see § Autonomy) + branch created → state
+- **Exit:** stack read + tier classified + ticket assigned + user confirms (not under `autopilot` — see § Autonomy) + branch created → state
   set per tier. Details in `.daw/rules/classify.instructions.md`.
 - **Config:** the edge out of CLASSIFY, taken with `transition.py`, reads the organization's config
   (the workspace's `.daw/config.yml` in a family) and records it in the state's `config`; the
@@ -463,7 +475,7 @@ refusing to ship.
 - **Critical rule:** `/daw-validate-prd` is ALWAYS MANDATORY — even if the PRD came from DISCOVERY
   or was validated before. No exceptions.
 - **Exit:** branch OK + `define` gate approved (requires validate-prd PASSED) + (FIX: RCA) +
-  (FEATURE: scope check) + user confirms (not under `minimal` — see § Autonomy) → `phase`→`PLAN`, `gates.define`=true.
+  (FEATURE: scope check) + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`PLAN`, `gates.define`=true.
 
 ---
 
@@ -504,7 +516,7 @@ refusing to ship.
   `python3 .daw/scripts/daw.py test green <N>` passes before the block is marked done. Before
   `/daw-verify-module`, run `test green` again for any block whose receipt went stale (F-VER-07).
 - **On finishing:** `/daw-test` → PASS + `/daw-security-sast` → PASS (BLOCKING GATE).
-- **Exit:** `tests` and `sast` gates present + user confirms (not under `minimal` — see § Autonomy) → `phase`→`VERIFY`.
+- **Exit:** `tests` and `sast` gates present + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`VERIFY`.
 
 ---
 
@@ -520,7 +532,7 @@ refusing to ship.
 - **Sequence:** `/daw-verify-module` → PASS (BLOCKING GATE).
 - **If it fails:** apply the corrective loop back to CODE (update state + clear gates + history). Do
   NOT fix code in VERIFY. Protocol in `.daw/rules/verify.instructions.md`.
-- **Exit:** the `verify` gate present + user confirms (not under `minimal` — see § Autonomy) → `phase`→`CLOSEOUT`.
+- **Exit:** the `verify` gate present + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`CLOSEOUT`.
 
 ---
 
@@ -533,7 +545,7 @@ refusing to ship.
 - **Status line:** `🏁 {TIER} · Closing out [5/5] | {ticket}: {title}`
 - **Mandatory sequence (every step is a blocking gate):** CHANGELOG → `/daw-commit` (gate `commit`)
   → `/daw-create-pr` (gate `pr`, MANDATORY) → tracker update (a mandatory step, but not a gate: it depends on an external system and the graph carries no `tracker` edge condition) → closeout.
-- **Exit:** ALL CLOSEOUT gates present + user confirms (not under `minimal` — see § Autonomy) closeout → reset state to IDLE. Resetting to
+- **Exit:** ALL CLOSEOUT gates present + user confirms (not under `autopilot` — see § Autonomy) closeout → reset state to IDLE. Resetting to
   IDLE without completing every step is FORBIDDEN.
 
 ---
@@ -564,7 +576,7 @@ refusing to ship.
 - **Free flow:** exploration ↔ formalization, no ordering constraints.
 - **`/daw-commit`:** each artifact is committed as it is approved. **`/daw-create-pr`:** only at
   closeout (gate met).
-- **Closing gate:** `discovery.concept`=`"complete"` + all PRDs `"validated"` + user confirms (not under `minimal` — see § Autonomy) →
+- **Closing gate:** `discovery.concept`=`"complete"` + all PRDs `"validated"` + user confirms (not under `autopilot` — see § Autonomy) →
   commit + PR + reset to IDLE.
 
 ---
