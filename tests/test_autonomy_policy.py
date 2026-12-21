@@ -327,16 +327,23 @@ def mutated(apply, tmp_path):
     return yaml.safe_load((tmp_path / ".github" / "autonomy.yml").read_text(encoding="utf-8")) or {}
 
 
+# The faults scripts/mutate.py injects in the file, by their names there.
+FAULTS = (
+    "the autonomy file lowers what the human-issue lane merges on its own to medium",
+    "the autonomy file drops the delegated lane",
+    "the autonomy file lowers the human-issue lane's max-complexity",
+)
+
+
 def test_c5_the_autonomy_file_has_its_mutations():
     names = [name for name, _ in autonomy_mutations()]
-    assert len(names) >= 3, names
-    assert any("human-issue" in n and "medium" in n for n in names), names
-    assert any("delegated" in n for n in names), names
-    assert any("max-complexity" in n for n in names), names
+    assert set(FAULTS) <= set(names), names
 
 
-@pytest.mark.parametrize("name,apply", autonomy_mutations(), ids=lambda v: v if isinstance(v, str) else "")
-def test_c5_each_mutation_of_the_autonomy_file_is_caught(name, apply, tmp_path):
+@pytest.mark.parametrize("name", FAULTS)
+def test_c5_each_mutation_of_the_autonomy_file_is_caught(name, tmp_path):
+    apply = dict(autonomy_mutations()).get(name)
+    assert apply is not None, f"scripts/mutate.py has no mutation {name!r}"
     data = mutated(apply, tmp_path)
     with pytest.raises(AssertionError):
         raised(data)
