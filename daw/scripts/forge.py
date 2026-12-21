@@ -969,6 +969,10 @@ def _az_repos(org, project, cwd, why):
         if not (isinstance(name, str) and name.strip()):
             # Dropping it would sweep a smaller project in green.
             return _say(why, "az listed a repository of %s/%s with no name" % (org, project))
+        # A disabled repository cannot be read, so it is no member of the
+        # sweep: listed, it came back as an outage that is not one.
+        if repo.get("isDisabled") is True:
+            continue
         names.append(name)
     return sorted(set(names))
 
@@ -1092,19 +1096,20 @@ def _gh_tarball(slug, sha, archive, cwd, why):
     if not _gh_slug_ok(slug):
         return _say(why, "`%s` is not owner/repo" % slug)
     try:
+        # Straight to the file, never through memory: a tarball can be as large
+        # as MAX_TREE_BYTES, which `tree_at` checks on the file once it is here.
         # An argv list, never a shell; every value is checked before it gets here.
-        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        out = subprocess.run(["gh", "api", "repos/%s/tarball/%s" % (slug, sha)], cwd=cwd,
-                             capture_output=True, timeout=TREE_TIMEOUT,
-                             stdin=subprocess.DEVNULL, env=_ENV.get())
+        with open(archive, "wb") as fh:
+            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+            out = subprocess.run(["gh", "api", "repos/%s/tarball/%s" % (slug, sha)], cwd=cwd,
+                                 stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT,
+                                 stdin=subprocess.DEVNULL, env=_ENV.get())
     except Exception as exc:                                  # noqa: BLE001
         return _say(why, "gh could not send %s's tarball (%s)" % (slug, type(exc).__name__))
-    if out.returncode != 0 or not out.stdout:
+    if out.returncode != 0 or not os.path.getsize(archive):
         err = (out.stderr or b"").decode("utf-8", "replace").strip().splitlines()
         return _say(why, "gh did not send %s's tarball (%s)"
                     % (slug, err[0][:120] if err else "exited %d" % out.returncode))
-    with open(archive, "wb") as fh:
-        fh.write(out.stdout)
     return "tar"
 
 

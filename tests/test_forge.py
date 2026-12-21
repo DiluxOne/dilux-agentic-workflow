@@ -1132,6 +1132,14 @@ def test_c6_azure_lists_every_repository_of_the_project(tmp_path, monkeypatch):
     assert fakes.calls("gh") == []
 
 
+def test_c6_azure_leaves_a_disabled_repository_out_of_the_listing(tmp_path, monkeypatch):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST_REPOS: {"out": json.dumps(
+        [{"name": "web"}, {"name": "old", "isDisabled": True},
+         {"name": "api", "isDisabled": False}])}}).add("gh", {})
+    assert forge.repos_of("acme/Shop", str(tmp_path)) == ["api", "web"]
+
+
 def test_c6_github_lists_an_org_and_falls_back_to_a_user(tmp_path, monkeypatch):
     need_90()
     fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
@@ -1286,6 +1294,32 @@ def test_c6_github_tree_is_the_tarball_at_that_commit_under_its_top(tmp_path, mo
         ("acme-api-bbb/link", "/etc/passwd", "sym")]))
     assert got == os.path.join(os.path.realpath(str(dest)), "acme-api-bbb"), why
     assert sorted(os.listdir(got)) == ["README.md"], os.listdir(got)
+
+
+def test_c6_github_tarball_goes_to_the_file_and_never_through_memory(tmp_path, monkeypatch):
+    need_90()
+    real, seen = subprocess.run, []
+
+    def spy(argv, *a, **kw):
+        if os.path.basename(argv[0]) == "gh" and "/tarball/" in " ".join(argv):
+            seen.append(kw)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(forge.subprocess, "run", spy)
+    got, _dest, why = _gh_tree(tmp_path, monkeypatch, _tar(tmp_path, [
+        ("acme-api-bbb/README.md", "# api\n", "file")]))
+    assert got is not forge.NO_VERDICT, why
+    assert len(seen) == 1, seen
+    assert not seen[0].get("capture_output"), seen[0]
+    assert hasattr(seen[0].get("stdout"), "write"), seen[0]
+
+
+def test_c6_an_empty_github_tarball_is_no_verdict(tmp_path, monkeypatch):
+    need_90()
+    empty = tmp_path / "empty.tar"
+    empty.write_bytes(b"")
+    got, _dest, why = _gh_tree(tmp_path, monkeypatch, str(empty))
+    assert got is forge.NO_VERDICT and why and "tarball" in why[0], why
 
 
 def test_c6_a_tar_member_that_escapes_fails_the_extraction(tmp_path, monkeypatch):

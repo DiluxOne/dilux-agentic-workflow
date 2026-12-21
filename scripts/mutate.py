@@ -2911,6 +2911,14 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
           'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
+    # #178: every kill-map shard ran to its 75 minutes, a whole run of the
+    # suite priced at the fast layer's two minutes.
+    ("a whole run of the suite is priced at the fast layer's two minutes again",
+     edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 9", "WHOLE_SUITE_MINUTES = 2", last=True)),
+    ("the kill map's shards are sized by the mutations job's arithmetic",
+     edit("scripts/mutate.py",
+          '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
+          '    if False:\n        return (target - KILL_MAP_BASELINE_MINUTES)', last=True)),
     ("`--shard` goes back to a written count",
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
@@ -4784,6 +4792,12 @@ MUTATIONS = [
      edit("daw/scripts/forge.py",
           '    return bool(_GH_REPO.match(name)) and name not in (".", "..")',
           '    return bool(_GH_REPO.match(name))')),
+    ("Azure DevOps: a disabled repository is listed, and the sweep reports it as an outage",
+     edit("daw/scripts/forge.py",
+          '        if repo.get("isDisabled") is True:\n            continue\n', "")),
+    ("GitHub: the tarball is held in memory before its size cap applies",
+     edit("daw/scripts/forge.py", "stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT",
+          "capture_output=True, timeout=TREE_TIMEOUT")),
     # ── The suite stops depending on the user's global git config (#124) ──
     #
     # Each test that reads its own bare remote back scopes
@@ -6390,9 +6404,37 @@ SUITE_RUN_MINUTES = 2
 # at the first failure; `kill-map` pays the whole suite for every fault
 # (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
 SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
+# `kill-map` is not priced at SUITE_RUN_MINUTES, and pricing it there is what
+# took every one of its shards to the 75-minute limit on pull request #178: the
+# two minutes were measured when the suite was a fraction of what it is, and a
+# kill-map fault pays the WHOLE suite, never the fast layer. Measured on a
+# GitHub 4-core runner on 21-Dec-2026: one whole run alone, 7.6 minutes; two at
+# once (the default `--jobs` there), 8.3 minutes each. So a whole run is priced
+# at 9 minutes, two at a time, and the shard's baseline (a whole run, then
+# tests/ alone) at 12. `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
+# or above what `scripts/suite_costs.txt` says the suite costs, so a suite that
+# grows past it asks for a new measurement instead of a cancelled job.
+WHOLE_SUITE_MINUTES = 9
+KILL_MAP_BASELINE_MINUTES = 12
+RUNNER_JOBS = 2
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
 MAX_SHARDS = 256
+
+
+def faults_per_shard(job):
+    """How many faults one shard of JOB injects within its target time."""
+    target = SHARD_TARGET_MINUTES[job]
+    if job == "kill-map":
+        return (target - KILL_MAP_BASELINE_MINUTES) // WHOLE_SUITE_MINUTES * RUNNER_JOBS
+    return target // SUITE_RUN_MINUTES - 1
+
+
+def shard_minutes(job, faults):
+    """About how long a shard of JOB takes for FAULTS faults, its baseline included."""
+    if job == "kill-map":
+        return KILL_MAP_BASELINE_MINUTES + -(-faults // RUNNER_JOBS) * WHOLE_SUITE_MINUTES
+    return (faults + 1) * SUITE_RUN_MINUTES
 
 
 def shard_plan(count):
@@ -6402,8 +6444,8 @@ def shard_plan(count):
     request runs in the same shards as main and every shard knows its N.
     """
     plan = {}
-    for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES - 1
+    for job in SHARD_TARGET_MINUTES:
+        per_shard = faults_per_shard(job)
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "
