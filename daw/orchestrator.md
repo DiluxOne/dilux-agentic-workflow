@@ -149,7 +149,8 @@ detect another active session on the same directory, say so: they will share the
 ## Pause Protocol
 
 When the user wants to pause the current ticket:
-1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`. The
+1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`, with
+   `--session <id>` when the ticket is taken. The
    `pause:` prefix is what tells the FSM this is not a closeout that skipped its gates. The helper
    commits the ticket's folder on its branch — the state stays there — and checks out the default
    branch.
