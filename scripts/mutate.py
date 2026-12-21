@@ -2911,6 +2911,13 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
           'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
+    # The kill map pays the whole suite for every fault; priced at the
+    # mutations job's two minutes, every one of its shards ran out of time
+    # (PR #175).
+    ("the kill map's plan prices a fault at two minutes again, not at a whole suite run",
+     edit("scripts/mutate.py",
+          '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
+          '    if False:\n        return (target - KILL_MAP_BASELINE_MINUTES)', last=True)),
     ("`--shard` goes back to a written count",
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
@@ -6383,6 +6390,33 @@ SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
 MAX_SHARDS = 256
+# The two minutes above hold for `mutations`, where tests/ answers most faults
+# first and a survivor stops at its first ✗. They never held for `kill-map`,
+# which runs the WHOLE suite for every fault, and the whole suite is no longer
+# ninety seconds: forty-four shards of thirty-two faults each were all cancelled
+# at 75 minutes (PR #175). Measured on 21-Dec-2026 on the autopilot's 4-core
+# Linux runner, the class `kill-map` runs on: the unmutated baseline (the suite,
+# then tests/) took fourteen minutes before the first fault, and two faults run
+# side by side (`--jobs` defaults to half the cores) took ten more. The baseline
+# here carries two minutes of the job's own setup (checkout, npm install).
+KILL_MAP_BASELINE_MINUTES = 16
+KILL_MAP_WAVE_MINUTES = 10
+KILL_MAP_WORKERS = 2
+
+
+def faults_per_shard(job):
+    """How many faults one shard of `job` takes within SHARD_TARGET_MINUTES."""
+    target = SHARD_TARGET_MINUTES[job]
+    if job == "kill-map":
+        return (target - KILL_MAP_BASELINE_MINUTES) // KILL_MAP_WAVE_MINUTES * KILL_MAP_WORKERS
+    return target // SUITE_RUN_MINUTES - 1
+
+
+def shard_minutes(job, faults):
+    """About how long a shard of `job` that injects `faults` takes, baseline included."""
+    if job == "kill-map":
+        return KILL_MAP_BASELINE_MINUTES + -(-faults // KILL_MAP_WORKERS) * KILL_MAP_WAVE_MINUTES
+    return (faults + 1) * SUITE_RUN_MINUTES
 
 
 def shard_plan(count):
@@ -6392,8 +6426,8 @@ def shard_plan(count):
     request runs in the same shards as main and every shard knows its N.
     """
     plan = {}
-    for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES - 1
+    for job in SHARD_TARGET_MINUTES:
+        per_shard = faults_per_shard(job)
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "

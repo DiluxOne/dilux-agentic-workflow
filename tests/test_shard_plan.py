@@ -117,7 +117,7 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2560)
 
 
 def test_the_plan_grows_with_the_list():
@@ -140,8 +140,33 @@ def test_a_shard_stays_under_its_target_time():
     mod = mutate_module()
     for n in GROWING:
         for job, count in mod.shard_plan(n).items():
-            per_shard = -(-n // count) + 1
-            assert per_shard * mod.SUITE_RUN_MINUTES <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+            per_shard = -(-n // count)
+            assert mod.shard_minutes(job, per_shard) <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+
+
+# Measured on 21-Dec-2026 on the autopilot's 4-core Linux runner, written here
+# and not read from mutate.py, so a plan that prices the kill map lower than the
+# runner does is caught: the unmutated baseline (the suite, then tests/) took
+# fourteen minutes, and two faults of `--no-fast --kill-map`, side by side, ten
+# more. Priced at two minutes a fault, the plan put thirty-two faults in each of
+# forty-four shards, and every one was cancelled at 75 minutes (PR #175).
+MEASURED_KILL_MAP_BASELINE = 14
+MEASURED_KILL_MAP_WAVE = 10
+JOB_SETUP_MINUTES = 2
+
+
+def test_a_kill_map_shard_fits_its_timeout_at_the_measured_cost_of_a_whole_suite_run():
+    mod = mutate_module()
+    limit = workflow()["jobs"]["kill-map"]["timeout-minutes"]
+    for n in GROWING + (len(mod.MUTATIONS),):
+        count = mod.shard_plan(n)["kill-map"]
+        per_shard = -(-n // count)
+        waves = -(-per_shard // 2)
+        minutes = JOB_SETUP_MINUTES + MEASURED_KILL_MAP_BASELINE + waves * MEASURED_KILL_MAP_WAVE
+        assert minutes < limit, (
+            "a kill-map shard of %d faults (%d over %d shards) takes about %d minutes at the "
+            "measured cost of a whole suite run, against a timeout of %d"
+            % (per_shard, n, count, minutes, limit))
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
@@ -156,7 +181,7 @@ def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
 
 def test_a_plan_past_the_matrix_limit_is_refused():
     mod = mutate_module()
-    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES - 1
+    per_shard = min(mod.faults_per_shard(job) for job in SHARDED)
     with pytest.raises(SystemExit) as exc:
         mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
     assert "256" in str(exc.value)
