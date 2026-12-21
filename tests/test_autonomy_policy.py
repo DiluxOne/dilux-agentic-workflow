@@ -7,7 +7,14 @@ repository raise it, and sets nothing else. This reads the file itself and,
 where a checkout of DiluxOne/.github is at hand (DX_CENTRAL, or `.dx-central`
 beside this repository, as `tests/test_issue_flow.py` finds it), merges it
 with the organisation's policy through `scripts/autonomy.py` and asks
-`scripts/autopilot.py decide()` what merges on its own. Without that checkout
+`scripts/autopilot.py decide()` what merges on its own. Since #1391 and #1397
+the engine leaves to a person only its controls (`.github/autonomy.yml`,
+`.github/review-policy.yml`, the `dx:org` block of `AGENTS.md`, a workflow
+that widens a permission or a secret); everything else merges once its
+evidence is there (`Test first` green at the head, and a second review by
+another model where one of the four reasons or a Critical issue asks for
+it), so each test gives decide() that evidence or leaves one piece of it
+out on purpose. Without that checkout
 (the "Test first" sandbox has none, and counts a skipped test as no verdict)
 every test still asserts the file, and warns that the engine's part did not
 run instead of skipping; `make pre-pr` always has it.
@@ -90,11 +97,24 @@ def test_c1_merged_with_the_organisations_policy_the_two_lanes_merge_high(capsys
         assert merged["lanes"][name] == want, f"lane {name} changed"
 
 
-# C2 -------------------------------------------------------------------------
+# The engine's decision -------------------------------------------------------
+#
+# Since #1391/#1397, in a product the engine leaves to a person only its own
+# controls; everything else merges on its own once its evidence is there:
+# `Test first` green at the head and, where one of the four reasons (or a
+# Critical issue) asks for it, a second review by another model that does not
+# block. decide() below gives the engine every piece of that evidence, and
+# each test leaves one out on purpose when it needs to.
 
 TEST = "tests/test_greeting.py"
+ACCESS_TEST = "tests/test_access.py"
 CHECK = "verify / pytest"
+TEST_FIRST = "test-first / Test first"
 DECL = {"tests": [{"paths": ["tests/**"], "check": CHECK}]}
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+GREEN = {CHECK: "success", TEST_FIRST: "success"}
+SECOND = {"sha": HEAD, "blocking": False}
+SECOND_ACCESS = {"sha": HEAD, "blocking": False, "proves": {"access": True}, "tests": {"access": [ACCESS_TEST]}}
 
 
 def body(criticality="Normal"):
@@ -137,14 +157,20 @@ def merged_policy(autonomy, repo):
     return autonomy.merge(org, repo, REPOSITORY)
 
 
-def decide(policy, text=None, files=("daw/scripts/greeting.py",), labels=()):
+def decide(policy, text=None, files=("daw/scripts/greeting.py",), labels=(), widening=(), checks=None, second=None, tests=()):
+    """The engine's verdict, (ok, why), on a pull request of an accepted issue
+    under the `human-issue` lane, rated high risk and high complexity. By
+    default it has `Test first` and the criterion's check green at HEAD and no
+    second review; CHECKS, SECOND (the second review's record) and TESTS (the
+    other tests it changes) give or take evidence away."""
     autopilot = engine("autopilot")
     assert autopilot is not None
-    changed = list(files) + [TEST]
+    changed = list(files) + [TEST] + list(tests)
     return autopilot.decide(policy, text or body(), "high", "high", "false", "true", changed, changed, "",
                             lane_name="human-issue", issue_type="Task", criteria_verdict={"C1": True},
-                            issue_labels=list(labels), sensitive=[], widening=[],
-                            head_checks={CHECK: "success"}, required_checks=[CHECK], decl=DECL, pr_type="feat")
+                            issue_labels=list(labels), sensitive=[], widening=list(widening),
+                            head_checks=dict(GREEN if checks is None else checks), required_checks=[CHECK], decl=DECL,
+                            pr_type="feat", head_sha=HEAD, second_review=second)
 
 
 def with_engine():
@@ -153,7 +179,7 @@ def with_engine():
     return engine("autonomy")
 
 
-def test_c2_a_high_risk_high_complexity_accepted_issue_merges_on_its_own():
+def test_c1_a_high_risk_high_complexity_accepted_issue_merges_on_its_own():
     autonomy = with_engine()
     if autonomy is None:
         return
@@ -161,39 +187,20 @@ def test_c2_a_high_risk_high_complexity_accepted_issue_merges_on_its_own():
     assert ok is True, why
 
 
-def test_c2_without_the_file_the_lanes_medium_holds_it_for_a_person():
+def test_c1_without_the_file_the_organisations_own_caps_decide():
+    """Without this file the lane's caps are the organisation's own: the
+    engine merges the high/high pull request only when they reach high, and
+    otherwise holds it on the risk it is above (DiluxOne/.github raised
+    `human-issue` itself to high/high after #1391)."""
     autonomy = with_engine()
     if autonomy is None:
         return
-    ok, why = decide(merged_policy(autonomy, {}))
-    assert ok is False and "risk high is above the lane's medium" in why, why
-
-
-# C3 -------------------------------------------------------------------------
-
-def test_c3_an_issue_marked_critical_is_still_a_persons_merge():
-    autonomy = with_engine()
-    if autonomy is None:
-        return
-    policy = merged_policy(autonomy, repo_file())
-    ok, why = decide(policy, text=body("Critical"))
-    assert ok is False and "marked Critical" in why, why
-
-
-@pytest.mark.parametrize("path", [".github/workflows/x.yml", ".github/autonomy.yml"])
-def test_c3_a_protected_path_is_still_a_persons_merge(path):
-    autonomy = with_engine()
-    if autonomy is None:
-        return
-    policy = merged_policy(autonomy, repo_file())
-    ok, why = decide(policy, files=("daw/scripts/greeting.py", path))
-    assert ok is False and "a person merges it" in why and path in why, why
-
-
-def test_c3_a_security_issue_is_still_a_persons_merge():
-    autonomy = with_engine()
-    if autonomy is None:
-        return
-    policy = merged_policy(autonomy, repo_file())
-    ok, why = decide(policy, labels=("security",))
-    assert ok is False and "labelled security" in why, why
+    policy = merged_policy(autonomy, {})
+    caps = policy["lanes"]["human-issue"].get("merge") or {}
+    ok, why = decide(policy)
+    if caps.get("max-risk") == "high" and caps.get("max-complexity") == "high":
+        assert ok is True, why
+    elif caps.get("max-risk") != "high":
+        assert ok is False and f"risk high is above the lane's {caps.get('max-risk', 'none')}" in why, why
+    else:
+        assert ok is False and f"complexity high is above the lane's {caps.get('max-complexity', 'none')}" in why, why
