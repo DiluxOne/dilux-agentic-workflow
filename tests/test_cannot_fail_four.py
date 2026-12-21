@@ -208,3 +208,49 @@ def test_c3_the_fault_takes_its_check_to_the_failing_branch(bad, tmp_path):
     broken.mkdir()
     assert check(_tree(broken, PINNED[bad]), broken), \
         "the fault %r does not make %r fire" % (PINNED[bad], bad)
+
+
+# ── C4: no network, no paid model ─────────────────────────────────────────────
+
+_FORBIDDEN = ("gh", "az", "claude", "opencode")
+
+
+def _path_without_forge_or_model(tmp_path):
+    """A PATH holding every tool this machine has, except a forge CLI or a model."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            target = os.path.join(d, name)
+            if name in _FORBIDDEN or (bin_dir / name).exists():
+                continue
+            if os.path.isfile(target) and os.access(target, os.X_OK):
+                os.symlink(target, bin_dir / name)
+    return str(bin_dir)
+
+
+def test_c4_the_four_faults_run_with_no_network_and_no_paid_model(tmp_path, monkeypatch):
+    path = _path_without_forge_or_model(tmp_path)
+    for name in os.environ.copy():
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in _FORBIDDEN:
+        assert shutil.which(name, path=path) is None, "%s is on the test's PATH" % name
+
+    # Every fault, the four included, still applies where it was written.
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
+                        "--check-anchors"], capture_output=True, text=True, env=_env())
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    template = PINNED["the template still writes ACs the validator cannot match on"]
+    assert template in _faults(), "no fault %r in MUTATIONS" % template
+    probe = _faults()[template].probe
+    assert probe[0] == "regex" and probe[5] == 0, "the template's fault takes one SHALL only"
+
+    for i, (bad, check) in enumerate(sorted(CHECKS.items())):
+        where = tmp_path / ("f%d" % i)
+        where.mkdir()
+        assert check(_tree(where, PINNED[bad]), where), \
+            "with no forge and no model, %r does not make %r fire" % (PINNED[bad], bad)
