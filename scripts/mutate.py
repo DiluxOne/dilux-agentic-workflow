@@ -312,16 +312,17 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           "    if not _branch.ticket_names_branch(ticket, head):",
           "    if ticket.lower() not in head.lower():")),
+    # #107: the family's one question is `forge.merged_pr_for`.
     ("the family gate goes back to a substring of the branch",
-     edit("daw/scripts/validate-transition.py",
-          '            and _branch.ticket_names_branch(ticket, p.get("headRefName"))]',
-          '            and ticket.lower() in str(p.get("headRefName", "")).lower()]')),
+     edit("daw/scripts/forge.py",
+          "    return daw_branch.ticket_names_branch(ticket, head)",
+          '    return ticket.lower() in str(head or "").lower()')),
     # #95 review: GitHub's `head:` search may match whole branch names only,
     # so a merge it misses must still be found by the plain merged listing.
     ("the family gate trusts the head: search alone and refuses merges it misses",
-     edit("daw/scripts/validate-transition.py",
-          '    listed = _family_merged_prs(root, repo_slug, ["--limit", "1000"])',
-          "    listed = []")),
+     edit("daw/scripts/forge.py",
+          '    return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)',
+          "    return None")),
     ("a pull request closed without merging satisfies the receipt check",
      edit("daw/scripts/validate-transition.py",
           '    if pr.get("state") in ("OPEN", "MERGED"):',
@@ -1674,16 +1675,20 @@ MUTATIONS = [
           "        if os.path.isdir(path):",
           "        if True:")),
     ("a gh failure reads as none merged",
-     edit("daw/scripts/family_index_pr.py",
-          '        return None, ((err or out).strip() or "gh failed")[:200]',
-          "        return None, None")),
+     edit("daw/scripts/forge.py",
+          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
+          '    if err:\n'
+          '        return _say(why, err)\n',
+          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
+          '    if err:\n'
+          '        return None\n')),
     ("non-JSON output raises again",
-     edit("daw/scripts/family_index_pr.py",
+     edit("daw/scripts/forge.py",
           '    try:\n'
-          '        rows = json.loads(out or "[]")\n'
+          '        prs = json.loads(out or "[]")\n'
           '    except ValueError:\n'
-          '        return None, "gh answered something that is not JSON: %r" % (out or "")[:120]\n',
-          '    rows = json.loads(out or "[]")\n')),
+          '        return _say(why, "gh answered something that is not JSON.")\n',
+          '    prs = json.loads(out or "[]")\n')),
     ("a failed question at close reads as none merged",
      edit("daw/scripts/ticket_worktree.py",
           "        if forge_err:\n"
@@ -1695,6 +1700,112 @@ MUTATIONS = [
           "            # A failed question",
           "        if False:\n"
           "            # A failed question")),
+    # #107: the multirepo index becomes the ticket record's table of parts.
+    ("a split's rows may be names that are not slugs",
+     edit("daw/scripts/daw_tickets.py",
+          '        if split or "/" in part["repo"]:',
+          '        if "/" in part["repo"]:')),
+    ("a slug segment may start with `-`",
+     edit("daw/scripts/daw_tickets.py",
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")',
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9-][A-Za-z0-9._-]*$")')),
+    ("a slug segment may start with `_`, which the forge refuses",
+     edit("daw/scripts/daw_tickets.py",
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")',
+          '_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")')),
+    ("a slug may have four segments",
+     edit("daw/scripts/daw_tickets.py",
+          "    if len(segs) not in (2, 3) or len(name) > 200:",
+          "    if len(segs) < 2 or len(name) > 200:")),
+    ("a dependency cycle is written into the record",
+     edit("daw/scripts/daw_tickets.py",
+          "    cycle = _cycle(parts)\n",
+          "    cycle = None\n")),
+    ("daw split rewrites a record already split",
+     edit("daw/scripts/daw_tickets.py",
+          "        if is_split(rec):\n"
+          '            raise Failed("%s is already split',
+          "        if False:\n"
+          '            raise Failed("%s is already split')),
+    ("daw part writes done with no merged pull request",
+     edit("daw/scripts/daw_tickets.py",
+          "    if pr is None:\n"
+          '        raise Failed("`done` is refused: no merged',
+          "    if False:\n"
+          '        raise Failed("`done` is refused: no merged')),
+    ("daw part reads a forge that cannot be asked as a merge",
+     edit("daw/scripts/daw_tickets.py",
+          "    if pr is forge.NO_VERDICT:\n"
+          '        raise Failed("`done` is refused, no verdict',
+          "    if False:\n"
+          '        raise Failed("`done` is refused, no verdict')),
+    ("daw part gives up on a push that lost a race",
+     edit("daw/scripts/daw_tickets.py",
+          '        if last != "moved":\n'
+          "            break\n"
+          '    raise Failed("the record could not be pushed',
+          "        break\n"
+          '    raise Failed("the record could not be pushed')),
+    ("daw part sets a done part back to pending",
+     edit("daw/scripts/daw_tickets.py",
+          '        if rows[0]["status"] == "done" and status in ("pending", "active"):',
+          "        if False:")),
+    ("daw part on a legacy initiative writes the record",
+     edit("daw/scripts/daw_tickets.py",
+          "        if not is_split(rec) and legacy_index(root, ticket):",
+          "        if False:")),
+    ("Azure DevOps counts a completed pull request that did not merge",
+     edit("daw/scripts/forge.py",
+          '        if norm["state"] == "MERGED" and _names(ticket, norm["head"]):',
+          '        if norm["state"] in ("MERGED", None) and _names(ticket, norm["head"]):')),
+    ("az's answer of the wrong shape reads as none merged",
+     edit("daw/scripts/forge.py",
+          "        if norm is None:\n"
+          '            return _say(why, "az answered a pull request of a shape it should not.")\n'
+          '        if norm["state"] == "MERGED"',
+          "        if norm is None:\n"
+          "            continue\n"
+          '        if norm["state"] == "MERGED"')),
+    ("the split's pause takes a record with no split as its proof",
+     edit("daw/scripts/validate-transition.py",
+          "    return daw_tickets.is_split(rec)",
+          "    return rec is not None")),
+    ("the family walk reads a forge with no verdict as a merge",
+     edit("daw/scripts/family_next.py",
+          "        if pr is forge.NO_VERDICT:\n"
+          '            # A failed question is not "not merged"',
+          "        if False:\n"
+          '            # A failed question is not "not merged"')),
+    ("the family walk ignores the record and reads only the index",
+     edit("daw/scripts/family_next.py",
+          "    if daw_tickets.is_split(rec):\n"
+          "        return walk_record(",
+          "    if False:\n"
+          "        return walk_record(")),
+    ("verify passes a done part with no merge",
+     edit("daw/scripts/daw_verify.py",
+          "        elif pr is None:\n"
+          '            run.add("V6-family", FAIL',
+          "        elif False:\n"
+          '            run.add("V6-family", FAIL')),
+    ("verify passes a done part when the forge cannot be asked",
+     edit("daw/scripts/daw_verify.py",
+          "        if pr is forge.NO_VERDICT:\n"
+          '            run.add("V6-family", NO_VERDICT',
+          "        if False:\n"
+          '            run.add("V6-family", NO_VERDICT')),
+    ("verify reads a family member with no workspace clone as no verdict",
+     edit("daw/scripts/daw_verify.py",
+          "    except daw_tickets.NoClone as why:\n",
+          "    except daw_tickets.Invalid as why:\n")),
+    ("verify passes a family section it cannot read",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)',
+          '        run.add("V6-family", PASS, ticket, "the registry cannot be named: %s" % why)')),
+    ("verify passes a registry that cannot be fetched",
+     edit("daw/scripts/daw_verify.py",
+          '        run.add("V6-family", NO_VERDICT, ticket, str(why))',
+          '        run.add("V6-family", PASS, ticket, str(why))')),
     ("the forge question forgets the row's own ticket",
      edit("daw/scripts/family_index_pr.py",
           "        pr, forge_err = _merged_child_pr(child_slug, row_ticket)",
@@ -2627,6 +2738,60 @@ MUTATIONS = [
      edit(".github/workflows/verify.yml",
           "          set -o pipefail\n          python3 scripts/suite_shards.py --plan",
           "          python3 scripts/suite_shards.py --plan")),
+    # #173: the two slow checks run in parts, balanced by measured minutes.
+    ("a test file is left out of every part of tests/",
+     edit("scripts/suite_shards.py", "                found.append(rel)\n    return sorted(found)\n",
+          "                found.append(rel)\n    return sorted(found)[1:]\n")),
+    ("a test file is put in two parts of tests/",
+     edit("scripts/suite_shards.py",
+          "    return greedy([(n, item_cost(kind, n, costs, notes)) for n in names], count)\n",
+          "    return [p + names[:1] for p in greedy([(n, item_cost(kind, n, costs, notes))"
+          " for n in names], count)]\n")),
+    ("a guard is left out of every part of the guards",
+     edit("scripts/suite_shards.py", "            if name not in mine:\n",
+          "            if name not in mine or name == names[-1]:\n")),
+    ("the estimate of an unmeasured unit goes under what its checks cost today",
+     edit("scripts/suite_shards.py", "        today = pin * MILLI_PER_CHECK\n",
+          "        today = pin * MILLI_PER_CHECK // 2\n")),
+    ("an unmeasured unit is weighed and nobody is told",
+     edit("scripts/suite_shards.py", '            notes.append("unit %s has no measured cost',
+          '            (lambda *a: None)("unit %s has no measured cost')),
+    ("the measured costs are ignored, and every unit weighs its checks again",
+     edit("scripts/suite_shards.py", "    if not os.path.isfile(path):\n        return costs\n",
+          "    if True:\n        return costs\n")),
+    ("the plan weighs in floats again, and 3.11 and 3.12 split the shards differently",
+     edit("scripts/suite_shards.py", "                    costs[parts[0]][parts[1]] = milli(minutes)\n",
+          "                    costs[parts[0]][parts[1]] = minutes\n")),
+    ("the suite's cover compares a shard's units in the plan's order, and refuses the suite's own",
+     edit("scripts/suite_shards.py", "            if sorted(got) != sorted(want):\n",
+          "            if got != want:\n")),
+    ("the warning waits for a shard to reach the job's limit",
+     edit("scripts/suite_shards.py", "WARN_FRACTION = 2 / 3\n", "WARN_FRACTION = 1\n")),
+    ("a shard past two thirds of its limit fails the run",
+     edit("scripts/suite_shards.py", '    for w in warnings:\n        print("::warning::%s" % w)\n',
+          '    for w in warnings:\n        problems.append(w)\n        print("::warning::%s" % w)\n')),
+    ("the suite's cover reads past a test file that ran in no part",
+     edit("scripts/suite_shards.py", "        if not where:\n", "        if False:\n")),
+    ("the suite's cover reads past a guard that ran in two parts",
+     edit("scripts/suite_shards.py", "        elif len(where) > 1:\n", "        elif False:\n")),
+    ("a part of tests/ passes with a file that ran no test",
+     edit("scripts/suite_shards.py",
+          "    return 0 if passed and not bad and not empty else 1\n",
+          "    return 0 if passed and not bad else 1\n")),
+    ("a part of tests/ fails on a file that skips at module level where its tool is missing",
+     edit("scripts/suite_shards.py",
+          "            else:\n                # Passed or skipped: pytest reported the file, so it ran.\n",
+          "            elif case.find(\"skipped\") is None:\n                # Passed or skipped: pytest reported the file, so it ran.\n")),
+    ("a part of tests/ whose every file skips at module level fails on pytest's exit 5",
+     edit("scripts/suite_shards.py",
+          "    passed = r.returncode == 0 or (r.returncode == 5 and bool(cases))\n",
+          "    passed = r.returncode == 0\n")),
+    ("a part of tests/ reads a JUnit file cut short as a report of nothing, and says not why",
+     edit("scripts/suite_shards.py", "            cases, unreadable = [], err\n",
+          "            cases, unreadable = [], None\n")),
+    ("the slow-shard warning loses the shard's slowest unit",
+     edit("scripts/suite_shards.py", 'key=lambda kv: kv[1], default=("none", 0))',
+          'key=lambda kv: -kv[1], default=("none", 0))')),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
           '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
@@ -4039,7 +4204,7 @@ MUTATIONS = [
           r'rf"^\s*(?:[-*]\s*)?\|?\s*\*{{0,2}}{name}\*{{0,2}}\s*[:|]\s*(.+?)\s*\|?\s*$"')),
     ("the fast layer over the enforcement core stops being run, so it rots unnoticed",
      edit("scripts/verify_install.sh",
-          '  PYTEST_OUT="$(python3 -m pytest "$SELF/tests" -q 2>&1)"',
+          '  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
           '  PYTEST_OUT="$(true)"')),
     ("a run that owes evidence and names no ticket is read as owing nothing again",
      edit("daw/scripts/validate-transition.py",
@@ -5878,6 +6043,33 @@ def baseline():
         # which is a statement about every check — and the run that answers it
         # yes costs the same either way, because a passing run never reaches the
         # branch that stops.
+        r = subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
+                           capture_output=True, text=True, cwd=repo)
+        if r.returncode != 0:
+            print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
+                  "below would\nbe recorded as caught without being examined. Nothing was "
+                  "injected. The suite said:\n")
+            # Each ✗ FIRST, with the lines printed under it, and then the tail. The
+            # baseline does not stop at the first failure — it has to be able to
+            # say "the suite passes", which is a statement about every check — so
+            # what failed can sit four hundred lines from the end, and the tail
+            # alone says "something failed" without saying what. The bare ✗ line
+            # was not enough either: it names the check, and the check's own words
+            # (pytest's FAILED line, for the fast layer) are what say WHICH test.
+            report = failure_report(r.stdout)
+            for ln in report:
+                print("  " + ln)
+            if report:
+                print()
+            out = _ANSI.sub("", r.stdout + r.stderr)
+            tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
+            for ln in tail:
+                print("  " + ln)
+            return 1
+        # After the suite, and not before it (#173): a suite that is already red
+        # is refused from its first lines, and the fast layer, asked first, made
+        # that refusal pay a whole run of `tests/` (four minutes on Linux, in the
+        # suite's own guard that drives it). A green suite pays both either way.
         # The fast layer is asked here too, because `run_one` takes a kill from
         # it: red on an unmutated copy and every fault reports as caught without
         # being examined — the fabricated hundred percent, one layer further down
@@ -5898,30 +6090,7 @@ def baseline():
             for ln in [l for l in (fast.stdout + fast.stderr).splitlines() if l.strip()][-15:]:
                 print("  " + ln)
             return 1
-        r = subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
-                           capture_output=True, text=True, cwd=repo)
-        if r.returncode == 0:
-            return 0
-        print("The suite does not pass on an UNMUTATED copy of this tree, so every fault "
-              "below would\nbe recorded as caught without being examined. Nothing was "
-              "injected. The suite said:\n")
-        # Each ✗ FIRST, with the lines printed under it, and then the tail. The
-        # baseline does not stop at the first failure — it has to be able to
-        # say "the suite passes", which is a statement about every check — so
-        # what failed can sit four hundred lines from the end, and the tail
-        # alone says "something failed" without saying what. The bare ✗ line
-        # was not enough either: it names the check, and the check's own words
-        # (pytest's FAILED line, for the fast layer) are what say WHICH test.
-        report = failure_report(r.stdout)
-        for ln in report:
-            print("  " + ln)
-        if report:
-            print()
-        out = _ANSI.sub("", r.stdout + r.stderr)
-        tail = [ln for ln in out.splitlines() if ln.strip()][-25:]
-        for ln in tail:
-            print("  " + ln)
-        return 1
+        return 0
 
 
 def run_one(index, label, mutate, skip_fast=False, want_all_failures=False):

@@ -133,7 +133,9 @@ jobs:
   # `scripts/totals.d/`, read by `scripts/suite_totals.py`), and
   # `suite_shards.py` holds the arithmetic: about a minute and a half per
   # hundred checks, the setup every shard pays, six minutes a shard. Growth adds
-  # shards, never minutes, and nothing here is edited when it does. The values
+  # shards, never minutes, and nothing here is edited when it does. Since #173
+  # the units are weighed by the minutes `scripts/suite_costs.txt` measured on
+  # macOS, and `tests/` and the guards run in parts, units of their own. The values
   # are integers printed from the checked-out tree, never from the event.
   plan:
     name: how many shards does the suite need?
@@ -169,6 +171,11 @@ jobs:
         python: ["3.11", "3.12"]
         shard: ${{ fromJSON(needs.plan.outputs.suite-shards) }}
     steps:
+      # The job's clock, first: what reaches the limit is the whole job, the
+      # checkout and the installs with the suite, and the report says how long
+      # it took for the gate to warn from (#173).
+      - name: The job's clock starts
+        run: echo "SHARD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # check_versions --since needs the base commit to diff against, and a
@@ -260,5 +267,14 @@ jobs:
           pattern: suite-report-${{ matrix.os }}-${{ matrix.python }}-*
           path: reports
           merge-multiple: true
+      # Every unit ran once with its pinned checks, every test file of tests/
+      # and every guard in exactly one part; a shard past two thirds of its
+      # limit is a warning naming it and its slowest unit, never a failure.
       - name: every unit ran once, with the checks pinned to it
         run: python3 scripts/suite_shards.py --cover reports/*
+      # What this run measured, in the form of scripts/suite_costs.txt: the
+      # macOS gates' output is what that file is written from (#173).
+      - name: what each unit, test file and guard took
+        run: python3 scripts/suite_shards.py --measure --run "$RUN_URL" reports/*
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
