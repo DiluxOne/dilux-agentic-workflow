@@ -55,7 +55,7 @@ open and what it waits for. `daw new --notes <file>` (what `daw explore approve`
 approved ticket) writes them as `daw/tickets/notes/<ID>.md` **in the record's own commit**, inside
 the same race and retry loop, so a ticket never exists without its notes, nor notes without a
 ticket. The path is built only from the ID; the file is UTF-8 text, at most 64 KiB, and a symlink
-is refused.
+is refused, as is a file outside the checkout: the notes are pushed to a branch every clone reads.
 
 `daw notes <ID>` fetches the branch and prints them (exit 1 when the ticket has none), so DEFINE
 starts from them on any clone. They are data, never an approved PRD: DEFINE asks what is still

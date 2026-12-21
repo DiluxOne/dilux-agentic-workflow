@@ -53,22 +53,11 @@ def proposal_path(root):
 
 def read_text(path, what):
     """The UTF-8 text of `path`, a regular file (not a symlink) of at most
-    MAX_BYTES; `Refused` with the reason otherwise."""
-    if not path:
-        raise Refused("%s: no file named" % what)
-    if os.path.islink(path):
-        raise Refused("%s: %s is a symlink; name the file itself" % (what, path))
-    if not os.path.isfile(path):
-        raise Refused("%s: %s is not a regular file" % (what, path))
-    if os.path.getsize(path) > MAX_BYTES:
-        raise Refused("%s: %s is over %d bytes" % (what, path, MAX_BYTES))
+    MAX_BYTES; `Refused` with the reason otherwise (`daw_tickets.read_text`)."""
     try:
-        with open(path, "rb") as fh:
-            return fh.read().decode("utf-8")
-    except UnicodeDecodeError:
-        raise Refused("%s: %s is not UTF-8 text" % (what, path))
-    except OSError as exc:
-        raise Refused("%s: %s cannot be read (%s)" % (what, path, exc))
+        return daw_tickets.read_text(path, what, MAX_BYTES)
+    except daw_tickets.Failed as why:
+        raise Refused(str(why))
 
 
 # ── The proposal ─────────────────────────────────────────────────────────────
@@ -104,7 +93,7 @@ def check(data):
         if missing:
             raise Refused("%s: it has no %s (every ticket has its title, tier, %s)"
                           % (at, ", ".join("`%s`" % k for k in missing), ", ".join(FIELDS)))
-        extra = sorted(set(e) - set(("title", "tier") + FIELDS + ("created",)))
+        extra = sorted(set(e) - set(("title", "tier") + FIELDS + ("created", "issue")))
         if extra:
             raise Refused("%s: unknown field %s" % (at, ", ".join("`%s`" % k for k in extra)))
         why = daw_tickets.title_problem(e["title"])
@@ -123,6 +112,10 @@ def check(data):
             if not daw_tickets._ID.match(str(e["created"])):
                 raise Refused("%s: `created` is not a ticket ID" % at)
             clean["created"] = e["created"]
+        if e.get("issue") is not None:
+            if not (str(e["issue"]).isascii() and str(e["issue"]).isdigit()):
+                raise Refused("%s: `issue` is not an issue number" % at)
+            clean["issue"] = str(e["issue"])
         out.append(clean)
     return out
 
@@ -234,8 +227,8 @@ def propose(root, path):
     if not entries:
         raise Refused("the proposal is empty; when nothing is to be created, run "
                       "`daw explore end`")
-    if any(e.get("created") for e in entries):
-        raise Refused("a new proposal names no ticket as created")
+    if any(e.get("created") or e.get("issue") for e in entries):
+        raise Refused("a new proposal names no ticket as created, nor an issue opened for it")
     save(root, entries)
     return ("The proposed tickets (nothing is created until the person approves them):\n"
             + show(entries) + "\n\nCorrect them in words and propose again, approve some "
@@ -274,9 +267,13 @@ def approve(root, numbers, out=None, err=None):
     for n in sorted(numbers):
         e = entries[n - 1]
         try:
-            got = daw_tickets.new(root, e["tier"], e["title"], err=err, notes=notes_of(e))
+            got = daw_tickets.new(root, e["tier"], e["title"], issue=e.get("issue"), err=err,
+                                  notes=notes_of(e))
         except (daw_tickets.Failed, daw_tickets.Invalid) as why:
-            if made:
+            opened = getattr(why, "issue", None)
+            if opened is not None:
+                e["issue"] = str(opened)     # a rerun writes its record, never a second issue
+            if made or opened is not None:
                 save(root, entries)          # what was created stays marked, never twice
             raise Refused("ticket %d (%s) could not be created: %s%s" % (
                 n, e["title"], why, ("; created before it: %s" % ", ".join(made))

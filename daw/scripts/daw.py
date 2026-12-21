@@ -36,7 +36,7 @@ number under `tickets.id-source: counter`, the issue it opens on the forge
 under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
 The work is `daw_tickets`'s, the one writer of a record. `--notes FILE` (a
-regular file, UTF-8) is written as `daw/tickets/notes/<ID>.md` in the record's
+regular file of this checkout, UTF-8) is written as `daw/tickets/notes/<ID>.md` in the record's
 own commit; `notes <TICKET>` fetches the registry and prints them (exit 1 when
 the ticket has none), so DEFINE starts from them on any clone (#160).
 
@@ -538,8 +538,8 @@ def main(argv=None):
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
     new.add_argument("--notes", default=None,
-                     help="a file of notes (from /daw-explore) written beside the record, in "
-                          "its own commit")
+                     help="a file of notes (from /daw-explore), inside this checkout, written "
+                          "beside the record, in its own commit")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
     notes = sub.add_parser("notes", help="print a ticket's notes from /daw-explore, fetched "
                                          "from the registry (#160)")

@@ -157,6 +157,28 @@ def notes_problem(notes):
     return None
 
 
+def read_text(path, what, limit=MAX_NOTES):
+    """The UTF-8 text of `path`, a regular file (not a symlink) of at most
+    `limit` bytes; `Failed` with the reason otherwise. Here and not in
+    `daw_explore`, which reads its files through it, so `daw new --notes`
+    needs no import of the module that imports this one."""
+    if not path:
+        raise Failed("%s: no file named" % what)
+    if os.path.islink(path):
+        raise Failed("%s: %s is a symlink; name the file itself" % (what, path))
+    if not os.path.isfile(path):
+        raise Failed("%s: %s is not a regular file" % (what, path))
+    if os.path.getsize(path) > limit:
+        raise Failed("%s: %s is over %d bytes" % (what, path, limit))
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8")
+    except UnicodeDecodeError:
+        raise Failed("%s: %s is not UTF-8 text" % (what, path))
+    except OSError as exc:
+        raise Failed("%s: %s cannot be read (%s)" % (what, path, exc))
+
+
 def notes_path(ticket):
     """The notes' path on the registry branch: built only from an ID that
     passed `_ID`, never from a person's text."""
@@ -711,12 +733,16 @@ class _NotPushed(Failed):
 
 
 def _opened_but(opened, why, tier, title):
-    """The failure once an issue was opened: it names the issue and the remedy."""
-    return Failed("the issue #%s (%s) was opened, and its record could not be written to "
+    """The failure once an issue was opened: it names the issue and the remedy,
+    and carries its number (`.issue`), so a caller that retries passes it as
+    `issue` instead of opening another."""
+    failed = Failed("the issue #%s (%s) was opened, and its record could not be written to "
                   "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
                   "record without opening another."
                   % (opened["number"], opened["url"], BRANCH, why, tier, title,
                      opened["number"]))
+    failed.issue = opened["number"]
+    return failed
 
 
 def new(root, tier, title, issue=None, out=None, err=None, notes=None):
@@ -871,6 +897,17 @@ def set_parked(root, ticket, repo, reason):
                else "the push was refused: %s" % last))
 
 
+def inside_checkout(root, path):
+    """Is `path` a file inside the working tree of `root`? `daw new --notes`
+    pushes the file's text to the registry branch, which every clone reads,
+    so a path out of the checkout (a key in the home, a file of another
+    project) is refused before it is read."""
+    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
+    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
+    where = os.path.realpath(path)
+    return os.path.commonpath([top, where]) == top and where != top
+
+
 def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None):
     """`daw new`: exit 0 with the ID, or 2 with the reason."""
     out = out or sys.stdout
@@ -878,11 +915,10 @@ def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None)
     try:
         notes = None
         if notes_file is not None:
-            import daw_explore
-            try:
-                notes = daw_explore.read_text(notes_file, "--notes")
-            except daw_explore.Refused as why:
-                raise Failed(str(why))
+            if not inside_checkout(root, notes_file):
+                raise Failed("--notes: %s is outside this checkout; the notes are pushed to "
+                             "the registry branch, so name a file of the repository" % notes_file)
+            notes = read_text(notes_file, "--notes")
         got = new(root, tier, title, issue, err=err, notes=notes)
     except (Failed, Invalid) as why:
         print("daw new: %s" % why, file=err)

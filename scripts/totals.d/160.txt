@@ -1,5 +1,5 @@
 # #160: /daw-explore takes the place of the DISCOVERY tier. The faults of daw/scripts/daw_explore.py, of the notes in the record's commit and of the tier's retirement, one or more for each rule.
-mutations +11
+mutations +13
 # The suite checks that every script compiles, one check each: daw/scripts/daw_explore.py is one more.
 checks source-integrity +1
 # The fsm unit keeps its 29: the loop over the tiers' edges out of CLASSIFY no longer has one for DISCOVERY, and in its place a check refuses a new ticket entering DISCOVERY, naming /daw-explore.

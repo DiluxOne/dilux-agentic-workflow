@@ -8,6 +8,7 @@ Every test runs on local bare repositories (the registry's remote is a bare
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -185,6 +186,40 @@ def test_c2_a_number_out_of_the_list_creates_nothing(tmp_path, env):
     assert os.path.isfile(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
 
 
+def test_c2_a_rerun_after_the_issue_was_opened_opens_no_second_issue(tmp_path, env, monkeypatch):
+    """`daw new` opened the forge's issue and then failed to push the record:
+    the rerun of `approve` passes that issue on, and never opens another."""
+    import daw_explore
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert propose(tmp_path, repo, [entry("dark mode")]).returncode == 0
+    asked = []
+
+    def new(root, tier, title, issue=None, err=None, notes=None):
+        asked.append(issue)
+        if len(asked) == 1:
+            raise daw_tickets._opened_but({"number": 7, "url": "https://forge.test/7"},
+                                          "the push was refused", tier, title)
+        return {"id": "FEAT-7", "path": "daw/tickets/FEAT-7.md", "issue": "https://forge.test/7"}
+
+    monkeypatch.setattr(daw_tickets, "new", new)
+    with pytest.raises(daw_explore.Refused, match="#7"):
+        daw_explore.approve(str(repo), [1])
+    assert daw_explore.load(str(repo))[0]["issue"] == "7"
+    daw_explore.approve(str(repo), [1])
+    assert asked == [None, "7"]
+    assert daw_explore.load(str(repo)) is None
+
+
+def test_c2_a_new_proposal_names_no_issue_already_opened(tmp_path, env):
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    r = propose(tmp_path, repo, [entry("dark mode", issue="7")])
+    assert r.returncode != 0 and "issue" in (r.stdout + r.stderr)
+    assert not os.path.exists(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
+
+
 def test_c2_notes_never_count_as_records_or_ids(tmp_path, env):
     import daw_tickets
     origin = make_origin(tmp_path)
@@ -263,9 +298,9 @@ def test_c3_daw_notes_says_when_a_ticket_has_none(tmp_path, env):
 def test_c3_daw_new_takes_notes_from_a_regular_file_only(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
-    notes = tmp_path / "notes.md"
+    notes = repo / "notes.md"
     notes.write_text("# what we found\n")
-    link = tmp_path / "link.md"
+    link = repo / "link.md"
     link.symlink_to(notes)
     r = daw(repo, "new", "--tier", "FIX", "--title", "linked", "--notes", str(link))
     assert r.returncode == 2 and "symlink" in r.stderr
@@ -273,6 +308,30 @@ def test_c3_daw_new_takes_notes_from_a_regular_file_only(tmp_path, env):
     r = daw(repo, "new", "--tier", "FIX", "--title", "noted", "--notes", str(notes))
     assert r.returncode == 0, r.stderr
     assert git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001"))) == "# what we found"
+
+
+def test_c3_daw_new_refuses_notes_from_outside_the_checkout(tmp_path, env):
+    """The notes are pushed to the registry branch every clone reads: a file
+    out of the checkout (a key in the home) is never read, nor recorded."""
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    secret = tmp_path / "id_key"
+    secret.write_text("a key of the home\n")
+    r = daw(repo, "new", "--tier", "FIX", "--title", "outside", "--notes", str(secret))
+    assert r.returncode == 2 and "outside this checkout" in r.stderr, r.stderr
+    assert records(origin) == []
+    link = repo / "inside.md"
+    link.symlink_to(secret)
+    r = daw(repo, "new", "--tier", "FIX", "--title", "through a link", "--notes", str(link))
+    assert r.returncode == 2 and "outside this checkout" in r.stderr, r.stderr
+    assert records(origin) == []
+
+
+def test_c3_daw_new_reads_its_notes_without_importing_daw_explore():
+    """`daw_explore` imports `daw_tickets`; the way back would be a cycle."""
+    with open(os.path.join(SCRIPTS, "daw_tickets.py"), encoding="utf-8") as fh:
+        src = fh.read()
+    assert not re.search(r"^\s*(import|from)\s+daw_explore\b", src, re.M)
 
 
 def test_c3_define_reads_the_notes_first_and_they_are_never_the_approval():

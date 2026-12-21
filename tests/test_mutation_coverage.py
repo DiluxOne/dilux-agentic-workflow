@@ -402,6 +402,8 @@ RULES_160 = (
     "daw explore approve creates every proposed ticket, not only the approved ones",
     "an empty daw explore approve creates every proposed ticket",
     "daw new takes its notes through a symlink",
+    "daw new pushes notes read from outside the checkout",
+    "a rerun of daw explore approve opens a second issue for the same ticket",
     "an open DISCOVERY ticket can no longer close",
     "the DISCOVERY refusal blocks the resume of a paused ticket",
     "DISCOVERY closes with no commit and no pull request",
