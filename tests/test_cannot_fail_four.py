@@ -10,10 +10,13 @@ runs the check's own command against it (C3), with no forge CLI and no model
 on PATH (C4).
 """
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
@@ -100,3 +103,108 @@ def test_c2_each_of_the_four_is_pinned_to_a_named_fault_never_neither():
             assert probe and probe[1] == TARGET[bad], \
                 "the fault %r does not break %s, the file its check runs" % (label, TARGET[bad])
     assert len(set(PINNED.values())) == len(PINNED), "two checks pinned to one fault"
+
+
+# ── C3: each fault, applied, takes its check's own command to the failing branch
+
+_SKIP = shutil.ignore_patterns(".git", ".dx-central", ".dx-io", "__pycache__", ".pytest_cache")
+
+
+def _tree(tmp_path, label=None):
+    """A copy of the repository, with the fault `label` applied when given."""
+    src = tmp_path / "src"
+    shutil.copytree(ROOT, src, ignore=_SKIP)
+    if label is not None:
+        faults = _faults()
+        assert label in faults, "no fault %r in MUTATIONS" % label
+        problem = faults[label](str(src))
+        assert problem is None, "the fault %r does not apply: %s" % (label, problem)
+    return src
+
+
+def _env(**extra):
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
+           "HOME": os.environ.get("HOME", "/tmp")}
+    env.update(extra)
+    return env
+
+
+def _install(src, repo):
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=_env())
+    subprocess.run(["bash", str(src / "install.sh"), str(repo), "--target", "claude"],
+                   check=True, capture_output=True, env=_env())
+    return repo
+
+
+def _phase_jump_allowed(src, tmp_path):
+    """verify_install.sh: `PreToolUse should block a phase jump`."""
+    repo = _install(src, tmp_path / "jump")
+    state = repo / ".daw-state.json"
+    state.write_text(json.dumps({"phase": "IDLE", "tier": None, "gates": {}, "history": []}))
+    jump = {"tier": "FEATURE", "phase": "CLOSEOUT", "gates": {},
+            "history": [{"timestamp": "2026-12-21T00:00:00Z", "from": "IDLE",
+                         "to": "CLOSEOUT", "action": "x"}]}
+    envelope = json.dumps({"tool_name": "Write", "tool_input": {
+        "file_path": str(state), "content": json.dumps(jump)}})
+    r = subprocess.run([sys.executable, str(repo / ".daw/scripts/validate-transition.py"),
+                        "--mode", "pre", "--state", str(state),
+                        "--graph", str(repo / ".daw/rules/transition-graph.json")],
+                       input=envelope, capture_output=True, text=True,
+                       env=_env(CLAUDE_PROJECT_DIR=str(repo)))
+    # The refusal this check is about is the FSM's own Block, the branch the
+    # fault breaks; a refusal for some other reason would measure nothing.
+    assert "DAW FSM blocked the write to the state" in r.stderr, r.stderr
+    return r.returncode == 0
+
+
+def _retired_key_read(src, tmp_path):
+    """verify_install.sh: `an installed repo still reads the retired spec-format`."""
+    repo = _install(src, tmp_path / "config")
+    home = tmp_path / "home"
+    home.mkdir()
+    (repo / ".daw").mkdir(exist_ok=True)
+    (repo / ".daw/config.yml").write_text("version: 1\nspec-format: openspec\nforge: azure\n")
+    r = subprocess.run([sys.executable, ".daw/scripts/daw_config.py", "--repo", "."],
+                       cwd=str(repo), capture_output=True, text=True, env=_env(HOME=str(home)))
+    assert "forge: azure" in r.stdout, "the file is no longer read at all: %r" % r.stdout
+    return "spec-format" in r.stdout
+
+
+def _template_without_shall(src, tmp_path):
+    """verify_install.sh: `the template still writes ACs the validator cannot match on`."""
+    r = subprocess.run(["grep", "-q", "SHALL", str(src / "skills/daw-create-prd/SKILL.md")],
+                       env=_env())
+    return r.returncode != 0
+
+
+def _boot_wrote_idle_state(src, tmp_path):
+    """verify_install.sh: `the session boot wrote a state at IDLE`."""
+    repo = _install(src, tmp_path / "boot")
+    r = subprocess.run(["bash", str(repo / ".claude/hooks/session-start.sh")], cwd=str(repo),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       env=_env(CLAUDE_PROJECT_DIR=str(repo)))
+    assert "orchestrator" in r.stdout, "the session boot emitted nothing: %r" % r.stderr[-500:]
+    return (repo / ".daw-state.json").exists() or \
+        (repo / ".daw-sessions" / "classify.json").exists()
+
+
+CHECKS = {
+    "PreToolUse should block a phase jump": _phase_jump_allowed,
+    "an installed repo still reads the retired spec-format: $CFOUT": _retired_key_read,
+    "the template still writes ACs the validator cannot match on": _template_without_shall,
+    "the session boot wrote a state at IDLE, which the resolver would read as a ticket":
+        _boot_wrote_idle_state,
+}
+
+
+@pytest.mark.parametrize("bad", sorted(PINNED))
+def test_c3_the_fault_takes_its_check_to_the_failing_branch(bad, tmp_path):
+    check = CHECKS[bad]
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    assert not check(_tree(clean), clean), "%r fails on the unmutated tree" % bad
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    assert check(_tree(broken, PINNED[bad]), broken), \
+        "the fault %r does not make %r fire" % (PINNED[bad], bad)
