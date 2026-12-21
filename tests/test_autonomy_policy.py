@@ -305,3 +305,46 @@ def test_c4_every_case_that_merges_has_a_twin_without_its_evidence():
     proving the evidence is asked for would hide an engine that stops
     asking."""
     assert set(MERGES) <= {case for case, _, _ in MISSING.values()}
+
+
+# C5 -------------------------------------------------------------------------
+
+def autonomy_mutations():
+    """scripts/mutate.py's faults in .github/autonomy.yml, as (name, apply)."""
+    spec = importlib.util.spec_from_file_location("daw_mutate", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    return [(name, apply) for name, apply in mutate.MUTATIONS
+            if getattr(apply, "probe", (None, None))[1] == ".github/autonomy.yml"]
+
+
+def mutated(apply, tmp_path):
+    """The autonomy file as APPLY leaves it, in a copy under TMP_PATH."""
+    os.makedirs(tmp_path / ".github", exist_ok=True)
+    with open(REPO_FILE, encoding="utf-8") as fh:
+        (tmp_path / ".github" / "autonomy.yml").write_text(fh.read(), encoding="utf-8")
+    assert apply(str(tmp_path)) is None, "the mutation no longer applies"
+    return yaml.safe_load((tmp_path / ".github" / "autonomy.yml").read_text(encoding="utf-8")) or {}
+
+
+def test_c5_the_autonomy_file_has_its_mutations():
+    names = [name for name, _ in autonomy_mutations()]
+    assert len(names) >= 3, names
+    assert any("human-issue" in n and "medium" in n for n in names), names
+    assert any("delegated" in n for n in names), names
+    assert any("max-complexity" in n for n in names), names
+
+
+@pytest.mark.parametrize("name,apply", autonomy_mutations(), ids=lambda v: v if isinstance(v, str) else "")
+def test_c5_each_mutation_of_the_autonomy_file_is_caught(name, apply, tmp_path):
+    data = mutated(apply, tmp_path)
+    with pytest.raises(AssertionError):
+        raised(data)
+    autonomy = engine("autonomy")
+    if autonomy is None:
+        return
+    # With the engine, a lowered human-issue lane no longer merges the
+    # high-risk, high-complexity issue the file exists for (C1, C3).
+    if "human-issue" in name:
+        ok, why = decide(merged_policy(autonomy, data))
+        assert ok is False and "above the lane's" in why, f"{name}: {why}"
