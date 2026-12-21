@@ -25,6 +25,7 @@ Exit: 0 = PASSED (warnings allowed) · 2 = FAILED · 3 = cannot read/parse.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import sys
@@ -109,11 +110,35 @@ NO_FACTS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:none|n/?a|ninguno|ninguna|ning[
 FACTS_FORM = ("E-SECTION", "E-FORMAT", "E-ID", "E-QUOTE", "E-ASSUMPTION", "E-SECRET")
 
 
-def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
+def _approved_at(repo, ticket):
+    """The commit the ticket's facts were checked at when its Spec was
+    approved, from its record `facts-<ticket>.json`, or None.
+
+    `daw verify` re-runs this validator with `--check` at the branch tip, where
+    CODE has rewritten the code the facts quote: read at HEAD, every fact a
+    block changed would refute a receipt that passed. Under `--check` the facts
+    are read at this commit instead; what the default branch changed since is
+    daw_facts.stale_facts's question, at the merge base."""
+    if not ticket:
+        return None
+    import daw_facts  # same directory
+    try:
+        with open(daw_facts.record_path(repo, ticket), encoding="utf-8") as fh:
+            commit = json.load(fh).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
+        return commit
+    return None
+
+
+def _facts_form_and_head(spec_path, text, repo, fail, ok, rows, at=None):
     """F-SPEC-20 and F-SPEC-21: the section is there and readable, and every
-    fact it states holds at HEAD. Returns `(value, report)`: the receipt's
-    `facts:` value (`none`, or how many facts and assumptions it states) and
-    check_facts's report, or `(None, report)` when the section failed."""
+    fact it states holds at HEAD, or at `at` (the commit of approval, under
+    `--check`). Returns `(value, report)`: the receipt's `facts:` value
+    (`none`, or how many facts and assumptions it states) and check_facts's
+    report, or `(None, report)` when the section failed."""
+    where = "HEAD" if at is None else "the commit of approval"
     body, why = check_facts.find_section(text.split("\n"), FACTS_TITLE)
     if body is None:
         fail("F-SPEC-20", "E-SECTION: %s. A new Spec carries `## %s`: the facts it rests "
@@ -123,9 +148,13 @@ def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
     content = [ln for _, ln in body if ln.strip()]
     if len(content) == 1 and NO_FACTS.match(content[0]):
         ok("F-SPEC-20", "the Spec says, in one line, that it rests on no fact about the code")
-        rows.append("  ·  F-SPEC-21: no fact to check against HEAD")
+        rows.append("  ·  F-SPEC-21: no fact to check against %s" % where)
         return "none", None
-    report = check_facts.run(spec_path, repo, FACTS_TITLE)
+    if at is None:
+        report = check_facts.run(spec_path, repo, FACTS_TITLE)
+    else:
+        import daw_facts  # same directory
+        report = daw_facts.run_at(spec_path, repo, at)
     form = [e for e in report.errors if e["code"] in FACTS_FORM]
     if form:
         fail("F-SPEC-20", "check_facts cannot read the section: " + "; ".join(
@@ -137,7 +166,7 @@ def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
     held = True
     if report.commit is None:
         held = False
-        fail("F-SPEC-21", "the facts could not be checked against HEAD: " + "; ".join(
+        fail("F-SPEC-21", "the facts could not be checked against %s: " % where + "; ".join(
             e["message"] for e in report.errors if e["code"] == "E-PATH") +
             ". A fact nobody checked is not a fact that holds")
     else:
@@ -145,13 +174,13 @@ def _facts_form_and_head(spec_path, text, repo, fail, ok, rows):
         if bad:
             held = False
             msgs = {(e["id"], e["code"]): e["message"] for e in report.errors}
-            fail("F-SPEC-21", "a fact does not hold at HEAD %s: %s. Correct the fact, or "
-                              "the design that rests on it" % (report.commit[:12], "; ".join(
+            fail("F-SPEC-21", "a fact does not hold at %s %s: %s. Correct the fact, or "
+                              "the design that rests on it" % (where, report.commit[:12], "; ".join(
                                   "%s %s (%s)" % (f["id"], f["code"] or f["state"],
                                                   msgs.get((f["id"], f["code"]), f["state"]))
                                   for f in bad)))
         else:
-            ok("F-SPEC-21", "every fact holds at HEAD %s" % report.commit[:12])
+            ok("F-SPEC-21", "every fact holds at %s %s" % (where, report.commit[:12]))
     return (len(report.facts) + len(report.assumptions)) if held else None, report
 
 
@@ -160,7 +189,10 @@ DECISION = re.compile(r"^[ \t]*(?:[-*][ \t]+)?`?(ASSUME-\d{2,})`?[ \t]*(?:→|->
                       re.MULTILINE)
 DECIDED = re.compile(r"^decisi(?:on|ón)\s*:\s*\S", re.IGNORECASE)
 CHANGES_PRD = re.compile(r"^(?:changes the PRD|cambia el PRD)\b", re.IGNORECASE)
-MITIGATION = re.compile(r"mitigation|risk|rollback|riesgo|mitigaci[oó]n", re.IGNORECASE)
+# Whole words (#152 review): a heading such as "Risky inputs" or "Brisk path" is
+# not where a mitigation lives.
+MITIGATION = re.compile(r"\b(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)\b",
+                        re.IGNORECASE)
 # F-SPEC-26: what a block adds that something must run, and the test that
 # enters the way it will be entered.
 NEW_FILE = re.compile(r"\((?:new|nuevo|nueva)\)", re.IGNORECASE)
@@ -793,7 +825,9 @@ def main():
     if daw_receipt.approved_before_facts(repo, filename=os.path.basename(args.spec)):
         rows.append("  ·  F-SPEC-20…26 do not apply: the Spec was approved before #152")
     else:
-        facts_value, facts_report = _facts_form_and_head(args.spec, text, repo, fail, ok, rows)
+        facts_value, facts_report = _facts_form_and_head(
+            args.spec, text, repo, fail, ok, rows,
+            at=_approved_at(repo, ticket) if args.check else None)
         if facts_value == "none" or (facts_report is not None and not any(
                 e["code"] in FACTS_FORM for e in facts_report.errors)):
             _facts_citations(text, facts_report, units, is_fix, fail, ok)

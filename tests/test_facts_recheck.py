@@ -190,3 +190,34 @@ def test_c3_the_helper_refuses_to_leave_code(tmp_path, gitenv, monkeypatch, caps
     decisions.write_text("No decisions were approved outside the spec.\n", encoding="utf-8")
     why = SF.helper_refusal(repo, "CODE", "VERIFY", monkeypatch, capsys)
     assert why and "FACT-01" in why, why
+
+
+def test_c3_daw_verify_recomputes_the_spec_receipt_after_code_rewrote_a_quoted_line(
+        tmp_path, gitenv):
+    """`daw verify` re-runs `validate_spec.py --check` at the branch tip, where
+    CODE has rewritten the code the facts quote. The facts are judged where
+    they were approved, never at HEAD, so the receipt recomputes and passes."""
+    import datetime
+    repo = approved(tmp_path)
+    (repo / "app" / "main.py").write_text(SF.CODE.replace("def main(argv=None):", "def go():"),
+                                          encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "CODE rewrites the quoted line")
+    rel = os.path.relpath(SF.receipts(repo)[0], str(repo)).replace(os.sep, "/")
+    dv = _load("daw_verify_v1", "daw/scripts/daw_verify.py")
+    run = dv.Run(True)
+    dv._check_receipt(run, str(repo), "T-1", "work", "FEATURE", datetime.date.today(),
+                      os.path.basename(rel), rel)
+    rows = [c for c in run.checks if c["rule"] == "V1-receipt"]
+    assert rows and rows[0]["verdict"] == dv.PASS, run.checks
+
+
+def test_c3_the_check_still_refuses_a_fact_that_did_not_hold_at_approval(tmp_path, gitenv):
+    """Under `--check` the facts are read at the commit the record says they
+    were approved at: a fact that does not hold there still fails F-SPEC-21."""
+    repo = approved(tmp_path)
+    path = repo / "docs" / "daw" / "specs" / "spec-T-1.md"
+    path.write_text(SF.spec(SF.QUOTE_GONE), encoding="utf-8")
+    r = subprocess.run([SF.sys.executable, SF.SCRIPT, str(path), "--check", "--tier", "FEATURE",
+                        "--prd", str(repo / "docs" / "daw" / "prd" / "prd-T-1.md")],
+                       capture_output=True, text=True, cwd=str(repo))
+    assert r.returncode == 2 and "❌ F-SPEC-21" in r.stdout, r.stdout[-1500:]

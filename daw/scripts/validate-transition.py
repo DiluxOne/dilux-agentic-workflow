@@ -4375,7 +4375,8 @@ def facts_recheck_missing(root, old_state, new_state):
     On every edge forward out of CODE or VERIFY: `daw_facts.refusal`, the one
     answer `daw verify` also prints. When the merge base with the default
     branch moved since the Spec was approved, check_facts runs again on the
-    Spec at HEAD, and a fact that held then and does not now is named as
+    Spec at the new merge base (never at HEAD, whose code the branch's own
+    blocks rewrite), and a fact that held then and does not now is named as
     unverified until the Spec is corrected in PLAN and validated again. A step
     back (to PLAN, or VERIFY → CODE) is never refused: it is the way out.
     A ticket approved before #152, or with no `spec` receipt, is not asked.

@@ -293,6 +293,19 @@ def test_c2_a_mitigation_on_a_fact_that_holds_passes(tmp_path, gitenv):
     assert "✅ F-SPEC-24" in r.stdout
 
 
+def test_c2_a_heading_that_only_contains_risk_in_a_word_is_not_a_mitigation(tmp_path, gitenv):
+    """F-SPEC-24 reads a heading's whole words: "Risky inputs" is not a
+    mitigation section, and an unverified assumption a test settles may be
+    cited there."""
+    repo = make_repo(tmp_path)
+    facts = QUOTE_OK + "\n" + assume("ASSUME-01", "unverified")
+    tail = "\n## Risky inputs\n- A caller that passes argv (ASSUME-01).\n"
+    r, refused = validate(repo, spec(facts, cites="FACT-01", tests_extra=", settles ASSUME-01",
+                                     tail=tail))
+    assert not refused_by(refused, "F-SPEC-24"), r.stdout[-1500:]
+    assert "✅ F-SPEC-24" in r.stdout
+
+
 def test_c2_an_id_cited_and_not_declared_fails_naming_it(tmp_path, gitenv):
     repo = make_repo(tmp_path)
     r, refused = validate(repo, spec(QUOTE_OK, cites="FACT-01, FACT-07"))
