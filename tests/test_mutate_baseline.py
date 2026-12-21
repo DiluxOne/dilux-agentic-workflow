@@ -229,3 +229,47 @@ def test_the_kill_maps_baseline_skips_the_fast_layer_its_faults_skip(monkeypatch
     assert _baseline_asked(monkeypatch, tmp_path, "--kill-map", kill_map) is False
     assert _baseline_asked(monkeypatch, tmp_path, "--no-fast") is False
     assert _baseline_asked(monkeypatch, tmp_path) is True
+
+
+# ── The fast layer's pytest finds pytest where its caller did ────────────────
+#
+# The Test first sandbox installs pytest in `build/dx-py` and puts it on a
+# relative PYTHONPATH. The fast layer runs pytest from a copy of the tree in a
+# temporary folder, where that relative path names nothing: every run said
+# "No module named pytest" and the copy looked red on an unchanged tree.
+
+def test_the_fast_layers_pytest_gets_an_absolute_pythonpath(tmp_path, monkeypatch):
+    mutate = _mutate()
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    (tree / "tests").mkdir()
+    monkeypatch.setattr(mutate, "ROOT", str(tree))
+    here = tmp_path / "caller"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["build/dx-py", "src", str(tmp_path / "abs")]))
+    envs = []
+
+    def fake_run(argv, **kw):
+        envs.append(kw.get("env") or dict(os.environ))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    class FakePopen:
+        pid = 0
+
+        def __init__(self, *a, **kw):
+            pass
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(mutate.subprocess, "run", fake_run)
+    monkeypatch.setattr(mutate.subprocess, "Popen", FakePopen)
+    mutate.flake_check_fast(1, 1)
+    assert len(envs) == 1, envs
+    got = envs[0]["PYTHONPATH"].split(os.pathsep)
+    assert got == [str(here / "build" / "dx-py"), str(here / "src"), str(tmp_path / "abs")], got
+    assert envs[0]["COLUMNS"] == "100000"
