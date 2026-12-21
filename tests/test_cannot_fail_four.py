@@ -68,3 +68,35 @@ def test_c1_each_of_the_four_is_provoked_or_carried_with_a_reason():
         reason = reasons.get(key, "")
         assert reason and "Unjustified" not in reason, \
             "the ledger carries %r without a reason" % bad
+
+
+# The file each check exercises: the fault pinned to it has to break that file,
+# or it provokes something else and the check is still never measured.
+TARGET = {
+    "PreToolUse should block a phase jump": "daw/scripts/validate-transition.py",
+    "an installed repo still reads the retired spec-format: $CFOUT": "daw/scripts/daw_config.py",
+    "the template still writes ACs the validator cannot match on": "skills/daw-create-prd/SKILL.md",
+    "the session boot wrote a state at IDLE, which the resolver would read as a ticket":
+        "daw/scripts/session-boot.py",
+}
+
+
+def _faults():
+    return dict(mutate.MUTATIONS)
+
+
+def test_c2_each_of_the_four_is_pinned_to_a_named_fault_never_neither():
+    faults = _faults()
+    carried = ledger.read_ledger(LEDGER) or set()
+    for bad, label in PINNED.items():
+        key = ledger._key(bad)
+        in_list = label in faults
+        assert in_list or key in carried, "%r is neither provoked nor carried" % bad
+        if in_list:
+            # Provoked AND carried is the ledger's other red: an entry that can
+            # be measured now.
+            assert key not in carried, "%r has a fault and the ledger still carries it" % bad
+            probe = getattr(faults[label], "probe", None)
+            assert probe and probe[1] == TARGET[bad], \
+                "the fault %r does not break %s, the file its check runs" % (label, TARGET[bad])
+    assert len(set(PINNED.values())) == len(PINNED), "two checks pinned to one fault"
