@@ -6557,10 +6557,15 @@ def flake_check_fast(rounds, jobs):
         with tempfile.TemporaryDirectory() as tmp:
             repo = os.path.join(tmp, "daw")
             shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            # pytest cuts each FAILED line to the terminal's width, 80 columns
+            # when there is none (a CI runner, a sandbox): the error that says
+            # WHY the test went red was lost after its first words. A width no
+            # line reaches keeps it whole.
             r = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "-rfE",
                                 "-p", "no:cacheprovider"],
                                capture_output=True, text=True, cwd=repo,
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, COLUMNS="100000"))
             out = r.stdout + r.stderr
             if r.returncode != 0:
                 keep = os.path.join(tempfile.gettempdir(), "daw-flake-fast-%d.log" % n)

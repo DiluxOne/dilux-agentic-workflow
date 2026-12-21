@@ -113,9 +113,14 @@ def _tree(tmp_path, bad):
 
 
 def _flake(tree):
+    # A narrow terminal and no `CI` (a sandbox has neither a terminal nor the
+    # runner's variables): pytest cuts its FAILED lines to that width, unless
+    # `CI` or `BUILD_NUMBER` is set, and the error must still come through whole.
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "BUILD_NUMBER")}
+    env["COLUMNS"] = "40"
     return subprocess.run([sys.executable, str(tree / "scripts" / "mutate.py"),
                            "--flake-check", "3", "--fast-layer", "--jobs", "1"],
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, timeout=300, env=env)
 
 
 def test_c3_fast_layer_names_the_test_that_fails_one_run_in_three(tmp_path):
