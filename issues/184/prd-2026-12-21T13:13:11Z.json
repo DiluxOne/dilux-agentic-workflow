@@ -1,0 +1,10 @@
+{
+  "kind": "prd-seal",
+  "issue": 184,
+  "prd_sha256": "dff56201c383a18e618f6398035fff8f7bbbe89d2ae037186e1b7f5c551c5b0d",
+  "prd": "### Problem\n\n- The ledger could not be read while the kill map's shards were cut at 75 minutes (#181). Since #178 changed the shard plan, they finish, and the ledger compares for real for the first time since 2026-12-17.\n- Four checks can never fail under any fault of the list, and the ledger does not say why. A check that cannot fail protects nothing, and nobody knew.\n- The job is red on `main`, so every open pull request inherits it.\n\n### Scope\n\n- **Each of the four fires or is explained.** A fault in `MUTATIONS` makes each check fire, or the ledger carries it with the reason no fault can.\n- **The ledger passes on `main`.** With the four handled, `kill_map_ledger.py` names no check that is neither provoked nor carried.\n\n### Out of scope\n\n- The other 14 checks that did not fire and the ledger already carries.\n- The shard plan and the kill map's time (#181 and #178).\n- Changing what the four checks verify.\n\n### Acceptance criteria\n\n- C1: Given the suite and the faults of this pull request, when the `mutations` run of the pull request ends, then \"does the ledger still describe the suite?\" passes, and the pull request links the run.\n- C2: Given each of the four checks named above, when the kill map runs, then a fault in `MUTATIONS` makes it fire, or `docs/CHECKS-THAT-CANNOT-FAIL.md` carries it with a reason.\n- C3: Given a check that a fault makes fire, when that fault is applied, then `verify_install.sh` reports that check's `bad` line.\n- C4: Given the suite, when it runs, then each rule has a mutation that the suite catches, with no network and no paid model.\n\n### Criticality\n\nNormal",
+  "accepted_by": "soydiloreto",
+  "at": "2026-12-21T13:13:11Z",
+  "policy": "DiluxOne/.github@48a41305bd250fe2561d64f3764b1876d7648718",
+  "how": "own-bug"
+}
