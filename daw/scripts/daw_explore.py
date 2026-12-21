@@ -278,6 +278,10 @@ def approve(root, numbers, out=None, err=None):
             raise Refused("ticket %d (%s) could not be created: %s%s" % (
                 n, e["title"], why, ("; created before it: %s" % ", ".join(made))
                 if made else "; nothing was created"))
+        except BaseException:
+            if made:
+                save(root, entries)          # an error nobody planned for keeps the marks too
+            raise
         e["created"] = got["id"]
         made.append(got["id"])
     clear(root)

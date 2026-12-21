@@ -212,6 +212,33 @@ def test_c2_a_rerun_after_the_issue_was_opened_opens_no_second_issue(tmp_path, e
     assert daw_explore.load(str(repo)) is None
 
 
+def test_c2_an_unexpected_error_mid_approve_keeps_what_was_created_marked(
+        tmp_path, env, monkeypatch):
+    """The first ticket was created, the second met an error nobody expected
+    (a KeyboardInterrupt, a bug): the first stays marked, so the rerun never
+    creates it twice."""
+    import daw_explore
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    assert propose(tmp_path, repo, [entry("dark mode"), entry("light mode")]).returncode == 0
+    asked = []
+
+    def new(root, tier, title, issue=None, err=None, notes=None):
+        asked.append(title)
+        if len(asked) == 2:
+            raise RuntimeError("an error nobody planned for")
+        return {"id": "FEAT-%d" % len(asked), "path": "daw/tickets/FEAT-1.md", "issue": None}
+
+    monkeypatch.setattr(daw_tickets, "new", new)
+    with pytest.raises(RuntimeError):
+        daw_explore.approve(str(repo), [1, 2])
+    kept = daw_explore.load(str(repo))
+    assert kept[0].get("created") == "FEAT-1" and not kept[1].get("created")
+    with pytest.raises(daw_explore.Refused, match="already created"):
+        daw_explore.approve(str(repo), [1])
+
+
 def test_c2_a_new_proposal_names_no_issue_already_opened(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
@@ -325,6 +352,28 @@ def test_c3_daw_new_refuses_notes_from_outside_the_checkout(tmp_path, env):
     r = daw(repo, "new", "--tier", "FIX", "--title", "through a link", "--notes", str(link))
     assert r.returncode == 2 and "outside this checkout" in r.stderr, r.stderr
     assert records(origin) == []
+
+
+def test_c3_daw_new_refuses_notes_from_git_metadata_or_an_ignored_file(tmp_path, env):
+    """Inside the checkout is not enough: `.git/` (its config, a remote's
+    credentials) and a gitignored file (a `.env`) are what a repository keeps
+    unpublished, and the notes are published to every clone. The scratch of
+    `/daw-explore`, `.daw-work/`, is ignored too and stays taken."""
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "project")
+    (repo / ".gitignore").write_text(".env\n.daw-work/\n")
+    (repo / ".env").write_text("TOKEN=not-for-the-registry\n")
+    for bad, why in ((repo / ".git" / "config", ".git"), (repo / ".env", "ignored")):
+        r = daw(repo, "new", "--tier", "FIX", "--title", "leak", "--notes", str(bad))
+        assert r.returncode == 2 and why in r.stderr, r.stderr
+        assert records(origin) == []
+    scratch = repo / ".daw-work" / "explore"
+    scratch.mkdir(parents=True)
+    (scratch / "notes.md").write_text("# kept while we talked\n")
+    r = daw(repo, "new", "--tier", "FIX", "--title", "noted",
+            "--notes", str(scratch / "notes.md"))
+    assert r.returncode == 0, r.stderr
+    assert git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001"))) == "# kept while we talked"
 
 
 def test_c3_daw_new_reads_its_notes_without_importing_daw_explore():

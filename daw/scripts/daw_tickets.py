@@ -908,6 +908,29 @@ def inside_checkout(root, path):
     return os.path.commonpath([top, where]) == top and where != top
 
 
+def unpublished(root, path):
+    """Why a file of the checkout is not for the registry branch, or None.
+    `.git/` (the config, a remote's credentials) and a gitignored file (a
+    `.env`) are what the repository keeps out of every clone; the notes go to
+    every clone. `.daw-work/`, ignored too, is the pipeline's scratch, where
+    `/daw-explore` keeps its notes, and stays taken."""
+    where = os.path.realpath(path)
+    for flag in ("--absolute-git-dir", "--git-common-dir"):
+        code, gd, _ = _git(root, "rev-parse", "--path-format=absolute", flag)
+        gd = os.path.realpath(gd.strip()) if code == 0 and gd.strip() else None
+        if gd and os.path.commonpath([gd, where]) == gd:
+            return "it is in the repository's .git directory"
+    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
+    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
+    rel = os.path.relpath(where, top)
+    if rel.split(os.sep, 1)[0] == ".daw-work":
+        return None
+    code, _, _ = _git(root, "check-ignore", "-q", "--no-index", "--", where)
+    if code == 0:
+        return "it is ignored by git, so the repository keeps it unpublished"
+    return None
+
+
 def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None):
     """`daw new`: exit 0 with the ID, or 2 with the reason."""
     out = out or sys.stdout
@@ -918,6 +941,10 @@ def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None)
             if not inside_checkout(root, notes_file):
                 raise Failed("--notes: %s is outside this checkout; the notes are pushed to "
                              "the registry branch, so name a file of the repository" % notes_file)
+            why = unpublished(root, notes_file)
+            if why:
+                raise Failed("--notes: %s is not for the registry branch: %s; name a tracked "
+                             "file, or one in .daw-work/" % (notes_file, why))
             notes = read_text(notes_file, "--notes")
         got = new(root, tier, title, issue, err=err, notes=notes)
     except (Failed, Invalid) as why:
