@@ -11,7 +11,23 @@ mutation list (#130):
   --plan            how many shards, as `$GITHUB_OUTPUT` lines
                     (`suite-shards=[1,…,N]`, `suite-count=N`)
   --slice I/N       the units shard I of N runs, in the suite's order
-  --cover REPORT…   every unit ran in exactly one shard, with its pinned count
+  --cover REPORT…   every unit ran in exactly one shard, with its pinned count,
+                    every test file and guard in exactly one part; a shard past
+                    two thirds of its limit is a `::warning::`, never a failure
+
+The two checks that outgrew a shard run in parts, units of their own (#173):
+
+  --tests I/P               the test files of part I of `tests/`
+  --run-tests I/P           run them with pytest (`--record FILE`: what ran)
+  --guards I/M -- ARGS…     run part I of the guards the suite hands on stdin
+  --measure --run URL R…    `suite_costs.txt` from a run's macOS reports
+
+The units are weighed in minutes, measured on macOS and kept in
+`suite_costs.txt`; a unit with no measured cost takes what its checks cost
+today, and is named on stderr. Every weight is a whole number of thousandths
+of a minute: a sum of floats differs between Python versions (3.12 sums with
+compensation, 3.11 does not), and a tie the plan breaks one way on one Python
+and the other way on another runs a split the gate refuses.
 
 Always asked of the whole table, so a pull request runs in the shards main
 runs, and a shard's slice is the same on every machine.
@@ -23,14 +39,30 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
+import traceback
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
 
 # What a check costs, measured: the whole suite took 13–14 minutes on a macOS
 # runner for 734 checks with the steps that are not the suite on top, about a
-# minute and a half per hundred checks once those left the job.
+# minute and a half per hundred checks once those left the job. It is what a
+# unit costs today, and a unit with no measured cost never costs less (#173).
 MINUTES_PER_CHECK = 1.5 / 100
+# The plan's unit of weight: a thousandth of a minute, so every weight is an
+# int and every sum the same on every Python (#173).
+MILLI = 1000
+
+
+def milli(minutes):
+    """`minutes` as a whole number of thousandths of a minute."""
+    return int(round(minutes * MILLI))
+
+
+MILLI_PER_CHECK = milli(MINUTES_PER_CHECK)
 # What every shard pays before its first check: the checkout, Python, Node, the
 # Claude CLI and pyyaml, and the fixtures a unit builds on first use.
 PREFLIGHT_MINUTES = 2.5
@@ -41,6 +73,21 @@ SHARD_TARGET_MINUTES = 6
 # GitHub starts at most 256 jobs from a matrix, and the shard matrix runs over
 # two systems and two Pythons.
 MAX_SHARDS = 256 // 4
+# The shard job's `timeout-minutes` in verify.yml (a test keeps them equal), and
+# the share of it past which the gate says so, naming the shard, its slowest
+# unit and their times, without failing (#173).
+JOB_LIMIT_MINUTES = 15
+WARN_FRACTION = 2 / 3
+# What a test file or a guard costs when nothing of its kind was measured.
+UNMEASURED_ITEM_MINUTES = 0.5
+# The measured costs, beside the suite: `run <url>`, then `unit <id> <minutes>`,
+# `test <path> <minutes>` and `guard <name> <minutes>` (#173).
+COSTS_NAME = "suite_costs.txt"
+# A test path or a guard name reaches a `::warning::` line and pytest's argument
+# list: nothing that could carry a newline, `::` or an option.
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+PART_UNIT = re.compile(r"^(tests|guards)-([1-9][0-9]*)$")
+GUARD_MARK = re.compile(r"^# ── guard: (\S+) ──$", re.M)
 
 
 def units(suite=SUITE):
@@ -76,39 +123,185 @@ def units(suite=SUITE):
     return out
 
 
-def estimate(checks):
-    """Minutes a shard of `checks` checks takes, its preflight included."""
-    return PREFLIGHT_MINUTES + checks * MINUTES_PER_CHECK
+# ── Costs: measured minutes, and the estimate when there is none (#173) ──────
+
+def read_costs(suite=SUITE):
+    """{"run": url, "unit": {id: w}, "test": {path: w}, "guard": {name: w}}
+    from `suite_costs.txt` beside the suite, each weight `w` in thousandths of
+    a minute (an int); empty when there is no file."""
+    costs = {"run": None, "unit": {}, "test": {}, "guard": {}}
+    path = os.path.join(os.path.dirname(os.path.abspath(suite)), COSTS_NAME)
+    if not os.path.isfile(path):
+        return costs
+    with open(path, encoding="utf-8") as fh:
+        for no, raw in enumerate(fh, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if parts[0] == "run" and len(parts) == 2:
+                costs["run"] = parts[1]
+                continue
+            if parts[0] in ("unit", "test", "guard") and len(parts) == 3 \
+                    and SAFE_NAME.match(parts[1]):
+                try:
+                    minutes = float(parts[2])
+                except ValueError:
+                    minutes = -1
+                if minutes >= 0:
+                    costs[parts[0]][parts[1]] = milli(minutes)
+                    continue
+            raise SystemExit("%s:%d: %r is not `run <url>`, or `unit|test|guard <name> <minutes>`"
+                             % (path, no, raw.rstrip("\n")))
+    return costs
 
 
-def assign(table, n):
-    """The units of each of `n` shards: the heaviest unit first into the
-    lightest shard (the lowest-numbered on a tie), each shard in the suite's
-    order. Deterministic: the same table gives the same shards everywhere."""
-    order = {u: i for i, (u, _) in enumerate(table)}
-    shards = [[] for _ in range(n)]
+def item_cost(kind, name, costs, notes):
+    """What one test file or guard weighs, in thousandths of a minute: measured,
+    or the largest measured cost of its kind (a fixed half minute when none
+    is), named in `notes`."""
+    if name in costs[kind]:
+        return costs[kind][name]
+    known = costs[kind].values()
+    weight = max(known) if known else milli(UNMEASURED_ITEM_MINUTES)
+    notes.append("%s %s has no measured cost: it takes %.2f minutes" % (kind, name, weight / MILLI))
+    return weight
+
+
+def greedy(items, n):
+    """`items` [(name, weight)] in their order, into `n` lists: the heaviest
+    first into the lightest list (the lowest-numbered on a tie), each list in
+    the items' order. Deterministic: the same items give the same lists."""
+    order = {name: i for i, (name, _) in enumerate(items)}
+    out = [[] for _ in range(n)]
     load = [0] * n
-    for uid, pin in sorted(table, key=lambda u: (-u[1], order[u[0]])):
+    for name, weight in sorted(items, key=lambda it: (-it[1], order[it[0]])):
         k = min(range(n), key=lambda i: (load[i], i))
-        shards[k].append(uid)
-        load[k] += pin
-    return [sorted(s, key=order.get) for s in shards]
+        out[k].append(name)
+        load[k] += weight
+    return [sorted(s, key=order.get) for s in out]
 
 
-def loads(table, n):
-    pins = dict(table)
-    return [sum(pins[u] for u in s) for s in assign(table, n)]
+def test_files(suite=SUITE):
+    """Every file pytest collects by default under `tests/` beside the suite's
+    tree (`test_*.py` and `*_test.py`, at any depth), as `tests/…` paths, sorted.
+    Nobody lists them: a new file is in a part the moment it exists (#173)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(suite)))
+    top = os.path.join(root, "tests")
+    found = []
+    for dirpath, dirnames, filenames in os.walk(top):
+        dirnames[:] = sorted(d for d in dirnames
+                             if not d.startswith((".", "_")) and d not in (
+                                 "build", "dist", "node_modules", "venv", "CVS", "{arch}")
+                             and not d.endswith(".egg"))
+        for f in filenames:
+            if f.endswith(".py") and (f.startswith("test_") or f.endswith("_test.py")):
+                rel = os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/")
+                if not SAFE_NAME.match(rel):
+                    raise SystemExit("%s: a test file whose name is not [A-Za-z0-9_./-]+ "
+                                     "cannot be handed to a part" % rel)
+                found.append(rel)
+    return sorted(found)
 
 
-def plan(table):
+def guard_names(text):
+    """The guards of a heredoc, in their order, from its `# ── guard: <name> ──`
+    markers."""
+    names = GUARD_MARK.findall(text)
+    for name in names:
+        if not SAFE_NAME.match(name):
+            raise SystemExit("guard %r: a guard's name is [A-Za-z0-9_./-]+" % name)
+    dup = sorted({g for g in names if names.count(g) > 1})
+    if dup:
+        raise SystemExit("guards named twice: %s" % ", ".join(dup))
+    return names
+
+
+def part_count(table, kind):
+    """How many parts of `kind` (`tests` or `guards`) the table declares."""
+    return sum(1 for u, _ in table if PART_UNIT.match(u) and PART_UNIT.match(u).group(1) == kind)
+
+
+def parts_of(kind, names, count, costs, notes):
+    """The items of each of `count` parts of `kind` (`test` or `guard`)."""
+    if count < 1:
+        return []
+    return greedy([(n, item_cost(kind, n, costs, notes)) for n in names], count)
+
+
+def unit_weights(table, suite=SUITE, notes=None):
+    """{unit: thousandths of a minute, an int}. A measured unit costs what it
+    was measured at; one with no measured cost takes what its checks cost today,
+    `pins × MILLI_PER_CHECK`,
+    and is named in `notes`; a part of `tests/` or of the guards costs the sum of
+    its items, never less than its checks cost today."""
+    notes = [] if notes is None else notes
+    costs = read_costs(suite)
+    weights = {}
+    parts = {}
+    for kind, names in (("tests", lambda: test_files(suite)),
+                        ("guards", lambda: guard_names(open(suite, encoding="utf-8").read()))):
+        n = part_count(table, kind)
+        if n:
+            parts[kind] = parts_of(kind[:-1], names(), n, costs, notes)
+    for uid, pin in table:
+        today = pin * MILLI_PER_CHECK
+        m = PART_UNIT.match(uid)
+        if m and m.group(1) in parts and int(m.group(2)) <= len(parts[m.group(1)]):
+            kind = m.group(1)[:-1]
+            items = parts[m.group(1)][int(m.group(2)) - 1]
+            weights[uid] = max(today, sum(item_cost(kind, i, costs, []) for i in items))
+        elif uid in costs["unit"]:
+            weights[uid] = costs["unit"][uid]
+        else:
+            weights[uid] = today
+            notes.append("unit %s has no measured cost: it takes the estimate, %.2f minutes "
+                         "(%d checks)" % (uid, today / MILLI, pin))
+    return weights
+
+
+def part_items(table, suite=SUITE):
+    """{tests-I or guards-I: the test files or the guards that part runs}."""
+    costs, out = read_costs(suite), {}
+    for kind, names in (("tests", lambda: test_files(suite)),
+                        ("guards", lambda: guard_names(open(suite, encoding="utf-8").read()))):
+        n = part_count(table, kind)
+        for i, items in enumerate(parts_of(kind[:-1], names(), n, costs, []) if n else [], 1):
+            out["%s-%d" % (kind, i)] = items
+    return out
+
+
+def estimate(load):
+    """Minutes a shard whose units weigh `load` thousandths takes, its
+    preflight included."""
+    return (milli(PREFLIGHT_MINUTES) + load) / MILLI
+
+
+def assign(table, n, weights=None, suite=SUITE):
+    """The units of each of `n` shards, by their minutes: the heaviest unit first
+    into the lightest shard (the lowest-numbered on a tie), each shard in the
+    suite's order."""
+    w = weights if weights is not None else unit_weights(table, suite)
+    return greedy([(u, w[u]) for u, _ in table], n)
+
+
+def loads(table, n, weights=None, suite=SUITE):
+    """The thousandths of a minute of units each of `n` shards runs."""
+    w = weights if weights is not None else unit_weights(table, suite)
+    return [sum(w[u] for u in s) for s in assign(table, n, w)]
+
+
+def plan(table, weights=None, suite=SUITE):
     """The fewest shards whose heaviest one stays under the target time."""
+    w = weights if weights is not None else unit_weights(table, suite)
     for n in range(1, MAX_SHARDS + 1):
-        if estimate(max(loads(table, n))) <= SHARD_TARGET_MINUTES:
+        # In thousandths, as ints: the same answer on every Python.
+        if milli(PREFLIGHT_MINUTES) + max(loads(table, n, w)) <= SHARD_TARGET_MINUTES * MILLI:
             return n
-    heaviest = max(table, key=lambda u: u[1])
+    heaviest = max(table, key=lambda u: w[u[0]])
     raise SystemExit("no plan of at most %d shards keeps every shard under %d minutes: unit %s "
-                     "alone owes %d checks. Split the unit." % (
-                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0], heaviest[1]))
+                     "alone takes %.1f minutes. Split the unit." % (
+                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0], w[heaviest[0]] / MILLI))
 
 
 def parse_shard(spec):
@@ -123,44 +316,86 @@ def parse_shard(spec):
 
 
 def read_report(path):
-    """(shard spec, [(unit, count)]) from a report `verify_install.sh --report` wrote."""
-    shard, ran = None, None
+    """{"shard", "units ran", "unit seconds", "tests ran", "test seconds",
+    "guards ran", "job seconds"} from a report `verify_install.sh --report`
+    wrote. A key written more than once (a whole run writes a line per part)
+    adds up; `units ran` keeps its order."""
+    rep = {"shard": None, "units ran": None, "unit seconds": {}, "tests ran": {},
+           "test seconds": {}, "guards ran": {}, "job seconds": None}
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             key, _, value = line.partition(":")
             if key == "shard":
-                shard = value.strip()
-            elif key == "units ran":
-                ran = []
+                rep["shard"] = value.strip()
+            elif key == "job seconds":
+                try:
+                    rep["job seconds"] = float(value.strip())
+                except ValueError:
+                    raise SystemExit("%s: job seconds %r is not a number" % (path, value.strip()))
+            elif key in ("units ran", "unit seconds", "tests ran", "test seconds", "guards ran"):
+                pairs = []
                 for item in value.split():
-                    uid, _, count = item.partition("=")
-                    if not count.isdigit():
-                        raise SystemExit("%s: %r is not unit=count" % (path, item))
-                    ran.append((uid, int(count)))
-    if shard is None or ran is None:
+                    name, _, count = item.partition("=")
+                    try:
+                        number = float(count) if key != "units ran" else int(count)
+                    except ValueError:
+                        number = None
+                    if number is None or number < 0 or not SAFE_NAME.match(name):
+                        raise SystemExit("%s: %r is not name=number in `%s:`" % (path, item, key))
+                    pairs.append((name, number))
+                if key == "units ran":
+                    rep[key] = (rep[key] or []) + pairs
+                else:
+                    for name, number in pairs:
+                        if key == "tests ran" and name in rep[key]:
+                            raise SystemExit("%s: test file %s is reported twice" % (path, name))
+                        rep[key][name] = rep[key].get(name, 0) + number
+    if rep["shard"] is None or rep["units ran"] is None:
         raise SystemExit("%s is not a suite report (no `shard:` or `units ran:` line)" % path)
-    return shard, ran
+    return rep
 
 
-def cover(table, reports):
-    """Every unit ran in exactly one report, with its pinned count, and every
-    shard ran the slice the table assigns it. Returns the problems found."""
+def items_cover(kind, expected, ran_in, problems):
+    """Every item of `expected` ran in exactly one report, and nothing else did."""
+    for name in expected:
+        where = ran_in.get(name, [])
+        if not where:
+            problems.append("%s %s ran in no part" % (kind, name))
+        elif len(where) > 1:
+            problems.append("%s %s ran in %d parts (%s)" % (kind, name, len(where), ", ".join(where)))
+    for name in sorted(set(ran_in) - set(expected)):
+        problems.append("%s %s ran, and the tree has no such %s" % (kind, name, kind))
+
+
+def cover(table, reports, suite=SUITE, warnings=None):
+    """Every unit ran in exactly one report, with its pinned count, every shard
+    ran the slice the table assigns it, and every test file of `tests/` and
+    every guard ran in exactly one part (#173). Returns the problems found; a
+    shard past two thirds of its limit goes to `warnings`, never to them."""
+    warnings = [] if warnings is None else warnings
     pins = dict(table)
+    weights = unit_weights(table, suite)
     seen, problems, shards = {}, [], {}
+    tests_in, guards_in = {}, {}
     for path in reports:
         if not os.path.isfile(path):
             problems.append("%s: no such report" % path)
             continue
-        shard, ran = read_report(path)
+        rep = read_report(path)
+        shard, ran = rep["shard"], rep["units ran"]
         print("%s (%s): %s" % (path, shard, " ".join("%s=%d" % r for r in ran)))
         if shard != "whole":
             i, n = parse_shard(shard)
             if shard in shards:
                 problems.append("shard %s reported twice (%s and %s)" % (shard, shards[shard], path))
             shards[shard] = path
-            want = assign(table, n)[i - 1]
+            want = assign(table, n, weights)[i - 1]
             got = [u for u, _ in ran]
-            if got != want:
+            # The same units, in any order: the plan lists a shard's units in
+            # the table's order, where the parts come last, and the suite runs
+            # them in its own, where they sit in the middle. A unit missing,
+            # extra or run twice still differs.
+            if sorted(got) != sorted(want):
                 problems.append("shard %s ran %s, and the plan assigns it %s"
                                 % (shard, " ".join(got) or "nothing", " ".join(want)))
         for uid, count in ran:
@@ -173,34 +408,217 @@ def cover(table, reports):
             if count != pins[uid]:
                 problems.append("unit %s ran %d checks and is pinned to %d (%s)"
                                 % (uid, count, pins[uid], path))
+        for name, count in rep["tests ran"].items():
+            tests_in.setdefault(name, []).append(path)
+            if count < 1:
+                problems.append("test file %s ran no test (%s)" % (name, path))
+        for name in rep["guards ran"]:
+            guards_in.setdefault(name, []).append(path)
+        warn_slow(shard, rep, warnings)
     counts = {s.split("/")[1] for s in shards}
     if len(counts) > 1:
         problems.append("the reports come from plans of different sizes: %s" % ", ".join(sorted(counts)))
     for uid, _ in table:
         if uid not in seen:
             problems.append("unit %s ran in no shard" % uid)
+    if part_count(table, "tests"):
+        items_cover("test file", test_files(suite), tests_in, problems)
+    if part_count(table, "guards"):
+        items_cover("guard", guard_names(open(suite, encoding="utf-8").read()), guards_in, problems)
     return problems
 
 
+def warn_slow(shard, rep, warnings):
+    """A shard that took more than two thirds of the job's limit, named with its
+    slowest unit and their times. A warning: the run does not fail for it."""
+    took = rep["job seconds"]
+    # A whole run (`make pre-pr`) is no job of the matrix, and has no limit.
+    if shard == "whole" or took is None or took <= JOB_LIMIT_MINUTES * 60 * WARN_FRACTION:
+        return
+    slow = max(rep["unit seconds"].items(), key=lambda kv: kv[1], default=("none", 0))
+    warnings.append("shard %s took %dm%02ds, more than two thirds of the %d-minute limit; its "
+                    "slowest unit is %s (%dm%02ds)" % (
+                        shard, took // 60, took % 60, JOB_LIMIT_MINUTES,
+                        slow[0], slow[1] // 60, slow[1] % 60))
+
+
+def measure(run, reports):
+    """`suite_costs.txt` from the reports of one run: each item's minutes, the
+    slower of the reports that ran it (the two Pythons of one system)."""
+    if not SAFE_NAME.match(run.replace(":", "_")):
+        raise SystemExit("--run %r: a URL of letters, digits and [_./:-]" % run)
+    worst = {"unit": {}, "test": {}, "guard": {}}
+    for path in reports:
+        rep = read_report(path)
+        for kind, key in (("unit", "unit seconds"), ("test", "test seconds"),
+                          ("guard", "guards ran")):
+            for name, secs in rep[key].items():
+                if kind == "unit" and PART_UNIT.match(name):
+                    continue
+                worst[kind][name] = max(worst[kind].get(name, 0), secs)
+    lines = ["# The suite's costs in minutes, measured on macOS (suite_shards.py --measure).",
+             "run %s" % run]
+    for kind in ("unit", "test", "guard"):
+        for name in sorted(worst[kind]):
+            lines.append("%s %s %.2f" % (kind, name, worst[kind][name] / 60))
+    return "\n".join(lines) + "\n"
+
+
+# ── The parts, as the suite runs them (#173) ─────────────────────────────────
+
+def run_tests(spec, suite, record):
+    """Run part I of P of `tests/` with pytest, its files as an argument list,
+    and append what ran to `record`. 0 when no test failed or errored and every
+    file of the part reported at least one test. A skipped test counts as
+    reported: a file that skips at module level where its tool is missing
+    (`tests/test_manifests_agree.py` without DiluxOne/.github) passes, as it
+    did in the one pytest run; a file pytest collected nothing from fails."""
+    i, p = parse_shard(spec)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(suite)))
+    files = parts_of("test", test_files(suite), p, read_costs(suite), [])[i - 1]
+    if not files:
+        print("part %s of tests/ holds no test file" % spec)
+        return 1
+    # pytest runs from the tree's root: a relative PYTHONPATH (where pytest
+    # itself may be installed) is made absolute first, or it points nowhere.
+    env = dict(os.environ)
+    if env.get("PYTHONPATH"):
+        env["PYTHONPATH"] = os.pathsep.join(os.path.abspath(p) if p else p
+                                            for p in env["PYTHONPATH"].split(os.pathsep))
+    with tempfile.TemporaryDirectory(dir=os.environ.get("WORK") or None) as tmp:
+        xml = os.path.join(tmp, "junit.xml")
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                            "--rootdir", root, "-o", "junit_family=xunit1", "--junitxml", xml,
+                            "--", *files], cwd=root, capture_output=True, text=True, env=env)
+        unreadable = None
+        try:
+            cases = list(ET.parse(xml).iter("testcase")) if os.path.isfile(xml) else []
+        except ET.ParseError as err:
+            cases, unreadable = [], err
+    sys.stdout.write(r.stdout + r.stderr)
+    if unreadable is not None:
+        # A JUnit file cut short (pytest killed or crashed) says nothing of what ran.
+        print("part %s of tests/: pytest's JUnit file is unreadable (%s)" % (spec, unreadable))
+        return 1
+    ran, secs, bad = {f: 0 for f in files}, {f: 0.0 for f in files}, 0
+    if cases:
+        for case in cases:
+            name = (case.get("file") or "").replace(os.sep, "/")
+            if name not in ran:
+                continue
+            secs[name] += float(case.get("time") or 0)
+            if case.find("failure") is not None or case.find("error") is not None:
+                bad += 1
+            else:
+                # Passed or skipped: pytest reported the file, so it ran.
+                ran[name] += 1
+    if record:
+        with open(record, "a", encoding="utf-8") as fh:
+            fh.write("tests ran: %s\n" % " ".join("%s=%d" % (f, ran[f]) for f in files))
+            fh.write("test seconds: %s\n" % " ".join("%s=%.1f" % (f, secs[f]) for f in files))
+    empty = [f for f in files if ran[f] < 1]
+    for f in empty:
+        print("%s ran no test in part %s" % (f, spec))
+    print("part %s of tests/ ran %d tests in %d files" % (spec, sum(ran.values()), len(files)))
+    # pytest exits 5 when it collected no test: a part whose files all skip at
+    # module level. Each of them reported its skip, so nothing went unrun.
+    passed = r.returncode == 0 or (r.returncode == 5 and bool(cases))
+    return 0 if passed and not bad and not empty else 1
+
+
+def run_guards(spec, suite, record, argv, source):
+    """Run part I of M of the guards in `source`: the text before the first
+    marker, then the guards of the part, in their order, in one namespace, as
+    `python3 - ARGV` ran the whole heredoc. Appends their seconds to `record`."""
+    i, m = parse_shard(spec)
+    pieces = GUARD_MARK.split(source)
+    preamble, names, bodies = pieces[0], pieces[1::2], pieces[2::2]
+    guard_names(source)
+    if not names:
+        print("the guards carry no `# ── guard: <name> ──` marker")
+        return 1
+    mine = parts_of("guard", names, m, read_costs(suite), [])[i - 1]
+    if not mine:
+        print("part %s of the guards holds no guard" % spec)
+        return 1
+    sys.argv = ["-"] + list(argv)
+    ns = {"__name__": "__main__", "__builtins__": __builtins__}
+    took = []
+    try:
+        exec(compile(preamble, "<guards: preamble>", "exec"), ns)
+        for name, body in zip(names, bodies):
+            if name not in mine:
+                continue
+            t0 = time.time()
+            # The marker's line stays a line, so a traceback names the line of the heredoc.
+            exec(compile("\n" * (preamble.count("\n") + 1) + body, "<guard: %s>" % name, "exec"), ns)
+            took.append((name, time.time() - t0))
+    except Exception:
+        traceback.print_exc()
+        return 1
+    finally:
+        if record:
+            with open(record, "a", encoding="utf-8") as fh:
+                fh.write("guards ran: %s\n" % " ".join("%s=%.1f" % t for t in took))
+    print("guards ran: %s" % " ".join("%s=%.1f" % t for t in took))
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    rest = []
+    if "--" in argv:
+        rest = argv[argv.index("--") + 1:]
+        argv = argv[:argv.index("--")]
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--suite", default=SUITE, help="the suite whose units to plan (its totals are the suite_totals.py beside it)")
+    ap.add_argument("--record", help="with --run-tests or --guards: the file to append what ran to")
+    ap.add_argument("--run", help="with --measure: the run the reports come from")
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--plan", action="store_true", help="print the shard count for $GITHUB_OUTPUT")
     what.add_argument("--slice", metavar="I/N", help="print the units shard I of N runs")
     what.add_argument("--cover", nargs="+", metavar="REPORT", help="check the shards' reports add up")
+    what.add_argument("--tests", metavar="I/P", help="print the test files of part I of P")
+    what.add_argument("--run-tests", metavar="I/P", help="run part I of P of tests/ with pytest")
+    what.add_argument("--guards", metavar="I/M", help="run part I of M of the guards read on stdin")
+    what.add_argument("--measure", action="store_true", help="print suite_costs.txt from the macOS reports named after it")
+    ap.add_argument("reports", nargs="*", metavar="REPORT", help="with --measure: the reports")
     args = ap.parse_args(argv)
+    if args.reports and not args.measure:
+        ap.error("unexpected arguments: %s" % " ".join(args.reports))
+    if args.tests:
+        i, p = parse_shard(args.tests)
+        print("\n".join(parts_of("test", test_files(args.suite), p, read_costs(args.suite), [])[i - 1]))
+        return 0
+    if args.run_tests:
+        return run_tests(args.run_tests, args.suite, args.record)
+    if args.guards:
+        return run_guards(args.guards, args.suite, args.record, rest, sys.stdin.read())
+    if args.measure:
+        if not args.run or not args.reports:
+            ap.error("--measure needs --run <url> and the reports")
+        sys.stdout.write(measure(args.run, args.reports))
+        return 0
     table = units(args.suite)
+    notes = []
+    weights = unit_weights(table, args.suite, notes)
+    if args.plan or args.slice:
+        # stderr: stdout is `$GITHUB_OUTPUT`, and a name is never an output line.
+        for note in notes:
+            print("suite_shards.py: %s" % note, file=sys.stderr)
     if args.plan:
-        n = plan(table)
+        n = plan(table, weights)
         print("suite-shards=%s" % json.dumps(list(range(1, n + 1)), separators=(",", ":")))
         print("suite-count=%d" % n)
         return 0
     if args.slice:
         i, n = parse_shard(args.slice)
-        print(" ".join(assign(table, n)[i - 1]))
+        print(" ".join(assign(table, n, weights)[i - 1]))
         return 0
-    problems = cover(table, args.cover)
+    warnings = []
+    problems = cover(table, args.cover, args.suite, warnings)
+    for w in warnings:
+        print("::warning::%s" % w)
     for p in problems:
         print("✗ %s" % p)
     if problems:
