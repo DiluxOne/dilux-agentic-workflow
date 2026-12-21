@@ -213,7 +213,10 @@ WIDENS_PERMISSION = ".github/workflows/x.yml: job a gets contents: write it did 
 WIDENS_SECRET = ".github/workflows/x.yml: job a reads or passes secrets.X"
 
 # #1391's cases that stay a person's: (the path it changes, what
-# no-widening.py reads in it, what the engine's reason names).
+# no-widening.py reads in it, what the engine's reason names). A `security`
+# issue is not one of them: with its evidence it merges on its own in a
+# product (#1391, docs/model.md, G7), so it is a C3 case, and C4 holds it
+# without that evidence (the maintainer's answer on #186, 2026-12-21).
 PERSONS = {
     "autonomy-yml": (".github/autonomy.yml", (), "Rules: .github/autonomy.yml: it changes the engine's controls"),
     "review-policy-yml": (".github/review-policy.yml", (), "Rules: .github/review-policy.yml: it changes the engine's controls"),
