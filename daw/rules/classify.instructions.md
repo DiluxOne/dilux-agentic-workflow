@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.21.0
+version: 2.22.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -119,8 +119,8 @@ whether a project should run a linter is not DAW's call.
 **What IS gated is that it ran.** Land what the skill found — or the line
 `Nothing to report: the context file matches the repo.` — in
 `.daw-work/context-check-<ID>.md`, where `<ID>` is the ticket this classification names. The
-`CLASSIFY → DEFINE` edge refuses to open without that file (DISCOVERY and FREE are exempt — neither
-runs stack commands, so there is nothing for the comparison to protect): this step was skipped, silently, on two
+`CLASSIFY → DEFINE` edge refuses to open without that file (FREE is exempt — it
+runs no stack commands, so there is nothing for the comparison to protect): this step was skipped, silently, on two
 measured general runs, and a step only prose orders is a step the least obedient model decides
 about. The file does not prove the comparison was good — it makes skipping it a deliberate act
 that leaves no file where the record demands one.
@@ -278,18 +278,21 @@ Meets ANY of these criteria:
 - Requires a data migration
 - Examples: a new endpoint, a new page, a module refactor, integrating an external service
 
-### DISCOVERY
-Meets ANY of these criteria:
+### An idea, not a change: `/daw-explore`, and no ticket
+When the request is to **think** about something rather than to change it, it is not a tier:
 - The user wants to explore an idea without implementing code yet
-- The PM or user wants functionality defined at a high level
-- PRDs need to be created for a new project or product
-- The request is vague/broad and needs refining before it becomes executable tickets
-- The goal is to plan how to split a large project into implementable features
+- The request is vague or broad and needs refining before it becomes tickets
+- The goal is to plan how to split a large project into implementable pieces
 - Examples: "I want to build a marketplace", "I need to define the features of a CRM", "I have this
-  idea and want to turn it into PRDs", "the PM wants the requirements for X documented"
+  idea and want to think it through"
 
-**Difference from FEATURE:** FEATURE will implement code. DISCOVERY only produces documentation
-(concept + PRDs). DISCOVERY's PRDs can later be executed as individual FEATURE tickets.
+Offer `/daw-explore` and **create no ticket**: no `daw new`, no branch, no state. The conversation
+ends with a list of proposed tickets, and only the ones the user approves are created (as FEATURE,
+FIX or QUICK-FIX), each with its notes, which DEFINE reads first. Leave CLASSIFY without a ticket.
+
+DISCOVERY is no longer a tier for a new ticket: `daw new --tier DISCOVERY` and the edge into it are
+refused, naming `/daw-explore`. A DISCOVERY ticket opened before goes on and closes by its own rules
+(`.daw/rules/discovery.instructions.md`).
 
 ### FREE
 
@@ -323,7 +326,8 @@ way to walk out of the gates a ticket has already been asked for.
 ### When in doubt
 Ask the user: "Does this change what the user sees or how they interact with the system? Is it
 urgent because of production impact? Does it change the architecture? Or are you exploring an idea
-and want to define it before implementing?"
+and want to think it through before anything is changed?" (that last one is `/daw-explore`, not a
+tier)
 
 ---
 
@@ -332,7 +336,7 @@ and want to define it before implementing?"
 If the classification is **QUERY**:
 - Answer per the rule defined above.
 - **Do NOT continue to Steps 3 through 6.** Those steps only apply to the stateful tiers
-  (QUICK-FIX, FIX, FEATURE, DISCOVERY, FREE).
+  (QUICK-FIX, FIX, FEATURE, FREE).
 - Do not touch `daw/tickets/<ID>/state.json`. Do not change phase. Done.
 
 ---
@@ -377,7 +381,7 @@ what they asked. This is a proposal, not a redirection.
 
 ### Then, for new work
 
-If the tier is stateful (QUICK-FIX, FIX, FEATURE, DISCOVERY or FREE), the ticket is resolved in
+If the tier is stateful (QUICK-FIX, FIX, FEATURE or FREE), the ticket is resolved in
 ONE stop — inside the Step 4 box — never in a chain of questions before it. Measured on a live
 run: "is there a ticket?", then "do you want me to propose one?", then "shall we use FEAT-001?"
 were three separate interruptions before the box asked a fourth, and every answer after the first
@@ -459,7 +463,6 @@ Only after the user confirms, **BEFORE updating the state:**
    the user pushes them or owns carrying them into the ticket's PR.
    - FEATURE → `feat/<ticket>-<short-name>`
    - FIX and QUICK-FIX → `fix/<ticket>-<short-name>`
-   - DISCOVERY → `discovery/<ticket>-<short-name>`
 2. Confirm to the user: "Branch created: `[name]` from `[base]`"
 
 **Reason:** starting in DEFINE, artifacts are written to disk (PRDs, RCAs). Everything must live on
@@ -506,19 +509,17 @@ anyone to watch it.
 1. Take the edge with the helper (`transition.py`, with `--write`), passing `--tier`, `--ticket`, `--title`
    and `--branch-name <short-name>` (2–4 kebab-case words, see `.daw/rules/branches.instructions.md`).
    It creates and checks out the branch, then writes `daw/tickets/<ID>/state.json` with:
-   - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"` or
-     `"FREE"`)
+   - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"` or `"FREE"`)
    - `autonomy` → `"assisted"` unless the user asked for the other one (see below)
    - `phase`:
      - For `QUICK-FIX`, `FIX`, `FEATURE` → `"DEFINE"`
-     - For `DISCOVERY` → `"DISCOVERY"`
      - For `FREE` → `"FREE"`
    - `ticket` → the ID `daw new` printed, or the existing record's ID the user named (e.g.
-     `"FIX-001"`, `"DISC-001"`, `"FEAT-123"`): one with a record on `daw/tickets`, which the
+     `"FIX-001"`, `"FEAT-123"`): one with a record on `daw/tickets`, which the
      helper fetches and checks
    - `title` → the tracker ticket's title if there is one, or the generated title
    - `tracker` → the tracker ID, or `null` when there is none
-   - Append a `history` entry for the transition CLASSIFY → DEFINE (or → DISCOVERY, or → FREE), **stamped
+   - Append a `history` entry for the transition CLASSIFY → DEFINE (or → FREE), **stamped
      with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`). This is the first entry
      that can carry a ticket — the one before it left IDLE, where there was none yet.
 

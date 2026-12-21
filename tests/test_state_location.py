@@ -79,6 +79,19 @@ def open_ticket(repo, ticket="FEAT-007", short="product-catalog", tier="FEATURE"
                       "--action", action, "--write")
 
 
+def open_discovery(repo, ticket, short):
+    """A DISCOVERY ticket opened as the method did before #160 (no new ticket
+    enters the tier now; one already open goes on): see legacy_discovery."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from legacy_discovery import legacy_transition
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
+    assert r.returncode == 0, r.stderr
+    context_check(repo, ticket)
+    return legacy_transition(repo.parent, repo, "--to", "DISCOVERY", "--tier", "DISCOVERY",
+                             "--ticket", ticket, "--title", "the ticket", "--branch-name", short,
+                             "--action", "classified: a discovery", "--write")
+
+
 def state_of(repo, ticket="FEAT-007"):
     with open(repo / "daw" / "tickets" / ticket / "state.json", encoding="utf-8") as fh:
         return json.load(fh)
@@ -238,8 +251,7 @@ def test_c9_from_the_pr_claim_on_no_commit_lands_on_the_ticket_branch(tmp_path, 
     sys.path.insert(0, SCRIPTS)
     import daw_state
     repo = make_repo(tmp_path)
-    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
-                    to="DISCOVERY", action="classified: a discovery")
+    r = open_discovery(repo, ticket="DISC-001", short="market-research")
     assert r.returncode == 0, r.stderr
     branch = "discovery/DISC-001-market-research"
     assert git(repo, "symbolic-ref", "--short", "HEAD") == branch
@@ -271,8 +283,7 @@ def test_c9_the_next_ticket_leaves_classify_after_one_closed_past_its_pr(tmp_pat
     sys.path.insert(0, SCRIPTS)
     import daw_state
     repo = make_repo(tmp_path)
-    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
-                    to="DISCOVERY", action="classified: a discovery")
+    r = open_discovery(repo, ticket="DISC-001", short="market-research")
     assert r.returncode == 0, r.stderr
     old = "discovery/DISC-001-market-research"
     for args in (("--claim", "commit"), ("--claim", "pr"),
@@ -281,8 +292,7 @@ def test_c9_the_next_ticket_leaves_classify_after_one_closed_past_its_pr(tmp_pat
         assert r.returncode == 0, r.stderr
     head = git(repo, "rev-parse", old)
 
-    r = open_ticket(repo, ticket="DISC-002", short="pricing-research", tier="DISCOVERY",
-                    to="DISCOVERY", action="classified: a discovery")
+    r = open_discovery(repo, ticket="DISC-002", short="pricing-research")
     assert r.returncode == 0, r.stderr
     assert git(repo, "symbolic-ref", "--short", "HEAD") == "discovery/DISC-002-pricing-research"
     assert git(repo, "merge-base", "HEAD", "origin/main") == git(repo, "rev-parse", "origin/main")
@@ -321,8 +331,7 @@ def test_c6_a_classify_started_on_a_paused_tickets_branch_is_the_state(tmp_path,
 
 def test_a_refused_daw_commit_leaves_nothing_staged(tmp_path, env):
     repo = make_repo(tmp_path)
-    r = open_ticket(repo, ticket="DISC-001", short="market-research", tier="DISCOVERY",
-                    to="DISCOVERY", action="classified: a discovery")
+    r = open_discovery(repo, ticket="DISC-001", short="market-research")
     assert r.returncode == 0, r.stderr
     before = state_of(repo, "DISC-001")
     hook = repo / ".git" / "hooks" / "pre-commit"

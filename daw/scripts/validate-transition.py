@@ -1300,6 +1300,31 @@ def _check_parked_journaled(state, state_path):
                 % (ticket, last.get("reason"), ticket))
 
 
+# A tier no new ticket enters, and what takes its place (#160). An open ticket
+# of it goes on and closes by its own edges (`DISCOVERY->IDLE` stays in the
+# graph), and resuming a paused one is a resume, not an entry.
+RETIRED_TIERS = {"DISCOVERY": "/daw-explore"}
+
+
+def _check_retired_tier(appended, skip_edges=0):
+    """Refuse a new entry into a retired tier, naming what replaced it, before
+    any other rule can answer with a reason that sends the reader elsewhere."""
+    for idx, entry in enumerate(appended):
+        if idx < skip_edges or not isinstance(entry, dict):
+            continue
+        dst, src = entry.get("to"), entry.get("from")
+        if dst not in RETIRED_TIERS or src == dst:
+            continue
+        if src == IDLE and _is_resume(entry):
+            continue                         # a paused ticket of the tier comes back
+        raise Block(
+            f"{dst} is no longer a tier a new ticket enters: to think about something "
+            f"rather than change it, use `{RETIRED_TIERS[dst]}`, which writes no state and "
+            "creates only the tickets the user approves. A ticket already open in "
+            f"{dst} goes on and closes by its own rules."
+        )
+
+
 def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
              gates_scope="all", skip_edges=0, state_path=None):
     old_h, new_h = _check_append_only(old_state, new_state)
@@ -1308,6 +1333,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # Before any early return: a write that appends nothing can still change the
     # tier, and that was enough to walk another tier's shortcut.
     _check_tier(old_state, new_state, appended)
+    _check_retired_tier(appended, skip_edges)
     # `max_appended is None` is post mode's replay and nothing else: the hook
     # path and the helper both pass a cap. The two newest rules read it so they
     # judge the edge being taken now, not the run already taken.

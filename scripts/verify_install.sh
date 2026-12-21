@@ -23,7 +23,7 @@
 # written portably instead, and the pinned total is what catches the next one.
 set -uo pipefail
 
-EXPECT_SKILLS=21
+EXPECT_SKILLS=22
 EXPECT_AGENTS=5
 EXPECT_RULES=14
 EXPECT_ADAPTERS=6
@@ -1746,9 +1746,24 @@ python3 "$TRC" --to IDLE --action "abandon: wrong classification" --graph "$G" >
   && ok "abandoning from PLAN stays ungated" || bad "abandoning was blocked"
 python3 "$TRC" --to IDLE --action "discarded" --graph "$G" >/dev/null 2>&1 \
   && bad "reached IDLE off-graph without declaring the abandon" || ok "an undeclared exit to IDLE is refused"
-# The tier built for exploring ideas has to let you drop one that did not hold up.
+# DISCOVERY takes no new ticket (#160): the refusal names what replaced it. A
+# ticket opened in it before still closes by its own rules, and has to let you
+# drop an idea that did not hold up: it is written here as that ticket's state.
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket"
+_disc="$(python3 "$TRC" --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket" --graph "$G" 2>&1 >/dev/null)" || true
+case "$_disc" in
+  *"/daw-explore"*) ok "a new ticket entering DISCOVERY is refused, naming /daw-explore" ;;
+  *) bad "DISCOVERY still takes a new ticket, or its refusal does not name /daw-explore" ;;
+esac
+python3 - "$CLOSE" <<'PY'
+import json, sys
+p = f"{sys.argv[1]}/.daw-state.json"; s = json.load(open(p))
+last = s["history"][-1]
+s.update({"phase": "DISCOVERY", "tier": "DISCOVERY", "ticket": "T-1", "title": "the fixture ticket"})
+s["history"].append({"timestamp": last["timestamp"], "from": "CLASSIFY", "to": "DISCOVERY",
+                     "action": "d", "ticket": "T-1", "tier": "DISCOVERY"})
+json.dump(s, open(p, "w"))
+PY
 python3 "$TRC" --to IDLE --action done --graph "$G" >/dev/null 2>&1 \
   && bad "DISCOVERY closed without commit+pr" || ok "DISCOVERY closeout still needs commit+pr"
 python3 "$TRC" --to IDLE --action "abandon: the idea does not hold up" --graph "$G" >/dev/null 2>&1 \
@@ -12529,6 +12544,7 @@ CLAIMS = {
     "daw-family-impact":     ["family_impact.py", "impact-data-", "--validate", "Sin impacto"],
     "daw-family-status":     ["family_next.py", "origin/main", "update-row", "Never improvise"],
     "daw-eject":             [".daw/", "The repo wins", "CLAUDE_PLUGIN_ROOT"],
+    "daw-explore":           ["daw.py explore propose", "explore approve", "daw/tickets/notes/"],
     "daw-help":              ["/daw-status", "/daw-self-check"],
     "daw-init":              ["daw_init.py", "openspec init", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],
@@ -13492,14 +13508,21 @@ for tier in g["tiers"]:
     for key in edges(tier):
         src, _, dst = key.partition("->")
         adj.setdefault(src, set()).add(dst)
+    # A retired tier (#160) has no way in, only its own edges out: a ticket
+    # opened in it before it was retired starts from its phases, and must
+    # still reach IDLE from every one of them.
+    own = [k for k in g["tiers"][tier] if "->" in k]
+    retired = (own and not g["tiers"][tier].get("extends")
+               and not any(k.startswith("CLASSIFY->") for k in own))
     # Forward: what can be reached from IDLE at all.
-    seen, stack = set(), ["IDLE"]
+    seen, stack = set(), (sorted({k.partition("->")[0] for k in own}) if retired else ["IDLE"])
     while stack:
         cur = stack.pop()
         if cur in seen:
             continue
         seen.add(cur)
-        stack.extend(adj.get(cur, ()))
+        if not (retired and cur == "IDLE"):     # at IDLE the old ticket has left the tier
+            stack.extend(adj.get(cur, ()))
     reachable = {p for p in seen if p != "IDLE"}
     assert reachable, f"{tier}: nothing is reachable from IDLE"
 

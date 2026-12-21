@@ -1,9 +1,15 @@
 ---
 applyTo: '**'
-version: 1.3.0
+version: 1.4.0
 ---
 
 # DISCOVERY Tier (Ideation and Product Definition)
+
+> **Only for a DISCOVERY ticket opened before `/daw-explore` replaced the tier (#160).** No new
+> ticket enters DISCOVERY: `daw new --tier DISCOVERY` and the edge into it are refused, naming
+> `/daw-explore`, which thinks an idea through and creates only the tickets the user approves. A
+> ticket already open in DISCOVERY goes on and closes by the rules below (`DISCOVERY → IDLE`, with
+> its `commit` and `pr` gates), and its `DISC-` ID is never renamed nor given out again.
 
 **Goal:** explore an idea, refine it conversationally, and formalize it into one or more validated
 PRDs. This tier does NOT run code — it only produces product documentation.

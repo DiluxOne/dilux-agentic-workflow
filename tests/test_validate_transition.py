@@ -209,6 +209,11 @@ def test_the_tier_cannot_turn_free_in_a_silent_write():
 def test_every_tier_the_graph_defines_can_be_entered_from_classify():
     for tier in GRAPH["tiers"]:
         edges = vt._effective_edges(GRAPH, tier)
+        if tier in vt.RETIRED_TIERS:
+            # Retired (#160): no new ticket enters it, and an open one still closes.
+            assert not [e for e in edges if e.startswith("CLASSIFY->")], tier
+            assert [e for e in edges if e.endswith("->IDLE")], tier
+            continue
         assert [e for e in edges if e.startswith("CLASSIFY->")], \
             f"tier {tier} cannot be entered"
 

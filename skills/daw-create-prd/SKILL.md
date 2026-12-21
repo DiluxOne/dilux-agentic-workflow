@@ -203,7 +203,9 @@ THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
   least one `IF … THEN`** wherever the feature can fail, be misused, or depend on something that
   might not answer — that pattern exists for exactly the cases everyone forgets, and W-PRD-04 counts
   them. What nobody writes here is what nobody tests three phases later.
-  *(Exceptions: DISCOVERY, which is exploratory, and QUICK-FIX, whose artifact is the fix-brief.)*
+  *(Exceptions: a DISCOVERY ticket opened before `/daw-explore`, which is exploratory, and
+  QUICK-FIX, whose artifact is the fix-brief. Notes from `/daw-explore` are never the PRD: read
+  them with `daw notes <ID>` and write the change as always.)*
 - **No ambiguity:** avoid "fast", "efficient", "easy" without concrete metrics.
 - **Explicit Out of Scope:** what is NOT included matters as much as what is.
 - **Examples:** include concrete examples for endpoints, validations and user flows.

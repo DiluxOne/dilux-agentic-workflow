@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.3.0
+version: 2.4.0
 ---
 
 # Branch Conventions
@@ -47,7 +47,7 @@ written on `main`.
 | FEATURE | `feat/` | Features and functional changes | `feat/PROJ-108-product-catalog` |
 | QUICK-FIX | `fix/` | Sub-10-LOC fixes with no attack surface | `fix/FIX-002-typo-log-message` |
 | FIX | `fix/` | Bug fixes | `fix/PROJ-42-cors-header` |
-| DISCOVERY | `discovery/` | Ideation and product definition | `discovery/DISC-001-marketplace` |
+| DISCOVERY | `discovery/` | Only a DISCOVERY ticket opened before `/daw-explore` replaced the tier (#160) | `discovery/DISC-001-marketplace` |
 | FREE | `free/` | Work outside the pipeline, on the record | `free/FREE-001-quick-look` |
 
 **What does the `/` in the prefix do?** In git, `/` creates visual grouping. In GitHub, GitLab and
@@ -59,7 +59,7 @@ ones together. It is visual organization — it does not change git's behavior.
 ```
 feat/PROJ-108-product-catalog          ← tracker ticket as the primary ID
 fix/FIX-001-typo-email-validation      ← internal ID (no tracker)
-discovery/DISC-001-marketplace         ← internal Discovery ID
+discovery/DISC-001-marketplace         ← a DISCOVERY ticket opened before /daw-explore
 feat/FEAT-002a-db-migration            ← sub-ticket (always with a letter suffix)
 feat/FEAT-002b-bot-integration         ← sibling sub-ticket
 ```
@@ -198,8 +198,8 @@ Paths are derived from the ticket; they are not saved in the state:
 | PRD | `docs/daw/prd/prd-{ticket}.md` |
 | Parent PRD (split) | `docs/daw/prd/prd-{ticket}.md` (becomes an index) |
 | Sub-ticket PRD | `docs/daw/prd/prd-{ticket}a.md`, `prd-{ticket}b.md`, etc. |
-| PRD (DISCOVERY) | `docs/daw/prd/prd-{ticket}-{NN}.md` (e.g. `prd-DISC-001-01.md`) |
-| Concept (DISCOVERY) | `docs/daw/discovery/concept-{ticket}.md` |
+| PRD (DISCOVERY, opened before `/daw-explore`) | `docs/daw/prd/prd-{ticket}-{NN}.md` (e.g. `prd-DISC-001-01.md`) |
+| Concept (DISCOVERY, opened before `/daw-explore`) | `docs/daw/discovery/concept-{ticket}.md` |
 | Fix-brief (QUICK-FIX) | `docs/daw/prd/fix-{ticket}.md` (a lightweight PRD substitute; not to be confused with the Fix-plan in `docs/daw/specs/`) |
 | Spec / Fix-plan | `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md` |
 | RCA (FIX only) | `docs/daw/specs/rca-{ticket}.md` |
@@ -208,7 +208,7 @@ Paths are derived from the ticket; they are not saved in the state:
 | Verification verdict | `docs/daw/reports/verify-{ticket}.md` | VERIFY | The `verify` gate's receipt names its bytes |
 | Test run report | `docs/daw/reports/tests-{ticket}.md` | CODE | The `tests` gate's receipt names its bytes |
 | ADR | `docs/adr/adr-NNN-title.md` — **outside `docs/daw/`, deliberately** |
-| Branch | `feat/{ticket}`, `fix/{ticket}`, or `discovery/{ticket}` |
+| Branch | `feat/{ticket}` or `fix/{ticket}` (`discovery/{ticket}` only for a DISCOVERY ticket opened before `/daw-explore`) |
 
 **This table is the single definition of where every artifact lives**, and every path in the method
 derives from it — nothing is stored in the state, and no phase decides for itself. That is what makes
