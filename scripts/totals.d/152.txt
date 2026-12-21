@@ -1,4 +1,6 @@
 # #152: a new Spec lists its facts, validate_spec.py checks them, the impact scan's receipt closes PLAN and the facts are checked again after the branch takes main. One or more faults for each rule F-SPEC-20 to F-SPEC-26 (F-SPEC-21 read at the commit of approval under `--check`, F-SPEC-24 by whole words), the widened W-SPEC-03, the old-ticket rule, the re-check and the impact scan, killed by tests/test_spec_facts.py, tests/test_facts_recheck.py and tests/test_impact_scan.py (C7).
 mutations +50
+# The kill map's baseline asks tests/ alone again, five minutes of every shard its faults never use, and its shards run into their timeout: two faults, killed by tests/test_mutate_baseline.py.
+mutations +2
 # The suite checks that every script compiles, one check each: daw/scripts/daw_facts.py and daw/scripts/impact_scan.py are two more.
 checks source-integrity +2

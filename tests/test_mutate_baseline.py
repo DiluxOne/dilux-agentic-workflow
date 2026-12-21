@@ -167,3 +167,60 @@ def test_c3_ci_runs_the_fast_layer_50_times_in_all_split_across_shards():
     # own target: it has to fit the 75 minutes, or it is split further.
     waves = -(-per_shard // 2)
     assert mutate.SHARD_TARGET_MINUTES["mutations"] + waves * 5 <= 75 - 15
+
+
+# ── The kill map's baseline asks only what its faults will be asked (#152) ──
+#
+# The baseline runs tests/ alone after the whole suite because `run_one` takes
+# a kill from the fast layer. The kill map never does (`--kill-map` and
+# `--no-fast` both skip it), and the whole suite already runs tests/ inside it
+# (#173), so that second pass was about five minutes of every kill-map shard
+# spent on a question no fault in the shard is asked, and the shards ran into
+# their 75 minutes.
+
+def _recording_run(calls):
+    def fake_run(argv, **kw):
+        calls.append(list(argv))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    return fake_run
+
+
+def test_a_baseline_without_the_fast_layer_does_not_run_tests_alone(tmp_path, monkeypatch):
+    mutate = _mutate()
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    monkeypatch.setattr(mutate, "ROOT", str(tree))
+    monkeypatch.setattr(mutate, "HAVE_PYTEST", True)
+    calls = []
+    monkeypatch.setattr(mutate.subprocess, "run", _recording_run(calls))
+    assert mutate.baseline(fast=False) == 0
+    assert len(calls) == 1 and calls[0][0] == "bash", calls
+    calls.clear()
+    assert mutate.baseline() == 0
+    assert any("pytest" in argv for argv in calls), (
+        "the mutations job's baseline no longer asks tests/, and its faults take kills from it")
+
+
+def _baseline_asked(monkeypatch, tmp_path, *argv):
+    mutate = _mutate()
+    monkeypatch.setattr(mutate, "HAVE_PYTEST", True)
+    monkeypatch.setattr(mutate, "check_anchors", lambda: 0)
+    asked = []
+
+    def fake_baseline(fast=True):
+        asked.append(fast)
+        return 1
+
+    monkeypatch.setattr(mutate, "baseline", fake_baseline)
+    monkeypatch.setattr(sys, "argv", ["mutate.py", "--only", "1", *argv])
+    assert mutate.main() == 1
+    assert len(asked) == 1, asked
+    return asked[0]
+
+
+def test_the_kill_maps_baseline_skips_the_fast_layer_its_faults_skip(monkeypatch, tmp_path):
+    kill_map = str(tmp_path / "kill-map.json")
+    assert _baseline_asked(monkeypatch, tmp_path, "--no-fast", "--kill-map", kill_map) is False
+    assert _baseline_asked(monkeypatch, tmp_path, "--kill-map", kill_map) is False
+    assert _baseline_asked(monkeypatch, tmp_path, "--no-fast") is False
+    assert _baseline_asked(monkeypatch, tmp_path) is True

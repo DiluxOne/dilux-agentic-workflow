@@ -167,7 +167,7 @@ def test_a_kill_map_fault_is_priced_at_a_whole_run_of_the_suite():
         % (mod.WHOLE_SUITE_MINUTES, suite_cost_minutes()))
     assert mod.WHOLE_SUITE_MINUTES > mod.SUITE_RUN_MINUTES
     assert mod.KILL_MAP_BASELINE_MINUTES > mod.WHOLE_SUITE_MINUTES, \
-        "the baseline is a whole run AND tests/ alone"
+        "the baseline is a whole run alone, before the pool, and is priced with room"
 
 
 def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():

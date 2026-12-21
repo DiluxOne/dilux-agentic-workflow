@@ -3233,7 +3233,8 @@ MUTATIONS = [
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*)\\b\",",
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*|clean)\\b\",")),
     ("the run stops asking whether the suite passes before anything is injected",
-     edit("scripts/mutate.py", "    if baseline() != 0:", "    if False:", last=True)),
+     edit("scripts/mutate.py", "    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:",
+          "    if False:", last=True)),
     ("the mutation job goes back to running the suite on a machine its preflight refuses",
      edit(".github/workflows/mutations.yml",
           "          npm install -g @anthropic-ai/claude-code\n", "")),
@@ -6231,6 +6232,17 @@ MUTATIONS = [
      edit('daw/scripts/validate_spec.py',
           'MITIGATION = re.compile(r"\\b(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)\\b",',
           'MITIGATION = re.compile(r"(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)",')),
+    # The kill map's baseline runs tests/ alone again after the whole suite,
+    # five minutes of every shard its faults never use, and the shards run into
+    # their 75 minutes again.
+    ('#152 the baseline asks tests/ alone even when no fault takes a kill from it',
+     edit('scripts/mutate.py',
+          '                if fast and HAVE_PYTEST else None)',
+          '                if HAVE_PYTEST else None)', last=True)),
+    ('#152 the kill map asks its baseline for the fast layer its faults skip',
+     edit('scripts/mutate.py',
+          '    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:',
+          '    if baseline() != 0:', last=True)),
 ]
 
 
@@ -6277,8 +6289,11 @@ def failure_report(stdout):
     return report
 
 
-def baseline():
+def baseline(fast=True):
     """Does the suite pass on a copy nobody mutated?
+
+    FAST says whether this run's faults take a kill from the fast layer, and
+    so whether tests/ is asked again on its own after the suite.
 
     `run_one` reads a non-zero exit as "the suite caught the fault", and it has
     no way to tell that verdict apart from a suite that exits non-zero for a
@@ -6335,9 +6350,14 @@ def baseline():
         # asks it, so a baseline that refuses over its absence refuses a run that
         # was never going to use it. Measured in CI, which installs pyyaml and
         # not pytest: twenty-four shards refused to inject anything.
+        # …and only when this run's faults are asked it (#152). The kill map
+        # (`--kill-map`, `--no-fast`) never takes a kill from the fast layer,
+        # and the suite above already ran tests/ inside it (#173): asking it
+        # again cost every kill-map shard about five minutes for a question none
+        # of its faults is asked, and the shards ran into their 75 minutes.
         fast = (subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q"],
                                capture_output=True, text=True, cwd=repo)
-                if HAVE_PYTEST else None)
+                if fast and HAVE_PYTEST else None)
         if fast is not None and fast.returncode != 0:
             print("`tests/` does not pass on an UNMUTATED copy of this tree, and the runner "
                   "takes a kill\nfrom it. Nothing was injected. pytest said:\n")
@@ -6625,8 +6645,9 @@ SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 48}
 # kill-map fault pays the WHOLE suite, never the fast layer. Measured on a
 # GitHub 4-core runner on 21-Dec-2026: one whole run alone, 7.6 minutes; two at
 # once (the default `--jobs` there), 8.3 minutes each. So a whole run is priced
-# at 9 minutes, two at a time, and the shard's baseline (a whole run, then
-# tests/ alone) at 12. `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
+# at 9 minutes, two at a time, and the shard's baseline at 12: a whole run
+# alone, with room, and no longer tests/ alone after it, which no kill-map
+# fault is asked (#152). `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
 # or above what `scripts/suite_costs.txt` says the suite costs, so a suite that
 # grows past it asks for a new measurement instead of a cancelled job.
 WHOLE_SUITE_MINUTES = 9
@@ -7126,7 +7147,9 @@ def main():
 
     # …and the same question about the instrument itself, before the first
     # injection: a suite that is already red measures nothing below.
-    if baseline() != 0:
+    # The fast layer is asked of the baseline exactly when `run_one` takes a
+    # kill from it, and the kill map never does.
+    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:
         return 1
 
     killed, survived, broken = 0, [], []
