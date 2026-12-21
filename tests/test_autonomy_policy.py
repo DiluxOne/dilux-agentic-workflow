@@ -204,3 +204,32 @@ def test_c1_without_the_file_the_organisations_own_caps_decide():
         assert ok is False and f"risk high is above the lane's {caps.get('max-risk', 'none')}" in why, why
     else:
         assert ok is False and f"complexity high is above the lane's {caps.get('max-complexity', 'none')}" in why, why
+
+
+# C2 -------------------------------------------------------------------------
+
+AGENTS_ORG = "AGENTS.md: a line of the organisation's block (between its dx:org markers) changed"
+WIDENS_PERMISSION = ".github/workflows/x.yml: job a gets contents: write it did not have"
+WIDENS_SECRET = ".github/workflows/x.yml: job a reads or passes secrets.X"
+
+# #1391's cases that stay a person's: (the path it changes, what
+# no-widening.py reads in it, what the engine's reason names).
+PERSONS = {
+    "autonomy-yml": (".github/autonomy.yml", (), "Rules: .github/autonomy.yml: it changes the engine's controls"),
+    "review-policy-yml": (".github/review-policy.yml", (), "Rules: .github/review-policy.yml: it changes the engine's controls"),
+    "agents-md-dx-org": ("AGENTS.md", (AGENTS_ORG,), "Rules: AGENTS.md"),
+    "workflow-widens-a-permission": (".github/workflows/x.yml", (WIDENS_PERMISSION,), "Access: .github/workflows/x.yml"),
+    "workflow-widens-a-secret": (".github/workflows/x.yml", (WIDENS_SECRET,), "Access: .github/workflows/x.yml"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PERSONS))
+def test_c2_the_engines_controls_are_still_a_persons_merge_with_all_the_evidence(case):
+    autonomy = with_engine()
+    if autonomy is None:
+        return
+    path, widening, named = PERSONS[case]
+    ok, why = decide(merged_policy(autonomy, repo_file()), files=("daw/scripts/greeting.py", path),
+                     widening=widening, second=SECOND)
+    assert ok is False, f"{case}: {why}"
+    assert "a person merges it" in why and named in why, f"{case}: {why}"
