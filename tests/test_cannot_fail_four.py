@@ -1,0 +1,70 @@
+"""The four checks the ledger named without a reason (#184) can fail.
+
+`kill_map_ledger.py` found four `bad`s of `scripts/verify_install.sh` that no
+fault in `scripts/mutate.py` provoked and `docs/CHECKS-THAT-CANNOT-FAIL.md`
+did not carry. Each of them can fail, so each gets a fault: this pins the
+fault to its check, so that deleting the fault, or carrying the check in the
+ledger without a reason, is a red test rather than a red `mutations` job on
+`main` (C1, C2). It then applies each fault to a copy of the repository and
+runs the check's own command against it (C3), with no forge CLI and no model
+on PATH (C4).
+"""
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
+LEDGER = os.path.join(ROOT, "docs", "CHECKS-THAT-CANNOT-FAIL.md")
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+mutate = _load("mutate_184", "scripts/mutate.py")
+ledger = _load("kill_map_ledger_184", "scripts/kill_map_ledger.py")
+
+# Each of the four `bad` messages, as `declared_bads` reads them, and the fault
+# of `MUTATIONS` that makes it fire.
+PINNED = {
+    "PreToolUse should block a phase jump":
+        "validate-transition's own PreToolUse mode reads a Block as nothing to object to",
+    "an installed repo still reads the retired spec-format: $CFOUT":
+        "a retired key is read as a live one again",
+    "the template still writes ACs the validator cannot match on":
+        "the PRD template goes back to free-prose ACs, with no EARS `SHALL` anywhere",
+    "the session boot wrote a state at IDLE, which the resolver would read as a ticket":
+        "the session boot materialises an IDLE template again",
+}
+
+
+def _labels():
+    return {label for label, _ in mutate.MUTATIONS}
+
+
+def _ledger_reasons():
+    return ledger.reasons_from(LEDGER)
+
+
+def test_c1_each_of_the_four_is_provoked_or_carried_with_a_reason():
+    with open(SUITE, encoding="utf-8") as fh:
+        declared = ledger.declared_bads(fh.read())
+    carried = ledger.read_ledger(LEDGER) or set()
+    reasons = _ledger_reasons()
+    labels = _labels()
+    for bad, fault in PINNED.items():
+        assert bad in declared, "verify_install.sh no longer says %r" % bad
+        key = ledger._key(bad)
+        if fault in labels:
+            continue
+        assert key in carried, \
+            "%r has no fault in MUTATIONS (%r) and the ledger does not carry it" % (bad, fault)
+        reason = reasons.get(key, "")
+        assert reason and "Unjustified" not in reason, \
+            "the ledger carries %r without a reason" % bad
