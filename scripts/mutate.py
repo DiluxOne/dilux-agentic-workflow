@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 SELF = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SELF)
@@ -4222,8 +4223,8 @@ MUTATIONS = [
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
     # The kill map's timeout, the last 75 in the file: a mutations shard is
     # planned at about twenty-four minutes, which 30 holds, so lowering ITS
-    # timeout is no longer a fault (#78); a kill-map shard is planned at about
-    # sixty-six, which still needs 75.
+    # timeout is no longer a fault (#78); a kill-map shard is planned at two
+    # thirds of 75 from its measured minutes (#181), which still needs 75.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -4375,10 +4376,32 @@ MUTATIONS = [
           "    needs: [anchors, plan]")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
+          "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 75",
-          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
+          "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 45")),
+    # The kill-map plan reads its own measured minutes and aims at two thirds
+    # of the job's limit, a baseline included (#181); the ledger names a shard
+    # past two thirds without failing for it. tests/test_kill_map_plan.py.
+    ("the kill-map plan goes back to the mutations job's two minutes",
+     edit("scripts/mutate.py", '    if job == "kill-map":\n        return kill_map_minutes',
+          '    if False:\n        return kill_map_minutes', last=True)),
+    ("the kill-map plan aims at the whole limit, not two thirds of it",
+     edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
+          '"kill-map": KILL_MAP_LIMIT_MINUTES}', last=True)),
+    ("the plan forgets the baseline a kill-map shard pays",
+     edit("scripts/mutate.py", "        per_shard = int(target / minutes + 1e-9) - 1\n",
+          "        per_shard = int(target / minutes + 1e-9)\n", last=True)),
+    ("a slow kill-map shard is not named",
+     edit("scripts/kill_map_ledger.py", '        print("::warning::" + line)\n        print(line)\n',
+          "        pass\n")),
+    ("a slow kill-map shard fails the ledger",
+     edit("scripts/kill_map_ledger.py", "    slow_shards(parts, *_plan_constants())\n",
+          "    if slow_shards(parts, *_plan_constants()):\n        return 1\n")),
+    ("the plan falls back to a constant when the measured figure is missing",
+     edit("scripts/mutate.py", '    except OSError as exc:\n        raise SystemExit("%s: cannot read the kill-map',
+          '    except OSError as exc:\n        return 2.0, ""\n        raise SystemExit("%s: cannot read the kill-map',
+          last=True)),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",
           'if ! { [ -f "$SELF/.claude-plugin/plugin.json" ]',
@@ -6325,28 +6348,92 @@ def slice_of(spec, count):
 # It sat in three places: the workflow's matrix, the workflow's comments and
 # `verify_install.sh`, and the count was edited by hand in a workflow, the one
 # file the autopilot cannot push, by every pull request that added enough faults
-# (#130). One full run of the suite is about two minutes on a GitHub runner
-# (ninety seconds measured, with room), and every shard also pays for one
-# unmutated baseline before its first fault.
+# (#130). Every shard also pays for one unmutated baseline before its first
+# fault.
+#
+# The `mutations` job asks tests/ first and stops at the first failing check,
+# so one fault costs it about two minutes on a GitHub runner (ninety seconds
+# measured, with room).
 SUITE_RUN_MINUTES = 2
-# What a shard of each job should take. `mutations` asks tests/ first and stops
-# at the first failure; `kill-map` pays the whole suite for every fault
-# (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
-SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
+# The `kill-map` job pays the WHOLE suite for every fault (`--no-fast`), and the
+# two minutes above were used for it too until every one of its shards reached
+# its limit (#181): the suite grows with every merged issue, so a constant falls
+# behind. Its figure is measured instead, written with the run it came from in
+# `kill_map_minutes.txt` by `kill_map_ledger.py --measure --run <url>`, and
+# never edited by hand.
+KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
+# The kill-map job's `timeout-minutes` in mutations.yml; a test keeps the two
+# equal. The plan aims a shard at two thirds of it, and the ledger names every
+# shard that took more, so the margin is spent in the open before it runs out.
+KILL_MAP_LIMIT_MINUTES = 75
+WARN_FRACTION = 2 / 3
+# What a shard of each job should take, under the same 75-minute ceiling.
+SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
 MAX_SHARDS = 256
+_RUN_URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/\d+$")
 
 
-def shard_plan(count):
+def read_kill_map_minutes(path=None):
+    """The measured minutes one fault costs a `kill-map` shard, and the run they came from.
+
+    A missing file, one without the run's URL, or a figure that is not a
+    positive number is refused with the reason. There is no constant to fall
+    back to: a constant is what let every shard reach its limit (#181).
+    """
+    path = path or KILL_MAP_MINUTES_FILE
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError as exc:
+        raise SystemExit("%s: cannot read the kill-map's measured minutes (%s). Write it with "
+                         "`scripts/kill_map_ledger.py --measure --run <url>` over a run's parts."
+                         % (path, exc.strerror or exc))
+    fields = {}
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        key, _, value = ln.partition(" ")
+        fields[key] = value.strip()
+    run = fields.get("run", "")
+    if not _RUN_URL.match(run):
+        raise SystemExit("%s: no `run https://github.com/<owner>/<repo>/actions/runs/<id>` line: "
+                         "a figure that does not say which run it was measured on is not a "
+                         "measurement" % path)
+    try:
+        minutes = float(fields.get("minutes", ""))
+    except ValueError:
+        minutes = 0.0
+    if not minutes > 0 or minutes != minutes or minutes == float("inf"):
+        raise SystemExit("%s: `minutes` is %r, not a positive number of minutes"
+                         % (path, fields.get("minutes")))
+    return minutes, run
+
+
+def suite_minutes(job, kill_map_minutes=None):
+    """What one fault (one run of the suite) costs a shard of `job`, in minutes."""
+    if job == "kill-map":
+        return kill_map_minutes if kill_map_minutes is not None else read_kill_map_minutes()[0]
+    return SUITE_RUN_MINUTES
+
+
+def shard_plan(count, kill_map_minutes=None):
     """How many shards each sharded job needs for a list of `count` faults.
 
     Always asked of the whole list, never of a `--changed` subset, so a pull
-    request runs in the same shards as main and every shard knows its N.
+    request runs in the same shards as main and every shard knows its N. A
+    shard's estimate is (one baseline + its faults) x the job's minutes a run,
+    and stays at or under the job's target.
     """
     plan = {}
     for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES - 1
+        minutes = suite_minutes(job, kill_map_minutes)
+        per_shard = int(target / minutes + 1e-9) - 1
+        if per_shard < 1:
+            raise SystemExit("%s: one run of the suite is %.1f minutes, so a shard cannot hold a "
+                             "baseline and one fault within its target of %.0f minutes."
+                             % (job, minutes, target))
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "
@@ -6661,6 +6748,10 @@ def cover(path, count, planned=None):
 
 
 def main():
+    # The wall clock of the whole run, start to end: a `--kill-map` part
+    # records it, and the ledger names the shards that came close to the limit
+    # and measures the next plan's figure from it (#181).
+    started = time.monotonic()
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--only", nargs="*", type=int)
@@ -6812,8 +6903,10 @@ def main():
 
     # …and the same question about the instrument itself, before the first
     # injection: a suite that is already red measures nothing below.
+    baseline_started = time.monotonic()
     if baseline() != 0:
         return 1
+    baseline_seconds = time.monotonic() - baseline_started
 
     killed, survived, broken = 0, [], []
     # Name the slice in the output. A shard's log is a full green run to anyone
@@ -6930,12 +7023,22 @@ def main():
             head = msg.split("$")[0].strip()[:40]
             return any(head and head in f for f in fired)
         never = sorted(d for d in declared if not seen(d))
+        # What this shard took, for the ledger (#181): its wall time start to
+        # end, how many faults it ran, and what one fault cost it at its own
+        # concurrency, the baseline left out. That last figure is the one the
+        # plan sizes the next run's shards by.
+        seconds = round(time.monotonic() - started, 1)
+        per_fault = round((seconds - baseline_seconds) / 60 / len(chosen), 3)
         with open(args.kill_map, "w", encoding="utf-8") as fh:
             json.dump({"kills": kills, "never_fired": never,
-                       "declared": len(declared), "fired": len(fired)}, fh, indent=2)
+                       "declared": len(declared), "fired": len(fired),
+                       "seconds": seconds, "faults": len(chosen),
+                       "minutes_per_fault": per_fault}, fh, indent=2)
         print(f"\n{'─' * 60}")
         print(f"Kill map: {len(fired)} distinct checks killed something; "
               f"{len(never)} of {len(declared)} `bad` fire with no fault at all.")
+        print(f"This shard took {seconds:.0f} seconds for {len(chosen)} faults: "
+              f"{per_fault:.2f} minutes a fault, its baseline left out.")
         for d in never[:40]:
             print(f"  · {d[:100]}")
         if len(never) > 40:
