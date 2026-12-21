@@ -571,12 +571,13 @@ for _name, _job in sorted(_sharded.items()):
         "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
-    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
-    assert _per_shard * 2 < _ceiling, (
-        "in `%s`, a shard runs %d suite runs (%d faults over %d shards, plus the baseline), "
+    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
+    _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
+    assert _minutes < _ceiling, (
+        "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "
         "which is about %d minutes against a timeout of %d. It will be killed and reported as "
         "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                                         _shards, _per_shard * 2, _ceiling))
+                                                         _shards, _minutes, _ceiling))
 
 # And no job that measures the list may be conditional. `--cover` already refuses
 # a conditional `mutations` job — a job that does not run is not coverage — and
