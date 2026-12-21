@@ -259,6 +259,16 @@ def test_c5_the_mutations_count_is_the_old_formulas():
             assert mod().shard_plan(n, minutes)["mutations"] == old, (n, minutes)
 
 
+def test_c5_the_workflows_plan_prints_the_old_mutations_count():
+    """What the `plan` job reads: `--plan-shards` over the tree's own list."""
+    r = subprocess.run([sys.executable, MUTATE, "--plan-shards"], capture_output=True,
+                       text=True, cwd=ROOT, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    count = len(mod().MUTATIONS)
+    old = max(1, -(-count // (24 // 2 - 1)))
+    assert "mutations-count=%d" % old in r.stdout.splitlines(), r.stdout
+
+
 # ── C6: each rule has a fault the suite catches ─────────────────────────────
 
 NEW_FAULTS = (
