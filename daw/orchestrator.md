@@ -114,7 +114,7 @@ wins.
        3. Discard this ticket and reset to IDLE
      ```
    - If the user chooses to reset → take the ticket to IDLE with `transition.py --write` (an
-     `abandon:` entry in `history`).
+     `abandon:` entry in `history`), with `--session <id>` when the ticket is taken.
 
 2. If the branch is correct, show a summary of the work in progress:
    ```

@@ -2752,8 +2752,8 @@ def ticket_folder_write_denied(target, root):
     return (
         f"`{rel}` is the ticket's state, and DAW writes it: the agent never edits it, as it "
         "never edited the state file before. Move the ticket with "
-        "`.daw/scripts/transition.py --write` (`--to`, `--claim` or `--block`), which validates "
-        "the step and commits the folder."
+        "`.daw/scripts/transition.py --write` (`--to`, `--claim` or `--block`; with `--session <id>` "
+        "while the ticket is taken), which validates the step and commits the folder."
     )
 
 

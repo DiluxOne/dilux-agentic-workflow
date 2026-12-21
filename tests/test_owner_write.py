@@ -195,6 +195,8 @@ RULES_167 = (
     "transition.py does not check the owner before a write",
     "a write that names no session passes on an owned ticket",
     "the owner of a write is read from HEAD instead of origin's branch",
+    "a write reads the owner off a stale ref when the fetch of origin's tip fails",
+    "a refused resume leaves the ticket's branch checked out",
     "a write names another session's id and passes",
     "the hooks let transition.py name another session",
 )
@@ -209,3 +211,42 @@ def test_c6_every_rule_has_a_mutation_in_the_list():
     assert not missing, "rules of #167 with no fault in scripts/mutate.py: %s" % missing
     with open(os.path.join(ROOT, "scripts", "totals.d", "167.txt"), encoding="utf-8") as fh:
         assert "mutations +%d" % len(RULES_167) in fh.read()
+
+
+# ── The review of #177: a refusal leaves nothing behind it ───────────────────
+
+def test_a_refused_resume_leaves_the_checkout_where_it_was(tmp_path, env):
+    origin, a, b = two_machines(tmp_path)
+    assert run(a, *PAUSE).returncode == 0            # paused, nobody owns it
+    git(b, "fetch", "-q", "origin")
+    git(b, "branch", "-q", BRANCH, "origin/" + BRANCH)
+    assert git(b, "symbolic-ref", "--short", "HEAD") == "main"
+    # A takes it again, on origin; B's branch still has it paused and unowned.
+    git(a, "checkout", "-q", BRANCH)
+    live(a, "session-a")
+    daw_lease.take(str(a), TICKET, "session-a", now=Clock()(), proc=Procs(), host="host-a",
+                   spawn=None)
+    before = origin_refs(origin)
+    r = run(b, "--resume", TICKET, "--write", "--session", "session-b")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "taken by t <t@t> (session session-a, on host-a)" in r.stderr, r.stderr
+    assert git(b, "symbolic-ref", "--short", "HEAD") == "main"
+    assert git(b, "status", "--porcelain") == ""
+    assert origin_refs(origin) == before
+
+
+def test_a_fetch_that_fails_after_ls_remote_does_not_read_a_stale_owner(tmp_path, env,
+                                                                         monkeypatch):
+    # B's branch and its origin/ ref are both from before A's take: neither
+    # names an owner. ls-remote answers with A's tip; the fetch of it fails.
+    _, _, b = taken_by_a(tmp_path, b_fresh=False)
+    real = daw_lease._git
+
+    def no_fetch(root, *args, **kw):
+        if args and args[0] == "fetch":
+            return 128, "", "fatal: the network went away"
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(daw_lease, "_git", no_fetch)
+    said = daw_lease.write_refusal(str(b), TICKET, "session-b")
+    assert said and "could not be fetched" in said, said

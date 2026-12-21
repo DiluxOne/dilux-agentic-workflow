@@ -1136,7 +1136,8 @@ def main():
                 deny(args.dialect, "DAW blocked this command: " + _proof)
             deny(args.dialect, "DAW blocked this command: it writes inside `daw/tickets/`, the "
                  "ticket's state, which DAW writes and the agent never edits. Move the ticket "
-                 "with `.daw/scripts/transition.py --write`.")
+                 "with `.daw/scripts/transition.py --write` (with `--session <id>` while the ticket is "
+                 "taken).")
         # A ticket's move by a session that is not its owner (#104): the
         # decision is the validator's; the hook passes the event's session.
         if isinstance(_shell, str):

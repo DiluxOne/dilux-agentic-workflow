@@ -966,22 +966,40 @@ def _resume_checkout(args):
     if not daw_state.ticket_id_ok(args.resume):
         print("daw-transition: %r is not a ticket ID." % args.resume, file=sys.stderr)
         sys.exit(2)
+    args.resumed_from = None
     if daw_state.branch_ticket(root) != args.resume:
         branch = _ticket_branch(root, args.resume)
         if branch is None:
             print("daw-transition: no single local branch names %s, so there is nothing to "
                   "resume here." % args.resume, file=sys.stderr)
             sys.exit(2)
+        # The branch, or the commit of a detached checkout.
+        left = daw_state.current_branch(root) or _git(root, "rev-parse", "--verify", "--quiet",
+                                                      "HEAD")[1] or None
         code, _, err = _git(root, "checkout", "--quiet", branch)
         if code != 0:
             print("daw-transition: git could not check out %s: %s" % (branch, err),
                   file=sys.stderr)
             sys.exit(2)
+        # Where a refused resume puts the checkout back (#167).
+        args.resumed_from = (root, left)
     path = daw_state.ticket_path(root, args.resume)
     if not os.path.isfile(path):
         print("daw-transition: %s has no state on its branch." % args.resume, file=sys.stderr)
         sys.exit(2)
     args.state = path
+
+
+def _undo_resume_checkout(args):
+    """A refused `--resume` leaves the checkout where it found it: the branch
+    `_resume_checkout` left, when it moved at all (#167)."""
+    back = getattr(args, "resumed_from", None)
+    if not back or not back[1]:
+        return
+    code, _, err = _git(back[0], "checkout", "--quiet", back[1])
+    if code != 0:
+        print("daw-transition: the checkout stays on the ticket's branch: git could not go "
+              "back to %s: %s" % (back[1], err), file=sys.stderr)
 
 
 def _pre_pause_header(root, ticket):
@@ -1150,6 +1168,7 @@ def main():
                                          daw_state.kind_of(args.state)[1], args.session)
         if _owned:
             print("daw-transition: " + _owned, file=sys.stderr)
+            _undo_resume_checkout(args)
             sys.exit(2)
 
     # A run (#110) moves only its own ticket, and only out of its own phase;
