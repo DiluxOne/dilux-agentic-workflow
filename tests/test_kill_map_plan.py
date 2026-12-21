@@ -106,9 +106,13 @@ def test_c2_the_ledger_job_gates_on_every_shard_and_compares_the_ledger():
     url = json.dumps(step.get("env", {})) + run
     for part in ("github.server_url", "github.repository", "github.run_id"):
         assert part in url or part.upper().replace(".", "_") in url, (part, step)
+    # The comparison runs whenever the gate passed, and its exit code is the job's.
+    assert "if" not in step, step
+    assert "shell" not in step, step
     for s in job["steps"]:
         assert not s.get("continue-on-error"), s
         assert "|| true" not in str(s.get("run", "")), s
+        assert "set +e" not in str(s.get("run", "")), s
 
 
 def test_c2_the_measured_file_is_uploaded_with_the_merged_map():
