@@ -263,3 +263,45 @@ def test_c3_with_its_evidence_it_merges_on_its_own(case):
     ok, why = decide(merged_policy(autonomy, repo_file()), **asked(case))
     assert ok is True, f"{case}: {why}"
     assert why.startswith("merges by policy"), f"{case}: {why}"
+
+
+# C4 -------------------------------------------------------------------------
+
+# Each one a C3 case with one piece of its evidence taken away: (the case,
+# what changes, what the engine's reason names as missing).
+NOT_TESTED = {CHECK: "success"}
+MISSING = {
+    "no-test-first": ("high-risk-high-complexity", {"checks": NOT_TESTED}, ["`test-first / Test first` did not run"]),
+    "test-first-failed": ("high-risk-high-complexity", {"checks": dict(GREEN, **{TEST_FIRST: "failure"})},
+                          ["`test-first / Test first` concluded failure"]),
+    "workflow-no-test-first": ("workflow-widens-nothing", {"checks": NOT_TESTED}, ["`test-first / Test first` did not run"]),
+    "critical-no-second-review": ("critical", {"second": None},
+                                  ["a second review, by another model, has not judged it", "(Critical)"]),
+    "critical-no-test-first": ("critical", {"checks": NOT_TESTED}, ["`test-first / Test first` did not run"]),
+    "security-no-second-review": ("security", {"second": None},
+                                  ["a second review, by another model, has not judged it", "(Security)"]),
+    "second-review-blocks": ("critical", {"second": dict(SECOND, blocking=True)}, ["the second review blocks it"]),
+    "second-review-of-another-head": ("critical", {"second": dict(SECOND, sha="f" * 40)}, ["has not judged it"]),
+    "security-test-not-proven": ("security", {"second": dict(SECOND_ACCESS, proves={"access": False})},
+                                 ["the second review does not find that its test shows an unauthorised user is refused"]),
+}
+
+
+@pytest.mark.parametrize("missing", sorted(MISSING))
+def test_c4_without_its_evidence_it_does_not_merge_and_says_what_is_missing(missing):
+    autonomy = with_engine()
+    if autonomy is None:
+        return
+    case, change, named = MISSING[missing]
+    ok, why = decide(merged_policy(autonomy, repo_file()), **asked(case, **change))
+    assert ok is False, f"{missing}: {why}"
+    assert why.startswith("evidence missing: "), f"{missing}: {why}"
+    for piece in named:
+        assert piece in why, f"{missing}: {piece!r} not in {why!r}"
+
+
+def test_c4_every_case_that_merges_has_a_twin_without_its_evidence():
+    """The pairing is what keeps C3 honest: a case that merges with no twin
+    proving the evidence is asked for would hide an engine that stops
+    asking."""
+    assert set(MERGES) <= {case for case, _, _ in MISSING.values()}
