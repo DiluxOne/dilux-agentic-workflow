@@ -6158,8 +6158,16 @@ MUTATIONS = [
           'MITIGATION = re.compile(r"(?:mitigations?|risks?|rollbacks?|riesgos?|mitigaci[oó]n(?:es)?)",')),
     ('#152 the kill map is planned at the mutations job\'s two minutes a fault',
      edit('scripts/mutate.py',
-          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 5}',
+          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 7}',
           'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 2}', last=True)),
+    ('#152 the kill map is planned at five minutes a fault again, with no room for the suite to grow',
+     edit('scripts/mutate.py',
+          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 7}',
+          'SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 5}', last=True)),
+    ('#152 the kill map\'s baseline is counted at one fault\'s minutes, though it runs alone',
+     edit('scripts/mutate.py',
+          'BASELINE_RUNS = {"mutations": 1, "kill-map": 2}',
+          'BASELINE_RUNS = {"mutations": 1, "kill-map": 1}', last=True)),
 ]
 
 
@@ -6541,9 +6549,18 @@ def slice_of(spec, count):
 # since tests/ runs inside it (#173) it is about ten minutes on a Linux runner
 # (`scripts/suite_costs.txt`, doubled for macOS, adds up to about twenty), two
 # faults at a time on a four-core runner. At two minutes a fault its 45 shards
-# of 33 runs each were cancelled at 75 minutes, every one of them (#152).
+# of 33 runs each were cancelled at 75 minutes, every one of them (#152). At
+# five, 16 of its 119 shards of twelve were cancelled all the same: the suite
+# already shards itself over the cores, so two runs at once took 641 seconds
+# where one alone took 618 (a four-core AMD EPYC 7763, ubuntu-latest's machine,
+# 21-Dec-2026), and the suite grows with nearly every pull request. Seven is
+# that, with a quarter in hand for the growth.
 # `tests/test_shard_plan.py` holds the kill map's figure to the measured suite.
-SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 5}
+SUITE_RUN_MINUTES = {"mutations": 2, "kill-map": 7}
+# How many faults' minutes a shard's unmutated baseline costs. It runs the
+# whole suite ALONE, before the pool, so in the kill map, where two faults share
+# one run's minutes, it costs two of them, not one (#152).
+BASELINE_RUNS = {"mutations": 1, "kill-map": 2}
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
 # (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
@@ -6561,7 +6578,7 @@ def shard_plan(count):
     """
     plan = {}
     for job, target in SHARD_TARGET_MINUTES.items():
-        per_shard = target // SUITE_RUN_MINUTES[job] - 1
+        per_shard = target // SUITE_RUN_MINUTES[job] - BASELINE_RUNS[job]
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "

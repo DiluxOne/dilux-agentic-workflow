@@ -546,7 +546,9 @@ _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 # CI publishes was unobtainable, on the pull request that carried the growth,
 # and every check on the branch was green. The budget below is each job's
 # minutes a fault, `SUITE_RUN_MINUTES` in mutate.py, held to the measured suite
-# by tests/test_shard_plan.py. A shard also pays for one unmutated baseline.
+# by tests/test_shard_plan.py. A shard also pays for its unmutated baseline,
+# which costs `BASELINE_RUNS` faults' minutes: two in the kill map, where it runs
+# alone and the faults run two at a time (#152).
 import math
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
@@ -571,7 +573,7 @@ for _name, _job in sorted(_sharded.items()):
         "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
-    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
+    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + _mut.BASELINE_RUNS[_which.group(1)]
     # What a fault costs THIS job (#152): the kill map pays the whole suite for
     # each, and at the mutations job's two minutes every one of its shards died
     # at the ceiling while this check said it fit.

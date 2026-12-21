@@ -117,13 +117,24 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+SIZES = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2816)
+
+
+def growing():
+    """The sizes above, up to and including the most faults the tightest job can
+    shard within GitHub's matrix limit: past that, the plan refuses, and
+    `test_a_plan_past_the_matrix_limit_is_refused` asks that. The kill map, at
+    seven faults a shard, is the tightest since #152."""
+    mod = mutate_module()
+    cap = min((mod.SHARD_TARGET_MINUTES[j] // mod.SUITE_RUN_MINUTES[j] - mod.BASELINE_RUNS[j])
+              * mod.MAX_SHARDS for j in SHARDED)
+    return tuple(n for n in SIZES if n < cap) + (cap,)
 
 
 def test_the_plan_grows_with_the_list():
     mod = mutate_module()
     previous = None
-    for n in GROWING:
+    for n in growing():
         plan = mod.shard_plan(n)
         assert set(plan) == set(SHARDED), plan
         for job, count in plan.items():
@@ -132,15 +143,15 @@ def test_the_plan_grows_with_the_list():
                 assert count >= previous[job], "%s shrank from %d to %d at %d faults" % (
                     job, previous[job], count, n)
         previous = plan
-    small, large = mod.shard_plan(100), mod.shard_plan(2000)
+    small, large = mod.shard_plan(100), mod.shard_plan(growing()[-1])
     assert all(large[j] > small[j] for j in SHARDED), (small, large)
 
 
 def test_a_shard_stays_under_its_target_time():
     mod = mutate_module()
-    for n in GROWING:
+    for n in growing():
         for job, count in mod.shard_plan(n).items():
-            per_shard = -(-n // count) + 1
+            per_shard = -(-n // count) + mod.BASELINE_RUNS[job]
             assert per_shard * mod.SUITE_RUN_MINUTES[job] <= mod.SHARD_TARGET_MINUTES[job], (
                 job, n, count)
 
@@ -149,26 +160,64 @@ def test_a_shard_stays_under_its_target_time():
 # first ✗), two faults at a time on ubuntu-latest's four cores (mutate.py runs
 # half the cores). Its minutes a fault were the mutations job's two, written
 # when the suite took ninety seconds; with tests/ inside the suite (#173) every
-# one of its 45 shards was cancelled at 75 minutes (#152). The suite's measured
-# costs are macOS minutes, a Linux run doubled (`scripts/suite_costs.txt`).
+# one of its 45 shards was cancelled at 75 minutes (#152). Then five, the seed
+# halved, and 16 of its 119 shards were cancelled at 75 minutes all the same.
+# Measured on a four-core AMD EPYC 7763, ubuntu-latest's machine, on 21-Dec-2026:
+# one whole run alone took 618 seconds and two at once 641, because the suite
+# already shards itself over the cores. So the pair costs 1.04 runs, not one,
+# and the baseline, which runs ALONE before the pool, costs two faults' minutes,
+# not one. The suite's measured costs are macOS minutes, a Linux run doubled
+# (`scripts/suite_costs.txt`). And the suite grows with nearly every pull
+# request, so the plan keeps a quarter in hand: without it the next pull request
+# that adds tests puts the shards back at their limit, with nothing to say so.
 KILL_MAP_FAULTS_AT_ONCE = 2
 MACOS_OVER_LINUX = 2
+TWO_AT_ONCE_OVER_ONE = 641 / 618
+ROOM_TO_GROW = 1.25
+# Checkout, Python, Node and the Claude CLI's install, before the first run.
+SHARD_SETUP_MINUTES = 3
 
 
-def test_the_kill_maps_minutes_a_fault_cover_the_measured_suite():
-    mod = mutate_module()
+def _whole_suite_linux_minutes():
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "daw_suite_shards_plan", os.path.join(ROOT, "scripts", "suite_shards.py"))
     ss = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ss)
-    whole = sum(ss.unit_weights(ss.units()).values()) / ss.MILLI
-    a_fault = whole / MACOS_OVER_LINUX / KILL_MAP_FAULTS_AT_ONCE
-    assert mod.SUITE_RUN_MINUTES["kill-map"] >= a_fault, (
-        "the whole suite measures %.1f minutes on macOS, %.1f on Linux, so a fault costs the kill "
-        "map about %.1f minutes at %d at a time, and mutate.py plans it at %s: its shards will run "
-        "into their timeout" % (whole, whole / MACOS_OVER_LINUX, a_fault,
-                                KILL_MAP_FAULTS_AT_ONCE, mod.SUITE_RUN_MINUTES["kill-map"]))
+    return sum(ss.unit_weights(ss.units()).values()) / ss.MILLI / MACOS_OVER_LINUX
+
+
+def test_the_kill_maps_minutes_a_fault_cover_the_measured_suite():
+    mod = mutate_module()
+    alone = _whole_suite_linux_minutes()
+    a_fault = alone * TWO_AT_ONCE_OVER_ONE / KILL_MAP_FAULTS_AT_ONCE
+    assert mod.SUITE_RUN_MINUTES["kill-map"] >= a_fault * ROOM_TO_GROW, (
+        "the whole suite measures %.1f minutes alone on Linux, so a fault costs the kill map "
+        "about %.1f minutes at %d at a time, %.1f with room for the suite to grow, and mutate.py "
+        "plans it at %s: its shards will run into their timeout"
+        % (alone, a_fault, KILL_MAP_FAULTS_AT_ONCE, a_fault * ROOM_TO_GROW,
+           mod.SUITE_RUN_MINUTES["kill-map"]))
+    assert mod.BASELINE_RUNS["kill-map"] * mod.SUITE_RUN_MINUTES["kill-map"] >= alone, (
+        "the kill map's baseline runs the whole suite alone, before any fault, which is %.1f "
+        "minutes, and the plan counts it at %d" % (
+            alone, mod.BASELINE_RUNS["kill-map"] * mod.SUITE_RUN_MINUTES["kill-map"]))
+
+
+def test_a_kill_map_shard_of_the_real_list_fits_its_timeout_at_the_measured_suite():
+    # The plan's own arithmetic can agree with itself and still not fit: this
+    # asks the shard the way it actually runs. The baseline alone, then the
+    # faults two at a time (an odd one last, alone), then the room to grow.
+    mod = mutate_module()
+    timeout = int(workflow()["jobs"]["kill-map"]["timeout-minutes"])
+    alone = _whole_suite_linux_minutes()
+    n = mod.shard_plan(len(mod.MUTATIONS))["kill-map"]
+    faults = -(-len(mod.MUTATIONS) // n)
+    rounds = -(-faults // KILL_MAP_FAULTS_AT_ONCE)
+    minutes = (alone + rounds * alone * TWO_AT_ONCE_OVER_ONE) * ROOM_TO_GROW + SHARD_SETUP_MINUTES
+    assert minutes <= timeout, (
+        "a kill-map shard of %d faults (%d shards) runs the baseline alone and %d rounds of two: "
+        "about %.0f minutes with room to grow, against a timeout of %d. It will be cancelled."
+        % (faults, n, rounds, minutes, timeout))
     assert mod.SUITE_RUN_MINUTES["kill-map"] > mod.SUITE_RUN_MINUTES["mutations"], (
         "the kill map runs the whole suite for every fault, and the mutations job stops at the "
         "first failure: a fault cannot cost them the same")
@@ -176,7 +225,7 @@ def test_the_kill_maps_minutes_a_fault_cover_the_measured_suite():
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
     mod = mutate_module()
-    for n in GROWING:
+    for n in growing():
         for job, count in mod.shard_plan(n).items():
             seen = []
             for i in range(1, count + 1):
@@ -186,7 +235,8 @@ def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
 
 def test_a_plan_past_the_matrix_limit_is_refused():
     mod = mutate_module()
-    per_shard = mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES["mutations"] - 1
+    per_shard = (mod.SHARD_TARGET_MINUTES["mutations"] // mod.SUITE_RUN_MINUTES["mutations"]
+                 - mod.BASELINE_RUNS["mutations"])
     with pytest.raises(SystemExit) as exc:
         mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
     assert "256" in str(exc.value)
