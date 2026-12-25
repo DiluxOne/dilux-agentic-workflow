@@ -6075,6 +6075,19 @@ MUTATIONS = [
           '        with open(path, "w", encoding="utf-8") as fh:\n'
           '            json.dump({"phase": "IDLE", "history": []}, fh)\n'
           '        return "IDLE"\n')),
+    # #183: this repository's autonomy file, which tests/test_autonomy_policy.py
+    # reads itself and, with the engine at hand, asks decide() about. The
+    # engine's own rules live in DiluxOne/.github and are not faulted here: the
+    # test pairs each case that merges with a twin that drops one piece of
+    # its evidence instead.
+    ("the autonomy file lowers what the human-issue lane merges on its own to medium",
+     edit(".github/autonomy.yml", "  human-issue:\n    merge: {max-risk: high, max-complexity: high}\n",
+          "  human-issue:\n    merge: {max-risk: medium, max-complexity: high}\n")),
+    ("the autonomy file drops the delegated lane",
+     edit(".github/autonomy.yml", "  delegated:\n    merge: {max-risk: high, max-complexity: high}\n", "")),
+    ("the autonomy file lowers the human-issue lane's max-complexity",
+     edit(".github/autonomy.yml", "  human-issue:\n    merge: {max-risk: high, max-complexity: high}\n",
+          "  human-issue:\n    merge: {max-risk: high, max-complexity: medium}\n")),
 ]
 
 
