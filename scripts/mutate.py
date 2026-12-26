@@ -76,7 +76,7 @@ def edit(rel, old, new, last=False, may_not_parse=False):
     return apply
 
 
-def edit_re(rel, pattern, repl, what):
+def edit_re(rel, pattern, repl, what, count=1):
     """Like `edit`, but the anchor is an EXPRESSION, not a literal.
 
     It exists for a single class of fault: the ones that have to touch a line
@@ -88,13 +88,19 @@ def edit_re(rel, pattern, repl, what):
 
     `what` describes what is expected to be found, so that `--check-anchors`
     says something actionable when it is gone.
+
+    `count` is how many matches it substitutes: one by default, 0 for every
+    one. A fault whose defect is the expression's ABSENCE from a file (#184:
+    no EARS `SHALL` left in a template) has to take them all, and a `multi()`
+    of one literal edit per occurrence breaks as soon as the file gains or
+    loses one.
     """
     rx = re.compile(pattern, re.M)
 
     def apply(repo):
         path = os.path.join(repo, rel)
         text = open(path, encoding="utf-8").read()
-        out, n = rx.subn(repl, text, count=1)
+        out, n = rx.subn(repl, text, count=count)
         if not n:
             return f"{what} is gone from {rel} — update this mutation"
         if out == text:
@@ -102,7 +108,7 @@ def edit_re(rel, pattern, repl, what):
         open(path, "w", encoding="utf-8").write(out)
         return None
 
-    apply.probe = ("regex", rel, pattern, repl, what)
+    apply.probe = ("regex", rel, pattern, repl, what, count)
     return apply
 
 
@@ -6027,6 +6033,48 @@ MUTATIONS = [
     ("a run without its phase starts anyway",
      edit("daw/scripts/headless.py", '    for name, value in (("ticket", ticket), ("phase", phase)):\n',
           '    for name, value in (("ticket", ticket),):\n')),
+
+    # ── Four checks the ledger named without a reason (#184) ────────────────
+    #
+    # Each fired under no fault, so nothing measured whether it could fail. Each
+    # can: one fault apiece makes it say its own ✗.
+    #
+    # The suite calls `validate-transition.py --mode pre` directly, not through
+    # hook-gate.py: every other fault removes one layer of the refusal and the
+    # jump is still refused by another, and the one on hook-gate.py's `except
+    # Block` is never reached from here.
+    ("validate-transition's own PreToolUse mode reads a Block as nothing to object to",
+     edit("daw/scripts/validate-transition.py",
+          '        print(f"DAW FSM blocked the write to the state: {exc}", file=sys.stderr)\n'
+          '        sys.exit(2)\n',
+          '        print(f"DAW FSM blocked the write to the state: {exc}", file=sys.stderr)\n'
+          '        sys.exit(0)\n')),
+    # The key kept is not enough: the schema refuses it as unknown, and the
+    # levels refuse it as one no level may set, and either turns the check's
+    # output into its sibling ("no longer reads a version 1 .daw/config.yml").
+    # The defect is the retired key read and printed again, so all three go.
+    ("a retired key is read as a live one again",
+     multi(edit("daw/scripts/daw_config.py", "        del data[key]\n", ""),
+           edit("daw/scripts/daw_config.py",
+                '            if rule.get("additionalProperties", True) is False:\n',
+                '            if rule.get("additionalProperties", True) is False and key not in RETIRED:\n'),
+           edit("daw/scripts/daw_config.py",
+                "            if level not in allowed:\n",
+                "            if level not in allowed and dotted not in RETIRED:\n"))),
+    # Every other fault on the template leaves at least one `SHALL` in place.
+    ("the PRD template goes back to free-prose ACs, with no EARS `SHALL` anywhere",
+     edit_re("skills/daw-create-prd/SKILL.md", r"SHALL", "should",
+             "an EARS `SHALL`", count=0)),
+    # Before #102 the boot wrote an IDLE state, which the resolver then read as
+    # a ticket's.
+    ("the session boot materialises an IDLE template again",
+     edit("daw/scripts/session-boot.py",
+          '    if not os.path.exists(path):\n        return "IDLE"\n',
+          '    if not os.path.exists(path):\n'
+          '        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)\n'
+          '        with open(path, "w", encoding="utf-8") as fh:\n'
+          '            json.dump({"phase": "IDLE", "history": []}, fh)\n'
+          '        return "IDLE"\n')),
     # #183: this repository's autonomy file, which tests/test_autonomy_policy.py
     # reads itself and, with the engine at hand, asks decide() about. The
     # engine's own rules live in DiluxOne/.github and are not faulted here: the
@@ -6550,7 +6598,7 @@ def check_anchors():
             if rel not in cache:
                 cache[rel] = open(path, encoding="utf-8").read()
             _rx = re.compile(probe[2], re.M)
-            _out, _n = _rx.subn(probe[3], cache[rel], count=1)
+            _out, _n = _rx.subn(probe[3], cache[rel], count=probe[5] if len(probe) > 5 else 1)
             if not _n:
                 stale.append((i, label, "%s is gone from %s" % (probe[4], rel)))
                 continue

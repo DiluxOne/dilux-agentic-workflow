@@ -283,7 +283,10 @@ MISSING = {
     "critical-no-test-first": ("critical", {"checks": NOT_TESTED}, ["`test-first / Test first` did not run"]),
     "security-no-second-review": ("security", {"second": None},
                                   ["a second review, by another model, has not judged it", "(Security)"]),
-    "second-review-blocks": ("critical", {"second": dict(SECOND, blocking=True)}, ["the second review blocks it"]),
+    # Since #1624 a blocking record with no summary is a review that never
+    # answered, so the one that blocks says why.
+    "second-review-blocks": ("critical", {"second": dict(SECOND, blocking=True, summary="a hole")},
+                             ["the second review blocks it"]),
     "second-review-of-another-head": ("critical", {"second": dict(SECOND, sha="f" * 40)}, ["has not judged it"]),
     "security-test-not-proven": ("security", {"second": dict(SECOND_ACCESS, proves={"access": False})},
                                  ["the second review does not find that its test shows an unauthorised user is refused"]),
