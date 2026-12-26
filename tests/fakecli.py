@@ -4,7 +4,9 @@
 routes)` writes a fake `name` there: it appends its argv (as JSON) to a calls
 file and answers from `routes`, a dict whose keys are argv prefixes joined by
 spaces; the longest prefix that matches wins, and each value is
-`{"out": str, "err": str, "rc": int, "sleep": float}`. An argv no route
+`{"out": str, "err": str, "rc": int, "sleep": float, "out_file": path}`;
+`out_file` copies that file to the argv value after `--out-file`, as
+`az devops invoke` writes a download (#90). An argv no route
 matches exits 1 with `no route` on stderr, so a call nobody expected is a
 failure, never an empty answer. `.cwds(name)` is the directory each call ran
 in: the repository the forge's CLI would have resolved.
@@ -15,7 +17,7 @@ import stat
 import sys
 
 _STUB = r'''#!{py}
-import json, os, sys, time
+import json, os, shutil, sys, time
 args = sys.argv[1:]
 with open({calls!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
@@ -35,6 +37,8 @@ if best is None:
 r = routes[best]
 if r.get("sleep"):
     time.sleep(float(r["sleep"]))
+if r.get("out_file") and "--out-file" in args:
+    shutil.copyfile(r["out_file"], args[args.index("--out-file") + 1])
 sys.stdout.write(r.get("out", ""))
 sys.stderr.write(r.get("err", ""))
 sys.exit(int(r.get("rc", 0)))
