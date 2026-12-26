@@ -59,9 +59,10 @@ jobs:
   # written here, in the matrix, the job's name and `--shard I/N`, and every
   # pull request that added enough faults had to edit this file — the one file
   # the autopilot cannot push — and two of them at once conflicted with main
-  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: about
-  # two minutes a suite run, a baseline per shard, a target time per shard for
-  # each job), always over the whole list, so a pull request's shards are
+  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: two
+  # minutes a run for `mutations`, the measured minutes of
+  # `scripts/kill_map_minutes.txt` for `kill-map`, a baseline per shard, a
+  # target time per shard for each job), always over the whole list, so a pull request's shards are
   # main's. Nothing here comes from the event: the values are integers printed
   # from the checked-out list.
   plan:
@@ -202,11 +203,15 @@ jobs:
     name: which checks can never fail? (shard ${{ matrix.shard }})
     needs: [anchors, plan]
     runs-on: ubuntu-latest
-    # 75, same as the mutations job and by the same arithmetic. It sat at 45
-    # and nobody did the arithmetic, because the suite asked the question of
-    # the mutations job and of no other. The slowest shard took 38. At 893
-    # faults, 24 shards meant 39 runs a shard, about 78 minutes; `plan` now
-    # sizes a shard at about 66, thirty-two faults and a baseline.
+    # 75, same as the mutations job. It sat at 45 and nobody did the
+    # arithmetic, because the suite asked the question of the mutations job and
+    # of no other. The plan sized a shard with the mutations job's two minutes a
+    # run until every shard reached 75 (#181): a kill-map fault pays the whole
+    # suite. `plan` now reads the measured minutes a fault, with the run they
+    # came from, in `scripts/kill_map_minutes.txt`, keeps a shard at or under
+    # two thirds of this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal
+    # to it by a test), and the ledger job measures the figure again from the
+    # parts and names in its log every shard that took more (#181).
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -273,12 +278,21 @@ jobs:
       # It is the idiom of SAST suppressions: it does not forbid, it makes you
       # say it.
       - run: python3 -m pip install --quiet pyyaml
-      - run: python3 scripts/kill_map_ledger.py --parts parts --ledger docs/CHECKS-THAT-CANNOT-FAIL.md
+      # `--run` also writes kill_map_minutes.txt, the minutes a fault measured
+      # over these parts, with this run's URL, and the log names every shard
+      # that took more than two thirds of its limit, without failing for it
+      # (#181). When the figure drifts, the file in this run's artifact is the
+      # one to commit to scripts/. The URL is built from this run's own context.
+      - run: |
+          python3 scripts/kill_map_ledger.py --parts parts --ledger docs/CHECKS-THAT-CANNOT-FAIL.md \
+                  --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kill-map-merged
-          path: kill-map-merged.json
+          path: |
+            kill-map-merged.json
+            kill_map_minutes.txt
 
   coverage:
     name: did every fault get injected?

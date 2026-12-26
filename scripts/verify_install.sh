@@ -545,8 +545,9 @@ _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 # the shape this repository already named as not an answer: the coverage number
 # CI publishes was unobtainable, on the pull request that carried the growth,
 # and every check on the branch was green. The budget below is measured, not
-# guessed: a suite run costs about ninety seconds on a GitHub runner, and two
-# minutes is that with room. A shard also pays for one unmutated baseline.
+# guessed: `shard_plan`'s minutes a run for each job, two for `mutations` and
+# the measured figure of `scripts/kill_map_minutes.txt` for `kill-map` (#181).
+# A shard also pays for one unmutated baseline.
 import math
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
@@ -572,6 +573,8 @@ for _name, _job in sorted(_sharded.items()):
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
+    # Each job's own estimate (#181): `kill-map` from its measured figure and
+    # the floor, `mutations` at its two minutes a run.
     _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
     assert _minutes < _ceiling, (
         "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "
