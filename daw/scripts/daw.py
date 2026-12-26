@@ -8,6 +8,8 @@
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+    python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
+                                     [--tier T] [--json] [--repos A,B,C] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
     python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
@@ -64,8 +66,16 @@ validator's table, one line per check (rules V0 to V6) and `PASSED` or
 `FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
 `daw_verify.py` holds it, and docs/CI.md says how to make it required.
 
+`list` prints every ticket of the workspace, one row per part (#108): its ID,
+title, tier, repository, phase and owner, the part's status and why a row is
+unknown, read from the registry branch and from each part's ticket branch at
+origin; `--repos a,b` gives the same view over several standalone
+repositories' own registries. It only reads; `daw_list.py` holds it, and docs/TICKET-RECORDS.md
+says what each column means. Exit: 0 = printed · 2 = the registry cannot be
+read (the reason on stderr).
+
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md). The later roadmap commands (`list`, `run`,
+recorded (docs/MEASURING.md). The later roadmap commands (`run`,
 `worker`) are subparsers of this same entry point, on the shape
 `ticket_worktree.py` uses.
 
@@ -527,6 +537,22 @@ def main(argv=None):
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
+    listing = sub.add_parser("list", help="every ticket of the workspace, one row per part, "
+                                          "read from origin (#108)")
+    listing.add_argument("--mine", action="store_true",
+                         help="only the rows whose owner's email is `git config user.email`")
+    listing.add_argument("--owner", default=None,
+                         help="only the rows whose owner's whole name, email or the email's "
+                              "part before the @ is this, ignoring case")
+    listing.add_argument("--phase", default=None, help="only the rows at this phase")
+    listing.add_argument("--status", default=None, help="only the parts with this status")
+    listing.add_argument("--tier", default=None, help="only the tickets of this tier")
+    listing.add_argument("--json", action="store_true", help="print the rows as JSON")
+    listing.add_argument("--repos", default=None, metavar="A,B,C",
+                         help="the same view over these standalone repositories' own "
+                              "registries: local clones, by path or by a name next to this "
+                              "one; it writes nothing")
+    listing.add_argument("--repo", default=".", help="the repository (default: .)")
     spl = sub.add_parser("split", help="write a multirepo split's parts into the ticket record")
     spl.add_argument("ticket")
     spl.add_argument("--part", action="append", required=True,
@@ -555,6 +581,10 @@ def main(argv=None):
     how.add_argument("--approve", action="store_true", help="approve the parked go-back")
     unpark.add_argument("--repo", default=".")
     args = ap.parse_args(argv)
+    if args.cmd == "list":
+        sys.path.insert(0, _HERE)
+        import daw_list  # same directory
+        return daw_list.main(args)
     if args.cmd in ("park", "unpark"):
         return parking(args)
     if args.cmd in ("take", "release"):
