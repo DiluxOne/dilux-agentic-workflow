@@ -515,6 +515,50 @@ def _catch_up(wt, branch, tip):
                   % (branch, describe(wt, tip)))
 
 
+# ── The write of a ticket: only its owner's session writes an owned ticket ───
+
+def owner_on_origin(root, ticket):
+    """The ticket's `owner` as origin's branch has it (fetched now), else as
+    `HEAD` has it: with no origin, no branch, or an origin that cannot be read
+    (the push that follows would fail then anyway). False when origin named its
+    tip and the fetch did not bring it: every copy here is older than origin,
+    so none of them says who owns the ticket now."""
+    branch = daw_state.current_branch(root)
+    tip = fetch_branch(root, branch) if branch and has_origin(root) else None
+    if tip:
+        # The tip ls-remote named, never `refs/remotes/origin/<branch>`, which a
+        # fetch that failed after it leaves where it was.
+        if _git(root, "cat-file", "-e", tip + "^{commit}")[0] != 0:
+            return False
+        return owner_at(root, tip, ticket)
+    return owner_at(root, "HEAD", ticket)
+
+
+def write_refusal(root, ticket, session, now=None):
+    """Why `transition.py --write --session <session>` may not write `ticket`,
+    or None (#167). The same rule as `release`: a ticket somebody owns is
+    written only by its owner's session, named on the command line; a ticket
+    nobody owns is written as before (#104, B1)."""
+    owner = owner_on_origin(root, ticket)
+    if owner is False:
+        return ("origin's branch of %s could not be fetched, so who owns the ticket now is not "
+                "known here and nothing is written: run it again when origin answers." % ticket)
+    if owner is None:
+        return None
+    if session is None or not session_ok(session):
+        return ("%s is taken by %s, and this write names %s. A taken ticket is written by "
+                "the session that owns it: add `--session <id>`, with the id the session "
+                "start printed." % (ticket, describe_owner(owner),
+                                    "no session" if session is None
+                                    else "a session id that is not one (%s)" % _clean(session)))
+    if owner.get("session") != session:
+        _, beat = local_heartbeat(root, ticket)
+        now = real_clock() if now is None else now
+        return ("this session (%s) does not own the ticket. %s"
+                % (session, refusal(ticket, owner, beat, now)))
+    return None
+
+
 def _head(root):
     code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
     return out if code == 0 else None

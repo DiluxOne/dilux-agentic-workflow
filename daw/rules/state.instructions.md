@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.12.0
+version: 2.13.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -48,7 +48,10 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   `owner` to null, push it and delete the heartbeat ref. While a ticket has an owner, the hooks
   refuse `transition.py --write` and `daw.py release` (or the closeout) by any other session, naming the owner, the
   last heartbeat and the remedies: wait, ask the owner, or `daw.py take --orphan <ID>` once it is
-  orphaned. A ticket nobody owns moves as before.
+  orphaned. `transition.py --write` checks the same itself, hook or no hook: on a ticket somebody
+  owns it takes `--session <id>` and refuses, before any file, commit or push, a write that names
+  no session or another session than the owner on origin. A ticket nobody owns moves as before,
+  with no session.
 - **Orphans.** A reservation is orphaned when its heartbeat is older than `tickets.lease-minutes`
   plus `tickets.clock-tolerance-minutes` by the taker's clock, or, on the owner's own host, when its
   session's process is gone or its pid names another process. `daw.py take --orphan <ID>` takes it

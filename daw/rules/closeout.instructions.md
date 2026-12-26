@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.6.0
+version: 2.7.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -225,7 +225,8 @@ Only after the user confirms:
    (see `.daw/rules/state.instructions.md`). The reset on the next line wipes `ticket`, so this
    entry is where the finished ticket's name survives — and what stops the session boot from
    offering work that is already done.
-3. Take the edge to IDLE with `transition.py --write` (it resets the header; see
+3. Take the edge to IDLE with `transition.py --write --session <id>` (the ticket is still taken, and
+   only its owner's session writes it; it resets the header; see
    `.daw/rules/state.instructions.md`). **`history` is NOT reset** — it is preserved as an audit
    log. The pull request is open, so DAW no longer commits its folder: the closing record stays in
    the working tree and the local journal, and the head the reviewers saw does not move.
