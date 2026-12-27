@@ -401,20 +401,26 @@ run's creation.)
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (about two minutes a fault for
-`mutations`, which asks `tests/` first; for `kill-map`, which pays the whole suite for every fault,
-`WHOLE_SUITE_MINUTES` a run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`; a
-target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The
-kill map was once priced at the two minutes too, and every one of its shards ran to the 75-minute
-limit (#178); `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what
-`scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards
-still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps
-a third of its job's timeout as margin (48 for the kill map, 8 faults a shard), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (50 for the kill map), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
 no re-sharding any more: add faults, and the count follows. A plan past GitHub's 256-job matrix is
 refused with the reason; raise the target time or split the job.
+
+**Each job has its own minutes a run** (#181). `mutations` asks tests/ first and stops at the
+first failing check: two minutes a run (`SUITE_RUN_MINUTES`). `kill-map` pays the whole suite for
+every fault (`--no-fast`), and sized with those two minutes every one of its shards reached its
+limit. Its figure is measured: `scripts/kill_map_minutes.txt` holds the minutes one fault costs a
+kill-map shard at its own concurrency, with the `run` it was measured on, and `--plan-shards`
+fails red when the file is missing, has no run URL or no positive figure; there is no constant to
+fall back to. The plan keeps a kill-map shard, baseline included, at or under two thirds of its
+`timeout-minutes` (`KILL_MAP_LIMIT_MINUTES` × `WARN_FRACTION`, held equal to the workflow by a
+test). Each `--kill-map` part records its `seconds`, `faults` and `minutes_per_fault`; the ledger
+job names, as a warning that fails nothing, every shard that took more than two thirds of its
+limit, and writes `kill_map_minutes.txt` from the parts (`kill_map_ledger.py --run <url>`, the
+slowest figure rounded up to 0.1) into the `kill-map-merged` artifact. When a shard is named,
+commit that file to `scripts/`; never edit it by hand.
 
 **Branch protection requires two names that never change.** It lists the required checks BY
 NAME, and nothing in this repository can read that list — it is GitHub's, not the tree's. A shard
