@@ -57,6 +57,8 @@ Open your agent in the repo and ask for a code change: the pipeline starts by it
 invoke phases by hand. Day-to-day commands:
 
 - `/daw-status` — which phase the pipeline is in for this repo.
+- `/daw-explore` — think an idea through before anything changes; it creates only the tickets you
+  approve, each with its notes, and nothing is a valid end.
 - `/daw-family-status` — the initiative's next step across the family, answered by the forge.
 - `/daw-self-check` — check the installation and the state are sound.
 
@@ -104,6 +106,8 @@ your session, so no other session or machine moves it while you work:
   refuses a ticket another live session owns, naming the owner and its last heartbeat.
   `--orphan` takes over one whose owner went silent (its leftovers are saved as a checkpoint).
 - `python3 .daw/scripts/daw.py release <ID> --session <S>` — frees it. A pause and the closeout free it too.
+- While it is yours, add `--session <id>` to every `transition.py … --write`: the helper refuses a
+  taken ticket's write that names no session or another one. A ticket nobody owns needs none.
 
 ## 3. Work on two things at once
 

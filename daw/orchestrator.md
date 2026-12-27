@@ -45,7 +45,8 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
 
 - **Stateless:** `💬 [query]` → direct answer, no phase, no ticket.
 - **Pipeline:** `{emoji} {TIER} · {action} [{N}/5] | {ticket}: {title}`
-- **DISCOVERY:** `📝 DISCOVERY · {action} | {ticket}: {title}`
+- **DISCOVERY** (only a ticket opened before `/daw-explore`): `📝 DISCOVERY · {action} | {ticket}: {title}`
+- **`/daw-explore`:** `💡 exploring · {topic}` — no phase, no ticket.
 - CLASSIFY is not numbered. The 5 phases: DEFINE(1)→PLAN(2)→CODE(3)→VERIFY(4)→CLOSEOUT(5).
 - DISCOVERY does not use numbered phases — it reflects current activity (Exploring / Formalizing /
   Closing).
@@ -92,9 +93,10 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
     until CLASSIFY produces them. Classifying while the state still says IDLE defers this arrow to
     the user's ok, and that ok then owes two transitions where the hook lands one: the user pays an
     extra turn to approve bookkeeping. Measured on two consecutive manual runs.
-  - **A product ideation/definition request** (explore an idea, define functionality, write PRDs
-    without implementing) → the same arrow, at the same moment. The tier resolves to `DISCOVERY`
-    there.
+  - **A request to think about something rather than change it** (explore an idea, define
+    functionality before implementing, split a large project) → offer `/daw-explore` and create no
+    ticket: it writes no state, and only the tickets the user approves are created, each with its
+    notes. DISCOVERY is no longer a tier for a new ticket (#160).
   - **Flow continuation** ("yes", "go ahead", "sure") → do NOT reclassify. Continue the active flow.
 
 ### If `phase` is NOT `IDLE` (work in progress)
@@ -118,7 +120,7 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
        3. Discard this ticket and reset to IDLE
      ```
    - If the user chooses to reset → take the ticket to IDLE with `transition.py --write` (an
-     `abandon:` entry in `history`).
+     `abandon:` entry in `history`), with `--session <id>` when the ticket is taken.
 
 2. If the branch is correct, show a summary of the work in progress:
    ```
@@ -153,7 +155,8 @@ detect another active session on the same directory, say so: they will share the
 ## Pause Protocol
 
 When the user wants to pause the current ticket:
-1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`. The
+1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`, with
+   `--session <id>` when the ticket is taken. The
    `pause:` prefix is what tells the FSM this is not a closeout that skipped its gates. The helper
    commits the ticket's folder on its branch — the state stays there — and checks out the default
    branch.
@@ -439,7 +442,7 @@ refusing to ship.
 - **Skills:** `/daw-status`, `/daw-self-check`, `/daw-help`
 - **Blocked:** 🔒 product source (no ticket is open). Creating branches, tests, commits.
 - **Behavior:** wait for a request. Classify per the "Behavior based on state at boot" section:
-  QUERY(💬) / code→CLASSIFY / ideation→CLASSIFY(DISCOVERY).
+  QUERY(💬) / code→CLASSIFY / ideation→`/daw-explore` (no ticket).
 
 ---
 
@@ -567,6 +570,9 @@ refusing to ship.
 
 ## Router: Phase `DISCOVERY`
 
+Only for a DISCOVERY ticket opened before `/daw-explore` replaced the tier (#160): no new ticket
+enters it. An open one goes on and closes by these rules.
+
 - **Load:** `.daw/rules/discovery.instructions.md`, `.daw/rules/validation-rules.instructions.md`
 - **Skills:** `/daw-create-prd`, `/daw-validate-prd`, `/daw-commit`, `/daw-create-pr`,
   `/daw-self-check`, `/daw-status`
@@ -633,7 +639,10 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    folder itself; without `--write` it only prints a preview. **As soon as the ticket's folder
    exists, reserve it:** `.daw/scripts/daw.py take <ID> --session <id>` with the session id the
    session start printed. A refusal names the owner and the remedies (wait, ask the owner, or
-   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. A pause frees the ticket;
+   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. **While the ticket is
+   taken, every `transition.py … --write` also takes `--session <id>`**, the same id: the helper
+   reads the owner on origin itself and refuses a write that names no session or another one. A
+   ticket nobody owns needs no session. A pause frees the ticket;
    so do the closeout and, by hand, `daw.py release <ID> --session <S>` (the closeout's own step does it too).
    A push origin rejects stops the transition with the reason: STOP and report it, never retry it
    or force it. `--tier` (an enum) and `--ticket` are the
@@ -658,8 +667,9 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
 7. **A QUERY, or anything unrelated to the code, during an active flow:** resolve it without touching the state.
 8. **VERIFY ↔ CODE loop:** if VERIFY fails → update state (phase + gates + history) → CODE to fix →
    re-run the CODE closeout → back to VERIFY. Protocol in `.daw/rules/verify.instructions.md`.
-9. **DISCOVERY is independent.** It does not go through the 5 phases. Its PRDs remain available for
-   future FEATURE work.
+9. **`/daw-explore` is not a phase.** It moves no ticket and writes no state; inside a ticket it
+   only reads. A DISCOVERY ticket opened before it replaced the tier goes on and closes by its own
+   rules, and does not go through the 5 phases.
 10. **PLAN ↔ DEFINE loop:** if the PRD needs changes → corrective loop to DEFINE (update state +
     gates + history) → re-validate → back to PLAN. Protocol in `.daw/rules/plan.instructions.md`.
 

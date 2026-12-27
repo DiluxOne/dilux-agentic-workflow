@@ -48,7 +48,10 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   `owner` to null, push it and delete the heartbeat ref. While a ticket has an owner, the hooks
   refuse `transition.py --write` and `daw.py release` (or the closeout) by any other session, naming the owner, the
   last heartbeat and the remedies: wait, ask the owner, or `daw.py take --orphan <ID>` once it is
-  orphaned. A ticket nobody owns moves as before.
+  orphaned. `transition.py --write` checks the same itself, hook or no hook: on a ticket somebody
+  owns it takes `--session <id>` and refuses, before any file, commit or push, a write that names
+  no session or another session than the owner on origin. A ticket nobody owns moves as before,
+  with no session.
 - **Orphans.** A reservation is orphaned when its heartbeat is older than `tickets.lease-minutes`
   plus `tickets.clock-tolerance-minutes` by the taker's clock, or, on the owner's own host, when its
   session's process is gone or its pid names another process. `daw.py take --orphan <ID>` takes it
@@ -89,7 +92,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 
 | Field | Type | Valid values | Description |
 |-------|------|--------------|-------------|
-| `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `null` | Tier of the current work. `null` in IDLE. |
+| `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `null` | Tier of the current work. `null` in IDLE. No new ticket enters `"DISCOVERY"`: `/daw-explore` replaced it (#160), and only a ticket opened before goes on in it. |
 | `phase` | `string` | `"IDLE"`, `"CLASSIFY"`, `"DEFINE"`, `"PLAN"`, `"CODE"`, `"VERIFY"`, `"CLOSEOUT"`, `"DISCOVERY"`, `"FREE"` | Current phase of the state machine. |
 | `ticket` | `string \| null` | An ID with a ticket record on the registry branch `daw/tickets` (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`, `"FEAT-123"`), given by `daw new` (`docs/TICKET-RECORDS.md`) | The ticket identifier. Leaving CLASSIFY with an ID that has no record is refused; a ticket already past CLASSIFY keeps its ID. `null` in IDLE. |
 | `title` | `string \| null` | Free text | Descriptive title of the ticket. `null` in IDLE. |
@@ -97,7 +100,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 | `autonomy` | `string \| null` | `"step-by-step"`, `"autopilot"`, `null` | How much of the pipeline runs without being asked. Set in CLASSIFY, alongside the tier. **Absent or `null` means `step-by-step`** — a state written before this field existed is not a state that opted into anything. |
 | `gates` | `object` | `{"spec": true, …}` | The gates earned in the current phase. A transition reads them; it never trusts a promise. |
 | `block` | `string \| null` | Free text | Which block of the spec is being implemented (CODE phase). |
-| `discovery` | `object \| null` | Free object | DISCOVERY's working notes. |
+| `discovery` | `object \| null` | Free object | DISCOVERY's working notes, for a DISCOVERY ticket opened before `/daw-explore`. `/daw-explore` writes no state: the notes of a ticket it creates live on the registry branch (`daw notes <ID>`). |
 | `config` | `object \| null` | `{"workspace_sha": "<sha> \| null", "digest": "<sha256>"}` | The config this ticket recorded when it left CLASSIFY, written by `transition.py` with `.daw-sessions/config-<ticket>.json` (the workspace's commit and the digest of the organization and repository files). Every reader of `.daw/config.yml` reads that record for the rest of the ticket; it cannot change after CLASSIFY, an edited record is refused as tampered, and it is `null` in IDLE. Never write it by hand. |
 | `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
 

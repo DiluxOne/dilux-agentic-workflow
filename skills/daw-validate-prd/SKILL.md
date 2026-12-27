@@ -41,7 +41,7 @@ Summary of what each ID covers, so you know what you are looking for:
 | F-PRD-06 | A requirement uses "should"/"could"/"ideally" instead of "must" |
 | F-PRD-07 | A cross-reference is not declared under "Dependencies" |
 | F-PRD-08 | A mandatory structural section is missing |
-| F-PRD-09 | An AC matches none of the five EARS patterns (not DISCOVERY, not QUICK-FIX) |
+| F-PRD-09 | An AC matches none of the five EARS patterns (not DISCOVERY, kept for tickets opened before `/daw-explore`; not QUICK-FIX) |
 
 **An OpenSpec change.** A FEATURE's what is the change
 `openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`).
