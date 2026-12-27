@@ -52,6 +52,11 @@ BRANCH = "daw/tickets"
 REF = "refs/heads/" + BRANCH
 FOLDER = "daw/tickets"           # the records' folder on the registry branch
 README = FOLDER + "/README.md"
+# A ticket's notes from `/daw-explore` (#160): `daw/tickets/notes/<ID>.md`,
+# written in the record's own commit, never parsed as a record. The listing of
+# records is not recursive and reads only blobs, so this subtree is skipped.
+NOTES = FOLDER + "/notes"
+MAX_NOTES = 64 * 1024
 SCHEMA = os.path.join(os.path.dirname(_HERE), "ticket-record.schema.json")
 WORKSPACE_REMOTE = "daw-workspace"
 ATTEMPTS = 5
@@ -59,6 +64,11 @@ TIMEOUT = 60
 
 # The ID's prefix for each tier. FREE takes no ID.
 PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DISC"}
+# DISCOVERY keeps its prefix, so its records still read and its IDs are never
+# given out again; no new ticket is born in it (#160).
+RETIRED = {"DISCOVERY": "DISCOVERY is no longer a tier for a new ticket: to think about "
+                        "something rather than change it, run `/daw-explore`; it ends with "
+                        "the tickets the user approves, created as FEATURE, FIX or QUICK-FIX"}
 ID_SOURCES = ("issue", "counter")
 STATUSES = ("pending", "active", "done")
 TABLE_HEAD = "| Repo | Depends on | Status |"
@@ -134,6 +144,57 @@ def title_problem(title):
     if len(title) > 200:
         return "the title is over 200 characters"
     return None
+
+
+def notes_problem(notes):
+    """Why `notes` cannot travel with a ticket, or None."""
+    if not isinstance(notes, str) or not notes.strip():
+        return "the notes are empty"
+    if "\x00" in notes:
+        return "the notes are not text"
+    if len(notes.encode("utf-8")) > MAX_NOTES:
+        return "the notes are over %d bytes" % MAX_NOTES
+    return None
+
+
+def read_text(path, what, limit=MAX_NOTES):
+    """The UTF-8 text of `path`, a regular file (not a symlink) of at most
+    `limit` bytes; `Failed` with the reason otherwise. Here and not in
+    `daw_explore`, which reads its files through it, so `daw new --notes`
+    needs no import of the module that imports this one."""
+    if not path:
+        raise Failed("%s: no file named" % what)
+    if os.path.islink(path):
+        raise Failed("%s: %s is a symlink; name the file itself" % (what, path))
+    if not os.path.isfile(path):
+        raise Failed("%s: %s is not a regular file" % (what, path))
+    if os.path.getsize(path) > limit:
+        raise Failed("%s: %s is over %d bytes" % (what, path, limit))
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8")
+    except UnicodeDecodeError:
+        raise Failed("%s: %s is not UTF-8 text" % (what, path))
+    except OSError as exc:
+        raise Failed("%s: %s cannot be read (%s)" % (what, path, exc))
+
+
+def notes_path(ticket):
+    """The notes' path on the registry branch: built only from an ID that
+    passed `_ID`, never from a person's text."""
+    if not _ID.match(ticket or ""):
+        raise Invalid("`%s` is not a ticket ID" % (ticket,))
+    return "%s/%s.md" % (NOTES, ticket)
+
+
+def load_notes(root, ticket, ref=None):
+    """The notes of `ticket` at the registry's tracking ref (or `ref`), as
+    text, or None when it has none. Data for DEFINE, never a record."""
+    ref = ref or tracking_ref(root)
+    if not ref or not _ID.match(ticket or ""):
+        return None
+    code, text, _ = _git(root, "cat-file", "-p", "%s:%s" % (ref, notes_path(ticket)))
+    return (text + "\n") if code == 0 else None
 
 
 def _check_id(ticket, tier, where):
@@ -672,27 +733,39 @@ class _NotPushed(Failed):
 
 
 def _opened_but(opened, why, tier, title):
-    """The failure once an issue was opened: it names the issue and the remedy."""
-    return Failed("the issue #%s (%s) was opened, and its record could not be written to "
+    """The failure once an issue was opened: it names the issue and the remedy,
+    and carries its number (`.issue`), so a caller that retries passes it as
+    `issue` instead of opening another."""
+    failed = Failed("the issue #%s (%s) was opened, and its record could not be written to "
                   "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
                   "record without opening another."
                   % (opened["number"], opened["url"], BRANCH, why, tier, title,
                      opened["number"]))
+    failed.issue = opened["number"]
+    return failed
 
 
-def new(root, tier, title, issue=None, out=None, err=None):
+def new(root, tier, title, issue=None, out=None, err=None, notes=None):
     """Allocate a ticket and push its record; `{"id", "path", "issue"}`.
+    `notes` (text, from `/daw-explore`) are written beside it, in the same
+    commit: a ticket never exists without them, nor they without it.
     Raises `Failed` with the reason; nothing is ever allocated locally. A
     record that breaks its schema is named on `err` and skipped: it blocks
     nobody's new ticket (its own ID stays taken)."""
     root = os.path.abspath(root)
     if tier == "FREE":
         raise Failed("FREE takes no ticket ID: a FREE request has no record")
+    if tier in RETIRED:
+        raise Failed(RETIRED[tier])
     if tier not in PREFIX:
-        raise Failed("the tier %r is not FEATURE, FIX, QUICK-FIX or DISCOVERY" % (tier,))
+        raise Failed("the tier %r is not FEATURE, FIX or QUICK-FIX" % (tier,))
     why = title_problem(title)
     if why:
         raise Failed(why)
+    if notes is not None:
+        why = notes_problem(notes)
+        if why:
+            raise Failed(why)
     if issue is not None and not (str(issue).isascii() and str(issue).isdigit()
                                   and int(issue) > 0):
         raise Failed("--issue takes the issue's number, digits only")
@@ -727,7 +800,7 @@ def new(root, tier, title, issue=None, out=None, err=None):
         number, url = None, None
     try:
         return _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url,
-                            author)
+                            author, notes)
     except (Failed, Invalid) as why:         # any failure once the issue exists names it
         if opened is not None:
             raise _opened_but(opened, str(why), tier, title) from None
@@ -737,7 +810,8 @@ def new(root, tier, title, issue=None, out=None, err=None):
         raise
 
 
-def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author):
+def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author,
+                 notes=None):
     """The retry loop of `new`: the record pushed, `{"id", "path", "issue"}`.
     Raises `Failed` with the bare reason; `new` names the issue it opened."""
     if source == "issue":
@@ -755,7 +829,10 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
                          % issue_taken(names, number)[:-3])
         path = "%s/%s.md" % (FOLDER, ticket)
         text = render(_record(root, ticket, tier, title, url, author), path)
-        sha = _commit(root, tip, {path: text}, "daw: %s %s" % (ticket, title))
+        files = {path: text}
+        if notes is not None:
+            files[notes_path(ticket)] = notes
+        sha = _commit(root, tip, files, "daw: %s %s" % (ticket, title))
         last = _push(root, remote, sha)
         if last is None:
             try:
@@ -820,12 +897,56 @@ def set_parked(root, ticket, repo, reason):
                else "the push was refused: %s" % last))
 
 
-def main_new(root, tier, title, issue=None, out=None, err=None):
+def inside_checkout(root, path):
+    """Is `path` a file inside the working tree of `root`? `daw new --notes`
+    pushes the file's text to the registry branch, which every clone reads,
+    so a path out of the checkout (a key in the home, a file of another
+    project) is refused before it is read."""
+    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
+    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
+    where = os.path.realpath(path)
+    return os.path.commonpath([top, where]) == top and where != top
+
+
+def unpublished(root, path):
+    """Why a file of the checkout is not for the registry branch, or None.
+    `.git/` (the config, a remote's credentials) and a gitignored file (a
+    `.env`) are what the repository keeps out of every clone; the notes go to
+    every clone. `.daw-work/`, ignored too, is the pipeline's scratch, where
+    `/daw-explore` keeps its notes, and stays taken."""
+    where = os.path.realpath(path)
+    for flag in ("--absolute-git-dir", "--git-common-dir"):
+        code, gd, _ = _git(root, "rev-parse", "--path-format=absolute", flag)
+        gd = os.path.realpath(gd.strip()) if code == 0 and gd.strip() else None
+        if gd and os.path.commonpath([gd, where]) == gd:
+            return "it is in the repository's .git directory"
+    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
+    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
+    rel = os.path.relpath(where, top)
+    if rel.split(os.sep, 1)[0] == ".daw-work":
+        return None
+    code, _, _ = _git(root, "check-ignore", "-q", "--no-index", "--", where)
+    if code == 0:
+        return "it is ignored by git, so the repository keeps it unpublished"
+    return None
+
+
+def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None):
     """`daw new`: exit 0 with the ID, or 2 with the reason."""
     out = out or sys.stdout
     err = err or sys.stderr
     try:
-        got = new(root, tier, title, issue, err=err)
+        notes = None
+        if notes_file is not None:
+            if not inside_checkout(root, notes_file):
+                raise Failed("--notes: %s is outside this checkout; the notes are pushed to "
+                             "the registry branch, so name a file of the repository" % notes_file)
+            why = unpublished(root, notes_file)
+            if why:
+                raise Failed("--notes: %s is not for the registry branch: %s; name a tracked "
+                             "file, or one in .daw-work/" % (notes_file, why))
+            notes = read_text(notes_file, "--notes")
+        got = new(root, tier, title, issue, err=err, notes=notes)
     except (Failed, Invalid) as why:
         print("daw new: %s" % why, file=err)
         return 2
@@ -833,6 +954,35 @@ def main_new(root, tier, title, issue=None, out=None, err=None):
     out.write("daw new: %s is recorded at %s on `%s`%s.\n"
               % (got["id"], got["path"], BRANCH,
                  (", issue %s" % got["issue"]) if got["issue"] else ""))
+    return 0
+
+
+def main_notes(root, ticket, out=None, err=None):
+    """`daw notes <ID>`: the ticket's notes from `/daw-explore`, fetched from
+    the registry so any clone has them. Exit 0 printed · 1 the ticket has no
+    notes · 2 refused (the reason on stderr)."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    if not _ID.match(ticket or ""):
+        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+              % (ticket,), file=err)
+        return 2
+    root = os.path.abspath(root)
+    try:
+        remote, ref = registry(root)
+    except Failed as why:
+        print("daw notes: %s" % why, file=err)
+        return 2
+    try:
+        fetch(root, remote, ref)
+    except Failed as why:                    # offline: what this clone fetched last
+        print("daw notes: the registry could not be fetched (%s); reading the last copy "
+              "fetched here" % why, file=err)
+    text = load_notes(root, ticket, ref)
+    if text is None:
+        out.write("daw notes: %s has no notes on `%s`.\n" % (ticket, BRANCH))
+        return 1
+    out.write(text)
     return 0
 
 
