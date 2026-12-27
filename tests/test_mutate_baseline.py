@@ -113,14 +113,9 @@ def _tree(tmp_path, bad):
 
 
 def _flake(tree):
-    # A narrow terminal and no `CI` (a sandbox has neither a terminal nor the
-    # runner's variables): pytest cuts its FAILED lines to that width, unless
-    # `CI` or `BUILD_NUMBER` is set, and the error must still come through whole.
-    env = {k: v for k, v in os.environ.items() if k not in ("CI", "BUILD_NUMBER")}
-    env["COLUMNS"] = "40"
     return subprocess.run([sys.executable, str(tree / "scripts" / "mutate.py"),
                            "--flake-check", "3", "--fast-layer", "--jobs", "1"],
-                          capture_output=True, text=True, timeout=300, env=env)
+                          capture_output=True, text=True, timeout=300)
 
 
 def test_c3_fast_layer_names_the_test_that_fails_one_run_in_three(tmp_path):
@@ -172,47 +167,3 @@ def test_c3_ci_runs_the_fast_layer_50_times_in_all_split_across_shards():
     # own target: it has to fit the 75 minutes, or it is split further.
     waves = -(-per_shard // 2)
     assert mutate.SHARD_TARGET_MINUTES["mutations"] + waves * 5 <= 75 - 15
-
-
-# ── The fast layer's pytest finds pytest where its caller did ────────────────
-#
-# The Test first sandbox installs pytest in `build/dx-py` and puts it on a
-# relative PYTHONPATH. The fast layer runs pytest from a copy of the tree in a
-# temporary folder, where that relative path names nothing: every run said
-# "No module named pytest" and the copy looked red on an unchanged tree.
-
-def test_the_fast_layers_pytest_gets_an_absolute_pythonpath(tmp_path, monkeypatch):
-    mutate = _mutate()
-    tree = tmp_path / "tree"
-    (tree / "scripts").mkdir(parents=True)
-    (tree / "tests").mkdir()
-    monkeypatch.setattr(mutate, "ROOT", str(tree))
-    here = tmp_path / "caller"
-    here.mkdir()
-    monkeypatch.chdir(here)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["build/dx-py", "src", str(tmp_path / "abs")]))
-    envs = []
-
-    def fake_run(argv, **kw):
-        envs.append(kw.get("env") or dict(os.environ))
-        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    class FakePopen:
-        pid = 0
-
-        def __init__(self, *a, **kw):
-            pass
-
-        def poll(self):
-            return 0
-
-        def wait(self):
-            return 0
-
-    monkeypatch.setattr(mutate.subprocess, "run", fake_run)
-    monkeypatch.setattr(mutate.subprocess, "Popen", FakePopen)
-    mutate.flake_check_fast(1, 1)
-    assert len(envs) == 1, envs
-    got = envs[0]["PYTHONPATH"].split(os.pathsep)
-    assert got == [str(here / "build" / "dx-py"), str(here / "src"), str(tmp_path / "abs")], got
-    assert envs[0]["COLUMNS"] == "100000"

@@ -6674,20 +6674,6 @@ def pytest_failures(output):
     return named
 
 
-def child_env(**extra):
-    """This process's environment for a child that runs in a copy of the tree,
-    with EXTRA on top and each PYTHONPATH entry made absolute against the
-    folder this process runs in. A relative entry (`build/dx-py`, where the
-    Test first sandbox installs pytest) names nothing from the copy's folder,
-    and the child's `python -m pytest` found no pytest there."""
-    env = dict(os.environ, **extra)
-    if env.get("PYTHONPATH"):
-        here = os.getcwd()
-        env["PYTHONPATH"] = os.pathsep.join(os.path.join(here, p) if p else here
-                                            for p in env["PYTHONPATH"].split(os.pathsep))
-    return env
-
-
 def flake_check_fast(rounds, jobs):
     """`tests/` alone, N times, under the load of a mutation shard (#139).
 
@@ -6726,15 +6712,10 @@ def flake_check_fast(rounds, jobs):
         with tempfile.TemporaryDirectory() as tmp:
             repo = os.path.join(tmp, "daw")
             shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-            # pytest cuts each FAILED line to the terminal's width, 80 columns
-            # when there is none (a CI runner, a sandbox): the error that says
-            # WHY the test went red was lost after its first words. A width no
-            # line reaches keeps it whole.
             r = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "-rfE",
                                 "-p", "no:cacheprovider"],
                                capture_output=True, text=True, cwd=repo,
-                               stdin=subprocess.DEVNULL,
-                               env=child_env(COLUMNS="100000"))
+                               stdin=subprocess.DEVNULL)
             out = r.stdout + r.stderr
             if r.returncode != 0:
                 keep = os.path.join(tempfile.gettempdir(), "daw-flake-fast-%d.log" % n)
