@@ -3241,8 +3241,7 @@ MUTATIONS = [
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*)\\b\",",
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*|clean)\\b\",")),
     ("the run stops asking whether the suite passes before anything is injected",
-     edit("scripts/mutate.py", "    if baseline(fast=not (args.no_fast or args.kill_map)) != 0:",
-          "    if False:", last=True)),
+     edit("scripts/mutate.py", "    if baseline() != 0:", "    if False:", last=True)),
     ("the mutation job goes back to running the suite on a machine its preflight refuses",
      edit(".github/workflows/mutations.yml",
           "          npm install -g @anthropic-ai/claude-code\n", "")),
@@ -6363,11 +6362,8 @@ def failure_report(stdout):
     return report
 
 
-def baseline(fast=True):
+def baseline():
     """Does the suite pass on a copy nobody mutated?
-
-    FAST says whether this run's faults take a kill from the fast layer, and
-    so whether tests/ is asked again on its own after the suite.
 
     `run_one` reads a non-zero exit as "the suite caught the fault", and it has
     no way to tell that verdict apart from a suite that exits non-zero for a
@@ -6424,14 +6420,9 @@ def baseline(fast=True):
         # asks it, so a baseline that refuses over its absence refuses a run that
         # was never going to use it. Measured in CI, which installs pyyaml and
         # not pytest: twenty-four shards refused to inject anything.
-        # …and only when this run's faults are asked it (#152). The kill map
-        # (`--kill-map`, `--no-fast`) never takes a kill from the fast layer,
-        # and the suite above already ran tests/ inside it (#173): asking it
-        # again cost every kill-map shard about five minutes for a question none
-        # of its faults is asked, and the shards ran into their 75 minutes.
         fast = (subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q"],
                                capture_output=True, text=True, cwd=repo)
-                if fast and HAVE_PYTEST else None)
+                if HAVE_PYTEST else None)
         if fast is not None and fast.returncode != 0:
             print("`tests/` does not pass on an UNMUTATED copy of this tree, and the runner "
                   "takes a kill\nfrom it. Nothing was injected. pytest said:\n")
