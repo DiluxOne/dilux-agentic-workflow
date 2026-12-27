@@ -1,0 +1,6 @@
+# #90: the family's reads on Azure DevOps. One fault for each Azure path of the forge's new questions (the branch az names, --detect false on the listing, a nameless entry, the export's commit, the zip's escape guard, its link skip and its size cap), the impact read's failed file and the sweep's Azure listing; and on GitHub, a repository name that starts with `.` (`.github`) the listing and the reads must take, while `.` and `..` stay refused.
+mutations +11
+# #178's kill map ran every shard to its 75 minutes: a kill-map fault pays a whole run of the suite, about nine minutes two at a time, and the plan priced it at the fast layer's two. The two ways back to that price are faults. And two of the review's minors: a disabled Azure repository listed (it cannot be read, so the sweep called it an outage), and the GitHub tarball held in memory before its size cap.
+mutations +4
+# …and at a target of 66 minutes, 13 of its 116 shards still ran past 75: the estimate is a mean, and the runners spread around it. The kill map aims a shard at 48 (8 faults), and a target with less than a third of its timeout as margin is a fault.
+mutations +1

@@ -1,0 +1,2 @@
+# #181: the kill-map plan sizes its shards from a measured figure. One fault for each rule: its own minutes, two thirds of the limit, the baseline, the slow shard named, the slow shard not failing, no constant to fall back to.
+mutations +6
