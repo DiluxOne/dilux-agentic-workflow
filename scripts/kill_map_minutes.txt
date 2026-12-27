@@ -1,0 +1,5 @@
+# The minutes one fault (a whole `--no-fast` run of the suite) costs a kill-map shard, at the shard's own concurrency.
+# Written by `scripts/kill_map_ledger.py --measure --run <url>`: never edit it by hand. `scripts/mutate.py` sizes the kill-map shards from it.
+# The slowest of 1 part(s): 5.522 minutes a fault, plus a margin of 25% for a sample smaller than a shard, rounded up to 0.1.
+run https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/50702855559
+minutes 7.0
