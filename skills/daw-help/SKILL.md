@@ -98,6 +98,8 @@ your session, so no other session or machine moves it while you work:
   refuses a ticket another live session owns, naming the owner and its last heartbeat.
   `--orphan` takes over one whose owner went silent (its leftovers are saved as a checkpoint).
 - `python3 .daw/scripts/daw.py release <ID> --session <S>` — frees it. A pause and the closeout free it too.
+- While it is yours, add `--session <id>` to every `transition.py … --write`: the helper refuses a
+  taken ticket's write that names no session or another one. A ticket nobody owns needs none.
 
 ## 3. Work on two things at once
 

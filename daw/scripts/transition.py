@@ -966,22 +966,40 @@ def _resume_checkout(args):
     if not daw_state.ticket_id_ok(args.resume):
         print("daw-transition: %r is not a ticket ID." % args.resume, file=sys.stderr)
         sys.exit(2)
+    args.resumed_from = None
     if daw_state.branch_ticket(root) != args.resume:
         branch = _ticket_branch(root, args.resume)
         if branch is None:
             print("daw-transition: no single local branch names %s, so there is nothing to "
                   "resume here." % args.resume, file=sys.stderr)
             sys.exit(2)
+        # The branch, or the commit of a detached checkout.
+        left = daw_state.current_branch(root) or _git(root, "rev-parse", "--verify", "--quiet",
+                                                      "HEAD")[1] or None
         code, _, err = _git(root, "checkout", "--quiet", branch)
         if code != 0:
             print("daw-transition: git could not check out %s: %s" % (branch, err),
                   file=sys.stderr)
             sys.exit(2)
+        # Where a refused resume puts the checkout back (#167).
+        args.resumed_from = (root, left)
     path = daw_state.ticket_path(root, args.resume)
     if not os.path.isfile(path):
         print("daw-transition: %s has no state on its branch." % args.resume, file=sys.stderr)
         sys.exit(2)
     args.state = path
+
+
+def _undo_resume_checkout(args):
+    """A refused `--resume` leaves the checkout where it found it: the branch
+    `_resume_checkout` left, when it moved at all (#167)."""
+    back = getattr(args, "resumed_from", None)
+    if not back or not back[1]:
+        return
+    code, _, err = _git(back[0], "checkout", "--quiet", back[1])
+    if code != 0:
+        print("daw-transition: the checkout stays on the ticket's branch: git could not go "
+              "back to %s: %s" % (back[1], err), file=sys.stderr)
 
 
 def _pre_pause_header(root, ticket):
@@ -1056,6 +1074,10 @@ def main():
     ap.add_argument("--resume", default=None, metavar="ID",
                     help="Check out the paused ticket's branch and append the `resume:` entry to "
                          "the state committed there (the phase it was paused in).")
+    ap.add_argument("--session", default=None, metavar="ID",
+                    help="This session's id, as the session start printed it: the same flag "
+                         "`daw take` and `daw release` take. A ticket somebody owns is written "
+                         "only by its owner's session (#167); a ticket nobody owns needs none.")
     ap.add_argument("--graph", default=_DEFAULT_GRAPH, help="Path of transition-graph.json.")
     ap.add_argument("--write", action="store_true",
                     help="Write the validated state to --state atomically (temp file + rename) "
@@ -1137,6 +1159,17 @@ def main():
         args.to = args.to or _at
         args.action = args.action or "resume: %s" % args.resume
         args.ticket = args.ticket or args.resume
+
+    # Only the owner's session writes a taken ticket (#167): checked here, by
+    # the script itself, so it holds with or without the hooks and whatever the
+    # shell line looked like, before any file, commit or push.
+    if args.write and _kind == "ticket":
+        _owned = daw_lease.write_refusal(daw_state.root_of(args.state),
+                                         daw_state.kind_of(args.state)[1], args.session)
+        if _owned:
+            print("daw-transition: " + _owned, file=sys.stderr)
+            _undo_resume_checkout(args)
+            sys.exit(2)
 
     # A run (#110) moves only its own ticket, and only out of its own phase;
     # outside a run this asks nothing.

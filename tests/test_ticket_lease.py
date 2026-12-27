@@ -625,7 +625,8 @@ def test_c8_a_pause_releases_the_ticket(tmp_path, env):
     origin, a, _ = two_machines(tmp_path)
     live(a, "session-a")
     daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
-    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write")
+    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write",
+                   "--session", "session-a")
     assert r.returncode == 0, r.stderr
     state = origin_state(origin)
     assert state["phase"] == "IDLE" and state["owner"] is None
@@ -648,10 +649,11 @@ def test_c8_the_closeout_after_the_pull_request_releases_with_one_commit(tmp_pat
     live(a, "session-a")
     daw_lease.take(str(a), "DISC-001", "session-a", proc=Procs(), host="host-a", spawn=None)
     for args in (("--claim", "commit"), ("--claim", "pr")):
-        r = transition(a, *args, "--write")
+        r = transition(a, *args, "--write", "--session", "session-a")
         assert r.returncode == 0, r.stderr
     head = git(a, "rev-parse", "HEAD")
-    r = transition(a, "--to", "IDLE", "--action", "done: the discovery closed", "--write")
+    r = transition(a, "--to", "IDLE", "--action", "done: the discovery closed", "--write",
+                   "--session", "session-a")
     assert r.returncode == 0, r.stderr
     # One commit on top of the head the reviewers saw: the owner, and only it.
     assert git(a, "rev-parse", "HEAD~1") == head

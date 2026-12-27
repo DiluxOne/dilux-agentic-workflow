@@ -114,7 +114,7 @@ wins.
        3. Discard this ticket and reset to IDLE
      ```
    - If the user chooses to reset → take the ticket to IDLE with `transition.py --write` (an
-     `abandon:` entry in `history`).
+     `abandon:` entry in `history`), with `--session <id>` when the ticket is taken.
 
 2. If the branch is correct, show a summary of the work in progress:
    ```
@@ -149,7 +149,8 @@ detect another active session on the same directory, say so: they will share the
 ## Pause Protocol
 
 When the user wants to pause the current ticket:
-1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`. The
+1. Run `.daw/scripts/transition.py --to IDLE --action "pause: <ticket> — <reason>" --write`, with
+   `--session <id>` when the ticket is taken. The
    `pause:` prefix is what tells the FSM this is not a closeout that skipped its gates. The helper
    commits the ticket's folder on its branch — the state stays there — and checks out the default
    branch.
@@ -621,7 +622,10 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    folder itself; without `--write` it only prints a preview. **As soon as the ticket's folder
    exists, reserve it:** `.daw/scripts/daw.py take <ID> --session <id>` with the session id the
    session start printed. A refusal names the owner and the remedies (wait, ask the owner, or
-   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. A pause frees the ticket;
+   `daw.py take --orphan <ID>` once it is orphaned): relay it and stop. **While the ticket is
+   taken, every `transition.py … --write` also takes `--session <id>`**, the same id: the helper
+   reads the owner on origin itself and refuses a write that names no session or another one. A
+   ticket nobody owns needs no session. A pause frees the ticket;
    so do the closeout and, by hand, `daw.py release <ID> --session <S>` (the closeout's own step does it too).
    A push origin rejects stops the transition with the reason: STOP and report it, never retry it
    or force it. `--tier` (an enum) and `--ticket` are the
