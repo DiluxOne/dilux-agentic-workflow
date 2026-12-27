@@ -117,18 +117,19 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-def growing():
-    """Lists of every size up to the longest every job can plan under GitHub's matrix limit."""
-    mod = mutate_module()
-    top = min(mod.faults_per_shard(job) for job in SHARDED) * mod.MAX_SHARDS
-    return (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, top)
+# 2048: the longest list the plan still takes, 256 kill-map shards of 8 faults
+# at the figure below.
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2048)
+# The kill-map's minutes a run are measured (#181); the growth list asks the
+# plan with a fixed figure, so it tests the arithmetic and not the file's day.
+KILL_MAP_MINUTES = 4.0
 
 
 def test_the_plan_grows_with_the_list():
     mod = mutate_module()
     previous = None
-    for n in growing():
-        plan = mod.shard_plan(n)
+    for n in GROWING:
+        plan = mod.shard_plan(n, KILL_MAP_MINUTES)
         assert set(plan) == set(SHARDED), plan
         for job, count in plan.items():
             assert 1 <= count <= n, (n, plan)
@@ -136,63 +137,72 @@ def test_the_plan_grows_with_the_list():
                 assert count >= previous[job], "%s shrank from %d to %d at %d faults" % (
                     job, previous[job], count, n)
         previous = plan
-    small, large = mod.shard_plan(100), mod.shard_plan(2000)
+    small, large = mod.shard_plan(100, KILL_MAP_MINUTES), mod.shard_plan(2000, KILL_MAP_MINUTES)
     assert all(large[j] > small[j] for j in SHARDED), (small, large)
 
 
 def test_a_shard_stays_under_its_target_time():
     mod = mutate_module()
-    for n in growing():
-        for job, count in mod.shard_plan(n).items():
-            per_shard = -(-n // count)
-            assert mod.shard_minutes(job, per_shard) <= mod.SHARD_TARGET_MINUTES[job], (job, n, count)
+    for n in GROWING:
+        for job, count in mod.shard_plan(n, KILL_MAP_MINUTES).items():
+            faults = -(-n // count)
+            assert mod.shard_minutes(job, faults, KILL_MAP_MINUTES) <= \
+                mod.SHARD_TARGET_MINUTES[job], (job, n, count)
 
 
-def _measured_linux_minutes():
-    """The suite's measured costs (`scripts/suite_costs.txt`, macOS minutes, about
-    twice Linux's, as its header says) as Linux minutes: a whole run, and tests/."""
-    whole = tests = 0.0
+def suite_cost_minutes():
+    """What `scripts/suite_costs.txt` says one whole run of the suite costs."""
+    total = 0.0
     with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
         for line in fh:
             parts = line.split()
-            if len(parts) == 3 and parts[0] in ("unit", "test", "guard"):
-                whole += float(parts[2])
-                if parts[0] == "test":
-                    tests += float(parts[2])
-    assert whole > 0, "scripts/suite_costs.txt measures nothing"
-    return whole / 2, tests / 2
+            if len(parts) == 3 and parts[0] == "unit":
+                total += float(parts[2])
+    assert total > 0, "scripts/suite_costs.txt prices no unit"
+    return total
 
 
-def test_the_kill_maps_costs_are_at_least_what_the_suite_measures():
-    # #170: the kill map pays the whole suite for every fault, and it was planned
-    # at two minutes a fault from when a whole run took ninety seconds. A whole
-    # run had grown to nine, and all forty-four shards were cancelled at their
-    # 75-minute limit. A fault costs at least a whole run over the faults run at
-    # once, and the baseline a whole run and tests/ again.
+def test_a_kill_map_fault_is_priced_at_a_whole_run_of_the_suite():
+    """Every shard of #178's kill map ran to its 75 minutes: each fault was
+    priced at the two minutes of the fast layer, when it pays the whole suite."""
     mod = mutate_module()
-    whole, tests = _measured_linux_minutes()
-    at_once = 2          # `--jobs`' default on a GitHub runner's four cores
-    assert mod.FAULT_MINUTES["kill-map"] >= whole / at_once, (
-        "the kill map plans %s minutes a fault, and the suite measures %.1f a whole run, "
-        "%d at a time" % (mod.FAULT_MINUTES["kill-map"], whole, at_once))
-    assert mod.BASELINE_MINUTES["kill-map"] >= whole + tests, (
-        "the kill map plans %s minutes for its baseline, and the suite measures %.1f for a "
-        "whole run and tests/" % (mod.BASELINE_MINUTES["kill-map"], whole + tests))
+    assert mod.WHOLE_SUITE_MINUTES >= suite_cost_minutes(), (
+        "a kill-map fault is priced at %s minutes, and scripts/suite_costs.txt says a whole run "
+        "of the suite costs %.2f: measure a whole run again and raise WHOLE_SUITE_MINUTES"
+        % (mod.WHOLE_SUITE_MINUTES, suite_cost_minutes()))
+    assert mod.WHOLE_SUITE_MINUTES > mod.SUITE_RUN_MINUTES
+    assert mod.KILL_MAP_BASELINE_MINUTES > mod.WHOLE_SUITE_MINUTES, \
+        "the baseline is a whole run AND tests/ alone"
 
 
-def test_a_kill_map_shard_of_todays_list_fits_its_job():
+def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():
     mod = mutate_module()
-    n = len(mod.MUTATIONS)
-    count = mod.shard_plan(n)["kill-map"]
+    count = mod.shard_plan(len(mod.MUTATIONS))["kill-map"]
+    faults = -(-len(mod.MUTATIONS) // count)
     timeout = int(workflow()["jobs"]["kill-map"]["timeout-minutes"])
-    minutes = mod.shard_minutes("kill-map", -(-n // count))
-    assert minutes <= mod.SHARD_TARGET_MINUTES["kill-map"] < timeout, (minutes, timeout)
+    minutes = mod.shard_minutes("kill-map", faults)
+    assert minutes <= mod.SHARD_TARGET_MINUTES["kill-map"] < timeout, (faults, minutes, timeout)
+    # Two whole runs at a time: a shard of 32 faults, what the old arithmetic
+    # gave, is about two hours, and is refused here.
+    assert mod.shard_minutes("kill-map", 32) > timeout
+
+
+def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
+    """#178: at a kill-map target of 66 under a 75-minute timeout, 13 of 116
+    shards were still cancelled. The estimate is a mean, and the runners spread."""
+    mod = mutate_module()
+    jobs = workflow()["jobs"]
+    for job, target in mod.SHARD_TARGET_MINUTES.items():
+        timeout = int(jobs[job]["timeout-minutes"])
+        assert target * 3 <= timeout * 2, (
+            "`%s` aims a shard at %d minutes under a timeout of %d: keep a third of it as margin"
+            % (job, target, timeout))
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
     mod = mutate_module()
-    for n in growing():
-        for job, count in mod.shard_plan(n).items():
+    for n in GROWING:
+        for job, count in mod.shard_plan(n, KILL_MAP_MINUTES).items():
             seen = []
             for i in range(1, count + 1):
                 seen.extend(mod.slice_of("%d/%d" % (i, count), n))

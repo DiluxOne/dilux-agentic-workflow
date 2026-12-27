@@ -456,8 +456,28 @@ its last parts must be `<org>/<project>/_git/<repo>` (`https://git.example/mirro
 or `v3/<org>/<project>/<repo>`, as on Azure DevOps itself. A remote whose path does not carry them
 gets no verdict, and the session start says why: there is nothing to hand to `az`.
 
-Azure DevOps Server (on-premises) is not supported, and the repo-family flow still talks to `gh`
-only; it follows in [#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90).
+Azure DevOps Server (on-premises) is not supported.
+
+### The repo family on Azure DevOps
+
+A family whose workspace and members live in one Azure DevOps project is read through `az` too
+([#90](https://github.com/DiluxOne/dilux-agentic-workflow/issues/90)): its `Workspace` field names
+`<org>/<project>/<repo>`, and the members are the project's repositories.
+
+- `family_impact.py` reads the map and each member at the head of its own default branch, whatever
+  its name, with `az repos show`, `az repos ref list` and the `items` endpoint through
+  `az devops invoke`, without cloning. A member `az` cannot read is reported unreachable and named,
+  never an empty file.
+- `family_catalog.py --sweep --org <org>/<project>` lists the project (`az repos list`) and reads
+  each repository's tree from its zip export at the head it records. An archive member whose path
+  escapes the scratch directory fails the extraction, links are never unpacked, and an archive
+  declaring more than 2 GiB is refused.
+
+Every call passes `--detect false`, so `az` never infers an organisation from the directory it runs
+in. As with the `pr` gate, this is *verified at the boundary* (against a fake `az`), *unverified in
+the wild*. The family catalog (`family_catalog.py` without `--sweep`), its `--org` bootstrap,
+`--stale` and the legacy multirepo index still talk to `gh` only, and refuse an Azure DevOps
+workspace. A family whose members live on different forges is not supported.
 
 ## Running your tests: `tests.local`
 

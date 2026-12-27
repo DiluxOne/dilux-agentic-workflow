@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 SELF = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SELF)
@@ -76,7 +77,7 @@ def edit(rel, old, new, last=False, may_not_parse=False):
     return apply
 
 
-def edit_re(rel, pattern, repl, what):
+def edit_re(rel, pattern, repl, what, count=1):
     """Like `edit`, but the anchor is an EXPRESSION, not a literal.
 
     It exists for a single class of fault: the ones that have to touch a line
@@ -88,13 +89,19 @@ def edit_re(rel, pattern, repl, what):
 
     `what` describes what is expected to be found, so that `--check-anchors`
     says something actionable when it is gone.
+
+    `count` is how many matches it substitutes: one by default, 0 for every
+    one. A fault whose defect is the expression's ABSENCE from a file (#184:
+    no EARS `SHALL` left in a template) has to take them all, and a `multi()`
+    of one literal edit per occurrence breaks as soon as the file gains or
+    loses one.
     """
     rx = re.compile(pattern, re.M)
 
     def apply(repo):
         path = os.path.join(repo, rel)
         text = open(path, encoding="utf-8").read()
-        out, n = rx.subn(repl, text, count=1)
+        out, n = rx.subn(repl, text, count=count)
         if not n:
             return f"{what} is gone from {rel} — update this mutation"
         if out == text:
@@ -102,7 +109,7 @@ def edit_re(rel, pattern, repl, what):
         open(path, "w", encoding="utf-8").write(out)
         return None
 
-    apply.probe = ("regex", rel, pattern, repl, what)
+    apply.probe = ("regex", rel, pattern, repl, what, count)
     return apply
 
 
@@ -2912,15 +2919,19 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
           'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
-    # #170: the kill map pays a whole run of the suite per fault, and planned at
-    # the mutations job's two minutes every one of its shards was cancelled at
-    # 75. `tests/test_shard_plan.py` holds its costs to the suite's measured ones.
-    ("the kill map plans a fault at two minutes again, and every shard runs out of time",
-     edit("scripts/mutate.py", 'FAULT_MINUTES = {"mutations": 2, "kill-map": 5}',
-          'FAULT_MINUTES = {"mutations": 2, "kill-map": 2}', last=True)),
-    ("the kill map plans its baseline as one more fault, not a whole run and tests/",
-     edit("scripts/mutate.py", 'BASELINE_MINUTES = {"mutations": 2, "kill-map": 15}',
-          'BASELINE_MINUTES = {"mutations": 2, "kill-map": 5}', last=True)),
+    # #178: every kill-map shard ran to its 75 minutes, a whole run of the
+    # suite priced at the fast layer's two minutes.
+    ("a whole run of the suite is priced at the fast layer's two minutes again",
+     edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 9", "WHOLE_SUITE_MINUTES = 2", last=True)),
+    # …and 13 of its 116 shards still ran past 75 at a target of 66: an
+    # estimate with no margin under the timeout is cancelled by the spread.
+    ("the kill map's shard target leaves no margin under its timeout again",
+     edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
+          '"kill-map": 66}', last=True)),
+    ("the kill map's shards are sized by the mutations job's arithmetic",
+     edit("scripts/mutate.py",
+          '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
+          '    if False:\n        return (target - KILL_MAP_BASELINE_MINUTES)', last=True)),
     ("`--shard` goes back to a written count",
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
@@ -4232,8 +4243,8 @@ MUTATIONS = [
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
     # The kill map's timeout, the last 75 in the file: a mutations shard is
     # planned at about twenty-four minutes, which 30 holds, so lowering ITS
-    # timeout is no longer a fault (#78); a kill-map shard is planned at about
-    # sixty-six, which still needs 75.
+    # timeout is no longer a fault (#78); a kill-map shard is planned at two
+    # thirds of 75 from its measured minutes (#181), which still needs 75.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -4385,10 +4396,32 @@ MUTATIONS = [
           "    needs: [anchors, plan]")),
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
+          "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 75",
-          "    # sizes a shard at about 66, thirty-two faults and a baseline.\n"
+          "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 45")),
+    # The kill-map plan reads its own measured minutes and aims at two thirds
+    # of the job's limit, a baseline included (#181); the ledger names a shard
+    # past two thirds without failing for it. tests/test_kill_map_plan.py.
+    ("the kill-map plan goes back to the mutations job's two minutes",
+     edit("scripts/mutate.py", '    if job == "kill-map":\n        return kill_map_minutes',
+          '    if False:\n        return kill_map_minutes', last=True)),
+    ("the kill-map plan aims at the whole limit, not two thirds of it",
+     edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
+          '"kill-map": KILL_MAP_LIMIT_MINUTES}', last=True)),
+    ("the plan forgets the baseline a kill-map shard pays",
+     edit("scripts/mutate.py", "        per_shard = int(target / minutes + 1e-9) - 1\n",
+          "        per_shard = int(target / minutes + 1e-9)\n", last=True)),
+    ("a slow kill-map shard is not named",
+     edit("scripts/kill_map_ledger.py", '        print("::warning::" + line)\n        print(line)\n',
+          "        pass\n")),
+    ("a slow kill-map shard fails the ledger",
+     edit("scripts/kill_map_ledger.py", "    slow_shards(parts, *_plan_constants())\n",
+          "    if slow_shards(parts, *_plan_constants()):\n        return 1\n")),
+    ("the plan falls back to a constant when the measured figure is missing",
+     edit("scripts/mutate.py", '    except OSError as exc:\n        raise SystemExit("%s: cannot read the kill-map',
+          '    except OSError as exc:\n        return 2.0, ""\n        raise SystemExit("%s: cannot read the kill-map',
+          last=True)),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",
           'if ! { [ -f "$SELF/.claude-plugin/plugin.json" ]',
@@ -4455,8 +4488,8 @@ MUTATIONS = [
     ("reading the family needs a working tree on disk again, so a look at a "
      "thousand repos costs a thousand clones",
      edit("daw/scripts/family_impact.py",
-          "    sha = _forge_head(slug)\n    if sha:",
-          "    sha = None\n    if sha:")),
+          "    sha, files = _forge_read(slug, paths)\n    if sha:",
+          "    sha, files = None, \"mutated\"\n    if sha:")),
     ("the report stops saying HOW each member was read, so a stale disk and the "
      "forge make the same claim",
      edit("daw/scripts/family_impact.py",
@@ -4482,9 +4515,9 @@ MUTATIONS = [
           '        if not _f["unreadable"]:\n'
           '            report["repos"].append(_f)')),
     ("the sweep unpacks an archive that writes outside it again",
-     edit("daw/scripts/family_catalog.py",
-          '                if target != root and not target.startswith(root + os.sep):\n'
-          '                    return None, "the tarball tried to write outside the sweep"\n',
+     edit("daw/scripts/forge.py",
+          "            if not _inside(root, m.name):\n"
+          "                return _say(why, ESCAPE)\n",
           "")),
     ("a claim that cites a file nobody read enters the store again",
      edit("daw/scripts/family_catalog.py",
@@ -4737,6 +4770,69 @@ MUTATIONS = [
     ("Azure DevOps: boot: votes asking for changes are no longer called out",
      edit("daw/scripts/forge.py", '    if any(r["vote"] <= -5 for r in votes):',
           '    if False:')),
+    # ── The family's reads on Azure DevOps (#90) ──
+    ("Azure DevOps: the default branch `az repos show` names is replaced by a guessed main",
+     edit("daw/scripts/forge.py",
+          '        branch = _az_head(json.loads(out).get("defaultBranch")) if err is None else None',
+          '        branch = "main" if err is None else None')),
+    ("Azure DevOps: `az repos list` without --detect false, so az infers an organisation "
+     "from the cwd",
+     edit("daw/scripts/forge.py",
+          '                         "--detect", "false", "-o", "json"], cwd, LIST_TIMEOUT)',
+          '                         "-o", "json"], cwd, LIST_TIMEOUT)')),
+    ("Azure DevOps: a `repos list` entry with no name is skipped, so the sweep reads a "
+     "smaller project in green",
+     edit("daw/scripts/forge.py",
+          '            return _say(why, "az listed a repository of %s/%s with no name" % (org, project))',
+          "            continue")),
+    ("Azure DevOps: the zip export at the branch, not the commit the head named",
+     edit("daw/scripts/forge.py",
+          '                         "versionDescriptor.version=%s" % sha,\n'
+          '                         "versionDescriptor.versionType=commit",\n'
+          '                         "$format=zip"',
+          '                         "versionDescriptor.version=main",\n'
+          '                         "versionDescriptor.versionType=branch",\n'
+          '                         "$format=zip"')),
+    ("Azure DevOps: a zip member that escapes the scratch directory is unpacked",
+     edit("daw/scripts/forge.py",
+          "            if not _inside(root, info.filename):\n"
+          "                return _say(why, ESCAPE)\n",
+          "")),
+    ("Azure DevOps: a zip link is unpacked as a file",
+     edit("daw/scripts/forge.py",
+          "            if _zip_link(info):\n                continue\n", "")),
+    ("Azure DevOps: the zip's declared-size cap is gone, so a bomb is unpacked",
+     edit("daw/scripts/forge.py",
+          "        if sum(i.file_size for i in infos) > MAX_TREE_BYTES:",
+          "        if False:")),
+    ("Azure DevOps: a file read the forge could not make is an empty file again",
+     edit("daw/scripts/family_impact.py",
+          "        if got is forge.NO_VERDICT or got is forge.NO_COMMIT:\n"
+          "            return None,",
+          "        if got is forge.NO_VERDICT or got is forge.NO_COMMIT:\n"
+          "            files[path] = \"\"\n"
+          "            continue\n"
+          "            return None,")),
+    ("Azure DevOps: the sweep's Azure listing goes back to gh",
+     edit("daw/scripts/family_catalog.py",
+          "        names = forge.repos_of(org, why=why)",
+          "        names = sorted(n.strip() for n in (_gh(\"api\", \"orgs/%s/repos\" % org, "
+          "\"--paginate\", \"--jq\", \".[].name\") or \"\").splitlines() if n.strip()) "
+          "or forge.NO_VERDICT")),
+    ("GitHub: a repository name that starts with `.` (`.github`) is refused again, so the sweep of any organisation that has one cannot list it",
+     edit("daw/scripts/forge.py",
+          '_GH_REPO = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")',
+          '_GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")')),
+    ("GitHub: a listed or given repository named `.` or `..` is taken as a name",
+     edit("daw/scripts/forge.py",
+          '    return bool(_GH_REPO.match(name)) and name not in (".", "..")',
+          '    return bool(_GH_REPO.match(name))')),
+    ("Azure DevOps: a disabled repository is listed, and the sweep reports it as an outage",
+     edit("daw/scripts/forge.py",
+          '        if repo.get("isDisabled") is True:\n            continue\n', "")),
+    ("GitHub: the tarball is held in memory before its size cap applies",
+     edit("daw/scripts/forge.py", "stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT",
+          "capture_output=True, timeout=TREE_TIMEOUT")),
     # ── The suite stops depending on the user's global git config (#124) ──
     #
     # Each test that reads its own bare remote back scopes
@@ -6004,6 +6100,61 @@ MUTATIONS = [
     ("a run without its phase starts anyway",
      edit("daw/scripts/headless.py", '    for name, value in (("ticket", ticket), ("phase", phase)):\n',
           '    for name, value in (("ticket", ticket),):\n')),
+
+    # ── Four checks the ledger named without a reason (#184) ────────────────
+    #
+    # Each fired under no fault, so nothing measured whether it could fail. Each
+    # can: one fault apiece makes it say its own ✗.
+    #
+    # The suite calls `validate-transition.py --mode pre` directly, not through
+    # hook-gate.py: every other fault removes one layer of the refusal and the
+    # jump is still refused by another, and the one on hook-gate.py's `except
+    # Block` is never reached from here.
+    ("validate-transition's own PreToolUse mode reads a Block as nothing to object to",
+     edit("daw/scripts/validate-transition.py",
+          '        print(f"DAW FSM blocked the write to the state: {exc}", file=sys.stderr)\n'
+          '        sys.exit(2)\n',
+          '        print(f"DAW FSM blocked the write to the state: {exc}", file=sys.stderr)\n'
+          '        sys.exit(0)\n')),
+    # The key kept is not enough: the schema refuses it as unknown, and the
+    # levels refuse it as one no level may set, and either turns the check's
+    # output into its sibling ("no longer reads a version 1 .daw/config.yml").
+    # The defect is the retired key read and printed again, so all three go.
+    ("a retired key is read as a live one again",
+     multi(edit("daw/scripts/daw_config.py", "        del data[key]\n", ""),
+           edit("daw/scripts/daw_config.py",
+                '            if rule.get("additionalProperties", True) is False:\n',
+                '            if rule.get("additionalProperties", True) is False and key not in RETIRED:\n'),
+           edit("daw/scripts/daw_config.py",
+                "            if level not in allowed:\n",
+                "            if level not in allowed and dotted not in RETIRED:\n"))),
+    # Every other fault on the template leaves at least one `SHALL` in place.
+    ("the PRD template goes back to free-prose ACs, with no EARS `SHALL` anywhere",
+     edit_re("skills/daw-create-prd/SKILL.md", r"SHALL", "should",
+             "an EARS `SHALL`", count=0)),
+    # Before #102 the boot wrote an IDLE state, which the resolver then read as
+    # a ticket's.
+    ("the session boot materialises an IDLE template again",
+     edit("daw/scripts/session-boot.py",
+          '    if not os.path.exists(path):\n        return "IDLE"\n',
+          '    if not os.path.exists(path):\n'
+          '        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)\n'
+          '        with open(path, "w", encoding="utf-8") as fh:\n'
+          '            json.dump({"phase": "IDLE", "history": []}, fh)\n'
+          '        return "IDLE"\n')),
+    # #183: this repository's autonomy file, which tests/test_autonomy_policy.py
+    # reads itself and, with the engine at hand, asks decide() about. The
+    # engine's own rules live in DiluxOne/.github and are not faulted here: the
+    # test pairs each case that merges with a twin that drops one piece of
+    # its evidence instead.
+    ("the autonomy file lowers what the human-issue lane merges on its own to medium",
+     edit(".github/autonomy.yml", "  human-issue:\n    merge: {max-risk: high, max-complexity: high}\n",
+          "  human-issue:\n    merge: {max-risk: medium, max-complexity: high}\n")),
+    ("the autonomy file drops the delegated lane",
+     edit(".github/autonomy.yml", "  delegated:\n    merge: {max-risk: high, max-complexity: high}\n", "")),
+    ("the autonomy file lowers the human-issue lane's max-complexity",
+     edit(".github/autonomy.yml", "  human-issue:\n    merge: {max-risk: high, max-complexity: high}\n",
+          "  human-issue:\n    merge: {max-risk: high, max-complexity: medium}\n")),
 ]
 
 
@@ -6377,51 +6528,134 @@ def slice_of(spec, count):
 # It sat in three places: the workflow's matrix, the workflow's comments and
 # `verify_install.sh`, and the count was edited by hand in a workflow, the one
 # file the autopilot cannot push, by every pull request that added enough faults
-# (#130). Every shard pays one unmutated baseline before its first fault, then
-# its faults, two at a time on a GitHub runner's four cores (`--jobs`' default).
+# (#130). Every shard also pays for one unmutated baseline before its first
+# fault.
 #
-# What one fault and one baseline cost, per job, in minutes of a shard's wall
-# clock. They are two jobs' costs, not one: `mutations` asks tests/ first and
-# stops the suite at the first failure, so most faults cost seconds and two
-# minutes is their mean with room. `kill-map` pays the WHOLE suite for every
-# fault (`--no-fast`, no stop): a whole run took 9.2 minutes on a GitHub
-# runner in December 2026 (`tests/` in its four parts is 5.3 of them), alone
-# or two side by side, so five minutes a fault at two at a time; its baseline
-# is a whole run and then `tests/` again, about 14.5. Both jobs were planned
-# at two minutes a fault from when a whole run took ninety seconds, and every
-# kill-map shard of #170 ran into its 75-minute limit at thirty-two faults.
-# `tests/test_shard_plan.py` holds the kill map's costs to the suite's
-# measured ones in `scripts/suite_costs.txt`, so a suite that grows past them
-# goes red there and not as forty-four cancelled shards.
-FAULT_MINUTES = {"mutations": 2, "kill-map": 5}
-BASELINE_MINUTES = {"mutations": 2, "kill-map": 15}
-# What a shard of each job should take, under the same 75-minute ceiling, with
-# room for the checkout and the installs the job pays first.
-SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": 66}
+# The `mutations` job asks tests/ first and stops at the first failing check,
+# so one fault costs it about two minutes on a GitHub runner (ninety seconds
+# measured, with room).
+SUITE_RUN_MINUTES = 2
+# The `kill-map` job pays the WHOLE suite for every fault (`--no-fast`), and the
+# two minutes above were used for it too until every one of its shards reached
+# its limit (#178, #181): the suite grows with every merged issue, so a constant
+# falls behind. Its figure is measured instead, written with the run it came
+# from in `kill_map_minutes.txt` by `kill_map_ledger.py --measure --run <url>`,
+# and never edited by hand.
+KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
+# The kill-map job's `timeout-minutes` in mutations.yml; a test keeps the two
+# equal. The plan aims a shard at two thirds of it, and the ledger names every
+# shard that took more, so the margin is spent in the open before it runs out.
+KILL_MAP_LIMIT_MINUTES = 75
+WARN_FRACTION = 2 / 3
+# What a shard of each job should take. `mutations` asks tests/ first and stops
+# at the first failure; `kill-map` pays the whole suite for every fault
+# (`--no-fast`), so it gets the longer target under the same 75-minute ceiling.
+SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}
+# Under its 75-minute timeout, a shard's estimate keeps a third of it as margin.
+# The estimate is a mean, and GitHub's runners spread wide around it: at a
+# kill-map target of 66 (12 faults a shard), 13 of #178's 116 shards still ran
+# past 75, shards of 11 faults among them, while the same 11 faults took 25
+# minutes on a 4-core runner of the autopilot's. A shard now has to run half
+# again over its estimate to be cancelled.
+# `tests/test_shard_plan.py` holds every target at two thirds of its timeout.
+# Beside the measured figure, a floor the plan never goes under: measured on a
+# GitHub 4-core runner on 21-Dec-2026, one whole run alone, 7.6 minutes; two at
+# once (the default `--jobs` there), 8.3 minutes each. So a whole run is priced
+# at 9 minutes, two at a time, and the shard's baseline (a whole run, then
+# tests/ alone) at 12. `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
+# or above what `scripts/suite_costs.txt` says the suite costs. A kill-map
+# shard's estimate is the larger of the two, the measured one and this floor.
+WHOLE_SUITE_MINUTES = 9
+KILL_MAP_BASELINE_MINUTES = 12
+RUNNER_JOBS = 2
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
 MAX_SHARDS = 256
+_RUN_URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/\d+$")
+
+
+def read_kill_map_minutes(path=None):
+    """The measured minutes one fault costs a `kill-map` shard, and the run they came from.
+
+    A missing file, one without the run's URL, or a figure that is not a
+    positive number is refused with the reason. There is no constant to fall
+    back to: a constant is what let every shard reach its limit (#181).
+    """
+    path = path or KILL_MAP_MINUTES_FILE
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError as exc:
+        raise SystemExit("%s: cannot read the kill-map's measured minutes (%s). Write it with "
+                         "`scripts/kill_map_ledger.py --measure --run <url>` over a run's parts."
+                         % (path, exc.strerror or exc))
+    fields = {}
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        key, _, value = ln.partition(" ")
+        fields[key] = value.strip()
+    run = fields.get("run", "")
+    if not _RUN_URL.match(run):
+        raise SystemExit("%s: no `run https://github.com/<owner>/<repo>/actions/runs/<id>` line: "
+                         "a figure that does not say which run it was measured on is not a "
+                         "measurement" % path)
+    try:
+        minutes = float(fields.get("minutes", ""))
+    except ValueError:
+        minutes = 0.0
+    if not minutes > 0 or minutes != minutes or minutes == float("inf"):
+        raise SystemExit("%s: `minutes` is %r, not a positive number of minutes"
+                         % (path, fields.get("minutes")))
+    return minutes, run
+
+
+def suite_minutes(job, kill_map_minutes=None):
+    """What one fault (one run of the suite) costs a shard of `job`, in minutes."""
+    if job == "kill-map":
+        return kill_map_minutes if kill_map_minutes is not None else read_kill_map_minutes()[0]
+    return SUITE_RUN_MINUTES
 
 
 def faults_per_shard(job):
-    """How many faults one shard of `job` runs inside its target time."""
-    return max(1, (SHARD_TARGET_MINUTES[job] - BASELINE_MINUTES[job]) // FAULT_MINUTES[job])
+    """How many faults one shard of JOB injects within its target time, by the floor alone."""
+    target = SHARD_TARGET_MINUTES[job]
+    if job == "kill-map":
+        return (target - KILL_MAP_BASELINE_MINUTES) // WHOLE_SUITE_MINUTES * RUNNER_JOBS
+    return target // SUITE_RUN_MINUTES - 1
 
 
-def shard_minutes(job, faults):
-    """About how long a shard of `job` that runs `faults` faults takes."""
-    return BASELINE_MINUTES[job] + faults * FAULT_MINUTES[job]
+def shard_minutes(job, faults, kill_map_minutes=None):
+    """About how long a shard of JOB takes for FAULTS faults, its baseline included.
+
+    For `kill-map`, the larger of the measured estimate (one baseline and its
+    faults at the measured minutes a fault) and the floor (a baseline, then
+    whole runs two at a time).
+    """
+    if job == "kill-map":
+        floor = KILL_MAP_BASELINE_MINUTES + -(-faults // RUNNER_JOBS) * WHOLE_SUITE_MINUTES
+        return max(floor, (faults + 1) * suite_minutes(job, kill_map_minutes))
+    return (faults + 1) * SUITE_RUN_MINUTES
 
 
-def shard_plan(count):
+def shard_plan(count, kill_map_minutes=None):
     """How many shards each sharded job needs for a list of `count` faults.
 
     Always asked of the whole list, never of a `--changed` subset, so a pull
-    request runs in the same shards as main and every shard knows its N.
+    request runs in the same shards as main and every shard knows its N. A
+    shard's estimate is (one baseline + its faults) x the job's minutes a run,
+    and stays at or under the job's target.
     """
     plan = {}
-    for job in SHARD_TARGET_MINUTES:
-        per_shard = faults_per_shard(job)
+    for job, target in SHARD_TARGET_MINUTES.items():
+        minutes = suite_minutes(job, kill_map_minutes)
+        per_shard = int(target / minutes + 1e-9) - 1
+        # The measured estimate, never past the floor's count (#178, #181).
+        per_shard = min(per_shard, int(faults_per_shard(job)))
+        if per_shard < 1:
+            raise SystemExit("%s: one run of the suite is %.1f minutes, so a shard cannot hold a "
+                             "baseline and one fault within its target of %.0f minutes."
+                             % (job, minutes, target))
         n = max(1, -(-count // per_shard))
         if n > MAX_SHARDS:
             raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "
@@ -6502,7 +6736,7 @@ def check_anchors():
             if rel not in cache:
                 cache[rel] = open(path, encoding="utf-8").read()
             _rx = re.compile(probe[2], re.M)
-            _out, _n = _rx.subn(probe[3], cache[rel], count=1)
+            _out, _n = _rx.subn(probe[3], cache[rel], count=probe[5] if len(probe) > 5 else 1)
             if not _n:
                 stale.append((i, label, "%s is gone from %s" % (probe[4], rel)))
                 continue
@@ -6736,6 +6970,10 @@ def cover(path, count, planned=None):
 
 
 def main():
+    # The wall clock of the whole run, start to end: a `--kill-map` part
+    # records it, and the ledger names the shards that came close to the limit
+    # and measures the next plan's figure from it (#181).
+    started = time.monotonic()
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--only", nargs="*", type=int)
@@ -6887,8 +7125,10 @@ def main():
 
     # …and the same question about the instrument itself, before the first
     # injection: a suite that is already red measures nothing below.
+    baseline_started = time.monotonic()
     if baseline() != 0:
         return 1
+    baseline_seconds = time.monotonic() - baseline_started
 
     killed, survived, broken = 0, [], []
     # Name the slice in the output. A shard's log is a full green run to anyone
@@ -7005,12 +7245,22 @@ def main():
             head = msg.split("$")[0].strip()[:40]
             return any(head and head in f for f in fired)
         never = sorted(d for d in declared if not seen(d))
+        # What this shard took, for the ledger (#181): its wall time start to
+        # end, how many faults it ran, and what one fault cost it at its own
+        # concurrency, the baseline left out. That last figure is the one the
+        # plan sizes the next run's shards by.
+        seconds = round(time.monotonic() - started, 1)
+        per_fault = round((seconds - baseline_seconds) / 60 / len(chosen), 3)
         with open(args.kill_map, "w", encoding="utf-8") as fh:
             json.dump({"kills": kills, "never_fired": never,
-                       "declared": len(declared), "fired": len(fired)}, fh, indent=2)
+                       "declared": len(declared), "fired": len(fired),
+                       "seconds": seconds, "faults": len(chosen),
+                       "minutes_per_fault": per_fault}, fh, indent=2)
         print(f"\n{'─' * 60}")
         print(f"Kill map: {len(fired)} distinct checks killed something; "
               f"{len(never)} of {len(declared)} `bad` fire with no fault at all.")
+        print(f"This shard took {seconds:.0f} seconds for {len(chosen)} faults: "
+              f"{per_fault:.2f} minutes a fault, its baseline left out.")
         for d in never[:40]:
             print(f"  · {d[:100]}")
         if len(never) > 40:

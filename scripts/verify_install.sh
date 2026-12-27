@@ -545,9 +545,9 @@ _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 # the shape this repository already named as not an answer: the coverage number
 # CI publishes was unobtainable, on the pull request that carried the growth,
 # and every check on the branch was green. The budget below is measured, not
-# guessed, per job, in `mutate.py` (`FAULT_MINUTES`, `BASELINE_MINUTES`): a
-# fault of the mutations job mostly costs seconds, one of the kill map a whole
-# run of the suite. A shard also pays for one unmutated baseline.
+# guessed: `shard_plan`'s minutes a run for each job, two for `mutations` and
+# the measured figure of `scripts/kill_map_minutes.txt` for `kill-map` (#181).
+# A shard also pays for one unmutated baseline.
 import math
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
@@ -573,15 +573,14 @@ for _name, _job in sorted(_sharded.items()):
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
     _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
-    # What a fault costs is the job's own (`mutate.FAULT_MINUTES`): the kill map
-    # pays a whole run per fault and the mutations job mostly seconds, and two
-    # minutes for both is how every kill-map shard of #170 was cancelled.
+    # Each job's own estimate (#181): `kill-map` from its measured figure and
+    # the floor, `mutations` at its two minutes a run.
     _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
     assert _minutes < _ceiling, (
-        "in `%s`, a shard runs %d faults (%d over %d shards) and a baseline, which is about "
-        "%d minutes against a timeout of %d. It will be killed and reported as cancelled. "
-        "Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                              _shards, _minutes, _ceiling))
+        "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "
+        "which is about %d minutes against a timeout of %d. It will be killed and reported as "
+        "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
+                                                         _shards, _minutes, _ceiling))
 
 # And no job that measures the list may be conditional. `--cover` already refuses
 # a conditional `mutations` job — a job that does not run is not coverage — and

@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "daw/scripts/family_catalog.py")
 
@@ -431,9 +433,9 @@ def test_sweep_registra_los_paths_y_el_sha_de_cada_repo(tmp_path):
         {"repos/acme/alpha": json.dumps({"default_branch": "main",
                                          "language": "JavaScript",
                                          "description": "pagos"}),
-         "repos/acme/alpha/commits?per_page=1":
+         "repos/acme/alpha/commits/main":
              "89abcdef0123456789abcdef0123456789abcdef"},
-        {"repos/acme/alpha/tarball": tar})
+        {"repos/acme/alpha/tarball/89abcdef0123456789abcdef0123456789abcdef": tar})
     out = tmp_path / "facts.json"
     r = subprocess.run(
         [sys.executable, SCRIPT, "--sweep", "--org", "acme",
@@ -451,6 +453,29 @@ def test_sweep_registra_los_paths_y_el_sha_de_cada_repo(tmp_path):
         "it feeds would then re-read on every commit"
     assert repo["readme"]["path"] == "README.md", repo
     assert "package.json" in repo["manifests"], repo
+
+
+def test_sweep_lee_el_repo_punto_github_que_lista(tmp_path):
+    # `.github` is a repository most organisations have: the sweep lists it
+    # and reads it, never exits 2 on a name GitHub itself gave (review of #178).
+    sha = "89abcdef0123456789abcdef0123456789abcdef"
+    tar = _make_tarball(tmp_path, "dotgithub", {"README.md": "# org\n"})
+    binp = _sweep_stub(
+        tmp_path,
+        {"orgs/acme/repos": ".github",
+         "repos/acme/.github": json.dumps({"default_branch": "main"}),
+         "repos/acme/.github/commits/main": sha},
+        {"repos/acme/.github/tarball/" + sha: tar})
+    out = tmp_path / "facts.json"
+    r = subprocess.run(
+        [sys.executable, SCRIPT, "--sweep", "--org", "acme", "--facts-out", str(out)],
+        capture_output=True, text=True,
+        env=dict(os.environ, PATH="%s:%s" % (binp, os.environ["PATH"])))
+    assert r.returncode == 0, r.stdout + r.stderr
+    repos = json.loads(out.read_text())["repos"]
+    assert [x["name"] for x in repos] == [".github"], repos
+    assert repos[0]["unreadable"] is None, repos[0]
+    assert repos[0]["readme"]["path"] == "README.md", repos[0]
 
 
 def test_sweep_deja_en_el_archivo_al_repo_que_no_pudo_leer(tmp_path):
@@ -485,8 +510,8 @@ def test_sweep_rechaza_un_tarball_que_escribe_fuera(tmp_path):
     binp = _sweep_stub(
         tmp_path,
         {"repos/acme/beta": json.dumps({"default_branch": "main"}),
-         "repos/acme/beta/commits?per_page=1": "1111111111111111111111111111111111111111"},
-        {"repos/acme/beta/tarball": str(evil)})
+         "repos/acme/beta/commits/main": "1111111111111111111111111111111111111111"},
+        {"repos/acme/beta/tarball/1111111111111111111111111111111111111111": str(evil)})
     out = tmp_path / "facts.json"
     r = subprocess.run(
         [sys.executable, SCRIPT, "--sweep", "--org", "acme",
@@ -693,3 +718,147 @@ def test_stale_no_pregunta_nada_cuando_el_repo_no_se_movio(tmp_path):
     r = _run_stale(tmp_path, store, binp)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "unmoved" in r.stdout, r.stdout
+
+
+# ── #90: the sweep lists and reads an Azure DevOps project ───────────────────
+
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from fakecli import FakeCLI  # noqa: E402
+
+_AZ_TAIL = "--org https://dev.azure.com/acme --detect false"
+
+
+def _make_zip(tmp_path, name, files, links=()):
+    import zipfile
+    p = tmp_path / (name + ".zip")
+    with zipfile.ZipFile(p, "w") as zf:
+        for rel, body in files.items():
+            zf.writestr(rel, body)
+        for rel, target in links:
+            info = zipfile.ZipInfo(rel)
+            info.external_attr = (0o120777 << 16)
+            zf.writestr(info, target)
+    return str(p)
+
+
+def _az_export(repo, sha):
+    return ("devops invoke --area git --resource items --route-parameters project=Shop "
+            "repositoryId=%s --query-parameters path=/ recursionLevel=full "
+            "versionDescriptor.version=%s versionDescriptor.versionType=commit "
+            "$format=zip download=true --accept-media-type application/zip --out-file"
+            % (repo, sha))
+
+
+def _az_project(repos, listing=None, branch="main"):
+    """A fake `az` for project acme/Shop: `{name: (sha, zip path or a route)}`."""
+    names = [{"id": "id-" + n, "name": n} for n in repos]
+    routes = {"repos list --project Shop %s -o json" % _AZ_TAIL:
+              listing if listing is not None else {"out": json.dumps(names)}}
+    for name, (sha, archive) in repos.items():
+        routes["repos show --repository %s --project Shop %s -o json" % (name, _AZ_TAIL)] = {
+            "out": json.dumps({"name": name, "defaultBranch": "refs/heads/" + branch})}
+        routes["repos ref list --repository %s --project Shop --filter heads/%s %s -o json"
+               % (name, branch, _AZ_TAIL)] = {
+            "out": json.dumps([{"name": "refs/heads/" + branch, "objectId": sha}])}
+        routes[_az_export(name, sha)] = archive if isinstance(archive, dict) \
+            else {"out_file": archive}
+    return routes
+
+
+def _sweep_azure(tmp_path, monkeypatch, routes, *extra):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", routes)
+    out = tmp_path / "facts.json"
+    r = subprocess.run([sys.executable, SCRIPT, "--sweep", "--org", "acme/Shop", *extra,
+                        "--facts-out", str(out)], capture_output=True, text=True)
+    facts = json.loads(out.read_text()) if out.exists() else None
+    return r, facts, fakes
+
+
+def test_c3_the_sweep_lists_an_azure_project_and_reads_each_zip(tmp_path, monkeypatch):
+    shas = {"alpha": "a" * 40, "beta": "b" * 40, "gamma": "c" * 40}
+    repos = {
+        "alpha": (shas["alpha"], _make_zip(tmp_path, "alpha", {
+            "README.md": "# alpha\n\nLa api de pagos.\n",
+            "api/routes/users.js": "// routes\n", "src/util/logging.js": "// x\n"})),
+        "beta": (shas["beta"], _make_zip(tmp_path, "beta", {
+            "package.json": '{"name": "beta"}\n', "openapi.yaml": "openapi: 3.0.0\n"})),
+        "gamma": (shas["gamma"], _make_zip(tmp_path, "gamma", {"main.go": "package main\n"})),
+    }
+    r, facts, fakes = _sweep_azure(tmp_path, monkeypatch, _az_project(repos))
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = {f["name"]: f for f in facts["repos"]}
+    assert sorted(got) == ["alpha", "beta", "gamma"], facts
+    for name, sha in shas.items():
+        assert got[name]["unreadable"] is None, got[name]
+        assert got[name]["sha"] == sha[:7] and got[name]["slug"] == "acme/Shop/" + name
+        assert got[name]["default_branch"] == "main", got[name]
+    assert "api/routes/users.js" in got["alpha"]["structural_paths"], got["alpha"]
+    assert "src/util/logging.js" not in got["alpha"]["structural_paths"], got["alpha"]
+    assert got["alpha"]["readme"]["path"] == "README.md", got["alpha"]
+    assert "package.json" in got["beta"]["manifests"] and \
+        "openapi.yaml" in got["beta"]["structural_paths"], got["beta"]
+    assert got["gamma"]["files"] == 1, got["gamma"]
+    exports = [c for c in fakes.calls("az") if c[:2] == ["devops", "invoke"]]
+    assert len(exports) == 3 and all("$format=zip" in c for c in exports), exports
+    lists = [c for c in fakes.calls("az") if c[:2] == ["repos", "list"]]
+    assert lists and "--detect" in lists[0] and lists[0][lists[0].index("--detect") + 1] == \
+        "false", lists
+    assert fakes.calls("gh") == [], fakes.calls("gh")
+
+
+def test_c4_a_zip_that_escapes_the_scratch_directory_fails_the_extraction(
+        tmp_path, monkeypatch):
+    # The zip export is produced from the repository the sweep reads, so it is
+    # hostile input: a member that climbs out of the scratch directory, by
+    # `..` or by an absolute name, fails the whole extraction, as for a tarball.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    absolute = tmp_path / "outside" / "abs-escaped.txt"
+    absolute.parent.mkdir()
+    climbing = _make_zip(tmp_path, "climb", {"README.md": "# ok\n",
+                                             "../escaped.txt": "owned\n"})
+    rooted = _make_zip(tmp_path, "rooted", {"README.md": "# ok\n",
+                                            str(absolute): "owned\n"})
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, _az_project({
+        "climb": ("d" * 40, climbing), "rooted": ("e" * 40, rooted)}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = {f["name"]: f for f in facts["repos"]}
+    for name in ("climb", "rooted"):
+        assert got[name]["unreadable"] and "outside" in got[name]["unreadable"], got[name]
+        assert "files" not in got[name], got[name]
+        assert name in r.stdout, r.stdout
+    assert not absolute.exists(), "the sweep wrote an absolute member"
+    assert not (scratch / "escaped.txt").exists() and not (tmp_path / "escaped.txt").exists()
+    assert os.listdir(scratch) == [], "the sweep left its scratch behind: %s" % os.listdir(
+        scratch)
+
+
+def test_c5_an_azure_repo_the_forge_cannot_read_is_named_unreadable(tmp_path, monkeypatch):
+    ok = _make_zip(tmp_path, "alpha", {"README.md": "# alpha\n"})
+    routes = _az_project({"alpha": ("a" * 40, ok),
+                          "beta": ("b" * 40, {"err": "ERROR: TF400813: denied\n", "rc": 1}),
+                          "gamma": ("c" * 40, ok)})
+    routes["repos show --repository gamma --project Shop %s -o json" % _AZ_TAIL] = {
+        "err": "ERROR: TF401019: no such repository\n", "rc": 1}
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, routes)
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = {f["name"]: f for f in facts["repos"]}
+    assert sorted(got) == ["alpha", "beta", "gamma"], facts
+    assert got["alpha"]["unreadable"] is None, got["alpha"]
+    assert "TF400813" in got["beta"]["unreadable"] and got["beta"]["sha"] == "b" * 7
+    assert "TF401019" in got["gamma"]["unreadable"] and got["gamma"]["sha"] is None
+    assert "⚠ beta:" in r.stdout and "⚠ gamma:" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("listing", [
+    {"err": "ERROR: TF400813: not authorized\n", "rc": 1},
+    {"out": "{not json"},
+    {"out": json.dumps({"value": []})},
+    {"out": json.dumps([{"name": "alpha"}, {"id": "no-name"}])},
+], ids=["exits", "not-json", "not-a-list", "an-entry-with-no-name"])
+def test_c5_a_failed_azure_listing_exits_2_with_its_reason(tmp_path, monkeypatch, listing):
+    r, facts, _ = _sweep_azure(tmp_path, monkeypatch, _az_project({}, listing=listing))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert facts is None, "a failed listing wrote facts: %s" % facts
+    assert "acme/Shop" in r.stderr and "az" in r.stderr, r.stderr

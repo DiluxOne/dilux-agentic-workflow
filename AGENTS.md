@@ -163,6 +163,17 @@ step-by-step flow with its commands is in
    It is for what the person asks for: what the agent finds on its own is
    still rule 8's. To someone who cannot accept, it says that a maintainer
    will read it, with the link.
+16. **A family is declared in two places, and one is private.** A
+   repository that forms one product with others says so in its
+   `AGENTS.md`, under `## Repo family`: what it offers and what it needs,
+   beside its code. Which repositories form each family is one list,
+   `families.yml`, in the organisation's private repository `.families`,
+   which only the engine's trusted runs read. A public repository never
+   names a private one, in its `AGENTS.md` or anywhere else: it says what
+   it offers, and who uses it is read from the private side. With a
+   `## Repo family` section and no list found, the autopilot waits and its
+   board says why; with no section, it works on the repository's own
+   rules. Someone working from a fork is never held for the list.
 <!-- dx:org:end -->
 
 ## This repository
