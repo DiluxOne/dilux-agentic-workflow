@@ -113,7 +113,9 @@
       }
     },
     "DISCOVERY": {
-      "_note": "Retired for new tickets (#160): no edge enters it, and validate-transition.py refuses an entry naming /daw-explore, which takes its place. A DISCOVERY ticket opened before that goes on and closes by this edge, with its gates.",
+      "CLASSIFY->DISCOVERY": {
+        "gates": []
+      },
       "DISCOVERY->IDLE": {
         "gates": [
           "commit",
