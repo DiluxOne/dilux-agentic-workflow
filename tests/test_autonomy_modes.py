@@ -278,6 +278,17 @@ def _walk(repo, *args):
     return r
 
 
+def _walk_into_discovery(tmp_path, repo, *args):
+    """CLASSIFY → DISCOVERY as a ticket opened before #160 took it: no new
+    ticket enters DISCOVERY any more, one already open goes on (#175)."""
+    from legacy_discovery import legacy_transition
+    r = legacy_transition(tmp_path, repo, "--to", "DISCOVERY", "--tier", "DISCOVERY",
+                          "--ticket", DISC, "--title", "the research",
+                          "--branch-name", "market-research", *args, "--write")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    return r
+
+
 def _folder(repo):
     return repo / "daw" / "tickets" / DISC
 
@@ -287,7 +298,7 @@ def _lines(path):
         return fh.read().splitlines(keepends=True)
 
 
-def _open_with_minimal(repo):
+def _open_with_minimal(tmp_path, repo):
     """A ticket classified before #161 chose `minimal`: its CLASSIFY state
     carries the old name, and every record after it was written with it."""
     _walk(repo, "--to", "CLASSIFY", "--action", "classify: the research")
@@ -297,9 +308,7 @@ def _open_with_minimal(repo):
     classify.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % DISC)).write_text("Nothing to report.\n")
-    _walk(repo, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", DISC,
-          "--title", "the research", "--branch-name", "market-research",
-          "--action", "classified: a discovery")
+    _walk_into_discovery(tmp_path, repo, "--action", "classified: a discovery")
 
 
 def _commit_gate(repo, command='git commit -m "x"'):
@@ -311,7 +320,7 @@ def _commit_gate(repo, command='git commit -m "x"'):
 
 def test_c2_a_ticket_under_way_with_minimal_goes_on_and_closes_as_autopilot(tmp_path, gitenv):
     repo = _ticket_repo(tmp_path)
-    _open_with_minimal(repo)
+    _open_with_minimal(tmp_path, repo)
     state = json.loads((_folder(repo) / "state.json").read_text(encoding="utf-8"))
     assert state["autonomy"] == "minimal", state
     assert _translator().autonomy_mode(state["autonomy"]) == "autopilot"
@@ -462,9 +471,8 @@ def test_c5_history_md_marks_autopilot_edges_and_attended_ones(tmp_path, gitenv)
     _walk(repo, "--to", "CLASSIFY", "--action", "classify: the research")
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % DISC)).write_text("Nothing to report.\n")
-    _walk(repo, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", DISC,
-          "--title", "the research", "--branch-name", "market-research", "--autonomy",
-          "autopilot", "--action", "classified: a discovery")
+    _walk_into_discovery(tmp_path, repo, "--autonomy", "autopilot",
+                         "--action", "classified: a discovery")
     lines = [ln for ln in (_folder(repo) / "history.md").read_text(encoding="utf-8").splitlines()
              if ln.startswith("- ")]
     assert lines[0].endswith(" · attended"), lines
