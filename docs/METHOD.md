@@ -28,8 +28,11 @@ The canonical tables — every phase, every tier, every gate — are in
 
 Fixing a typo cannot cost you a PRD. A process that expensive is a process people quietly stop
 using. So CLASSIFY assigns a tier, and the tier picks the pipeline: a question gets an answer, a
-ten-line fix gets a short lane with no PLAN and no VERIFY, a defect or a feature gets the full run,
-and DISCOVERY thinks an idea through without touching your source.
+ten-line fix gets a short lane with no PLAN and no VERIFY, and a defect or a feature gets the full
+run. An idea that is not yet a change gets no tier at all: `/daw-explore` thinks it through without
+touching your source or the state, and creates only the tickets you approve, each with notes its
+DEFINE starts from. (It replaced the DISCOVERY tier; a DISCOVERY ticket opened before goes on and
+closes by its own rules.)
 
 The short lane has a guard of its own: a hook stops it the moment the change reaches a sensitive path
 or grows past ten lines, and tells you to reclassify.

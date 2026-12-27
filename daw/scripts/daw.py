@@ -7,11 +7,18 @@
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--repo .]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE] [--repo .]
+    python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
     python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
     python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
+    python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
+
+`explore` holds the rules of `/daw-explore` (#160), `daw_explore.py`'s: it
+keeps the proposed tickets in `.daw-work/explore/` (gitignored) and creates
+only the ones the person approves, through `daw new`'s writer. An empty
+approve, or `end`, creates nothing. Exit: 0 = done · 2 = refused.
 
 `test red <BLOCK>` runs the block's Required tests with the command
 `tests.local` names and requires each to exist and fail; `test green <BLOCK>`
@@ -28,7 +35,10 @@ the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
 number under `tickets.id-source: counter`, the issue it opens on the forge
 under `issue`, or the issue `--issue` names. It prints the ID on its first
 line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
-The work is `daw_tickets`'s, the one writer of a record.
+The work is `daw_tickets`'s, the one writer of a record. `--notes FILE` (a
+regular file of this checkout, UTF-8) is written as `daw/tickets/notes/<ID>.md` in the record's
+own commit; `notes <TICKET>` fetches the registry and prints them (exit 1 when
+the ticket has none), so DEFINE starts from them on any clone (#160).
 
 `split` writes a multirepo split's parts into the ticket's record (#107): one
 row per `--part`, in their order, the first `active` and the others `pending`,
@@ -521,12 +531,20 @@ def main(argv=None):
     check.add_argument("--today", default=None, help=argparse.SUPPRESS)
     new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
     new.add_argument("--tier", required=True,
-                     help="FEATURE, FIX, QUICK-FIX or DISCOVERY (FREE takes no ID)")
+                     help="FEATURE, FIX or QUICK-FIX (FREE takes no ID; to think about "
+                          "something rather than change it, /daw-explore)")
     new.add_argument("--title", required=True, help="the ticket's one-line name")
     new.add_argument("--issue", default=None,
                      help="the number of an issue already opened: its record is written "
                           "without opening another")
+    new.add_argument("--notes", default=None,
+                     help="a file of notes (from /daw-explore), inside this checkout, written "
+                          "beside the record, in its own commit")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
+    notes = sub.add_parser("notes", help="print a ticket's notes from /daw-explore, fetched "
+                                         "from the registry (#160)")
+    notes.add_argument("ticket")
+    notes.add_argument("--repo", default=".", help="the repository (default: .)")
     spl = sub.add_parser("split", help="write a multirepo split's parts into the ticket record")
     spl.add_argument("ticket")
     spl.add_argument("--part", action="append", required=True,
@@ -554,7 +572,23 @@ def main(argv=None):
     how.add_argument("--answer", default=None, help="the answer, journaled for the next run")
     how.add_argument("--approve", action="store_true", help="approve the parked go-back")
     unpark.add_argument("--repo", default=".")
+    explore = sub.add_parser("explore", help="the rules of /daw-explore: propose tickets, "
+                                             "approve some or none (#160)")
+    explore.add_argument("--repo", default=".", help="the repository (default: .)")
+    steps = explore.add_subparsers(dest="action")
+    step = steps.add_parser("propose", help="check the proposed tickets and keep them")
+    step.add_argument("--file", required=True, help="the proposal, as JSON")
+    step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
+    step = steps.add_parser("approve", help="create only the numbered tickets (none: nothing)")
+    step.add_argument("numbers", nargs="*", type=int)
+    step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
+    step = steps.add_parser("end", help="clear the proposal and create nothing")
+    step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
     args = ap.parse_args(argv)
+    if args.cmd == "explore":
+        sys.path.insert(0, _HERE)
+        import daw_explore  # same directory
+        return daw_explore.main(args)
     if args.cmd in ("park", "unpark"):
         return parking(args)
     if args.cmd in ("take", "release"):
@@ -568,7 +602,12 @@ def main(argv=None):
     if args.cmd == "new":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
-        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue)
+        return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue,
+                                    notes_file=args.notes)
+    if args.cmd == "notes":
+        sys.path.insert(0, _HERE)
+        import daw_tickets  # same directory
+        return daw_tickets.main_notes(args.repo, args.ticket)
     if args.cmd == "split":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
