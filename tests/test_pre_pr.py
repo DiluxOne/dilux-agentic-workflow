@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -83,12 +84,94 @@ def test_pre_pr_runs_the_pull_requests_suites_in_their_order():
     assert have == want, "make -n pre-pr:\n  %s\nthe workflows:\n  %s" % (have, want)
 
 
-# A workflow change, which the autopilot cannot push: the maintainer pushes the
-# `merge_group: [checks_requested]` trigger of both to this pull request (#65),
-# and removes this marker with it. Strict, so the marker cannot outlive it.
-def test_the_merge_queue_runs_the_same_suites():
-    for name in ("verify.yml", "mutations.yml"):
+# The merge queue runs the suites (#65), but not the mutations: a group's pull
+# request already ran them, and a second run of about 370 shards per merge held
+# the organisation's shared runners for nothing (#192).
+def test_the_merge_queue_still_runs_the_suites():
+    for name in ("verify.yml", "plugin-checks-ai.yml"):
         assert "merge_group" in triggers(name), "%s does not run in the merge queue" % name
+
+
+def test_the_merge_queue_runs_the_suites_but_not_the_mutations():
+    on = triggers("mutations.yml")
+    assert sorted(on) == sorted(["pull_request", "push", "schedule", "workflow_dispatch"]), on
+    assert on["push"] == {"branches": ["main"]}, on["push"]
+    for job, body in workflow("mutations.yml")["jobs"].items():
+        for step in body.get("steps") or []:
+            text = yaml.safe_dump({"run": step.get("run"), "env": step.get("env"),
+                                   "if": step.get("if")})
+            for word in ("merge_group", "QUEUE_BASE"):
+                assert word not in text, "a step of %s in mutations.yml reads %s" % (job, word)
+
+
+def workflow(name):
+    with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+# The organisation's runners are shared by every repository: one run of about
+# 370 shards once held 363 of them at once and kept other repositories queued
+# (#192). 50 + 100 caps a run at 150 shards, at about 2 h 20 min a run.
+def test_the_mutation_matrices_run_a_limited_number_of_shards_at_once():
+    jobs = workflow("mutations.yml")["jobs"]
+    assert jobs["mutations"]["strategy"].get("max-parallel") == 50, jobs["mutations"]["strategy"]
+    assert jobs["kill-map"]["strategy"].get("max-parallel") == 100, jobs["kill-map"]["strategy"]
+
+
+# Each of the three facts above has its fault in mutate.py, and the tests above
+# go red on a copy of the workflows where that fault is applied (#192, C4).
+QUEUE_AND_LIMIT_FAULTS = {
+    "the mutations matrix goes back to taking every shared runner at once":
+        "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
+    "the kill-map matrix goes back to taking every shared runner at once":
+        "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
+    "the merge queue goes back to running the mutations its pull request ran":
+        "test_the_merge_queue_runs_the_suites_but_not_the_mutations",
+}
+
+
+@pytest.mark.parametrize("label", sorted(QUEUE_AND_LIMIT_FAULTS))
+def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutate_192", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    faults = dict(mutate.MUTATIONS)
+    assert label in faults, "scripts/mutate.py has no fault %r" % label
+    copy = tmp_path / ".github" / "workflows"
+    shutil.copytree(WORKFLOWS, copy)
+    assert faults[label](str(tmp_path)) is None, "the fault %r no longer applies" % label
+    test = globals()[QUEUE_AND_LIMIT_FAULTS[label]]
+    test()  # the copy before the swap: green
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOWS", str(copy))
+    with pytest.raises(AssertionError):
+        test()
+
+
+# The lines this change took out of mutations.yml held no fault's anchor, and
+# the faults anchored beside them still find what they break (#192, C5).
+def test_every_mutation_still_finds_what_it_breaks():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
+                          "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
+                         timeout=300)
+    assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
+
+
+# The section on CI says where mutations.yml runs and how many of its shards
+# run at once, with the numbers the workflow holds (#192, C6).
+def test_the_docs_say_where_the_mutations_run_and_their_limit():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("### 5. CI")
+    section = text[start:text.index("\n### ", start + 1)]
+    section = " ".join(section.split())
+    for words in ("runs on pull requests, on `main` and weekly, not in the merge queue",
+                  "at most 50 `mutations` shards and 100 `kill-map` shards run at once"):
+        assert words in section, "docs/DEVELOPMENT.md, section 5, does not say: %s" % words
+    jobs = workflow("mutations.yml")["jobs"]
+    assert (jobs["mutations"]["strategy"]["max-parallel"],
+            jobs["kill-map"]["strategy"]["max-parallel"]) == (50, 100)
 
 
 def test_the_first_failure_stops_it(tmp_path):
