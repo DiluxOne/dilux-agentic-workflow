@@ -390,12 +390,23 @@ full run of the suite per injected fault. In one process that does not finish
 inside any timeout worth setting, and a job killed at its timeout reports
 *cancelled*, which is not an answer to the question it was asked. So it runs in
 as many slices as `mutate.py --plan-shards` computes, `mutate.py --shard I/N`, one job each (#78:
-at twenty-four, a change to the validators made the slowest take 70 minutes). They start within
-seconds of each other, so a pull request waits for one shard and not for all of them. `make pre-pr`
+at twenty-four, a change to the validators made the slowest take 70 minutes). Up to 50 start within
+seconds of each other (see below), so a pull request waits for a few shards and not for all of them. `make pre-pr`
 does not run this slice: it is CI's, required before a merge. (A job that has not finished reports
 as *pending* whether it is running or waiting for a runner — the two are indistinguishable in the
 checks list, and the only way to tell them apart is to compare each job's `startedAt` against the
 run's creation.)
+
+**Where it runs, and how much of it at once** (#192). `mutations.yml` runs on pull requests, on
+`main` and weekly, not in the merge queue: a group's pull request already ran it, and the queue
+would start a second run of about 370 shards per merge. The queue still runs `verify.yml` and
+`plugin-checks-ai.yml`. The organisation's runners are shared by every repository, and one run
+once held 363 shards at once while other repositories' jobs waited, so at most 50 `mutations`
+shards and 100 `kill-map` shards run at once (`strategy.max-parallel`; GitHub has no limit across
+the jobs of a run). No shard is dropped, so a run takes longer: about 2 h 20 min, against one to
+one and a half hours with no limit; 50 for the kill map too would take about four hours, for
+about 240 shards of 44 minutes. `tests/test_pre_pr.py` holds both numbers and the trigger, and
+`mutate.py` has a fault for each.
 
 **The slice count is computed, not written** (#130). It used to live in three places — the
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice

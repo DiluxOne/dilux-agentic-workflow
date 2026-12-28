@@ -6,8 +6,10 @@ name: mutations
 # which is the only way to tell a passing suite from one that cannot go red.
 #
 # Not on every push to every branch: at nearly two hundred faults that is the
-# full suite two hundred times for a typo fix. On the pull request and in the
-# merge queue (narrowed to what the change touches), on main, and weekly.
+# full suite two hundred times for a typo fix. On the pull request (narrowed
+# to what the change touches), on main, and weekly. Not in the merge queue: a
+# group's pull request already ran it, and a second run of about 370 shards per
+# merge would hold the organisation's shared runners for nothing (#192).
 on:
   pull_request:
   push:
@@ -17,9 +19,6 @@ on:
     # catch a third party moving — it catches the runner image moving under us,
     # which has broken this suite before.
     - cron: "0 6 * * 1"
-  # The organisation's merge queue waits for these checks (#552).
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -107,6 +106,12 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # The organisation's runners are shared by every repository: a run of
+      # about 370 shards once held 363 of them at once while other
+      # repositories' jobs waited in the queue (#192). 50 here and 100 in
+      # `kill-map` cap a run at 150 shards; no shard is dropped, so a run takes
+      # longer, about 2 h 20 min instead of one to one and a half hours.
+      max-parallel: 50
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}
     steps:
@@ -142,20 +147,13 @@ jobs:
       # the required checks keep their names and a docs-only change comes back
       # in seconds saying it injected nothing. On main and on the weekly
       # schedule there is no `--changed`, and that run is the coverage figure.
-      # The merge queue runs what the pull request ran, against the queue's
-      # base: the same narrowed set, not the coverage run.
+      # The merge queue does not run it: its pull request already did (#192).
       - run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/${{ github.base_ref }}"
-          elif [ "${{ github.event_name }}" = "merge_group" ]; then
-            base="${QUEUE_BASE#refs/heads/}"
-            git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/$base"
           else
             python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}
           fi
-        env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
       # Is tests/ itself steady under a shard's load? It failed now and then on
       # an unchanged tree, here, and passed minutes later (#139). 50 runs in
       # all, never 50 a shard: 5 in each of the first 10 shards, so each shard
@@ -215,6 +213,9 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # Shared runners, as in the mutations job (#192). 100, not 50: about 240
+      # shards of 44 minutes each would take about four hours at 50.
+      max-parallel: 100
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.kill-map-shards) }}
     steps:
