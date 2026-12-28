@@ -360,6 +360,13 @@ def member(built_member, tmp_path, monkeypatch):
     return r, FakeCLI(tmp_path, monkeypatch)
 
 
+def test_196_c2_the_built_member_repository_runs_no_background_maintenance(built_member,
+                                                                          monkeypatch):
+    _set_env(built_member / "home", monkeypatch)
+    assert _maintenance_config(built_member / "first") == {"maintenance.auto": "false",
+                                                          "gc.auto": "0"}
+
+
 def _recorded_workspace(repo):
     with open(folder(repo) / "config.json", encoding="utf-8") as fh:
         return json.load(fh)["workspace"]
