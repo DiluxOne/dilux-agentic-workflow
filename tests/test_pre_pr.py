@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -115,6 +116,37 @@ def test_the_mutation_matrices_run_a_limited_number_of_shards_at_once():
     jobs = workflow("mutations.yml")["jobs"]
     assert jobs["mutations"]["strategy"].get("max-parallel") == 50, jobs["mutations"]["strategy"]
     assert jobs["kill-map"]["strategy"].get("max-parallel") == 100, jobs["kill-map"]["strategy"]
+
+
+# Each of the three facts above has its fault in mutate.py, and the tests above
+# go red on a copy of the workflows where that fault is applied (#192, C4).
+QUEUE_AND_LIMIT_FAULTS = {
+    "the mutations matrix goes back to taking every shared runner at once":
+        "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
+    "the kill-map matrix goes back to taking every shared runner at once":
+        "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
+    "the merge queue goes back to running the mutations its pull request ran":
+        "test_the_merge_queue_runs_the_suites_but_not_the_mutations",
+}
+
+
+@pytest.mark.parametrize("label", sorted(QUEUE_AND_LIMIT_FAULTS))
+def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutate_192", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    faults = dict(mutate.MUTATIONS)
+    assert label in faults, "scripts/mutate.py has no fault %r" % label
+    copy = tmp_path / ".github" / "workflows"
+    shutil.copytree(WORKFLOWS, copy)
+    assert faults[label](str(tmp_path)) is None, "the fault %r no longer applies" % label
+    test = globals()[QUEUE_AND_LIMIT_FAULTS[label]]
+    test()  # the copy before the swap: green
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOWS", str(copy))
+    with pytest.raises(AssertionError):
+        test()
 
 
 def test_the_first_failure_stops_it(tmp_path):

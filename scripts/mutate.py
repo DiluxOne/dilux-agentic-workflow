@@ -2805,6 +2805,17 @@ MUTATIONS = [
               "        if", "          if"),
           '      - continue-on-error: true\n        run: |\n'
           '          if [ "${{ github.event_name }}" = "pull_request" ]; then')),
+    # The organisation's runners are shared by every repository: a run holds at
+    # most 50 mutations shards and 100 kill-map shards at once, and the merge
+    # queue does not run the mutations its pull request already ran (#192).
+    # tests/test_pre_pr.py.
+    ("the mutations matrix goes back to taking every shared runner at once",
+     edit(".github/workflows/mutations.yml", "      max-parallel: 50\n", "")),
+    ("the kill-map matrix goes back to taking every shared runner at once",
+     edit(".github/workflows/mutations.yml", "      max-parallel: 100\n", "")),
+    ("the merge queue goes back to running the mutations its pull request ran",
+     edit(".github/workflows/mutations.yml", "  workflow_dispatch:\n\npermissions:",
+          "  merge_group:\n    types: [checks_requested]\n  workflow_dispatch:\n\npermissions:")),
     ("a gate reads one document path and its skill documents another",
      edit("skills/daw-security-sast/SKILL.md",
           "docs/daw/security/sast-", "docs/daw/sast/sast-")),
