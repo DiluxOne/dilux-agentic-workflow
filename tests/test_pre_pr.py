@@ -83,12 +83,19 @@ def test_pre_pr_runs_the_pull_requests_suites_in_their_order():
     assert have == want, "make -n pre-pr:\n  %s\nthe workflows:\n  %s" % (have, want)
 
 
-# A workflow change, which the autopilot cannot push: the maintainer pushes the
-# `merge_group: [checks_requested]` trigger of both to this pull request (#65),
-# and removes this marker with it. Strict, so the marker cannot outlive it.
-def test_the_merge_queue_runs_the_same_suites():
-    for name in ("verify.yml", "mutations.yml"):
-        assert "merge_group" in triggers(name), "%s does not run in the merge queue" % name
+# The merge queue runs the suites (#65), but not the mutations: a group's pull
+# request already ran them, and a second run of about 370 shards per merge held
+# the organisation's shared runners for nothing (#192).
+def test_the_merge_queue_runs_the_suites_but_not_the_mutations():
+    on = triggers("mutations.yml")
+    assert sorted(on) == sorted(["pull_request", "push", "schedule", "workflow_dispatch"]), on
+    assert on["push"] == {"branches": ["main"]}, on["push"]
+    for job, body in workflow("mutations.yml")["jobs"].items():
+        for step in body.get("steps") or []:
+            text = yaml.safe_dump({"run": step.get("run"), "env": step.get("env"),
+                                   "if": step.get("if")})
+            for word in ("merge_group", "QUEUE_BASE"):
+                assert word not in text, "a step of %s in mutations.yml reads %s" % (job, word)
 
 
 def workflow(name):
