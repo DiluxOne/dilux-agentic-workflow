@@ -542,3 +542,17 @@ SHARD_LIMIT = 40
 def test_194_c1_the_shards_declare_how_many_run_at_once():
     strategy = workflow()["jobs"]["shard"]["strategy"]
     assert strategy.get("max-parallel") == SHARD_LIMIT, strategy
+
+
+def test_194_c2_the_queue_trigger_the_jobs_and_their_matrices_stay():
+    doc = workflow()
+    on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` as true
+    assert "merge_group" in on, "verify.yml no longer runs in the merge queue: %r" % on
+    jobs = doc["jobs"]
+    assert sorted(jobs) == ["plan", "prose", "shard", "suite"], sorted(jobs)
+    systems = {"os": ["ubuntu-latest", "macos-latest"], "python": ["3.11", "3.12"]}
+    assert "strategy" not in jobs["plan"], jobs["plan"].get("strategy")
+    for name in ("prose", "suite"):
+        assert jobs[name]["strategy"]["matrix"] == systems, (name, jobs[name]["strategy"])
+    assert jobs["shard"]["strategy"]["matrix"] == dict(
+        systems, shard="${{ fromJSON(needs.plan.outputs.suite-shards) }}"), jobs["shard"]["strategy"]
