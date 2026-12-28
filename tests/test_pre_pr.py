@@ -91,6 +91,20 @@ def test_the_merge_queue_runs_the_same_suites():
         assert "merge_group" in triggers(name), "%s does not run in the merge queue" % name
 
 
+def workflow(name):
+    with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+# The organisation's runners are shared by every repository: one run of about
+# 370 shards once held 363 of them at once and kept other repositories queued
+# (#192). 50 + 100 caps a run at 150 shards, at about 2 h 20 min a run.
+def test_the_mutation_matrices_run_a_limited_number_of_shards_at_once():
+    jobs = workflow("mutations.yml")["jobs"]
+    assert jobs["mutations"]["strategy"].get("max-parallel") == 50, jobs["mutations"]["strategy"]
+    assert jobs["kill-map"]["strategy"].get("max-parallel") == 100, jobs["kill-map"]["strategy"]
+
+
 def test_the_first_failure_stops_it(tmp_path):
     # The Makefile over stand-ins of every script: each says it ran, and the
     # first one fails.
