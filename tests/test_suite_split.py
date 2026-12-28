@@ -528,3 +528,17 @@ def test_c7_the_whole_run_runs_every_part_of_both_checks():
     assert 'python3 -m pytest "$SELF/tests"' not in text, "tests/ still runs whole as well"
     assert text.count("<<'PYMETA'") == 1
 
+
+
+# ── #194: the shards declare how many of them run at once ───────────────────
+# The organisation's merge queue limits a run to a number of jobs at once (150
+# here), and its script cannot count a matrix computed at run time unless the
+# job declares `max-parallel`. 40: the last four green runs had 24 shards and
+# at most 28 jobs at once, so nothing waits today and the suite has room.
+
+SHARD_LIMIT = 40
+
+
+def test_194_c1_the_shards_declare_how_many_run_at_once():
+    strategy = workflow()["jobs"]["shard"]["strategy"]
+    assert strategy.get("max-parallel") == SHARD_LIMIT, strategy
