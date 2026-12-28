@@ -159,6 +159,14 @@ jobs:
   # A shard of the suite: the units `suite_shards.py` assigns to slice I of N.
   # No count in the name that branch protection reads: the required checks are
   # the `suite (…)` jobs below, whose names never move with N.
+  #
+  # At most 40 of them at once (#194). The organisation's merge queue limits a
+  # run to a number of jobs at once (150 here), and its script cannot count a
+  # matrix computed at run time unless the job declares `max-parallel`: without
+  # it the queue stays off. 40 because the last four green runs had 24 shards
+  # and at most 28 jobs at once: nothing waits today, and the suite has room to
+  # grow. Past 40 the extra shards queue within the run; none is dropped, and
+  # each one's 15 minutes start when it starts.
   shard:
     name: suite shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} (${{ matrix.os }}, python ${{ matrix.python }})
     needs: plan
@@ -166,6 +174,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 40
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12"]

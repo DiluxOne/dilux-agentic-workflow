@@ -150,7 +150,9 @@ def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, 
 
 
 # The lines this change took out of mutations.yml held no fault's anchor, and
-# the faults anchored beside them still find what they break (#192, C5).
+# the faults anchored beside them still find what they break (#192, C5). The
+# same holds for the lines #194 changed in verify.yml, mutate.py and
+# DEVELOPMENT.md: every mutation still applies to the changed tree (#194, C4).
 def test_every_mutation_still_finds_what_it_breaks():
     out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
                           "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
