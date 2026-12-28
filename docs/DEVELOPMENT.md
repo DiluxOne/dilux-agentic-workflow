@@ -515,6 +515,13 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   a guard ran in no part or in two. A shard that took more than two thirds of the job's 15
   minutes is a `::warning::` naming it, its slowest unit and their times, and never a failure.
   Branch protection lists the same four names it always did, whatever N is.
+- **How many run at once** (#194): at most 40 suite shards of `verify.yml` run at once
+  (`strategy.max-parallel` on the `shard` job), because the organisation's merge queue limits a run to a number of jobs at
+  once (150 here) and cannot count a matrix computed at run time unless the job declares its
+  limit: without it the queue stays off, and two pull requests that pass on their own can break
+  `main` together. The last four green runs had 24 shards and at most 28 jobs at once, so nothing
+  waits today and the suite has room to grow; past 40 the extra shards queue within the run, none
+  is dropped. `tests/test_suite_split.py` holds the number, and `mutate.py` has a fault for it.
 
 ### Declaring a check or a mutation
 

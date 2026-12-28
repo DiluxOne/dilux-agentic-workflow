@@ -583,3 +583,18 @@ def test_194_c3_the_limit_has_a_fault_the_test_catches(label, tmp_path, monkeypa
     monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", str(copy / "verify.yml"))
     with pytest.raises(AssertionError):
         test()
+
+
+# The section on CI says how many suite shards run at once and why, with the
+# number the workflow holds (#194, C5).
+def test_194_c5_the_docs_say_how_many_suite_shards_run_at_once_and_why():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("### 5. CI")
+    end = text.find("\n### ", start + 1)
+    section = " ".join(text[start:end if end != -1 else len(text)].split())
+    words = "at most %d suite shards of `verify.yml` run at once" % SHARD_LIMIT
+    assert words in section, "docs/DEVELOPMENT.md, section 5, does not say: %s" % words
+    assert "merge queue" in section[section.index(words):], (
+        "docs/DEVELOPMENT.md, section 5, does not say why: the merge queue counts them")
+    assert workflow()["jobs"]["shard"]["strategy"]["max-parallel"] == SHARD_LIMIT
