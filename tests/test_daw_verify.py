@@ -108,6 +108,13 @@ def _maintenance_config(repo):
             for key in ("maintenance.auto", "gc.auto")}
 
 
+@pytest.mark.parametrize("key, value", [("maintenance.auto", "false"), ("gc.auto", "0")])
+def test_196_c3_set_env_turns_each_maintenance_key_off(key, value, tmp_path, monkeypatch):
+    """Each key alone: the configuration `_set_env` writes loses either and this fails."""
+    _set_env(tmp_path, monkeypatch)
+    assert P.git(tmp_path, "config", "--global", "--get", key, check=False) == value
+
+
 def test_196_c1_the_built_repository_runs_no_background_maintenance(built, monkeypatch):
     _set_env(built / "home", monkeypatch)
     assert _maintenance_config(built / "first") == {"maintenance.auto": "false",
