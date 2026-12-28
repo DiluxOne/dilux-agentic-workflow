@@ -684,3 +684,34 @@ def test_c3_a_legacy_ticket_still_refuses_the_other_mode_mid_ticket():
 def test_c3_a_ticket_with_no_stored_mode_stores_the_new_name(given):
     _o, n, _a = _plan_edge(None, given)
     assert n["autonomy"] == given, n
+
+
+# ── the ledger of checks that cannot fail, after #161
+
+# The inverse guard of the review gate was in `docs/CHECKS-THAT-CANNOT-FAIL.md`
+# as a check no fault reaches: "every mutation of that gate removes a refusal".
+# #161's fault that refuses a ticket kept under an old name is the first that
+# adds one: the guard's fixture is a state stored as `assisted`, so under that
+# fault the advance with both verdicts on disk is refused and the guard fires.
+# The kill map records it, and a ledger that still carried it turned
+# `does the ledger still describe the suite?` red (#170).
+PROVOKED = {
+    "the review gate refuses the marker even with both verdicts on disk":
+        "the validator refuses a ticket under way that kept an old name",
+}
+
+
+@pytest.mark.parametrize("check", sorted(PROVOKED))
+def test_c7_a_check_a_fault_of_161_provokes_is_out_of_the_ledger(check):
+    ledger = _load("kill_map_ledger_161", "scripts/kill_map_ledger.py")
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        suite = fh.read()
+    assert check in ledger.declared_bads(suite), "the suite no longer says: %s" % check
+    # The guard's fixture is what the fault reaches: a state under an old name.
+    at = suite.index('bad "%s"' % check)
+    assert '"autonomy": "assisted"' in suite[suite.rfind("PYPGC", 0, at) - 2000:at], \
+        "the guard's fixture no longer stores an old name, so the fault cannot reach it"
+    assert PROVOKED[check] in _mutations(), "no fault in mutate.py for: %s" % PROVOKED[check]
+    carried = ledger.read_ledger(os.path.join(ROOT, "docs", "CHECKS-THAT-CANNOT-FAIL.md"))
+    assert ledger._key(check) not in carried, \
+        "the ledger carries a check a fault provokes; the ledger job reads it as gone: %s" % check
