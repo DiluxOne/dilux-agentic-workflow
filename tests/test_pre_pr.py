@@ -158,6 +158,22 @@ def test_every_mutation_still_finds_what_it_breaks():
     assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
 
 
+# The section on CI says where mutations.yml runs and how many of its shards
+# run at once, with the numbers the workflow holds (#192, C6).
+def test_the_docs_say_where_the_mutations_run_and_their_limit():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("### 5. CI")
+    section = text[start:text.index("\n### ", start + 1)]
+    section = " ".join(section.split())
+    for words in ("runs on pull requests, on `main` and weekly, not in the merge queue",
+                  "at most 50 `mutations` shards and 100 `kill-map` shards run at once"):
+        assert words in section, "docs/DEVELOPMENT.md, section 5, does not say: %s" % words
+    jobs = workflow("mutations.yml")["jobs"]
+    assert (jobs["mutations"]["strategy"]["max-parallel"],
+            jobs["kill-map"]["strategy"]["max-parallel"]) == (50, 100)
+
+
 def test_the_first_failure_stops_it(tmp_path):
     # The Makefile over stand-ins of every script: each says it ran, and the
     # first one fails.
