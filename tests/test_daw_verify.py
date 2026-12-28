@@ -7,6 +7,8 @@ claimed), plus a SAST report validated against a fixed day. Every case copies
 that repository, changes one thing, and runs `daw verify` on a detached
 checkout, as CI does, naming the pull request's branch. No model, no real CI:
 a forge, when one is asked, is a fake `gh` on PATH (`tests/fakecli.py`).
+The copies take `.git` whole, so git's background maintenance stays off in
+every repository built here (#196): it could remove a file mid-copy.
 """
 import base64
 import datetime
