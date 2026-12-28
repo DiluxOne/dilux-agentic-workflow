@@ -86,6 +86,11 @@ def test_pre_pr_runs_the_pull_requests_suites_in_their_order():
 # The merge queue runs the suites (#65), but not the mutations: a group's pull
 # request already ran them, and a second run of about 370 shards per merge held
 # the organisation's shared runners for nothing (#192).
+def test_the_merge_queue_still_runs_the_suites():
+    for name in ("verify.yml", "plugin-checks-ai.yml"):
+        assert "merge_group" in triggers(name), "%s does not run in the merge queue" % name
+
+
 def test_the_merge_queue_runs_the_suites_but_not_the_mutations():
     on = triggers("mutations.yml")
     assert sorted(on) == sorted(["pull_request", "push", "schedule", "workflow_dispatch"]), on
