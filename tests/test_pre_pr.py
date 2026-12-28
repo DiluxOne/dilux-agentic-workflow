@@ -149,6 +149,15 @@ def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, 
         test()
 
 
+# The lines this change took out of mutations.yml held no fault's anchor, and
+# the faults anchored beside them still find what they break (#192, C5).
+def test_every_mutation_still_finds_what_it_breaks():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
+                          "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
+                         timeout=300)
+    assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
+
+
 def test_the_first_failure_stops_it(tmp_path):
     # The Makefile over stand-ins of every script: each says it ran, and the
     # first one fails.
