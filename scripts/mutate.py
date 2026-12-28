@@ -2741,6 +2741,10 @@ MUTATIONS = [
           "actions/setup-python@v7")),
     ("a re-run of a failed shard cannot upload its report, and stays red",
      edit(".github/workflows/verify.yml", "          overwrite: true\n", "")),
+    # #194: the merge queue counts a run's jobs at once, and cannot count a
+    # matrix computed at run time without its declared limit.
+    ("the suite shards stop declaring how many run at once, and the merge queue cannot count them",
+     edit(".github/workflows/verify.yml", "      max-parallel: 40\n", "")),
     ("the plan fails and its step stays green, the pipe's exit being tee's",
      edit(".github/workflows/verify.yml",
           "          set -o pipefail\n          python3 scripts/suite_shards.py --plan",

@@ -556,3 +556,30 @@ def test_194_c2_the_queue_trigger_the_jobs_and_their_matrices_stay():
         assert jobs[name]["strategy"]["matrix"] == systems, (name, jobs[name]["strategy"])
     assert jobs["shard"]["strategy"]["matrix"] == dict(
         systems, shard="${{ fromJSON(needs.plan.outputs.suite-shards) }}"), jobs["shard"]["strategy"]
+
+
+# The limit has its fault in mutate.py, and the C1 test goes red on a copy of
+# the workflows where that fault is applied (#194, C3).
+LIMIT_FAULTS = {
+    "the suite shards stop declaring how many run at once, and the merge queue cannot count them":
+        "test_194_c1_the_shards_declare_how_many_run_at_once",
+}
+
+
+@pytest.mark.parametrize("label", sorted(LIMIT_FAULTS))
+def test_194_c3_the_limit_has_a_fault_the_test_catches(label, tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutate_194", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    faults = dict(mutate.MUTATIONS)
+    assert label in faults, "scripts/mutate.py has no fault %r" % label
+    copy = tmp_path / ".github" / "workflows"
+    shutil.copytree(os.path.dirname(WORKFLOW), copy)
+    assert faults[label](str(tmp_path)) is None, "the fault %r no longer applies" % label
+    test = globals()[LIMIT_FAULTS[label]]
+    test()  # the real workflow, before the swap: green
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", str(copy / "verify.yml"))
+    with pytest.raises(AssertionError):
+        test()
