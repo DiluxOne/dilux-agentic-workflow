@@ -317,3 +317,43 @@ def test_c3_a_tool_that_fails_parks_error(tmp_path, env):
     assert r.returncode == 0, r.stdout + r.stderr
     assert [a["outcome"] for a in runs(repo)] == ["failed"]
     assert origin_state(origin)["parked"]["reason"] == "error"
+
+
+# ── C4: .daw-stop stops the tool, the outcome is stopped, it is released ─────
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid) as fh:
+            return fh.read().split()[2] != "Z"
+    except OSError:
+        return True
+
+
+def test_c4_a_stop_file_created_during_the_run_stops_the_tool_and_releases(tmp_path, env):
+    import time
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    began = time.monotonic()
+    r = run(tmp_path, repo, FAKE_TOOL_TOUCH_STOP=1, FAKE_TOOL_SLEEP=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert time.monotonic() - began < 40, "the tool was waited for, not stopped"
+    pid = int((tmp_path / "log" / "pids").read_text().split()[1])
+    assert not alive(pid), "the tool still runs"
+    attempts = runs(repo)
+    assert [a["outcome"] for a in attempts] == ["stopped"], attempts
+    on_origin = origin_state(origin)
+    assert on_origin["parked"]["reason"] == "stopped", on_origin["parked"]
+    assert on_origin.get("owner") is None
+
+
+def test_c4_a_stop_file_already_there_starts_no_tool(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    (repo / ".daw-stop").write_text("")
+    r = run(tmp_path, repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 0
+    assert origin_state(origin)["parked"]["reason"] == "stopped"
+    assert origin_state(origin).get("owner") is None
