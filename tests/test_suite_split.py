@@ -516,15 +516,85 @@ def test_c7_the_whole_run_reports_the_same_checks_or_173_declares_the_difference
 
 
 def test_c7_the_whole_run_runs_every_part_of_both_checks():
-    """With no --shard every unit runs: all four parts of tests/ and all three
+    """With no --shard every unit runs: all five parts of tests/ (#108) and all three
     of the guards, each once, at its own boundary, and nothing else runs them."""
     text = open(SUITE, encoding="utf-8").read()
-    for i in range(1, 5):
+    for i in range(1, 6):
         assert len(re.findall(r"^if unit tests-%d; then$" % i, text, re.M)) == 1
-        assert len(re.findall(r"^suite_tests %d/4$" % i, text, re.M)) == 1
+        assert len(re.findall(r"^suite_tests %d/5$" % i, text, re.M)) == 1
     for i in range(1, 4):
         assert len(re.findall(r"^if unit guards-%d; then$" % i, text, re.M)) == 1
         assert len(re.findall(r"^suite_guards %d/3 && ok " % i, text, re.M)) == 1
     assert 'python3 -m pytest "$SELF/tests"' not in text, "tests/ still runs whole as well"
     assert text.count("<<'PYMETA'") == 1
 
+
+
+# ── #194: the shards declare how many of them run at once ───────────────────
+# The organisation's merge queue limits a run to a number of jobs at once (150
+# here), and its script cannot count a matrix computed at run time unless the
+# job declares `max-parallel`. 40: the last four green runs had 24 shards and
+# at most 28 jobs at once, so nothing waits today and the suite has room.
+
+SHARD_LIMIT = 40
+
+
+def test_194_c1_the_shards_declare_how_many_run_at_once():
+    strategy = workflow()["jobs"]["shard"]["strategy"]
+    assert strategy.get("max-parallel") == SHARD_LIMIT, strategy
+
+
+def test_194_c2_the_queue_trigger_the_jobs_and_their_matrices_stay():
+    doc = workflow()
+    on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` as true
+    assert "merge_group" in on, "verify.yml no longer runs in the merge queue: %r" % on
+    jobs = doc["jobs"]
+    assert sorted(jobs) == ["plan", "prose", "shard", "suite"], sorted(jobs)
+    systems = {"os": ["ubuntu-latest", "macos-latest"], "python": ["3.11", "3.12"]}
+    assert "strategy" not in jobs["plan"], jobs["plan"].get("strategy")
+    for name in ("prose", "suite"):
+        assert jobs[name]["strategy"]["matrix"] == systems, (name, jobs[name]["strategy"])
+    assert jobs["shard"]["strategy"]["matrix"] == dict(
+        systems, shard="${{ fromJSON(needs.plan.outputs.suite-shards) }}"), jobs["shard"]["strategy"]
+
+
+# The limit has its fault in mutate.py, and the C1 test goes red on a copy of
+# the workflows where that fault is applied (#194, C3).
+LIMIT_FAULTS = {
+    "the suite shards stop declaring how many run at once, and the merge queue cannot count them":
+        "test_194_c1_the_shards_declare_how_many_run_at_once",
+}
+
+
+@pytest.mark.parametrize("label", sorted(LIMIT_FAULTS))
+def test_194_c3_the_limit_has_a_fault_the_test_catches(label, tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutate_194", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    faults = dict(mutate.MUTATIONS)
+    assert label in faults, "scripts/mutate.py has no fault %r" % label
+    copy = tmp_path / ".github" / "workflows"
+    shutil.copytree(os.path.dirname(WORKFLOW), copy)
+    assert faults[label](str(tmp_path)) is None, "the fault %r no longer applies" % label
+    test = globals()[LIMIT_FAULTS[label]]
+    test()  # the real workflow, before the swap: green
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", str(copy / "verify.yml"))
+    with pytest.raises(AssertionError):
+        test()
+
+
+# The section on CI says how many suite shards run at once and why, with the
+# number the workflow holds (#194, C5).
+def test_194_c5_the_docs_say_how_many_suite_shards_run_at_once_and_why():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("### 5. CI")
+    end = text.find("\n### ", start + 1)
+    section = " ".join(text[start:end if end != -1 else len(text)].split())
+    words = "at most %d suite shards of `verify.yml` run at once" % SHARD_LIMIT
+    assert words in section, "docs/DEVELOPMENT.md, section 5, does not say: %s" % words
+    assert "merge queue" in section[section.index(words):], (
+        "docs/DEVELOPMENT.md, section 5, does not say why: the merge queue counts them")
+    assert workflow()["jobs"]["shard"]["strategy"]["max-parallel"] == SHARD_LIMIT

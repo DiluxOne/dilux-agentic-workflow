@@ -37,7 +37,7 @@ control:
       old: |-
         extract `phase`, `tier`, `ticket`,
            `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
-           `assisted`.**
+           `step-by-step`.**
       new: |-
         extract `phase`, `tier`, `ticket`,
            `title`, `tracker`, `block`, `discovery`.
