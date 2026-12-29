@@ -112,6 +112,31 @@ keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 ## Dependencies between blocks
 [Which block depends on which, and the execution order. "None" if they are independent.]
 
+## Facts about the code
+[What this design rests on in today's code, each with an ID. `validate_spec.py` checks every one
+against HEAD with `check_facts.py` before it writes the receipt (F-SPEC-20/21), and a refuted one
+is a FAIL. One line, `None — <why>`, when the Spec rests on no fact.]
+- FACT-01 quote supports: Block-1
+  file: path/to/file.ts
+  line: 42
+  text: `export function loadConfig(`
+- FACT-02 writers supports: Block-2
+  search: `saveTicket(`
+  in: src/
+  files: src/routes/tickets.ts, src/jobs/import.ts
+- FACT-03 absent supports: Block-1
+  text: `legacyTicketForm`
+  in: src/
+  control: `export function`
+- ASSUME-01 unverified supports: Block-1
+  text: `the queue delivers each message at least once`
+
+## Decisions
+[One line per false assumption: `ASSUME-NN → decision: <what replaces it>` (F-SPEC-22). One whose
+truth changes what the change asks for is `ASSUME-NN → changes the PRD`: that is a FAIL, and the
+ticket goes back to DEFINE through the go-back. One line per reply to the impact scan:
+`IMP-NN → <reply>`. "None" when there is nothing to decide.]
+
 ## Block 1 — [name]
 
 **Files**
@@ -119,7 +144,12 @@ keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 - `path/to/other.ts` (modified) — [what changes]
 
 **Logic**
-[What this block implements.]
+[What this block implements, citing the facts it rests on by ID (FACT-01).]
+
+**Runs it** *(only if the block adds a piece: a file marked `(new)` that is not a test, or a
+`**New piece**` label)*
+- run by: [what calls or starts it — a route table, a hook, a scheduler, an import]
+- dead if: [what could leave it dead with no error — an unregistered route, a wrong path]
 
 **API contract** *(only if it creates/modifies an endpoint)*
 - Method + path: `POST /api/...`
@@ -149,12 +179,20 @@ keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 **Required tests**
 - [ ] [test name] — validates AC-xx
 - [ ] [sad path test] — invalid input
+- [ ] [a test that enters through the real entry point] — entry point *(when the block adds a piece)*
+- [ ] [the test that settles an unverified assumption] — ASSUME-01
 
 **Completion criterion**
 [Verifiable, e.g. "tests X and Y pass and the endpoint returns 201 with the created id".]
 
 ## Block 2 — [name]
 [Same structure.]
+
+## Going back
+[Mandatory when the change writes data, changes a format others read or sends something: how to
+go back when reverting the pull request is not enough. "Reverting the pull request is enough" when
+it is. W-SPEC-03 warns when a
+Spec that writes, changes a format or sends something says nothing here.]
 
 ## Final verification
 [What has to hold once every block is done.]
@@ -207,6 +245,9 @@ formulario y su ruta.
 ## Dependencies between blocks
 None — Block 1 stands alone.
 
+## Facts about the code
+None — the form, its route and its table are new; nothing here rests on existing code.
+
 ## Block 1 — Formulario público de alta
 
 **Files**
@@ -214,6 +255,10 @@ None — Block 1 stands alone.
 
 **Logic**
 Implements FR-01: the anonymous form posts a ticket and receives its id.
+
+**Runs it**
+- run by: the app's route table, which mounts `app/routes/public.py` at startup.
+- dead if: the router is not mounted, and `POST /tickets` answers 404 with no error logged.
 
 **API contract**
 - Method + path: `POST /tickets`
@@ -234,7 +279,7 @@ Implements FR-01: the anonymous form posts a ticket and receives its id.
 - email malformado — 422; nothing persisted.
 
 **Required tests**
-- [ ] test_alta_devuelve_id — validates AC-01
+- [ ] test_alta_devuelve_id — validates AC-01, entry point: posts through the running app
 - [ ] test_titulo_faltante_400 — the missing field is refused (sad path)
 - [ ] test_email_invalido_422 — the malformed email is refused (sad path)
 
@@ -248,6 +293,10 @@ The three tests pass and `POST /tickets` returns 201 with the created id.
 **Logic**
 Implements FR-02: the listing reads the tickets Block 2 persists.
 
+**Runs it**
+- run by: the same route table, which mounts `app/routes/listing.py`.
+- dead if: the route is mounted under another prefix, and the listing is never reached.
+
 **Data model**
 - Reuses `ticket` from Block 2 — no schema change; constraints as declared there: NOT NULL,
   default "Pendiente", index on estado.
@@ -259,11 +308,16 @@ Implements FR-02: the listing reads the tickets Block 2 persists.
 - estado desconocido — 422; the list is not computed.
 
 **Required tests**
-- [ ] test_listado_por_estado — validates AC-02
+- [ ] test_listado_por_estado — validates AC-02, entry point: lists through the running app
 - [ ] test_estado_invalido_422 — the unknown state is refused (sad path)
 
 **Completion criterion**
 Both tests pass and the listing filters by estado.
+
+## Going back
+Mandatory here, because the change writes data. Reverting the pull request is not enough: the
+tickets already written stay. The table is dropped
+only after they are exported, and the export is kept for 30 days.
 
 ## Final verification
 `validate_spec.py --tier FEATURE` passes on this document and the endpoint answers as contracted.
@@ -305,6 +359,17 @@ editing the change after approval drops the approval.
 ## Dependencies between steps
 [Order, if it matters. "None" if the steps are independent.]
 
+## Facts about the code
+[The same section as the FEATURE Spec's: each fact the fix rests on, checked against HEAD before
+the receipt is written. One line, `None — <why>`, when it rests on none.]
+- FACT-01 quote supports: step-1
+  file: path/to/file.ts
+  line: NN
+  text: `the line the root cause names`
+
+## Decisions
+[`ASSUME-NN → decision: …` for each false assumption; "None" when there is nothing to decide.]
+
 ## Error handling
 - [error condition] — [the code, the message, and what the caller does about it]
 
@@ -321,7 +386,7 @@ editing the change after approval drops the approval.
 ```
 
 > The `FR-`/`NFR-`/`AC-` identifiers and these section names are what `daw-validate-spec` matches on
-> (rules F-SPEC-01 to F-SPEC-16). Write the *content* in the user's language, but keep the
+> (rules F-SPEC-01 to F-SPEC-26; F-SPEC-20 to 26 are the facts and the new pieces). Write the *content* in the user's language, but keep the
 > identifiers and the structure as written here.
 
 ### The fix-plan, in the shape the validator reads
@@ -357,6 +422,9 @@ whole-file diff and three reviewers have now asked why.
 
 ## Dependencies between steps
 None; the two steps are independent.
+
+## Facts about the code
+None — the example's code is not in this repository; in a real fix-plan, the line the root cause names is a `quote` fact that step 1 cites.
 
 ## Error handling
 - The file cannot be read — `ConfigUnreadable` naming the path; the caller falls back to defaults

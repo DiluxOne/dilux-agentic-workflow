@@ -11,8 +11,8 @@ asked when it was written, with the same code:
 - `V0-no-ticket`: the branch names a ticket (`verify.allow-no-ticket` lets a
   branch that names none pass).
 - `V1-receipt`: every receipt is the one its validator computes, run with
-  `--check` on the committed artifact (same digest, file, tier and OpenSpec
-  seal); `at:` and `asof:` are not compared, and SAST runs against today.
+  `--check` on the committed artifact (same digest, file, tier, OpenSpec
+  seal and, for a Spec, its `facts:` count, #152); `at:` and `asof:` are not compared, and SAST runs against today.
 - `V2-gate`: every receipt gate the state holds true has its receipt, and
   every receipt is witnessed by the journal and not spent.
 - `V3-journal`: the journal's transitions are the state's history, the run
@@ -22,6 +22,8 @@ asked when it was written, with the same code:
   workspace commit it names exists at the forge with that organization file.
 - `V5-legacy`: a ticket whose state is outside its folder is not verifiable
   (`verify.allow-legacy`, true by default, lets it pass).
+- `V6-facts`: the facts the ticket's Spec rests on still hold, checked again
+  when the merge base with the default branch moved (#152, `daw_facts`).
 - `V6-family`: each `done` part of a split ticket's record (#107) has a merged
   pull request at the forge whose branch names the ticket. The record is read
   from the registry branch after a fetch; a repository with no registry
@@ -226,11 +228,11 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
                        % (name, artifact, computed.get("name")))
     if computed.get("file") != filename:
         differs.append("it names `%s`, the validator `%s`" % (filename, computed.get("file")))
-    for key in ("tier", "openspec"):
+    for key in ("tier", "openspec", "facts"):
         if computed.get(key) != fields.get(key):
             differs.append("its `%s` is %s, the validator's %s"
                            % (key, json.dumps(fields.get(key)), json.dumps(computed.get(key))))
-    extra = sorted(k for k in fields if k not in ("tier", "openspec", "asof"))
+    extra = sorted(k for k in fields if k not in ("tier", "openspec", "asof", "facts"))
     if extra:
         differs.append("it carries lines no validator writes (%s)" % ", ".join(extra))
     if differs:
@@ -239,6 +241,33 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
     else:
         run.add("V1-receipt", PASS, rel, "recomputed from %s" % artifact)
     return gate
+
+
+SCAN_RECEIPT = "impact-scan-validated-"
+
+
+def _check_scan_receipt(run, root, ticket, name, rel):
+    """V1 for the impact scan's receipt (#152): it names the content of the
+    scan the ticket's evidence holds, the one the PLAN → CODE edge accepted."""
+    import impact_scan
+    path = os.path.join(daw_state.evidence_dir(root, ticket), impact_scan.scan_name(ticket))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+    except (OSError, UnicodeDecodeError):
+        run.add("V1-receipt", FAIL, rel, "the impact scan it validated, %s, is not in the "
+                "ticket's evidence" % impact_scan.scan_name(ticket))
+        return
+    header = impact_scan.parse(content)["header"]
+    why = (impact_scan.not_own_spec(header[0], ticket) if header
+           else "the impact scan in the evidence has no `Spec:` header")
+    if impact_scan.receipt_name(content) != name:
+        run.add("V1-receipt", FAIL, rel, "not the receipt of the impact scan in the ticket's "
+                "evidence, which computes %s" % impact_scan.receipt_name(content))
+    elif why:
+        run.add("V1-receipt", FAIL, rel, why)
+    else:
+        run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
 
 
 # ── V2: the gates the state claims have their receipts ───────────────────────
@@ -274,6 +303,27 @@ def _check_gates(run, root, ticket, state, receipts):
         if receipts:
             run.add("V2-gate", PASS, "%d receipt(s)" % len(receipts),
                     "each witnessed by the journal and not spent")
+
+
+# ── V6: the Spec's facts still hold against the default branch (#152) ───────
+
+def _check_facts(run, root, ticket):
+    """`daw_facts.refusal`, the answer the gates out of CODE and VERIFY give."""
+    try:
+        import daw_facts
+        if not daw_facts.applies(root, ticket):
+            run.add("V6-facts", PASS, ticket, "its Spec states no facts checked under #152")
+            return
+        why = daw_facts.refusal(root, ticket)
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V6-facts", NO_VERDICT, ticket, "the facts could not be checked again (%s)"
+                % type(exc).__name__)
+        return
+    if why:
+        run.add("V6-facts", FAIL, ticket, why)
+    else:
+        run.add("V6-facts", PASS, ticket, "the facts the Spec rests on still hold against the "
+                "default branch")
 
 
 # ── V3: the journal is the state's history, and replays ──────────────────────
@@ -490,11 +540,16 @@ def verify(root, branch, as_json=False, today=None):
         if name.startswith(SKIPPED_RECEIPTS):
             continue
         rel = "%s/%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.RECEIPTS, name)
+        if name.startswith(SCAN_RECEIPT):
+            _check_scan_receipt(run, root, ticket, name, rel)
+            receipts.append((name, rel, None))
+            continue
         gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)
         receipts.append((name, rel, gate))
     if not receipts:
         run.add("V1-receipt", PASS, ticket, "no receipt to recompute")
     _check_gates(run, root, ticket, state, receipts)
+    _check_facts(run, root, ticket)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
     _check_family(run, root, ticket)

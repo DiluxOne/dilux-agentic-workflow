@@ -23,7 +23,7 @@ question for every FAIL.
 ## The rules live in the catalog, not here
 
 **`.daw/rules/validation-rules.instructions.md` §2 is the single source of truth**: F-SPEC-01 to
-F-SPEC-16 (FAIL) and W-SPEC-01 to W-SPEC-03 (WARNING). Do not re-derive criteria from memory and do
+F-SPEC-26 (FAIL) and W-SPEC-01 to W-SPEC-03 (WARNING). Do not re-derive criteria from memory and do
 not duplicate them here — read the catalog and evaluate its rules mechanically, citing each rule's
 ID in the report.
 
@@ -47,6 +47,19 @@ Summary of what each ID covers:
 | F-SPEC-13 | Terminology diverges from the PRD | FEATURE |
 | F-SPEC-14 | A fix-plan has no regression test | FIX |
 | F-SPEC-15 | A fix-plan has no rollback plan | FIX |
+| F-SPEC-20 | `## Facts about the code` is missing or `check_facts.py` cannot read it | new specs |
+| F-SPEC-21 | A fact does not hold at HEAD (no receipt is written) | new specs |
+| F-SPEC-22 | A false assumption has no `ASSUME-NN → decision: …`, or changes the PRD | new specs |
+| F-SPEC-23 | An unverified assumption is named by no block's test | new specs |
+| F-SPEC-24 | A mitigation cites an unverified fact or assumption | new specs |
+| F-SPEC-25 | An ID is cited and not declared, or declared and not cited | new specs |
+| F-SPEC-26 | A block adds a piece and does not say what runs it | new specs |
+
+**New specs (#152).** F-SPEC-20 to F-SPEC-26 hold a spec whose ticket has no `spec` receipt from
+before #152 (a receipt with no `facts:` line); for one approved before, they print one `·` row and
+do not apply. The receipt of a new spec carries `facts: <n>|none`, and the validator records the
+facts and the merge base as the ticket's evidence `facts-{ticket}.json`, which the gates out of CODE
+and VERIFY read to check the facts again once the branch takes the default branch.
 
 **F-SPEC-01 has no exceptions:** an approved FR with no coverage is a FAIL, never a WARNING. If the
 requirement was deliberately deferred, it has to come out of the PRD first (with the user's
