@@ -78,11 +78,18 @@ def transition(repo, *args):
                           capture_output=True, text=True, cwd=str(repo))
 
 
-def open_ticket(tmp_path, autonomy=None):
-    """FEAT-007 in DEFINE on its branch, pushed to a bare origin."""
+def open_ticket(tmp_path, autonomy=None, config=None):
+    """FEAT-007 in DEFINE on its branch, pushed to a bare origin; `config`,
+    the organization's settings, committed before it is classified."""
     origin = make_origin(tmp_path)
     repo = tmp_path / "repo"
     git(tmp_path, "clone", "-q", str(origin), str(repo))
+    if config is not None:
+        (repo / ".daw").mkdir()
+        (repo / ".daw" / "config.yml").write_text(config)
+        git(repo, "add", ".daw/config.yml")
+        git(repo, "commit", "-q", "-m", "config")
+        git(repo, "push", "-q", "origin", "main")
     seed(repo, TICKET)
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
@@ -225,6 +232,8 @@ def test_c2_the_tools_approval_parks_and_the_persons_approve_lets_the_next_run_g
     assert origin_state(origin).get("owner") is None
     seen = json.loads((tmp_path / "log" / "env.json").read_text())
     assert seen["DAW_RUN_BY"] == PERSON
+    # The run wrote no turn: only a person's approval does.
+    assert turn(repo) == 0
     # A parked ticket starts no tool.
     r = run(tmp_path, repo, "--until", "PLAN", FAKE_TOOL_TRANSITION="next")
     assert r.returncode == 0 and starts(tmp_path) == 1, r.stdout + r.stderr
@@ -248,6 +257,7 @@ def test_c2_an_arrow_taken_under_step_by_step_parks_before_the_next_phase(tmp_pa
     assert state(repo)["phase"] == "PLAN"
     parked = state(repo)["parked"]
     assert parked["reason"] == "approval" and parked["needs"] == PERSON, parked
+    assert turn(repo) == 0, "the runner approved its own arrow"
     assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
     r = run(tmp_path, repo, "--until", "CODE", FAKE_TOOL_TRANSITION="next")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -467,3 +477,68 @@ def test_c6_a_token_in_a_file_the_run_wrote_is_replaced_and_parks_error(tmp_path
     assert "DAW_GITHUB_TOKEN" in parked["detail"] and "the file notes.txt" in parked["detail"]
     assert (repo / "notes.txt").read_text() == "token: [redacted: DAW_GITHUB_TOKEN]\n"
     assert files_holding(tmp_path, TOKEN) == []
+
+
+# ── C7: fake tools, bare repositories, no model; each rule has its fault ─────
+
+def test_c7_a_tool_the_organization_does_not_allow_is_refused_before_anything(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot",
+                               config="version: 2\nrun:\n  tools: [codex]\n  tool: codex\n")
+    r = run(tmp_path, repo, "--tool", "claude")
+    assert r.returncode == 2 and "`claude` is not one of the tools" in r.stderr, r.stderr
+    assert starts(tmp_path) == 0
+    assert origin_state(origin).get("owner") is None
+
+
+def test_c7_a_tool_whose_hooks_do_not_load_headless_is_refused(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--tool", "codex")
+    assert r.returncode == 2 and "hooks do not load headless" in r.stderr, r.stderr
+    assert starts(tmp_path) == 0
+
+
+def test_c7_the_prompt_is_fixed_code_and_never_names_autonomy():
+    import daw_run
+    prompt = daw_run.build_prompt(ROOT, TICKET, "CODE")
+    assert prompt == daw_run.PROMPT.format(ticket=TICKET, phase="CODE",
+                                           rules="daw/rules/code.instructions.md")
+    assert "autonomy" not in prompt.lower() and "autopilot" not in prompt.lower()
+    with pytest.raises(daw_run.Refused):
+        daw_run.build_prompt(ROOT, "FEAT-007; rm -rf /", "CODE")
+
+
+# The faults of #112 in scripts/mutate.py, each killed by a test above.
+RULES_112 = (
+    "daw run ignores the stop file",
+    "daw run does not release the ticket at its end",
+    "daw run writes the tool's output without redacting it",
+    "daw run leaves a credential in a file the run wrote",
+    "daw run journals nothing for a run that moved nothing",
+    "daw run takes the next arrow under step-by-step without an approval",
+    "unpark --approve does not write the person's turn",
+    "unpark --approve seals a proposal changed after its park",
+    "daw run goes on with a ticket another session owns",
+    "daw run writes the person's turn itself",
+    "daw run never notices a reservation lost during the run",
+    "a run's stop is never asked while the tool runs",
+    "daw run starts a tool outside run.tools",
+)
+
+
+def test_c7_every_rule_of_daw_run_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    import re
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_112 if r not in listed]
+    assert not missing, "rules of #112 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_c7_the_tests_run_fake_tools_on_bare_repositories_and_no_model():
+    with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+        src = fh.read()
+    assert '"init", "-q", "--bare"' in src, "every test pushes to a bare origin of its own"
+    assert "fake_tool.py" in src and 'env["PATH"] = str(bindir)' in src
+    import re
+    assert not re.search(r"""\[\s*["'](gh|az|claude|codex|opencode)["']""", src), \
+        "a test starts a real tool"
