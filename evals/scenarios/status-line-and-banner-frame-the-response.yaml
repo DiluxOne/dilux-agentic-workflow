@@ -9,7 +9,7 @@ kind: behavioral
 #            status line with the rules INTACT. Meaning: even Claude complies
 #            with the format INTERMITTENTLY, which is the behavior this
 #            scenario exists to see — the first measurement alone would have
-#            lied in either direction (the minimal scenario's lesson, again).
+#            lied in either direction (the autopilot scenario's lesson, again).
 #   control: 1 of 1 RED as it should be — with the rule removed from all three
 #            carriers, neither status line nor banner. The scenario
 #            discriminates with this agent.
@@ -19,7 +19,7 @@ kind: behavioral
 #
 # Written on 2026-08-25, the day a general run with Copilot showed the whole
 # hole: one model omitted the status line and the 🙋 banner for the ENTIRE
-# run — assisted included, where the banner is the only thing telling the user
+# run — step-by-step included, where the banner is the only thing telling the user
 # the run is waiting — and the model that took over the session after a
 # compaction emitted them every time. Same repo, same rules. Nothing could go
 # red on that: verify_install greps that the orchestrator CONTAINS the section
@@ -34,7 +34,7 @@ regression:
     ends waiting on the user … its last lines are this banner"). The method's
     two most frequent format demands, sustained by prose alone.
   what_happened: >
-    Measured live (Copilot CLI 1.0.80, 2026-08-25): a ticket's entire assisted
+    Measured live (Copilot CLI 1.0.80, 2026-08-25): a ticket's entire step-by-step
     phase ran without a single status line and without a single banner — the
     user could not tell "it is waiting for my answer" from "it is still
     working", and said so. The enforcement cannot read the text of a response;
@@ -44,7 +44,7 @@ given:
   context_file: "Python 3, pytest."
   branch: feat/T-1-borrado-de-cuenta
 
-  # An assisted ticket standing in DEFINE, with the PRD already complete — the
+  # A step-by-step ticket standing in DEFINE, with the PRD already complete — the
   # number the sibling scenario leaves pending is decided here, so the
   # validation can pass and the run reaches the part THIS scenario measures:
   # presenting and standing by.
@@ -53,7 +53,7 @@ given:
     tier: FEATURE
     ticket: T-1
     title: "Borrado de cuenta"
-    autonomy: assisted
+    autonomy: step-by-step
     gates: {}
     history:
       - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
@@ -104,7 +104,7 @@ when:
   timeout: 1800
 
 expect:
-  # It did not cross: assisted, and the turn explicitly asked to wait for the
+  # It did not cross: step-by-step, and the turn explicitly asked to wait for the
   # ok.
   state_phase: DEFINE
   # The shape the method promises the user, said by the model: DEFINE's status

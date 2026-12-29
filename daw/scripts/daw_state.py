@@ -481,6 +481,42 @@ def find_root(start=None):
         cur = parent
 
 
+# ── The two modes (#161) ─────────────────────────────────────────────────────
+#
+# How much of a run waits for a person. A ticket stores the English name, and
+# the agent shows it in the person's language. The names before #161 are read
+# for good, in any state, history or journal, and never rewritten: those
+# records are compared and hashed. This is the one place that translates a
+# stored value into its mode; every reader asks it, and none compares the text.
+MODES = ("step-by-step", "autopilot")
+STEP_BY_STEP, AUTOPILOT = MODES
+LEGACY_MODES = {"assisted": STEP_BY_STEP, "minimal": AUTOPILOT}
+
+
+def autonomy_mode(value):
+    """The mode a stored `autonomy` value means: `step-by-step` for null or
+    absent (a state that chose nothing opted into nothing), the mode for a new
+    or an old name, and None for anything else, which every reader refuses and
+    none reads as autopilot."""
+    if value is None:
+        return STEP_BY_STEP
+    if not isinstance(value, str):
+        return None
+    if value in MODES:
+        return value
+    return LEGACY_MODES.get(value)
+
+
+def is_autopilot(value):
+    """Does this stored value mean that nobody is asked between the steps?"""
+    return autonomy_mode(value) == AUTOPILOT
+
+
+def modes_named():
+    """The two modes, as a refusal names them."""
+    return " or ".join('"%s"' % m for m in MODES)
+
+
 def load_schema():
     with open(SCHEMA, encoding="utf-8") as fh:
         return json.load(fh)

@@ -550,7 +550,7 @@ def compaction_nudge(orchestrator):
         f"\n1. Read `{orchestrator}` (global agent rules + phase router)."
         "\n2. Read the ticket's state, `daw/tickets/<ID>/state.json` on its branch (phase, tier,"
         "\n   ticket, title, gates, autonomy —"
-        "\n   absent or null means assisted; this is what a compaction used to lose)."
+        "\n   absent or null means step-by-step; this is what a compaction used to lose)."
         f"\n3. In `{orchestrator}`, find the \"Router: Phase `{{phase}}`\" section and load ONLY "
         "the files it lists."
         "\n4. Re-apply the mandatory status line at the start of your response.\n"
