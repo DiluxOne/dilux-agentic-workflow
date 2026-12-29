@@ -350,6 +350,12 @@ the flattering direction:
   before path resolution mattered at all. A check has to fail for ONE reason,
   and the fixture has to be built so that reason is the only one available.
 
+Before a run, `python3 scripts/mutate.py --check-anchors` asks whether every
+mutation still finds what it breaks, in seconds instead of after the whole run.
+It asks every piece of a `multi()`, not only the first: a fault whose second
+piece moved cannot be injected either, and it used to show up only as "the
+worker died" at the end of the long run (#202).
+
 And one honest exception to "never shrink a mutation": an **equivalent mutant**
 — one that provably cannot change behaviour — is not a hole. `max_appended`'s
 default is unreachable because both callers pass it explicitly, so mutating the

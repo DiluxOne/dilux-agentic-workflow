@@ -122,9 +122,11 @@ def multi(*parts):
     survives and the check looks like it cannot fail, when what cannot fail is
     a single edit. The kill map asked for this, which is where it was seen.
 
-    The probe is the FIRST piece's: `--check-anchors` asks whether the fault
-    still finds something to break, and if the first piece moved the rest do
-    not matter. The others still report their own problem when injected.
+    `probe` is the FIRST piece's, because the readers that compare one probe
+    with another (`changed_mutations()`, the duplicate checks) take one.
+    `probes` is every piece's, and `--check-anchors` asks each of them: a fault
+    whose first piece still applies and whose second moved used to pass the
+    quick check and die as "the worker died" in the long run (#202).
     """
     def apply(repo):
         for part in parts:
@@ -133,6 +135,7 @@ def multi(*parts):
                 return problem
         return None
     apply.probe = getattr(parts[0], "probe", None)
+    apply.probes = [getattr(part, "probe", None) for part in parts]
     return apply
 
 
@@ -4305,6 +4308,10 @@ MUTATIONS = [
      edit("scripts/verify_install.sh", "assert not skipped, (", "assert True or not skipped, (")),
     ("two entries injecting one edit stop being reported, and the denominator grows for free",
      edit("scripts/mutate.py", "        if probe in first:", "        if False:", last=True)),
+    ("--check-anchors asks only the first piece of a multi(), so a later piece that moved passes (#202)",
+     edit("scripts/mutate.py",
+          '        for probe in getattr(mutate, "probes", None) or [getattr(mutate, "probe", None)]:',
+          '        for probe in [getattr(mutate, "probe", None)]:', last=True)),
     ("the fix-plan template goes back to teaching prose where the validator counts a list",
      edit("skills/daw-create-spec/SKILL.md",
           "- [error condition] — [the code, the message, and what the caller does about it]",
@@ -5088,8 +5095,8 @@ MUTATIONS = [
                 "    author = _author(root)                   # a missing git identity fails before anything\n",
                 "    author = None\n"),
            edit("daw/scripts/daw_tickets.py",
-                "render(_record(root, ticket, tier, title, url, author), path)",
-                "render(_record(root, ticket, tier, title, url, author or _author(root)), path)"))),
+                "render(_record(root, ticket, tier, title, url, author, autonomy), path)",
+                "render(_record(root, ticket, tier, title, url, author or _author(root), autonomy), path)"))),
     ("daw new --issue opens another issue instead of reading the one named",
      edit("daw/scripts/daw_tickets.py",
           "        if issue is not None:\n            got, why = forge.issue_view(home, str(issue))",
@@ -6917,6 +6924,66 @@ def changed_mutations(base):
     return out
 
 
+def _probe_problem(probe, cache):
+    """What stops one probe's edit from applying, or None when it applies.
+
+    `cache` holds each file's text, read once and shared across the list.
+    """
+    if probe is None:
+        return "carries no probe — this constructor cannot be checked cheaply"
+    kind, rel, needle = probe[0], probe[1], probe[2]
+    path = os.path.join(ROOT, rel)
+    if not os.path.exists(path):
+        return f"{rel} does not exist"
+    if kind == "regex":
+        if rel not in cache:
+            cache[rel] = open(path, encoding="utf-8").read()
+        _rx = re.compile(probe[2], re.M)
+        _out, _n = _rx.subn(probe[3], cache[rel], count=probe[5] if len(probe) > 5 else 1)
+        if not _n:
+            return "%s is gone from %s" % (probe[4], rel)
+        if _out == cache[rel]:
+            return "%s: the substitution changes nothing in %s" % (probe[4], rel)
+        if rel.endswith(".py"):
+            try:
+                compile(_out, rel, "exec")
+            except SyntaxError as exc:
+                return "leaves %s uncompilable (%s, line %s)" % (rel, exc.msg, exc.lineno)
+        return None
+
+    if kind == "text":
+        if rel not in cache:
+            cache[rel] = open(path, encoding="utf-8").read()
+        if needle not in cache[rel]:
+            return f"the anchor is gone from {rel}"
+        # …and the mutated file still has to be the same LANGUAGE. A
+        # "mutation" that leaves Python unparseable does not inject the
+        # defect it names — every check dies on the import, the run records
+        # a kill, and the fault it claimed to measure was never in the tree.
+        # One of these shipped, and it read as covered for as long as it
+        # existed. Compiled in memory: the answer is a parse, not a copy.
+        # …except when NOT parsing IS the defect. There is a check that
+        # asserts a script in `scripts/` stops parsing and nobody runs it
+        # until CI; the only fault that can trigger it is one that breaks
+        # the syntax. The guard exists for the accidental case, not this one.
+        # Each piece of a `multi()` is parsed against the file as it is now:
+        # pieces that edit the same file are not stacked here.
+        if rel.endswith(".py") and not (len(probe) > 5 and probe[5]):
+            text, new, last = cache[rel], probe[3], probe[4]
+            if last:
+                head, _, tail = text.rpartition(needle)
+                mutated = head + new + tail
+            else:
+                mutated = text.replace(needle, new, 1)
+            try:
+                compile(mutated, rel, "exec")
+            except SyntaxError as exc:
+                return ("leaves %s unparseable (%s at line %s), so it measures "
+                        "the file not compiling, not the defect it names"
+                        % (rel, exc.msg, exc.lineno))
+    return None
+
+
 def check_anchors():
     """Does every mutation still find the thing it is supposed to break?
 
@@ -6931,64 +6998,14 @@ def check_anchors():
     """
     cache, stale = {}, []
     for i, (label, mutate) in enumerate(MUTATIONS, 1):
-        probe = getattr(mutate, "probe", None)
-        if probe is None:
-            stale.append((i, label, "carries no probe — this constructor cannot be checked cheaply"))
-            continue
-        kind, rel, needle = probe[0], probe[1], probe[2]
-        path = os.path.join(ROOT, rel)
-        if not os.path.exists(path):
-            stale.append((i, label, f"{rel} does not exist"))
-            continue
-        if kind == "regex":
-            if rel not in cache:
-                cache[rel] = open(path, encoding="utf-8").read()
-            _rx = re.compile(probe[2], re.M)
-            _out, _n = _rx.subn(probe[3], cache[rel], count=probe[5] if len(probe) > 5 else 1)
-            if not _n:
-                stale.append((i, label, "%s is gone from %s" % (probe[4], rel)))
-                continue
-            if _out == cache[rel]:
-                stale.append((i, label, "%s: the substitution changes nothing in %s" % (probe[4], rel)))
-                continue
-            if rel.endswith(".py"):
-                try:
-                    compile(_out, rel, "exec")
-                except SyntaxError as exc:
-                    stale.append((i, label, "leaves %s uncompilable (%s, line %s)"
-                                  % (rel, exc.msg, exc.lineno)))
-                    continue
-            continue
-
-        if kind == "text":
-            if rel not in cache:
-                cache[rel] = open(path, encoding="utf-8").read()
-            if needle not in cache[rel]:
-                stale.append((i, label, f"the anchor is gone from {rel}"))
-                continue
-            # …and the mutated file still has to be the same LANGUAGE. A
-            # "mutation" that leaves Python unparseable does not inject the
-            # defect it names — every check dies on the import, the run records
-            # a kill, and the fault it claimed to measure was never in the tree.
-            # One of these shipped, and it read as covered for as long as it
-            # existed. Compiled in memory: the answer is a parse, not a copy.
-            # …except when NOT parsing IS the defect. There is a check that
-            # asserts a script in `scripts/` stops parsing and nobody runs it
-            # until CI; the only fault that can trigger it is one that breaks
-            # the syntax. The guard exists for the accidental case, not this one.
-            if rel.endswith(".py") and not (len(probe) > 5 and probe[5]):
-                text, new, last = cache[rel], probe[3], probe[4]
-                if last:
-                    head, _, tail = text.rpartition(needle)
-                    mutated = head + new + tail
-                else:
-                    mutated = text.replace(needle, new, 1)
-                try:
-                    compile(mutated, rel, "exec")
-                except SyntaxError as exc:
-                    stale.append((i, label, "leaves %s unparseable (%s at line %s), so it measures "
-                                            "the file not compiling, not the defect it names"
-                                            % (rel, exc.msg, exc.lineno)))
+        # Every piece of a `multi()`, not only the first: a later piece whose
+        # anchor moved is a fault that cannot be injected all the same (#202).
+        # The first stale piece is reported, once per mutation.
+        for probe in getattr(mutate, "probes", None) or [getattr(mutate, "probe", None)]:
+            why = _probe_problem(probe, cache)
+            if why:
+                stale.append((i, label, why))
+                break
     # Two entries that inject the SAME edit are one fault counted twice: the
     # denominator grows, the percentage moves, and nothing new was ever tried.
     # A pair shipped that way and neither run could see it — both were killed by
