@@ -539,6 +539,11 @@ def test_c7_the_tests_run_fake_tools_on_bare_repositories_and_no_model():
         src = fh.read()
     assert '"init", "-q", "--bare"' in src, "every test pushes to a bare origin of its own"
     assert "fake_tool.py" in src and 'env["PATH"] = str(bindir)' in src
+    with open(FAKE, encoding="utf-8") as fh:
+        fake = fh.read()
+    for knob in ("FAKE_TOOL_TRANSITION", "FAKE_TOOL_PARK", "FAKE_TOOL_PRINT",
+                 "FAKE_TOOL_TOUCH_STOP"):
+        assert knob in fake, "the fake tool does not do %s" % knob
     import re
     assert not re.search(r"""\[\s*["'](gh|az|claude|codex|opencode)["']""", src), \
         "a test starts a real tool"
