@@ -13,6 +13,20 @@ environment, never from its arguments (those are what is being recorded):
 - `FAKE_TOOL_STATE=<path>`: it appends one entry to that state file's
   `history`, the way a transition would.
 - `FAKE_TOOL_EXIT=<code>`: its exit code (0 by default).
+
+For `daw run` (#112), which starts it from `PATH` in the ticket's checkout,
+with `DAW_RUN_TICKET` and `DAW_RUN_PHASE` set:
+
+- `FAKE_TOOL_PRINT=<text>`: it writes that text to its standard output.
+- `FAKE_TOOL_WRITE=<path>=<text>`: it writes that text to that file of the
+  checkout, as a change of the ticket's work.
+- `FAKE_TOOL_PARK=arrow|commit|merge`: it asks for approval with
+  `daw park <ticket> --approval <what>`, as the prompt says.
+- `FAKE_TOOL_TRANSITION=next`: it moves the ticket to the next phase, the way
+  the transition helper leaves the state (`phase` and one `history` entry),
+  only when nothing has parked it: the gates are not what it fakes.
+- `FAKE_TOOL_TOUCH_STOP=1`: it creates `.daw-stop` in the checkout, then
+  sleeps (`FAKE_TOOL_SLEEP`, 60 seconds by default) until it is stopped.
 """
 import json
 import os
@@ -56,9 +70,49 @@ def main():
         doc.setdefault("history", []).append({"from": "CODE", "to": "VERIFY"})
         with open(state, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
+    run_actions()
     if os.environ.get("FAKE_TOOL_SLEEP"):
         time.sleep(float(os.environ["FAKE_TOOL_SLEEP"]))
     return int(os.environ.get("FAKE_TOOL_EXIT") or 0)
+
+
+ORDER = ("CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT")
+DAW = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                   "daw", "scripts", "daw.py")
+
+
+def run_actions():
+    """What `daw run`'s tests ask of it (#112), in the checkout it runs in."""
+    ticket = os.environ.get("DAW_RUN_TICKET")
+    if os.environ.get("FAKE_TOOL_PRINT"):
+        sys.stdout.write(os.environ["FAKE_TOOL_PRINT"] + "\n")
+        sys.stdout.flush()
+    if os.environ.get("FAKE_TOOL_WRITE"):
+        path, _, text = os.environ["FAKE_TOOL_WRITE"].partition("=")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    if os.environ.get("FAKE_TOOL_PARK") and ticket:
+        subprocess.run([sys.executable, DAW, "park", ticket, "--approval",
+                        os.environ["FAKE_TOOL_PARK"], "--repo", "."], check=True,
+                       stdin=subprocess.DEVNULL)
+    if os.environ.get("FAKE_TOOL_TRANSITION") == "next" and ticket:
+        path = os.path.join("daw", "tickets", ticket, "state.json")
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not doc.get("parked"):
+            src = doc["phase"]
+            dst = ORDER[ORDER.index(src) + 1]
+            doc["phase"] = dst
+            doc.setdefault("history", []).append({
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "from": src,
+                "to": dst, "action": "the fake tool's arrow", "ticket": ticket,
+                "tier": doc.get("tier")})
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, indent=2)
+                fh.write("\n")
+    if os.environ.get("FAKE_TOOL_TOUCH_STOP") == "1":
+        open(".daw-stop", "w").close()
+        time.sleep(float(os.environ.get("FAKE_TOOL_SLEEP") or 60))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
     python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
+    python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE] [--repo .]
     python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
@@ -472,6 +473,26 @@ def lease(args):
     return 0
 
 
+def running(args):
+    """`daw run`: the rules are `daw_run`'s (#112)."""
+    sys.path.insert(0, _HERE)
+    import daw_run
+    import daw_state
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        said = daw_run.run(root, args.ticket, tool=args.tool, until=args.until)
+    except daw_run.Refused as why:
+        print("daw run: %s" % why, file=sys.stderr)
+        return 2
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw run: could not finish (%s: %s); check the ticket's state on origin before "
+              "going on." % (type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    print(said)
+    return 0
+
+
 def parking(args):
     """`daw park` and `daw unpark`: the rules are `daw_park`'s (#109)."""
     sys.path.insert(0, _HERE)
@@ -532,6 +553,13 @@ def main(argv=None):
     release.add_argument("--session", required=True,
                          help="this session's id: a ticket another session owns is refused")
     release.add_argument("--repo", default=".")
+    runp = sub.add_parser("run", help="take a ticket, run its phases headless, release it (#112)")
+    runp.add_argument("ticket")
+    runp.add_argument("--tool", default=None,
+                      help="the adapter to start (default: run.tool, one of run.tools)")
+    runp.add_argument("--until", default=None, metavar="PHASE",
+                      help="stop once the ticket reaches this phase")
+    runp.add_argument("--repo", default=".")
     check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
     check.add_argument("--branch", default=None,
                        help="the pull request's branch (default: the current branch); CI "
@@ -623,6 +651,8 @@ def main(argv=None):
         return parking(args)
     if args.cmd in ("take", "release"):
         return lease(args)
+    if args.cmd == "run":
+        return running(args)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
         import daw_verify  # same directory

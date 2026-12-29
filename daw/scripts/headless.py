@@ -186,16 +186,63 @@ def kill_group(proc, grace=GRACE_SECONDS):
     proc.wait()
 
 
-def _result(outcome, exit_code=None, reason=None):
-    return {"outcome": outcome, "exit_code": exit_code, "reason": reason}
+def _result(outcome, exit_code=None, reason=None, output=None):
+    out = {"outcome": outcome, "exit_code": exit_code, "reason": reason}
+    if output is not None:
+        out["output"] = output
+    return out
+
+
+def _watch(proc, stdin, timeout, should_stop, poll, grace, tool):
+    """Wait for `proc` the way `run` does under `should_stop` or `capture`:
+    `communicate` in slices of `poll` seconds, asking `should_stop` between
+    them. `(result or None, stdout, stderr)`: a result when the run was
+    stopped or timed out, None when the process ended by itself."""
+    deadline = time.monotonic() + timeout
+    pending = stdin
+    while True:
+        left = deadline - time.monotonic()
+        wait = min(left, poll) if should_stop else left
+        try:
+            out, err = proc.communicate(input=pending, timeout=max(0.01, wait))
+            return None, out, err
+        except subprocess.TimeoutExpired:
+            pending = None              # what was not sent yet, communicate keeps
+        if time.monotonic() >= deadline:
+            kill_group(proc, grace)
+            out, err = _drain(proc, grace)
+            return _result("timed_out", reason="DAW: the run of `%s` passed its %d seconds "
+                           "and was stopped with every process it started"
+                           % (tool, timeout)), out, err
+        why = should_stop() if should_stop else None
+        if why:
+            kill_group(proc, grace)
+            out, err = _drain(proc, grace)
+            return _result("stopped", reason=why), out, err
+
+
+def _drain(proc, grace):
+    """What a stopped process left in its pipes, without waiting on a
+    descendant that escaped its group and still holds them."""
+    try:
+        return proc.communicate(timeout=grace)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return None, None
 
 
 def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, argv0=None,
-        grace=GRACE_SECONDS):
+        grace=GRACE_SECONDS, should_stop=None, capture=False, poll=2):
     """Start `tool` headless on `ticket` in `phase` with `prompt`, in `root`,
     and wait for it. `timeout` is in seconds (default `run.timeout-minutes`);
     `env` is the environment to start from (the process's by default).
-    Returns `{outcome, exit_code, reason}`."""
+    Returns `{outcome, exit_code, reason}`.
+
+    `should_stop` (#112), a callable, is asked every `poll` seconds while the
+    tool runs: when it returns a reason, the tool's whole process group is
+    stopped and the outcome is `stopped`, with that reason. `capture` sends
+    the tool's standard output and error to pipes instead of this process's,
+    and the result then carries them as `output: {stdout, stderr}`. Without
+    either, the tool is started and waited for exactly as before."""
     for name, value in (("ticket", ticket), ("phase", phase)):
         if not isinstance(value, str) or not value:
             return _result("refused", reason="DAW: a run needs its %s, and got %r, so it "
@@ -219,22 +266,35 @@ def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, a
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
+    if capture:
+        kwargs["stdout"] = subprocess.PIPE
+        kwargs["stderr"] = subprocess.PIPE
     try:
         proc = subprocess.Popen(argv, cwd=root, env=base, text=True,
                                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 **kwargs)
     except OSError as err:
         return _result("failed", reason="DAW: `%s` could not start: %s" % (argv[0], err))
-    try:
-        proc.communicate(input=stdin, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        kill_group(proc, grace)
-        return _result("timed_out", reason="DAW: the run of `%s` passed its %d seconds and "
-                       "was stopped with every process it started" % (tool, timeout))
+    output = None
+    if should_stop is None and not capture:
+        try:
+            proc.communicate(input=stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_group(proc, grace)
+            return _result("timed_out", reason="DAW: the run of `%s` passed its %d seconds and "
+                           "was stopped with every process it started" % (tool, timeout))
+    else:
+        ended, out, err = _watch(proc, stdin, timeout, should_stop, poll, grace, tool)
+        if capture:
+            output = {"stdout": out or "", "stderr": err or ""}
+        if ended is not None:
+            if output is not None:
+                ended["output"] = output
+            return ended
     if proc.returncode != 0:
         return _result("failed", proc.returncode,
-                       "DAW: `%s` exited with %d" % (tool, proc.returncode))
+                       "DAW: `%s` exited with %d" % (tool, proc.returncode), output)
     if history_length(root, ticket) > before:
-        return _result("complete", 0)
+        return _result("complete", 0, output=output)
     return _result("no_progress", 0, "DAW: `%s` exited without recording a transition of %s"
-                   % (tool, ticket))
+                   % (tool, ticket), output)

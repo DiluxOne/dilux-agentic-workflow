@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""`daw run <ID>` (#112): take a ticket, run its phases headless, release it.
+
+    python3 .daw/scripts/daw.py run <ID> [--tool <adapter>] [--until <PHASE>] [--repo .]
+
+The runner holds no rule of its own about the ticket: it calls the ones that
+exist and adds the loop between them.
+
+1. **The tool** is `--tool`, else `run.tool` (organization, repository or
+   user), and must be one of the organization's `run.tools`. A tool whose
+   hooks do not load headless (`headless.refuse_reason`), or full access
+   without isolation (`daw_worker.full_access_allowed`), is refused before
+   anything is taken.
+2. **The reservation.** The run is a session of its own, `run-<host>-<pid>-…`,
+   and takes the ticket with `daw_lease.take`. A ticket another live session
+   owns is refused with the sentence that names its owner, and no tool starts.
+   A ticket nobody classified (no state, IDLE or CLASSIFY) is refused: autonomy
+   is chosen there, by a person, never by a run.
+3. **Each phase** gets a fixed prompt built here: the ticket, the phase, the
+   rule file to follow and how to ask for an approval. Nothing in it comes
+   from the model or from the ticket's text. `headless.run` starts the tool
+   with its output captured, and asks every `poll` seconds whether to stop.
+4. **Each run** is journaled by `daw_park.record_run` (an `attempt` with its
+   outcome and duration), which parks `no-progress`, `stopped`, `error` or
+   `time-limit`. Under `step-by-step`, an arrow taken parks `approval` before
+   the next phase; under `autopilot`, only the gates that need a seal (the
+   go-back, the merge) stop it, as in a session.
+5. **Stops**: a park, a limit, `timed_out`, `failed`, a lost reservation or
+   `.daw-stop` at the repository root (checked between runs and at every
+   poll) end the run, the reason left in `parked`.
+6. **Credentials**: the tool's output is written to
+   `.daw-work/runs/<ID>-<n>.log` through `daw_worker.redact`, and the files
+   the run changed are passed through `redact_bytes`. When anything was
+   replaced, the ticket is parked `error`, naming where and never the value.
+7. **The end**, whatever it is: the reservation is released. A reservation
+   another session took over is never released here: only this run's own
+   heartbeat stops.
+
+Standard library only, like every script the hooks run.
+"""
+import os
+import secrets
+import subprocess
+import sys
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import daw_lease  # noqa: E402
+import daw_park  # noqa: E402
+import daw_receipt  # noqa: E402
+import daw_state  # noqa: E402
+import daw_worker  # noqa: E402
+import headless  # noqa: E402
+
+STOP_FILE = ".daw-stop"
+PHASES = ("DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT", "IDLE")
+NOT_CLASSIFIED = ("IDLE", "CLASSIFY")
+TOOL_KEY, TOOLS_KEY = "run.tool", "run.tools"
+TOOL_DEFAULT = "claude"
+POLL_SECONDS = 2
+OWNER_EVERY_SECONDS = 30
+RUN_BY = "DAW_RUN_BY"
+CLASSIFY_FIRST = ("classify it with a person first: autonomy is chosen there, and a run never "
+                  "chooses it")
+PROMPT = (
+    "You are running ticket {ticket} of DAW, headless, in its phase {phase}.\n"
+    "Follow {rules}, and the method's other rules it names, for this phase only.\n"
+    "Work on {ticket} and nothing else; when the phase's work is done, take its arrow with "
+    "the transition helper and stop.\n"
+    "When a step needs a person's approval (the next arrow, a commit, a merge), ask for it "
+    "with `daw park {ticket} --approval arrow|commit|merge` and stop: nobody answers you here.\n"
+)
+
+
+class Refused(Exception):
+    """A run that does not start, or stops, with the reason."""
+
+
+# ── Settings ─────────────────────────────────────────────────────────────────
+
+def _setting(root, key):
+    """`run.<key>` as the settings resolve it for `root`, or the schema's default."""
+    import daw_config
+    data = daw_config.load(root)
+    if data is None:
+        return daw_config._defaults(daw_config.load_schema(), "", {}).get(key)
+    value = data
+    for part in key.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
+def resolve_tool(root, tool=None):
+    """`(tool, None)`, the adapter this run starts, or `(None, sentence)`."""
+    try:
+        allowed = _setting(root, TOOLS_KEY)
+        chosen = tool or _setting(root, TOOL_KEY) or TOOL_DEFAULT
+    except Exception as why:                                  # noqa: BLE001
+        return None, "the settings cannot be read, so the run's tool cannot be: %s" % why
+    if not isinstance(allowed, list) or chosen not in allowed:
+        return None, ("`%s` is not one of the tools the organization allows (`%s`: %s)"
+                      % (chosen, TOOLS_KEY, ", ".join(map(str, allowed or [])) or "none"))
+    return chosen, None
+
+
+# ── The prompt ───────────────────────────────────────────────────────────────
+
+def rules_path(wt, phase):
+    """The rule file of `phase`, relative to the checkout when the method is in
+    it (`.daw/rules/…`), else where the method is."""
+    path = os.path.join(os.path.dirname(_HERE), "rules", "%s.instructions.md" % phase.lower())
+    rel = os.path.relpath(path, wt)
+    return path if rel.startswith("..") else rel.replace(os.sep, "/")
+
+
+def build_prompt(wt, ticket, phase):
+    """The run's prompt: fixed text, the ticket's ID, the phase, its rule file."""
+    if not daw_state.ticket_id_ok(ticket) or phase not in PHASES:
+        raise Refused("a run's prompt names a ticket and a phase, and got %r, %r"
+                      % (ticket, phase))
+    return PROMPT.format(ticket=ticket, phase=phase, rules=rules_path(wt, phase))
+
+
+# ── The ticket as this checkout has it ───────────────────────────────────────
+
+def _state(wt, ticket):
+    try:
+        st = daw_state.load(daw_state.ticket_path(wt, ticket))
+    except Exception:                                         # noqa: BLE001
+        return None
+    return st if isinstance(st, dict) else None
+
+
+def _phase(wt, ticket):
+    st = _state(wt, ticket)
+    return st.get("phase") if st else None
+
+
+def stop_file(root, wt):
+    """`.daw-stop` at the repository root, or at the ticket's checkout."""
+    return any(os.path.exists(os.path.join(base, STOP_FILE)) for base in {root, wt})
+
+
+def new_session():
+    host = daw_lease.safe_session(daw_lease.here())[:40]
+    return daw_lease.safe_session("run-%s-%d-%s" % (host, os.getpid(), secrets.token_hex(4)))
+
+
+def approver(env):
+    """Who approves this run's steps: the person who started it."""
+    return env.get(RUN_BY) or "owner"
+
+
+# ── Credentials ──────────────────────────────────────────────────────────────
+
+def _git_lines(wt, *args):
+    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
+
+
+def scrub_changes(wt, env):
+    """Every file the run changed (tracked and changed, or new and not
+    ignored), rewritten with its credentials replaced. The paths it rewrote."""
+    names = set(_git_lines(wt, "diff", "--name-only", "HEAD"))
+    names.update(_git_lines(wt, "ls-files", "--others", "--exclude-standard"))
+    found = []
+    for name in sorted(names):
+        path = os.path.join(wt, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            clean, replaced = daw_worker.redact_bytes(data, env)
+            if replaced:
+                with open(path, "wb") as fh:
+                    fh.write(clean)
+                found.append(name)
+        except OSError:
+            continue
+    return found
+
+
+def _variables(text):
+    """The credential variables named in a redacted text."""
+    return sorted({var for var, _ in daw_worker.CREDENTIALS
+                   if daw_worker.REDACTED % var in (text or "")})
+
+
+def write_log(wt, ticket, n, output, env):
+    """The run's output, redacted, in `.daw-work/runs/<ID>-<n>.log`. The
+    streams that held a credential, with the variables named."""
+    leaked = []
+    parts = []
+    for stream in ("stdout", "stderr"):
+        text, replaced = daw_worker.redact((output or {}).get(stream) or "", env)
+        if replaced:
+            leaked.append((stream, _variables(text)))
+        parts.append("── %s ──\n%s" % (stream, text))
+    path = os.path.join(wt, ".daw-work", "runs", "%s-%d.log" % (ticket, n))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(parts) + "\n")
+    except OSError:
+        pass
+    return leaked
+
+
+# ── The run ──────────────────────────────────────────────────────────────────
+
+def _park(wt, ticket, reason, detail, env, **kw):
+    """Park, with the detail redacted; None, or why it could not."""
+    if daw_park.parked_of(wt, ticket):
+        return None
+    try:
+        daw_park.park(wt, ticket, reason, daw_worker.redact(detail, env)[0], **kw)
+    except daw_park.Refused as why:
+        return str(why)
+    return None
+
+
+def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
+        owner_every=OWNER_EVERY_SECONDS, say=None):
+    """`daw run`: returns the sentence that says how it ended; raises Refused
+    when it does not start."""
+    say = say or (lambda line: print(line, file=sys.stderr))
+    env = dict(os.environ if env is None else env)
+    if not daw_state.ticket_id_ok(ticket):
+        raise Refused("%r is not a ticket ID" % (ticket,))
+    if until is not None and until not in PHASES:
+        raise Refused("--until takes a phase (%s), not %r" % (", ".join(PHASES), until))
+    chosen, why = resolve_tool(root, tool)
+    if why:
+        raise Refused(why)
+    why = headless.refuse_reason(chosen, headless.load_profile(chosen))
+    if why:
+        raise Refused(why)
+    full, why = headless._full_access(root, env)
+    if why:
+        raise Refused(why)
+    if not daw_lease.has_origin(root) or daw_lease.ticket_branch(root, ticket) is None:
+        raise Refused("%s has no branch here or on origin: %s" % (ticket, CLASSIFY_FIRST))
+    session = new_session()
+    daw_lease.record_live(root, session, os.getpid())
+    try:
+        daw_lease.take(root, ticket, session)
+    except daw_lease.Refused as why:
+        _forget(root, session)
+        raise Refused(str(why))
+    wt = root
+    lost = {}
+    try:
+        wt, _, _ = daw_lease._locate(root, ticket)
+        phase = _phase(wt, ticket)
+        if phase is None or phase in NOT_CLASSIFIED:
+            raise Refused("%s is in %s: %s" % (ticket, phase or "no phase", CLASSIFY_FIRST))
+        env.setdefault(RUN_BY, daw_receipt.author(root))
+        return _loop(root, wt, ticket, chosen, until, session, env, poll, owner_every, lost,
+                     say)
+    finally:
+        _end(root, wt, ticket, session, lost, say)
+
+
+def _forget(root, session):
+    try:
+        os.unlink(daw_lease.live_path(root, session))
+    except OSError:
+        pass
+
+
+def _end(root, wt, ticket, session, lost, say):
+    """Release the reservation, unless another session holds it now."""
+    try:
+        if lost.get("owner"):
+            daw_lease.stop_heartbeat(wt, ticket)
+            say("daw run: %s is %s's now; this run stopped its own heartbeat and released "
+                "nothing." % (ticket, daw_lease.describe_owner(lost["owner"])))
+        else:
+            try:
+                daw_lease.release(root, ticket, session)
+            except daw_lease.Refused as why:
+                say("daw run: the reservation of %s was not released: %s" % (ticket, why))
+    finally:
+        _forget(root, session)
+
+
+def _lost(wt, ticket, session):
+    """The owner origin names when it is not this session, else None."""
+    owner = daw_lease.owner_on_origin(wt, ticket)
+    if owner is False:
+        return None                       # origin did not answer: not a loss
+    if owner is None or owner.get("session") != session:
+        return owner or {"who": "nobody", "session": "none", "host": "-"}
+    return None
+
+
+def _loop(root, wt, ticket, tool, until, session, env, poll, owner_every, lost, say):
+    n = len(daw_park._attempts(daw_park.records(wt, ticket), "run"))
+    took_arrow = False
+    stepwise = not daw_state.is_autopilot((_state(wt, ticket) or {}).get("autonomy"))
+    while True:
+        phase = _phase(wt, ticket)
+        if phase is None:
+            return "%s's state cannot be read here; the run ends." % ticket
+        if until and phase == until:
+            return "%s is in %s, where this run was told to stop." % (ticket, until)
+        if phase == "IDLE":
+            return "%s is closed; the run ends." % ticket
+        if daw_park.parked_of(wt, ticket):
+            return "%s." % daw_park.describe(ticket, daw_park.parked_of(wt, ticket))
+        if stop_file(root, wt):
+            _park(wt, ticket, "stopped", "%s was found before the run of %s; remove it to run "
+                  "again" % (STOP_FILE, phase), env)
+            return "%s stopped: %s is there." % (ticket, STOP_FILE)
+        owner = _lost(wt, ticket, session)
+        if owner:
+            return _lose(wt, ticket, owner, lost, env)
+        if took_arrow and stepwise:
+            _park(wt, ticket, "approval", "approve the next arrow of %s, from %s (step-by-step)"
+                  % (ticket, phase), env, needs=daw_park.needs_for("approval", approver(env)))
+            return "%s waits for the approval of its next arrow, from %s." % (ticket, phase)
+        n += 1
+        said = _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost)
+        if said:
+            say("daw run: " + said)
+        if lost.get("owner"):
+            return "%s was taken by another session during the run." % ticket
+        after = _phase(wt, ticket)
+        if after == phase or daw_park.parked_of(wt, ticket):
+            return "%s ended its run of %s%s." % (
+                ticket, phase, (": " + daw_park.describe(ticket, daw_park.parked_of(wt, ticket)))
+                if daw_park.parked_of(wt, ticket) else "")
+        took_arrow = True
+
+
+def _lose(wt, ticket, owner, lost, env):
+    lost["owner"] = owner if owner.get("session") != "none" else None
+    if lost["owner"] is None:
+        _park(wt, ticket, "lost-reservation", "the run's reservation was released by "
+              "another session", env)
+    return "%s's reservation is lost: %s." % (ticket, daw_lease.describe_owner(owner))
+
+
+def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost):
+    """One run of the tool on `phase`, journaled. A sentence to say, or None."""
+    prompt = build_prompt(wt, ticket, phase)
+    seen = {"at": time.monotonic(), "why": None}
+
+    def should_stop():
+        if stop_file(root, wt):
+            seen["why"] = "stopped"
+            return "DAW: %s was created during the run of %s" % (STOP_FILE, phase)
+        if time.monotonic() - seen["at"] >= owner_every:
+            seen["at"] = time.monotonic()
+            owner = _lost(wt, ticket, session)
+            if owner:
+                seen["why"] = "lost"
+                seen["owner"] = owner
+                return "DAW: another session took %s during the run" % ticket
+        return None
+
+    started = time.monotonic()
+    got = headless.run(wt, tool, ticket, phase, prompt, env=env, should_stop=should_stop,
+                       capture=True, poll=poll)
+    seconds = time.monotonic() - started
+    if got["outcome"] == "refused":
+        raise Refused(got.get("reason") or "the tool was refused")
+    leaked = write_log(wt, ticket, n, got.get("output"), env)
+    files = scrub_changes(wt, env)
+    if seen["why"] == "lost":
+        lost["owner"] = seen["owner"] if seen["owner"].get("session") != "none" else None
+        if lost["owner"]:
+            return "%s was taken over during run %d; nothing of it is written." % (ticket, n)
+    if leaked or files:
+        where = ["in %s" % stream for stream, _ in leaked] + ["in %s" % f for f in files]
+        names = sorted({v for _, vs in leaked for v in vs}) or ["a worker credential"]
+        _park(wt, ticket, "error", "a credential (%s) was in the tool's output of run %d (%s), "
+              "%s; it was replaced before anything was written"
+              % (", ".join(names), n, phase, ", ".join(where)), env)
+    if seen["why"] == "lost":
+        _park(wt, ticket, "lost-reservation", "the run's reservation was released during run "
+              "%d (%s)" % (n, phase), env)
+    outcome = got["outcome"]
+    record = daw_park.record_run(wt, ticket, outcome, seconds, phase,
+                                 _phase(wt, ticket) or phase)
+    if outcome in ("timed_out",) and not daw_park.parked_of(wt, ticket):
+        _park(wt, ticket, "error", "run %d (%s) timed out: %s"
+              % (n, phase, got.get("reason") or ""), env)
+    return "run %d of %s (%s) ended %s%s" % (
+        n, ticket, phase, record["outcome"],
+        (", parked: %s" % record["parked"]) if record.get("parked") else "")

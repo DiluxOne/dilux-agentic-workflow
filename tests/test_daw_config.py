@@ -20,8 +20,9 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5},
            # #109's limits, where a ticket parks on its own.
            "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
-# The default #111 added (`run.full-access`): `load` carries it.
-RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20}}
+# The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
+RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
+                        "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
 SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
