@@ -516,12 +516,12 @@ def test_c7_the_whole_run_reports_the_same_checks_or_173_declares_the_difference
 
 
 def test_c7_the_whole_run_runs_every_part_of_both_checks():
-    """With no --shard every unit runs: all four parts of tests/ and all three
+    """With no --shard every unit runs: all five parts of tests/ (#108) and all three
     of the guards, each once, at its own boundary, and nothing else runs them."""
     text = open(SUITE, encoding="utf-8").read()
-    for i in range(1, 5):
+    for i in range(1, 6):
         assert len(re.findall(r"^if unit tests-%d; then$" % i, text, re.M)) == 1
-        assert len(re.findall(r"^suite_tests %d/4$" % i, text, re.M)) == 1
+        assert len(re.findall(r"^suite_tests %d/5$" % i, text, re.M)) == 1
     for i in range(1, 4):
         assert len(re.findall(r"^if unit guards-%d; then$" % i, text, re.M)) == 1
         assert len(re.findall(r"^suite_guards %d/3 && ok " % i, text, re.M)) == 1
