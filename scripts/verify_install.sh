@@ -395,6 +395,16 @@ open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + twin + twin
 r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
 assert r.returncode != 0 and "twice" in r.stdout, \
     "--check-anchors accepted the same edit listed as two mutations: " + (r.stdout + r.stderr)[-200:]
+# …and a multi() is asked piece by piece: a fault whose first piece still
+# applies and whose second moved cannot be injected either, and asking only the
+# first piece let it pass here and die as "the worker died" in the long run (#202).
+moved = ('    ("a two-piece fault whose second piece moved",\n'
+         '     multi(edit("daw/scripts/session-boot.py", "def safe_id(", "def safe_id_MOVED("),\n'
+         '           edit("README.md", "an anchor README.md never carried (#202)", "x"))),\n')
+open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + moved, 1))
+r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
+assert r.returncode != 0 and "the anchor is gone from README.md" in r.stdout, \
+    "--check-anchors accepted a multi() whose second piece no longer applies: " + (r.stdout + r.stderr)[-200:]
 # …and the `exists` constructors that legitimately share a file are not reported
 # as duplicates: six groups in the shipped list name one file and change
 # different things inside it.

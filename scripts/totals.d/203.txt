@@ -1,0 +1,3 @@
+# #203 (the bug reproduced from #202): --check-anchors asks every piece of a multi(). One fault brings
+# back asking only the first piece, killed by the duplicate-mutation guard and tests/repro/test_issue_202.py.
+mutations +1
