@@ -44,6 +44,7 @@ unit whole-ticket 0.10
 unit writes-only 0.00
 test tests/repro/test_issue_85.py 0.00
 test tests/repro/test_issue_88.py 0.00
+test tests/test_autonomy_modes.py 0.33
 test tests/test_autonomy_policy.py 0.02
 test tests/test_bare_remote_scoping.py 0.24
 test tests/test_branch_match.py 0.00
@@ -59,6 +60,7 @@ test tests/test_daw_report.py 0.02
 test tests/test_daw_verify.py 0.46
 test tests/test_daw_workspace.py 0.02
 test tests/test_declared_totals.py 0.14
+test tests/test_eval_anchors.py 0.02
 test tests/test_eval_runner.py 0.02
 test tests/test_families.py 0.40
 test tests/test_family_catalog.py 0.10
