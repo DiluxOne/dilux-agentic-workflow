@@ -8,9 +8,11 @@ where a checkout of DiluxOne/.github is at hand (DX_CENTRAL, or `.dx-central`
 beside this repository, as `tests/test_issue_flow.py` finds it), merges it
 with the organisation's policy through `scripts/autonomy.py` and asks
 `scripts/autopilot.py decide()` what merges on its own. Since #1391 and #1397
-the engine leaves to a person only its controls (`.github/autonomy.yml`,
+the engine holds its controls (`.github/autonomy.yml`,
 `.github/review-policy.yml`, the `dx:org` block of `AGENTS.md`, a workflow
-that widens a permission or a secret); everything else merges once its
+that widens a permission or a secret) until the second review finds that the
+accepted issue asks for them (#1421), and sends them back as "widening not
+asked" otherwise; everything else merges once its
 evidence is there (`Test first` green at the head, and a second review by
 another model where one of the four reasons or a Critical issue asks for
 it), so each test gives decide() that evidence or leaves one piece of it
@@ -190,8 +192,9 @@ def test_c1_a_high_risk_high_complexity_accepted_issue_merges_on_its_own():
 def test_c1_without_the_file_the_organisations_own_caps_decide():
     """Without this file the lane's caps are the organisation's own: the
     engine merges the high/high pull request only when they reach high, and
-    otherwise holds it on the risk it is above (DiluxOne/.github raised
-    `human-issue` itself to high/high after #1391)."""
+    otherwise, since #1496, asks for the evidence of the cap it is above (a
+    second review by another model, named by Risk or Complexity)
+    (DiluxOne/.github raised `human-issue` itself to high/high after #1391)."""
     autonomy = with_engine()
     if autonomy is None:
         return
@@ -201,9 +204,9 @@ def test_c1_without_the_file_the_organisations_own_caps_decide():
     if caps.get("max-risk") == "high" and caps.get("max-complexity") == "high":
         assert ok is True, why
     elif caps.get("max-risk") != "high":
-        assert ok is False and f"risk high is above the lane's {caps.get('max-risk', 'none')}" in why, why
+        assert ok is False and why.startswith("evidence missing: ") and "(Risk)" in why, why
     else:
-        assert ok is False and f"complexity high is above the lane's {caps.get('max-complexity', 'none')}" in why, why
+        assert ok is False and why.startswith("evidence missing: ") and "(Complexity)" in why, why
 
 
 # C2 -------------------------------------------------------------------------
@@ -212,22 +215,24 @@ AGENTS_ORG = "AGENTS.md: a line of the organisation's block (between its dx:org 
 WIDENS_PERMISSION = ".github/workflows/x.yml: job a gets contents: write it did not have"
 WIDENS_SECRET = ".github/workflows/x.yml: job a reads or passes secrets.X"
 
-# #1391's cases that stay a person's: (the path it changes, what
-# no-widening.py reads in it, what the engine's reason names). A `security`
+# #1391's controls and widenings: each merges only when the second review
+# finds that the accepted issue asks for it (#1421); otherwise the engine
+# sends it back as "widening not asked". (The path it changes, what
+# no-widening.py reads in it, what the engine's reason names.) A `security`
 # issue is not one of them: with its evidence it merges on its own in a
 # product (#1391, docs/model.md, G7), so it is a C3 case, and C4 holds it
 # without that evidence (the maintainer's answer on #186, 2026-12-21).
 PERSONS = {
-    "autonomy-yml": (".github/autonomy.yml", (), "Rules: .github/autonomy.yml: it changes the engine's controls"),
-    "review-policy-yml": (".github/review-policy.yml", (), "Rules: .github/review-policy.yml: it changes the engine's controls"),
-    "agents-md-dx-org": ("AGENTS.md", (AGENTS_ORG,), "Rules: AGENTS.md"),
-    "workflow-widens-a-permission": (".github/workflows/x.yml", (WIDENS_PERMISSION,), "Access: .github/workflows/x.yml"),
-    "workflow-widens-a-secret": (".github/workflows/x.yml", (WIDENS_SECRET,), "Access: .github/workflows/x.yml"),
+    "autonomy-yml": (".github/autonomy.yml", (), "Controls: .github/autonomy.yml"),
+    "review-policy-yml": (".github/review-policy.yml", (), "Controls: .github/review-policy.yml"),
+    "agents-md-dx-org": ("AGENTS.md", (AGENTS_ORG,), f"Widens: {AGENTS_ORG}"),
+    "workflow-widens-a-permission": (".github/workflows/x.yml", (WIDENS_PERMISSION,), f"Widens: {WIDENS_PERMISSION}"),
+    "workflow-widens-a-secret": (".github/workflows/x.yml", (WIDENS_SECRET,), f"Widens: {WIDENS_SECRET}"),
 }
 
 
 @pytest.mark.parametrize("case", sorted(PERSONS))
-def test_c2_the_engines_controls_are_still_a_persons_merge_with_all_the_evidence(case):
+def test_c2_the_engines_controls_do_not_merge_unless_the_issue_asks_for_them(case):
     autonomy = with_engine()
     if autonomy is None:
         return
@@ -235,7 +240,7 @@ def test_c2_the_engines_controls_are_still_a_persons_merge_with_all_the_evidence
     ok, why = decide(merged_policy(autonomy, repo_file()), files=("daw/scripts/greeting.py", path),
                      widening=widening, second=SECOND)
     assert ok is False, f"{case}: {why}"
-    assert "a person merges it" in why and named in why, f"{case}: {why}"
+    assert why.startswith("widening not asked: ") and named in why, f"{case}: {why}"
 
 
 # C3 -------------------------------------------------------------------------
@@ -357,7 +362,9 @@ def test_c5_each_mutation_of_the_autonomy_file_is_caught(name, tmp_path):
     if autonomy is None:
         return
     # With the engine, a lowered human-issue lane no longer merges the
-    # high-risk, high-complexity issue the file exists for (C1, C3).
+    # high-risk, high-complexity issue the file exists for (C1, C3) without
+    # the evidence its lowered cap asks for (#1496).
     if "human-issue" in name:
         ok, why = decide(merged_policy(autonomy, data))
-        assert ok is False and "above the lane's" in why, f"{name}: {why}"
+        cap = "(Complexity)" if "max-complexity" in name else "(Risk)"
+        assert ok is False and why.startswith("evidence missing: ") and cap in why, f"{name}: {why}"
