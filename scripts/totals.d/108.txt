@@ -2,3 +2,5 @@
 mutations +11
 # The suite checks that every script compiles, one check each: daw/scripts/daw_list.py is one more.
 checks source-integrity +1
+# tests/test_daw_list.py took a part of tests/ past a shard's six minutes: tests/ runs in five parts, tests-5 is one more.
+checks tests-5 +1
