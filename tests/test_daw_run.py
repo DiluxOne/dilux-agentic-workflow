@@ -293,3 +293,27 @@ def test_c2_a_commit_approval_needs_its_proposal(tmp_path, env):
     r = daw(repo, "park", TICKET, "--approval", "commit")
     assert r.returncode == 2 and "commit-message.txt" in r.stderr, r.stderr
     assert state(repo).get("parked") is None
+
+
+# ── C3: a run that moved nothing parks no-progress, after one attempt ────────
+
+def test_c3_a_tool_that_exits_without_a_transition_parks_no_progress_once(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--until", "CODE")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 1
+    attempts = runs(repo)
+    assert len(attempts) == 1 and attempts[0]["outcome"] == "no_progress", attempts
+    parked = origin_state(origin)["parked"]
+    assert parked["reason"] == "no-progress", parked
+    assert origin_state(origin).get("owner") is None
+    # The run's output is in its log, outside what is committed.
+    assert (repo / ".daw-work" / "runs" / ("%s-1.log" % TICKET)).exists()
+
+
+def test_c3_a_tool_that_fails_parks_error(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, FAKE_TOOL_EXIT=3)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [a["outcome"] for a in runs(repo)] == ["failed"]
+    assert origin_state(origin)["parked"]["reason"] == "error"
