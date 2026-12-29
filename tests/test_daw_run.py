@@ -416,3 +416,54 @@ def test_c5_a_reservation_lost_during_the_run_stops_it_and_is_not_released(tmp_p
     on_origin = origin_state(origin)
     assert on_origin["owner"]["session"] == "session-b", on_origin["owner"]
     assert on_origin.get("parked") is None
+
+
+# ── C6: the worker's token is in no file, and the ticket parks error ─────────
+
+def files_holding(top, value):
+    """Every file under `top` whose bytes hold `value`, and every git history
+    of a repository under it that does (objects are compressed on disk)."""
+    found = []
+    for root, _, files in os.walk(str(top)):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                with open(path, "rb") as fh:
+                    if value.encode() in fh.read():
+                        found.append(path)
+            except OSError:
+                continue
+    for repo in (top / "repo", top / "origin.git"):
+        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"],
+                             capture_output=True, text=True).stdout
+        if value in log:
+            found.append("%s's history" % repo.name)
+    return found
+
+
+def test_c6_a_token_in_the_tools_output_lands_nowhere_and_parks_error(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--until", "PLAN", DAW_GITHUB_TOKEN=TOKEN,
+            FAKE_TOOL_PRINT="pushing with %s now" % TOKEN, FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert TOKEN not in r.stdout + r.stderr
+    parked = origin_state(origin)["parked"]
+    assert parked["reason"] == "error", parked
+    assert "DAW_GITHUB_TOKEN" in parked["detail"] and "stdout" in parked["detail"], parked
+    assert TOKEN not in json.dumps(parked)
+    assert len(runs(repo)) == 1
+    log = (repo / ".daw-work" / "runs" / ("%s-1.log" % TICKET)).read_text()
+    assert "pushing with [redacted: DAW_GITHUB_TOKEN] now" in log, log
+    assert files_holding(tmp_path, TOKEN) == []
+
+
+def test_c6_a_token_in_a_file_the_run_wrote_is_replaced_and_parks_error(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--until", "PLAN", DAW_GITHUB_TOKEN=TOKEN,
+            FAKE_TOOL_WRITE="notes.txt=token: %s" % TOKEN, FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = origin_state(origin)["parked"]
+    assert parked["reason"] == "error", parked
+    assert "DAW_GITHUB_TOKEN" in parked["detail"] and "the file notes.txt" in parked["detail"]
+    assert (repo / "notes.txt").read_text() == "token: [redacted: DAW_GITHUB_TOKEN]\n"
+    assert files_holding(tmp_path, TOKEN) == []

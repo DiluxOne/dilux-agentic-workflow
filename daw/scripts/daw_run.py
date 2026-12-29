@@ -163,7 +163,8 @@ def _git_lines(wt, *args):
 
 def scrub_changes(wt, env):
     """Every file the run changed (tracked and changed, or new and not
-    ignored), rewritten with its credentials replaced. The paths it rewrote."""
+    ignored), rewritten with its credentials replaced. `[(path, variables)]`
+    of the files it rewrote."""
     names = set(_git_lines(wt, "diff", "--name-only", "HEAD"))
     names.update(_git_lines(wt, "ls-files", "--others", "--exclude-standard"))
     found = []
@@ -178,7 +179,7 @@ def scrub_changes(wt, env):
             if replaced:
                 with open(path, "wb") as fh:
                     fh.write(clean)
-                found.append(name)
+                found.append((name, _variables(clean.decode("utf-8", "replace"))))
         except OSError:
             continue
     return found
@@ -376,8 +377,9 @@ def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost
         if lost["owner"]:
             return "%s was taken over during run %d; nothing of it is written." % (ticket, n)
     if leaked or files:
-        where = ["in %s" % stream for stream, _ in leaked] + ["in %s" % f for f in files]
-        names = sorted({v for _, vs in leaked for v in vs}) or ["a worker credential"]
+        where = (["in %s" % stream for stream, _ in leaked]
+                 + ["in the file %s" % name for name, _ in files])
+        names = sorted({v for _, vs in leaked + files for v in vs}) or ["a worker credential"]
         _park(wt, ticket, "error", "a credential (%s) was in the tool's output of run %d (%s), "
               "%s; it was replaced before anything was written"
               % (", ".join(names), n, phase, ", ".join(where)), env)
