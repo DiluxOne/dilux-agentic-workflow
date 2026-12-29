@@ -201,3 +201,95 @@ def test_c1_a_ticket_not_yet_classified_is_refused(tmp_path, env):
     assert r.returncode == 2
     assert "classify it with a person first" in r.stderr, r.stderr
     assert starts(tmp_path) == 0
+
+
+# ── C2: under step-by-step, each approval parks for the person who ran it ────
+
+PERSON = "t <t@t>"
+
+
+def turn(repo):
+    path = repo / ".daw-sessions" / "turn"
+    return int(path.read_text().strip()) if path.exists() else 0
+
+
+def test_c2_the_tools_approval_parks_and_the_persons_approve_lets_the_next_run_go_on(
+        tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="step-by-step")
+    r = run(tmp_path, repo, FAKE_TOOL_PARK="arrow")
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "approval", parked
+    assert parked["needs"] == PERSON, parked
+    assert origin_state(origin)["parked"]["needs"] == PERSON
+    assert origin_state(origin).get("owner") is None
+    seen = json.loads((tmp_path / "log" / "env.json").read_text())
+    assert seen["DAW_RUN_BY"] == PERSON
+    # A parked ticket starts no tool.
+    r = run(tmp_path, repo, "--until", "PLAN", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0 and starts(tmp_path) == 1, r.stdout + r.stderr
+    before = turn(repo)
+    r = daw(repo, "unpark", TICKET, "--approve")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert turn(repo) == before + 1
+    turns = [j for j in journal(repo) if j.get("record") == "turn"]
+    assert turns and turns[-1]["by"] == PERSON and turns[-1]["approved"] == "arrow", turns
+    r = run(tmp_path, repo, "--until", "PLAN", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 2
+    assert state(repo)["phase"] == "PLAN" and state(repo).get("parked") is None
+
+
+def test_c2_an_arrow_taken_under_step_by_step_parks_before_the_next_phase(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="step-by-step")
+    r = run(tmp_path, repo, "--until", "CODE", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 1
+    assert state(repo)["phase"] == "PLAN"
+    parked = state(repo)["parked"]
+    assert parked["reason"] == "approval" and parked["needs"] == PERSON, parked
+    assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
+    r = run(tmp_path, repo, "--until", "CODE", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 2 and state(repo)["phase"] == "CODE"
+
+
+def test_c2_under_autopilot_the_arrows_do_not_park(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--until", "CODE", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert starts(tmp_path) == 2
+    assert state(repo)["phase"] == "CODE" and state(repo).get("parked") is None
+    assert len(runs(repo)) == 2
+
+
+@pytest.mark.parametrize("what,proposal,seal", [
+    ("commit", "commit-message.txt", "commit-seen"),
+    ("merge", "merge-proposal.txt", "merge-seen"),
+])
+def test_c2_approve_seals_only_the_proposal_the_park_showed(tmp_path, env, what, proposal,
+                                                            seal):
+    import hashlib
+    origin, repo = open_ticket(tmp_path, autonomy="step-by-step")
+    text = "✨ feat(catalog): list the products\n"
+    (repo / ".daw-work" / proposal).write_text(text)
+    r = daw(repo, "park", TICKET, "--approval", what)
+    assert r.returncode == 0, r.stdout + r.stderr
+    park = [j for j in journal(repo) if j.get("record") == "park"][-1]
+    want = hashlib.sha256(text.strip().encode()).hexdigest()
+    assert park["digest"] == want and park["approval"] == what, park
+    assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
+    assert (repo / ".daw-sessions" / seal).read_text() == want
+    # Changed after its park: approving it seals nothing.
+    (repo / ".daw-sessions" / seal).unlink()
+    assert daw(repo, "park", TICKET, "--approval", what).returncode == 0
+    (repo / ".daw-work" / proposal).write_text(text + "and something else\n")
+    assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
+    assert not (repo / ".daw-sessions" / seal).exists()
+
+
+def test_c2_a_commit_approval_needs_its_proposal(tmp_path, env):
+    origin, repo = open_ticket(tmp_path)
+    r = daw(repo, "park", TICKET, "--approval", "commit")
+    assert r.returncode == 2 and "commit-message.txt" in r.stderr, r.stderr
+    assert state(repo).get("parked") is None

@@ -14,7 +14,8 @@
                                      [--tier T] [--json] [--repos A,B,C] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
     python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
-    python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
+    python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
+                                               | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
     python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
 
@@ -504,6 +505,8 @@ def parking(args):
         if args.cmd == "park":
             if args.go_back:
                 said = daw_park.park_go_back(root, args.ticket)
+            elif args.approval:
+                said = daw_park.park_approval(root, args.ticket, args.approval)
             else:
                 question = daw_park._clean(args.question)
                 if not question:
@@ -616,6 +619,8 @@ def main(argv=None):
     why = park.add_mutually_exclusive_group(required=True)
     why.add_argument("--question", default=None,
                      help="the question a person must answer before the ticket goes on")
+    why.add_argument("--approval", default=None, choices=("arrow", "commit", "merge"),
+                     help="ask a person to approve the next arrow, the commit or the merge (#112)")
     why.add_argument("--go-back", action="store_true",
                      help="the go-back proposal in .daw-work/goback-proposal.txt waits on "
                           "its approval")
@@ -624,7 +629,8 @@ def main(argv=None):
     unpark.add_argument("ticket")
     how = unpark.add_mutually_exclusive_group(required=True)
     how.add_argument("--answer", default=None, help="the answer, journaled for the next run")
-    how.add_argument("--approve", action="store_true", help="approve the parked go-back")
+    how.add_argument("--approve", action="store_true",
+                     help="approve the parked go-back, arrow, commit or merge")
     unpark.add_argument("--repo", default=".")
     explore = sub.add_parser("explore", help="the rules of /daw-explore: propose tickets, "
                                              "approve some or none (#160)")
