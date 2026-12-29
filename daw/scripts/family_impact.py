@@ -36,7 +36,6 @@ Usage:
   python3 family_impact.py --validate .daw-work/impact-T-1.md [--root .]
 """
 import argparse
-import base64
 import json
 import os
 import re
@@ -47,6 +46,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt                                            # noqa: E402
 import daw_workspace as _workspace                            # noqa: E402
+import forge                                                  # noqa: E402
 import importlib.util as _ilu                                 # noqa: E402
 
 _spec = _ilu.spec_from_file_location(
@@ -92,39 +92,39 @@ def _sha_at_origin(clone, branch):
     return out if code == 0 else None
 
 
-def _forge_head(slug):
-    """Short SHA at the repo's default branch, from the forge. None when the
-    forge cannot answer — which is a FACT to record, never a reason to clone."""
-    raw = _catalog._gh("api", "repos/%s/commits?per_page=1" % slug,
-                       "--jq", ".[0].sha", timeout=15)
-    sha = (raw or "").strip()
-    return sha[:7] if sha else None
+def _forge_read(slug, paths):
+    """(short sha, {path: text}) of `slug` at the head of its own default
+    branch, every file from that one commit, or (None, why).
 
-
-def _forge_file(slug, path):
-    """A file's content at the default branch, from the forge, or None."""
-    raw = _catalog._gh("api", "repos/%s/contents/%s" % (slug, path),
-                       "--jq", ".content", timeout=15)
-    if raw is None:
-        return None
-    try:
-        return base64.b64decode(raw.strip()).decode("utf-8")
-    except Exception:
-        return None
+    A file the forge says is absent is `""`; a file it cannot be asked for
+    fails the whole read, never an empty file standing in for it."""
+    why = []
+    head = forge.head_at_default(slug, why=why)
+    if head is forge.NO_VERDICT:
+        return None, "; ".join(why) or "the forge named no head"
+    files = {}
+    for path in paths:
+        got = forge.file_at_commit(slug, path, head["sha"])
+        if got is forge.NO_VERDICT or got is forge.NO_COMMIT:
+            return None, "the forge could not read %s at %s" % (path, head["sha"][:7])
+        files[path] = got["text"] or ""
+    return head["sha"][:7], files
 
 
 def _read_repo(slug, siblings, paths):
     """(sha, {path: text}, how) for one repo, read at its default branch.
 
-    The forge first; a sibling clone that already exists second, fetched so it
-    is not read stale. Never `gh repo clone`: gather's job is to LOOK at the
-    family, and a look that leaves a thousand working trees behind is a
-    different job. `how` travels into the report because "read from the forge"
-    and "read from a clone on this disk" are not the same claim.
+    The forge first (GitHub or Azure DevOps, by the slug's shape); a sibling
+    clone that already exists second, fetched so it is not read stale. Never
+    a clone: gather's job is to LOOK at the family, and a look that leaves a
+    thousand working trees behind is a different job. `how` travels into the
+    report because "read from the forge" and "read from a clone on this disk"
+    are not the same claim.
     """
-    sha = _forge_head(slug)
+    sha, files = _forge_read(slug, paths)
     if sha:
-        return sha, {p: (_forge_file(slug, p) or "") for p in paths}, "forge"
+        return sha, files, "forge"
+    reason = files
     dest = os.path.join(siblings, slug.rsplit("/", 1)[-1])
     if os.path.exists(os.path.join(dest, ".git")):
         _git(dest, "fetch", "--quiet", "origin")
@@ -132,8 +132,8 @@ def _read_repo(slug, siblings, paths):
         return (_sha_at_origin(dest, branch),
                 {p: (_read_at_origin(dest, branch, p) or "") for p in paths},
                 "clone at %s" % dest)
-    return None, {}, ("unreachable: the forge did not answer and there is no "
-                      "clone under %s" % siblings)
+    return None, {}, ("unreachable: the forge did not answer (%s) and there is no "
+                      "clone under %s" % (reason, siblings))
 
 
 STORE_ROWS = "docs/daw/store/renglones.md"
@@ -204,10 +204,6 @@ def gather(root, ticket, siblings=None):
         print("family_impact: the `## Repo family` section names no Workspace — fix "
               "AGENTS.md § Repo family first.", file=sys.stderr)
         return 2
-    refused = _workspace.refuse_azure(ws, "family_impact")
-    if refused:
-        print(refused, file=sys.stderr)
-        return 2
     ws_slug = ws["slug"]
     family = section.get("family", "").strip() or "?"
     siblings = os.path.abspath(siblings or os.path.dirname(os.path.abspath(root)))
@@ -239,14 +235,19 @@ def gather(root, ticket, siblings=None):
         return 2
     rows = _parse_familia(familia_text)
     if not rows:
-        print("family_impact: the family map at origin/%s has no member table."
-              % ws_branch, file=sys.stderr)
+        print("family_impact: the family map of %s (read %s) has no member table."
+              % (ws_slug, ws_how), file=sys.stderr)
         return 2
 
-    owner = ws_slug.split("/", 1)[0]
+    # The members live beside the workspace: under its owner on GitHub, in its
+    # org/project on Azure DevOps. A row naming a full slug of the workspace's
+    # own shape is taken as it is; any other by its last segment.
+    prefix = ws_slug.rsplit("/", 1)[0]
+    shape = len(ws_slug.split("/"))
     for row in rows:
         name = row["name"].rsplit("/", 1)[-1]
-        slug = row["name"] if "/" in row["name"] else "%s/%s" % (owner, name)
+        slug = row["name"] if len(row["name"].split("/")) == shape \
+            else "%s/%s" % (prefix, name)
         member = {"name": name, "slug": slug,
                   "provides": row.get("provides", "none"),
                   "consumed_by": row.get("consumed by", "none"),

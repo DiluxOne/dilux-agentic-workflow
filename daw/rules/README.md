@@ -36,10 +36,15 @@ does **not** modify `daw/tickets/<ID>/state.json`, does not start a phase, and i
 field. A request that has nothing to do with the repo's code is not classified at all: DAW governs
 what happens to the code, not everything you are asked for.
 
-**Stateful** — `QUICK-FIX`, `FIX`, `FEATURE`, `DISCOVERY`. They record a `tier` in
+**Stateful** — `QUICK-FIX`, `FIX`, `FEATURE`. They record a `tier` in
 the state and advance through phases. FIX/FEATURE walk the full pipeline; QUICK-FIX takes
-a short subset (`CLASSIFY → DEFINE → CODE → CLOSEOUT`, skipping PLAN and VERIFY); DISCOVERY has its
-own ideation flow (`CLASSIFY → DISCOVERY`).
+a short subset (`CLASSIFY → DEFINE → CODE → CLOSEOUT`, skipping PLAN and VERIFY).
+
+**An idea, not a change** — `/daw-explore`. A request to think about something rather than change
+it gets no ticket: the skill talks it through, writes no state, and ends with a list of proposed
+tickets; only the ones the user approves are created, each with notes that DEFINE reads first. It
+replaced the DISCOVERY tier (#160): no new ticket enters DISCOVERY, and one opened before goes on
+and closes by its own rules (`DISCOVERY → IDLE`).
 
 ### Tiers (canonical table)
 
@@ -49,7 +54,7 @@ own ideation flow (`CLASSIFY → DISCOVERY`).
 | `QUICK-FIX` | A ≤ 10 LOC change with no attack surface | `CLASSIFY → DEFINE → CODE → CLOSEOUT` | Artifact: a 4-line fix-brief. SAST still blocks. Guarded by the shared gate, on every tool. |
 | `FIX` | A defect in existing behavior, including a live production bug | the full pipeline | Fix-plan instead of a spec with blocks. Requires an RCA, a regression test and a rollback plan. |
 | `FEATURE` | New functionality | the full pipeline | PRD + spec with blocks + scope control. |
-| `DISCOVERY` | Ideation, no implementation | `CLASSIFY → DISCOVERY` | Produces a concept + validated PRDs. No code. |
+| `DISCOVERY` | Retired: only a ticket opened before `/daw-explore` | `DISCOVERY → IDLE` | No new ticket enters it; an open one closes with its `commit` and `pr`. |
 
 QUICK-FIX is evaluated FIRST, using a mechanical 5-criteria heuristic (≤ 10 LOC, 1 code file, no
 sensitive paths, no new files, no new dependencies). If any criterion fails, classification
@@ -130,7 +135,7 @@ what it is doing and the current phase, it stops and reports.
     code.instructions.md              Phase: implementation
     verify.instructions.md            Phase: verification
     closeout.instructions.md          Phase: commit, PR and the closeout itself
-    discovery.instructions.md         Tier: ideation and product definition
+    discovery.instructions.md         Tier: DISCOVERY tickets opened before /daw-explore
     state.instructions.md             The state schema (always loaded)
     validation-rules.instructions.md  The central catalog of validation rules
     testing.instructions.md           Convention: testing and coverage
@@ -193,7 +198,7 @@ rule and `scripts/check_versions.py` enforces it.
 - [code.instructions.md](code.instructions.md) — Implementation
 - [verify.instructions.md](verify.instructions.md) — Verification
 - [closeout.instructions.md](closeout.instructions.md) — Commit, PR, tracker and closeout
-- [discovery.instructions.md](discovery.instructions.md) — The DISCOVERY tier
+- [discovery.instructions.md](discovery.instructions.md) — The DISCOVERY tier, for tickets opened before `/daw-explore`
 
 ## Rule files — Conventions
 

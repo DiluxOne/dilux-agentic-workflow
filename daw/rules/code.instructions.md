@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.7.0
+version: 2.8.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -195,8 +195,9 @@ start):
    The `commit` gate stays untouched here: only the closeout edge's commit sets it (see the note in
    `.daw/rules/commits.instructions.md`).
 
-8. **Update the block marker through the helper** — `python3 .daw/scripts/transition.py --block N/M --write`
-   (e.g. `--block 3/5`, or `--block none` if it was the last). This is an in-phase update: no
+8. **Update the block marker through the helper** — `python3 .daw/scripts/transition.py --block N/M --write
+   --session <id>`, with the id the session start printed: the ticket is taken, and the helper refuses
+   a write that names no session or another one (e.g. `--block 3/5`, or `--block none` if it was the last). This is an in-phase update: no
    history entry, no phase change, and the journal records the new value. The flag exists because
    this step used to say "update the state" with no sanctioned way to do it — the paths left were
    a hand Edit the reconstruction guard fails closed on, or the shell the method forbids, and a

@@ -1050,3 +1050,361 @@ def test_c3_github_never_reads_a_substring_or_a_row_branch_as_the_merge(tmp_path
     # Narrowed first, then asked once more over the last 1000.
     calls = fakes.calls("gh")
     assert len(calls) == 2 and "head:FEAT-009" in calls[0] and "1000" in calls[1]
+
+
+# ── #90: a repository's head, an owner's repositories, a whole tree ──────────
+#
+# The family's reads on Azure DevOps, checked against the fake `az` (and the
+# fake `gh` for GitHub's side) with no forge reachable.
+
+_SHA_B = "b" * 40
+_AZ_T = "--org https://dev.azure.com/acme --detect false"
+
+
+def need_90():
+    assert FakeCLI is not None, "tests/fakecli.py is missing"
+    for name in ("head_at_default", "repos_of", "tree_at"):
+        assert hasattr(forge, name), "forge.%s is missing" % name
+
+
+def _az_head_routes(branch="trunk", sha=_SHA_B, repo="api"):
+    return {"repos show --repository %s --project Shop %s -o json" % (repo, _AZ_T):
+            {"out": json.dumps({"defaultBranch": "refs/heads/" + branch})},
+            "repos ref list --repository %s --project Shop --filter heads/%s %s -o json"
+            % (repo, branch, _AZ_T):
+            {"out": json.dumps([{"name": "refs/heads/" + branch, "objectId": sha}])}}
+
+
+def test_c6_azure_head_is_the_commit_of_the_branch_az_names(tmp_path, monkeypatch):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", _az_head_routes()).add("gh", {})
+    assert forge.head_at_default("acme/Shop/api", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "trunk"}
+    calls = [" ".join(c) for c in fakes.calls("az")]
+    assert calls == list(_az_head_routes()), calls
+    assert fakes.calls("gh") == []
+
+
+def test_c6_github_head_is_the_commit_of_the_branch_gh_names(tmp_path, monkeypatch):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api repos/acme/api": {"out": json.dumps({"default_branch": "trunk"})},
+        "api repos/acme/api/commits/trunk --jq .sha": {"out": _SHA_B + "\n"}}).add("az", {})
+    assert forge.head_at_default("acme/api", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "trunk"}
+    assert [c[:2] for c in fakes.calls("gh")] == [
+        ["api", "repos/acme/api"], ["api", "repos/acme/api/commits/trunk"]]
+
+
+@pytest.mark.parametrize("slug,patch", [
+    ("acme/Shop/api", {"repos show": {"err": "ERROR: TF400813: denied\n", "rc": 1}}),
+    ("acme/Shop/api", {"repos show": {"out": "{not json"}}),
+    ("acme/Shop/api", {"repos show": {"out": json.dumps({"name": "api"})}}),
+    ("acme/Shop/api", {"repos ref list": {"out": json.dumps([])}}),
+    ("acme/Shop/api", {"repos ref list": {"out": json.dumps(
+        [{"name": "refs/heads/trunk", "objectId": "nope"}])}}),
+    ("acme/api", {}), ("acme/-p/api", {}), ("acme/Shop/..", {}), ("a/b/c/d", {}),
+], ids=["az-exits", "az-not-json", "no-default-branch", "no-ref", "bad-sha",
+        "gh-no-route", "flag", "dotdot", "four-parts"])
+def test_c6_a_head_the_forge_cannot_name_is_no_verdict_with_a_reason(
+        tmp_path, monkeypatch, slug, patch):
+    need_90()
+    routes = _az_head_routes()
+    for prefix, route in patch.items():
+        for key in list(routes):
+            if key.startswith(prefix):
+                routes[key] = route
+    FakeCLI(tmp_path, monkeypatch).add("az", routes).add("gh", {})
+    why = []
+    assert forge.head_at_default(slug, str(tmp_path), why=why) is forge.NO_VERDICT
+    assert why and why[0], why
+
+
+_AZ_LIST_REPOS = "repos list --project Shop %s -o json" % _AZ_T
+
+
+def test_c6_azure_lists_every_repository_of_the_project(tmp_path, monkeypatch):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST_REPOS: {"out": json.dumps(
+        [{"name": "web"}, {"name": "api"}, {"name": "jobs"}])}}).add("gh", {})
+    assert forge.repos_of("acme/Shop", str(tmp_path)) == ["api", "jobs", "web"]
+    assert [" ".join(c) for c in fakes.calls("az")] == [_AZ_LIST_REPOS]
+    assert fakes.calls("gh") == []
+
+
+def test_c6_azure_leaves_a_disabled_repository_out_of_the_listing(tmp_path, monkeypatch):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST_REPOS: {"out": json.dumps(
+        [{"name": "web"}, {"name": "old", "isDisabled": True},
+         {"name": "api", "isDisabled": False}])}}).add("gh", {})
+    assert forge.repos_of("acme/Shop", str(tmp_path)) == ["api", "web"]
+
+
+def test_c6_github_lists_an_org_and_falls_back_to_a_user(tmp_path, monkeypatch):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api orgs/solo/repos": {"err": "gh: Not Found (HTTP 404)\n", "rc": 1},
+        "api users/solo/repos --paginate --jq .[].name": {"out": "b\na\n"}}).add("az", {})
+    assert forge.repos_of("solo", str(tmp_path)) == ["a", "b"]
+    assert [c[1] for c in fakes.calls("gh")] == ["orgs/solo/repos", "users/solo/repos"]
+    assert fakes.calls("az") == []
+
+
+@pytest.mark.parametrize("route", [
+    {"err": "ERROR: TF400813: denied\n", "rc": 1}, {"out": "{not json"},
+    {"out": json.dumps({"value": []})},
+    {"out": json.dumps([{"name": "api"}, {"id": "nameless"}])},
+    {"out": json.dumps([{"name": "api"}, "web"])},
+    {"out": json.dumps([{"name": "api"}, {"name": ""}])},
+], ids=["exits", "not-json", "not-a-list", "no-name", "not-a-dict", "empty-name"])
+def test_c6_a_malformed_azure_listing_is_no_verdict_never_a_shorter_list(
+        tmp_path, monkeypatch, route):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST_REPOS: route})
+    why = []
+    assert forge.repos_of("acme/Shop", str(tmp_path), why=why) is forge.NO_VERDICT
+    assert why and "acme/Shop" in why[0], why
+
+
+@pytest.mark.parametrize("owner", ["acme/Shop/api", "", "-acme", "acme/-Shop", None])
+def test_c6_an_owner_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, owner):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {}).add("gh", {})
+    assert forge.repos_of(owner, str(tmp_path)) is forge.NO_VERDICT
+    assert fakes.calls("az") == [] and fakes.calls("gh") == []
+
+
+def _zip(tmp_path, files, links=(), name="export.zip"):
+    import zipfile
+    p = tmp_path / name
+    with zipfile.ZipFile(p, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel, body in files.items():
+            zf.writestr(rel, body)
+        for rel, target in links:
+            info = zipfile.ZipInfo(rel)
+            info.external_attr = 0o120777 << 16
+            zf.writestr(info, target)
+    return str(p)
+
+
+_AZ_EXPORT = ("devops invoke --area git --resource items --route-parameters project=Shop "
+              "repositoryId=api --query-parameters path=/ recursionLevel=full "
+              "versionDescriptor.version=%s versionDescriptor.versionType=commit "
+              "$format=zip download=true --accept-media-type application/zip --out-file"
+              % _SHA_B)
+
+
+def _tree(tmp_path, monkeypatch, archive, slug="acme/Shop/api"):
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_EXPORT: {"out_file": archive}})
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    why = []
+    return forge.tree_at(slug, _SHA_B, str(dest), str(tmp_path), why=why), dest, why, fakes
+
+
+def test_c6_azure_tree_is_the_zip_export_at_that_commit(tmp_path, monkeypatch):
+    need_90()
+    got, dest, why, fakes = _tree(tmp_path, monkeypatch, _zip(tmp_path, {
+        "README.md": "# api\n", "src/app.py": "print(1)\n"}))
+    assert got == os.path.realpath(str(dest)), why
+    assert (dest / "src" / "app.py").read_text() == "print(1)\n"
+    call = fakes.calls("az")[0]
+    assert " ".join(call).startswith(_AZ_EXPORT), call
+    assert call[call.index("--detect") + 1] == "false", call
+    out_file = call[call.index("--out-file") + 1]
+    assert not out_file.startswith(str(dest)), "the archive was written into its own tree"
+    assert not os.path.exists(out_file), "the archive was left behind"
+
+
+@pytest.mark.parametrize("member", ["../escaped.txt", "a/../../escaped.txt", "/tmp/escaped.txt"])
+def test_c6_a_zip_member_that_escapes_fails_before_anything_is_written(
+        tmp_path, monkeypatch, member):
+    need_90()
+    got, dest, why, _ = _tree(tmp_path, monkeypatch, _zip(tmp_path, {
+        "README.md": "# api\n", member: "owned\n"}))
+    assert got is forge.NO_VERDICT and why == [forge.ESCAPE], why
+    assert os.listdir(dest) == [], "something was written before the refusal"
+    assert not (tmp_path / "escaped.txt").exists()
+
+
+def test_c6_a_zip_link_is_never_unpacked(tmp_path, monkeypatch):
+    need_90()
+    got, dest, why, _ = _tree(tmp_path, monkeypatch, _zip(
+        tmp_path, {"README.md": "# api\n"}, links=[("passwd", "/etc/passwd")]))
+    assert got == os.path.realpath(str(dest)), why
+    assert sorted(os.listdir(dest)) == ["README.md"], os.listdir(dest)
+
+
+def test_c6_a_zip_declaring_more_than_the_cap_is_refused_unread(tmp_path, monkeypatch):
+    need_90()
+    # Small on disk, large unpacked: a bomb is refused by what it declares.
+    monkeypatch.setattr(forge, "MAX_TREE_BYTES", 1000)
+    archive = _zip(tmp_path, {"big.txt": "x" * 50000})
+    assert os.path.getsize(archive) < 1000
+    got, dest, why, _ = _tree(tmp_path, monkeypatch, archive)
+    assert got is forge.NO_VERDICT and "declares more than 1000" in why[0], why
+    assert os.listdir(dest) == [], os.listdir(dest)
+
+
+def test_c6_a_failing_zip_export_is_no_verdict(tmp_path, monkeypatch):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_EXPORT: {
+        "err": "ERROR: TF401175: no such version\n", "rc": 1}})
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    why = []
+    assert forge.tree_at("acme/Shop/api", _SHA_B, str(dest), why=why) is forge.NO_VERDICT
+    assert "TF401175" in why[0], why
+
+
+def _tar(tmp_path, entries):
+    import io
+    import tarfile
+    p = tmp_path / "export.tar.gz"
+    with tarfile.open(p, "w:gz") as tf:
+        for name, body, kind in entries:
+            info = tarfile.TarInfo(name)
+            if kind == "sym":
+                info.type, info.linkname = tarfile.SYMTYPE, body
+                tf.addfile(info)
+            else:
+                data = body.encode()
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+    return str(p)
+
+
+def _gh_tree(tmp_path, monkeypatch, archive):
+    FakeCLI(tmp_path, monkeypatch).add("gh", {})
+    # The fake answers text; a tarball is bytes, so this `gh` writes the file.
+    stub = tmp_path / "fakebin" / "gh"
+    stub.write_text("#!%s\nimport sys\nif sys.argv[1:] == ['api', 'repos/acme/api/tarball/%s']:\n"
+                    "    sys.stdout.buffer.write(open(%r, 'rb').read())\n"
+                    "else:\n    sys.exit(1)\n" % (sys.executable, _SHA_B, archive))
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    why = []
+    return forge.tree_at("acme/api", _SHA_B, str(dest), why=why), dest, why
+
+
+def test_c6_github_tree_is_the_tarball_at_that_commit_under_its_top(tmp_path, monkeypatch):
+    need_90()
+    got, dest, why = _gh_tree(tmp_path, monkeypatch, _tar(tmp_path, [
+        ("acme-api-bbb/README.md", "# api\n", "file"),
+        ("acme-api-bbb/link", "/etc/passwd", "sym")]))
+    assert got == os.path.join(os.path.realpath(str(dest)), "acme-api-bbb"), why
+    assert sorted(os.listdir(got)) == ["README.md"], os.listdir(got)
+
+
+def test_c6_github_tarball_goes_to_the_file_and_never_through_memory(tmp_path, monkeypatch):
+    need_90()
+    real, seen = subprocess.run, []
+
+    def spy(argv, *a, **kw):
+        if os.path.basename(argv[0]) == "gh" and "/tarball/" in " ".join(argv):
+            seen.append(kw)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(forge.subprocess, "run", spy)
+    got, _dest, why = _gh_tree(tmp_path, monkeypatch, _tar(tmp_path, [
+        ("acme-api-bbb/README.md", "# api\n", "file")]))
+    assert got is not forge.NO_VERDICT, why
+    assert len(seen) == 1, seen
+    assert not seen[0].get("capture_output"), seen[0]
+    assert hasattr(seen[0].get("stdout"), "write"), seen[0]
+
+
+def test_c6_an_empty_github_tarball_is_no_verdict(tmp_path, monkeypatch):
+    need_90()
+    empty = tmp_path / "empty.tar"
+    empty.write_bytes(b"")
+    got, _dest, why = _gh_tree(tmp_path, monkeypatch, str(empty))
+    assert got is forge.NO_VERDICT and why and "tarball" in why[0], why
+
+
+def test_c6_a_tar_member_that_escapes_fails_the_extraction(tmp_path, monkeypatch):
+    need_90()
+    got, dest, why = _gh_tree(tmp_path, monkeypatch, _tar(tmp_path, [
+        ("acme-api-bbb/README.md", "# api\n", "file"),
+        ("acme-api-bbb/../../escaped.txt", "owned\n", "file")]))
+    assert got is forge.NO_VERDICT and why == [forge.ESCAPE], why
+    assert os.listdir(dest) == [] and not (tmp_path / "escaped.txt").exists()
+
+
+@pytest.mark.parametrize("slug,sha", [("acme/Shop/api", "main"), ("acme/-x/api", _SHA_B),
+                                      ("acme", _SHA_B), ("acme/api", _SHA_B + "0")])
+def test_c6_a_tree_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, sha):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {}).add("gh", {})
+    assert forge.tree_at(slug, sha, str(tmp_path), why=[]) is forge.NO_VERDICT
+    assert fakes.calls("az") == [] and fakes.calls("gh") == []
+
+
+# One mutation of the #90 Azure paths each, named by its label (all on
+# forge.py but for the two that live in the family scripts).
+AZURE_90_PATHS = {
+    "daw/scripts/forge.py": [
+        "the default branch `az repos show` names", "`az repos list` without --detect false",
+        "a `repos list` entry with no name", "the zip export at the branch",
+        "a zip member that escapes", "a zip link", "the zip's declared-size cap"],
+    "daw/scripts/family_impact.py": ["a file read the forge could not make"],
+    "daw/scripts/family_catalog.py": ["the sweep's Azure listing"],
+}
+
+
+def test_c6_mutate_names_one_mutation_per_azure_path_of_90():
+    mut = _load("mutate_forge_90", "scripts/mutate.py")
+    for rel, paths in AZURE_90_PATHS.items():
+        labels = [label for label, apply in mut.MUTATIONS
+                  if getattr(apply, "probe", (None, None))[1] == rel
+                  and label.startswith("Azure DevOps")]
+        for path in paths:
+            hits = [label for label in labels if path in label]
+            assert len(hits) == 1, f"the Azure path {path!r} has {len(hits)} mutations: {hits}"
+
+
+def test_c6_an_azure_project_named_with_a_space_is_asked(tmp_path, monkeypatch):
+    # Azure DevOps names may hold spaces; az takes them as one argv element.
+    need_90()
+    routes = {k.replace("--project Shop", "--project My Shop"): v
+              for k, v in _az_head_routes().items()}
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", routes)
+    assert forge.head_at_default("acme/My Shop/api", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "trunk"}
+    assert fakes.calls("az")[0][fakes.calls("az")[0].index("--project") + 1] == "My Shop"
+
+
+def test_c6_github_lists_reads_and_exports_a_leading_dot_repository(tmp_path, monkeypatch):
+    # `.github` is a GitHub repository name most organisations hold: a forge
+    # that lists it must also be able to read it, never turn the sweep into
+    # NO_VERDICT for a name it listed itself (review of #178).
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api orgs/acme/repos --paginate --jq .[].name": {"out": ".github\napi\n"},
+        "api repos/acme/.github": {"out": json.dumps({"default_branch": "main"})},
+        "api repos/acme/.github/commits/main --jq .sha": {"out": _SHA_B + "\n"}}).add("az", {})
+    assert forge.repos_of("acme", str(tmp_path)) == [".github", "api"]
+    assert forge.head_at_default("acme/.github", str(tmp_path)) == \
+        {"sha": _SHA_B, "branch": "main"}
+    assert fakes.calls("az") == []
+
+
+@pytest.mark.parametrize("names", ["api\n..\n", "api\n.\n", "api\n-x\n", "api\na/b\n"],
+                         ids=["dotdot", "dot", "flag", "slash"])
+def test_c6_a_github_listing_with_a_name_it_cannot_hold_is_no_verdict(
+        tmp_path, monkeypatch, names):
+    need_90()
+    FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api orgs/acme/repos --paginate --jq .[].name": {"out": names}}).add("az", {})
+    why = []
+    assert forge.repos_of("acme", str(tmp_path), why=why) is forge.NO_VERDICT
+    assert why, why
+
+
+@pytest.mark.parametrize("slug", ["acme/..", "acme/.", ".x/api", "acme/-x"])
+def test_c6_a_github_slug_that_is_no_repository_asks_nothing(tmp_path, monkeypatch, slug):
+    need_90()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    assert forge.head_at_default(slug, str(tmp_path), why=[]) is forge.NO_VERDICT
+    assert forge.tree_at(slug, _SHA_B, str(tmp_path), why=[]) is forge.NO_VERDICT
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []

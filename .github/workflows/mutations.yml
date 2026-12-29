@@ -6,8 +6,10 @@ name: mutations
 # which is the only way to tell a passing suite from one that cannot go red.
 #
 # Not on every push to every branch: at nearly two hundred faults that is the
-# full suite two hundred times for a typo fix. On the pull request and in the
-# merge queue (narrowed to what the change touches), on main, and weekly.
+# full suite two hundred times for a typo fix. On the pull request (narrowed
+# to what the change touches), on main, and weekly. Not in the merge queue: a
+# group's pull request already ran it, and a second run of about 370 shards per
+# merge would hold the organisation's shared runners for nothing (#192).
 on:
   pull_request:
   push:
@@ -17,9 +19,6 @@ on:
     # catch a third party moving — it catches the runner image moving under us,
     # which has broken this suite before.
     - cron: "0 6 * * 1"
-  # The organisation's merge queue waits for these checks (#552).
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -59,9 +58,10 @@ jobs:
   # written here, in the matrix, the job's name and `--shard I/N`, and every
   # pull request that added enough faults had to edit this file — the one file
   # the autopilot cannot push — and two of them at once conflicted with main
-  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: about
-  # two minutes a suite run, a baseline per shard, a target time per shard for
-  # each job), always over the whole list, so a pull request's shards are
+  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: two
+  # minutes a run for `mutations`, the measured minutes of
+  # `scripts/kill_map_minutes.txt` for `kill-map`, a baseline per shard, a
+  # target time per shard for each job), always over the whole list, so a pull request's shards are
   # main's. Nothing here comes from the event: the values are integers printed
   # from the checked-out list.
   plan:
@@ -106,6 +106,12 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # The organisation's runners are shared by every repository: a run of
+      # about 370 shards once held 363 of them at once while other
+      # repositories' jobs waited in the queue (#192). 50 here and 100 in
+      # `kill-map` cap a run at 150 shards; no shard is dropped, so a run takes
+      # longer, about 2 h 20 min instead of one to one and a half hours.
+      max-parallel: 50
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}
     steps:
@@ -141,20 +147,13 @@ jobs:
       # the required checks keep their names and a docs-only change comes back
       # in seconds saying it injected nothing. On main and on the weekly
       # schedule there is no `--changed`, and that run is the coverage figure.
-      # The merge queue runs what the pull request ran, against the queue's
-      # base: the same narrowed set, not the coverage run.
+      # The merge queue does not run it: its pull request already did (#192).
       - run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/${{ github.base_ref }}"
-          elif [ "${{ github.event_name }}" = "merge_group" ]; then
-            base="${QUEUE_BASE#refs/heads/}"
-            git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/$base"
           else
             python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}
           fi
-        env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
       # Is tests/ itself steady under a shard's load? It failed now and then on
       # an unchanged tree, here, and passed minutes later (#139). 50 runs in
       # all, never 50 a shard: 5 in each of the first 10 shards, so each shard
@@ -202,14 +201,21 @@ jobs:
     name: which checks can never fail? (shard ${{ matrix.shard }})
     needs: [anchors, plan]
     runs-on: ubuntu-latest
-    # 75, same as the mutations job and by the same arithmetic. It sat at 45
-    # and nobody did the arithmetic, because the suite asked the question of
-    # the mutations job and of no other. The slowest shard took 38. At 893
-    # faults, 24 shards meant 39 runs a shard, about 78 minutes; `plan` now
-    # sizes a shard at about 66, thirty-two faults and a baseline.
+    # 75, same as the mutations job. It sat at 45 and nobody did the
+    # arithmetic, because the suite asked the question of the mutations job and
+    # of no other. The plan sized a shard with the mutations job's two minutes a
+    # run until every shard reached 75 (#181): a kill-map fault pays the whole
+    # suite. `plan` now reads the measured minutes a fault, with the run they
+    # came from, in `scripts/kill_map_minutes.txt`, keeps a shard at or under
+    # two thirds of this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal
+    # to it by a test), and the ledger job measures the figure again from the
+    # parts and names in its log every shard that took more (#181).
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # Shared runners, as in the mutations job (#192). 100, not 50: about 240
+      # shards of 44 minutes each would take about four hours at 50.
+      max-parallel: 100
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.kill-map-shards) }}
     steps:
@@ -273,12 +279,21 @@ jobs:
       # It is the idiom of SAST suppressions: it does not forbid, it makes you
       # say it.
       - run: python3 -m pip install --quiet pyyaml
-      - run: python3 scripts/kill_map_ledger.py --parts parts --ledger docs/CHECKS-THAT-CANNOT-FAIL.md
+      # `--run` also writes kill_map_minutes.txt, the minutes a fault measured
+      # over these parts, with this run's URL, and the log names every shard
+      # that took more than two thirds of its limit, without failing for it
+      # (#181). When the figure drifts, the file in this run's artifact is the
+      # one to commit to scripts/. The URL is built from this run's own context.
+      - run: |
+          python3 scripts/kill_map_ledger.py --parts parts --ledger docs/CHECKS-THAT-CANNOT-FAIL.md \
+                  --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kill-map-merged
-          path: kill-map-merged.json
+          path: |
+            kill-map-merged.json
+            kill_map_minutes.txt
 
   coverage:
     name: did every fault get injected?

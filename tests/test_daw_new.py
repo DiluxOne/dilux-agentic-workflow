@@ -131,10 +131,10 @@ def test_c1_the_next_counter_is_the_highest_plus_one(tmp_path, env):
         assert daw_new(repo, "--tier", "FEATURE", "--title", "x").returncode == 0
     r = daw_new(repo, "--tier", "QUICK-FIX", "--title", "a fix")
     assert r.returncode == 0, r.stderr
-    r = daw_new(repo, "--tier", "DISCOVERY", "--title", "a question")
+    r = daw_new(repo, "--tier", "FIX", "--title", "another fix")
     assert r.returncode == 0, r.stderr
-    assert records(origin) == ["daw/tickets/DISC-001.md", "daw/tickets/FEAT-001.md",
-                               "daw/tickets/FEAT-002.md", "daw/tickets/FIX-001.md"]
+    assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md",
+                               "daw/tickets/FIX-001.md", "daw/tickets/FIX-002.md"]
 
 
 def test_c1_the_number_keeps_its_digits_past_999(tmp_path, env):
@@ -393,7 +393,7 @@ def test_c5_issue_n_with_another_tier_is_refused_when_the_issue_has_a_ticket(
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
     r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
     assert r.returncode == 0, r.stderr
-    for tier in ("FIX", "QUICK-FIX", "DISCOVERY"):
+    for tier in ("FIX", "QUICK-FIX"):
         r = daw_new(repo, "--tier", tier, "--title", "x", "--issue", "123")
         assert r.returncode == 2, tier
         assert "issue 123 already has a record" in r.stderr and "FEAT-123.md" in r.stderr

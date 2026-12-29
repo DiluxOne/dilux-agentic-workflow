@@ -23,7 +23,7 @@
 # written portably instead, and the pinned total is what catches the next one.
 set -uo pipefail
 
-EXPECT_SKILLS=21
+EXPECT_SKILLS=22
 EXPECT_AGENTS=5
 EXPECT_RULES=14
 EXPECT_ADAPTERS=6
@@ -545,8 +545,9 @@ _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 # the shape this repository already named as not an answer: the coverage number
 # CI publishes was unobtainable, on the pull request that carried the growth,
 # and every check on the branch was green. The budget below is measured, not
-# guessed: a suite run costs about ninety seconds on a GitHub runner, and two
-# minutes is that with room. A shard also pays for one unmutated baseline.
+# guessed: `shard_plan`'s minutes a run for each job, two for `mutations` and
+# the measured figure of `scripts/kill_map_minutes.txt` for `kill-map` (#181).
+# A shard also pays for one unmutated baseline.
 import math
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
@@ -571,12 +572,15 @@ for _name, _job in sorted(_sharded.items()):
         "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
     _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
-    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards) + 1
-    assert _per_shard * 2 < _ceiling, (
-        "in `%s`, a shard runs %d suite runs (%d faults over %d shards, plus the baseline), "
+    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
+    # Each job's own estimate (#181): `kill-map` from its measured figure and
+    # the floor, `mutations` at its two minutes a run.
+    _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
+    assert _minutes < _ceiling, (
+        "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "
         "which is about %d minutes against a timeout of %d. It will be killed and reported as "
         "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                                         _shards, _per_shard * 2, _ceiling))
+                                                         _shards, _minutes, _ceiling))
 
 # And no job that measures the list may be conditional. `--cover` already refuses
 # a conditional `mutations` job — a job that does not run is not coverage — and
@@ -1745,9 +1749,24 @@ python3 "$TRC" --to IDLE --action "abandon: wrong classification" --graph "$G" >
   && ok "abandoning from PLAN stays ungated" || bad "abandoning was blocked"
 python3 "$TRC" --to IDLE --action "discarded" --graph "$G" >/dev/null 2>&1 \
   && bad "reached IDLE off-graph without declaring the abandon" || ok "an undeclared exit to IDLE is refused"
-# The tier built for exploring ideas has to let you drop one that did not hold up.
+# DISCOVERY takes no new ticket (#160): the refusal names what replaced it. A
+# ticket opened in it before still closes by its own rules, and has to let you
+# drop an idea that did not hold up: it is written here as that ticket's state.
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket"
+_disc="$(python3 "$TRC" --to DISCOVERY --action d --tier DISCOVERY --title "the fixture ticket" --graph "$G" 2>&1 >/dev/null)" || true
+case "$_disc" in
+  *"/daw-explore"*) ok "a new ticket entering DISCOVERY is refused, naming /daw-explore" ;;
+  *) bad "DISCOVERY still takes a new ticket, or its refusal does not name /daw-explore" ;;
+esac
+python3 - "$CLOSE" <<'PY'
+import json, sys
+p = f"{sys.argv[1]}/.daw-state.json"; s = json.load(open(p))
+last = s["history"][-1]
+s.update({"phase": "DISCOVERY", "tier": "DISCOVERY", "ticket": "T-1", "title": "the fixture ticket"})
+s["history"].append({"timestamp": last["timestamp"], "from": "CLASSIFY", "to": "DISCOVERY",
+                     "action": "d", "ticket": "T-1", "tier": "DISCOVERY"})
+json.dump(s, open(p, "w"))
+PY
 python3 "$TRC" --to IDLE --action done --graph "$G" >/dev/null 2>&1 \
   && bad "DISCOVERY closed without commit+pr" || ok "DISCOVERY closeout still needs commit+pr"
 python3 "$TRC" --to IDLE --action "abandon: the idea does not hold up" --graph "$G" >/dev/null 2>&1 \
@@ -12528,6 +12547,7 @@ CLAIMS = {
     "daw-family-impact":     ["family_impact.py", "impact-data-", "--validate", "Sin impacto"],
     "daw-family-status":     ["family_next.py", "origin/main", "update-row", "Never improvise"],
     "daw-eject":             [".daw/", "The repo wins", "CLAUDE_PLUGIN_ROOT"],
+    "daw-explore":           ["daw.py explore propose", "explore approve", "daw/tickets/notes/"],
     "daw-help":              ["/daw-status", "/daw-self-check"],
     "daw-init":              ["daw_init.py", "openspec init", "daw:declined init"],
     "daw-security-sast":     ["validate_sast.py", "docs/daw/security/sast-"],
@@ -13491,14 +13511,21 @@ for tier in g["tiers"]:
     for key in edges(tier):
         src, _, dst = key.partition("->")
         adj.setdefault(src, set()).add(dst)
+    # A retired tier (#160) has no way in, only its own edges out: a ticket
+    # opened in it before it was retired starts from its phases, and must
+    # still reach IDLE from every one of them.
+    own = [k for k in g["tiers"][tier] if "->" in k]
+    retired = (own and not g["tiers"][tier].get("extends")
+               and not any(k.startswith("CLASSIFY->") for k in own))
     # Forward: what can be reached from IDLE at all.
-    seen, stack = set(), ["IDLE"]
+    seen, stack = set(), (sorted({k.partition("->")[0] for k in own}) if retired else ["IDLE"])
     while stack:
         cur = stack.pop()
         if cur in seen:
             continue
         seen.add(cur)
-        stack.extend(adj.get(cur, ()))
+        if not (retired and cur == "IDLE"):     # at IDLE the old ticket has left the tier
+            stack.extend(adj.get(cur, ()))
     reachable = {p for p in seen if p != "IDLE"}
     assert reachable, f"{tier}: nothing is reachable from IDLE"
 

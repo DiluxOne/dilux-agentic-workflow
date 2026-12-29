@@ -24,9 +24,19 @@ nothing, it forces it to be said out loud.
 
     python3 scripts/kill_map_ledger.py --parts <dir> --ledger docs/CHECKS-THAT-CANNOT-FAIL.md
     python3 scripts/kill_map_ledger.py --parts <dir> --ledger <f> --write   # regenerate
+    python3 scripts/kill_map_ledger.py --parts <dir> --measure --run <url>  # the plan's figure
+
+Every run also names each shard that took more than two thirds of its limit,
+without failing for it (#181): the plan aims a shard at two thirds, so a shard
+past it says the measured figure has fallen behind the suite, before a shard
+reaches the limit and the ledger stops meaning anything. `--run` (the run the
+parts came from) writes `kill_map_minutes.txt` from the parts, the slowest
+minutes a fault over the shards, ready to commit to `scripts/` when it drifts.
 """
 import argparse
+import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -47,6 +57,84 @@ here why there is not one.
 A check that cannot fail reports green because it has no other thing to say.
 
 """
+
+
+MEASURED = "kill_map_minutes.txt"
+RUN_URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/\d+$")
+
+
+def _plan_constants():
+    """The kill-map job's limit and the fraction the plan aims at, from mutate.py: one source."""
+    spec = importlib.util.spec_from_file_location(
+        "daw_mutate_for_ledger", os.path.join(ROOT, "scripts", "mutate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.KILL_MAP_LIMIT_MINUTES, mod.WARN_FRACTION
+
+
+def read_parts(parts_dir):
+    """Every shard's part, as (shard name, the part's JSON), in file order."""
+    out = []
+    for name in sorted(f for f in os.listdir(parts_dir) if f.endswith(".json")):
+        with open(os.path.join(parts_dir, name), encoding="utf-8") as fh:
+            part = json.load(fh)
+        m = re.fullmatch(r"kill-map-(\d+)\.json", name)
+        out.append(("shard %s" % m.group(1) if m else name, part))
+    return out
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if value == value and value not in (float("inf"), float("-inf")) else None
+
+
+def slow_shards(parts, limit, fraction):
+    """Name every shard that took more than `fraction` of `limit` minutes. Never fails the run.
+
+    A part without a usable `seconds` is noted and skipped: the warning is a
+    warning, and it does not get to crash the comparison it rides along with.
+    """
+    threshold = limit * fraction
+    slow = []
+    for shard, part in parts:
+        seconds = _number(part.get("seconds")) if isinstance(part, dict) else None
+        if seconds is None:
+            print("note: %s records no `seconds`, so its time is not checked against the limit"
+                  % shard)
+            continue
+        if seconds / 60 > threshold:
+            slow.append((shard, seconds / 60))
+    for shard, minutes in slow:
+        line = ("%s took %.1f minutes, more than two thirds (%.0f) of its limit of %d minutes. "
+                "The plan's measured figure has fallen behind the suite: commit the "
+                "kill_map_minutes.txt this run measured." % (shard, minutes, threshold, limit))
+        print("::warning::" + line)
+        print(line)
+    return slow
+
+
+def measure(parts, run, margin=0.0):
+    """The text of kill_map_minutes.txt: the slowest minutes a fault over the parts, with the run."""
+    if not RUN_URL.match(run or ""):
+        raise SystemExit("kill_map_ledger: --run %r is not a run's URL "
+                         "(https://github.com/<owner>/<repo>/actions/runs/<id>)" % run)
+    figures = [f for f in (_number(p.get("minutes_per_fault")) for _, p in parts
+                           if isinstance(p, dict)) if f is not None and f > 0]
+    if not figures:
+        raise SystemExit("kill_map_ledger: no part records `minutes_per_fault`, so there is "
+                         "nothing to measure")
+    slowest = max(figures)
+    minutes = math.ceil(round(slowest * (1 + margin) * 10, 6)) / 10
+    note = ("# The minutes one fault (a whole `--no-fast` run of the suite) costs a kill-map "
+            "shard, at the shard's own concurrency.\n"
+            "# Written by `scripts/kill_map_ledger.py --measure --run <url>`: never edit it by "
+            "hand. `scripts/mutate.py` sizes the kill-map shards from it.\n"
+            "# The slowest of %d part(s): %.3f minutes a fault%s, rounded up to 0.1.\n"
+            % (len(figures), slowest,
+               ", plus a margin of %g%% for a sample smaller than a shard" % (margin * 100)
+               if margin else ""))
+    return note + "run %s\nminutes %.1f\n" % (run, minutes)
 
 
 def declared_bads(text):
@@ -189,9 +277,40 @@ def reasons_from(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--parts", required=True, help="directory holding the kill-map-*.json")
-    ap.add_argument("--ledger", required=True)
+    ap.add_argument("--ledger")
     ap.add_argument("--write", action="store_true", help="regenerate instead of comparing")
+    ap.add_argument("--run", help="the URL of the run the parts came from: also writes "
+                                  "%s, the plan's measured figure" % MEASURED)
+    ap.add_argument("--measure", action="store_true",
+                    help="only write %s (with --run), and compare nothing" % MEASURED)
+    ap.add_argument("--margin", type=float, default=0.0,
+                    help="with --run: add this fraction to the figure (a sample smaller than "
+                         "a shard), and say so in the file")
     args = ap.parse_args()
+    if args.measure and not args.run:
+        ap.error("--measure writes the figure with the run it came from: give --run <url>")
+    if not args.measure and not args.ledger:
+        ap.error("--ledger is required, unless --measure")
+    if not 0 <= args.margin <= 1:
+        ap.error("--margin is a fraction between 0 and 1")
+
+    parts = read_parts(args.parts) if os.path.isdir(args.parts) else []
+    slow_shards(parts, *_plan_constants())
+    if args.run:
+        try:
+            text = measure(parts, args.run, args.margin)
+        except SystemExit as exc:
+            if args.measure:
+                raise
+            # Riding along with the comparison, a measurement that cannot be
+            # taken is said and does not decide the comparison's result.
+            print("::warning::%s" % exc)
+        else:
+            with open(MEASURED, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            print("wrote %s:\n%s" % (MEASURED, text))
+    if args.measure:
+        return 0
 
     suite = open(SUITE, encoding="utf-8").read()
     declared = declared_bads(suite)

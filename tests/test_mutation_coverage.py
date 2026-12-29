@@ -387,3 +387,42 @@ def test_111_the_worker_tests_reach_no_real_forge_and_no_model():
     assert "FakeCLI(tmp_path, monkeypatch)" in src
     assert '"init", "-q", "--bare"' in src, "the push goes to a local bare repository"
     assert not re.search("|".join(("ANTHROPIC" + "_API_KEY", "OPENAI" + "_API_KEY")), src)
+
+
+# #160 C7: each rule of `/daw-explore` and of the DISCOVERY tier's retirement
+# has a fault the suite catches, and its tests run on local bare repositories
+# with no forge, no network and no paid model.
+RULES_160 = (
+    "daw new lets a new ticket into DISCOVERY",
+    "the validator lets a new ticket enter DISCOVERY",
+    "the graph has an edge into DISCOVERY again",
+    "the notes are not written in the record's commit",
+    "the registry listing counts the notes as records",
+    "daw explore writes a proposal inside a ticket",
+    "daw explore approve creates every proposed ticket, not only the approved ones",
+    "an empty daw explore approve creates every proposed ticket",
+    "daw new takes its notes through a symlink",
+    "daw new pushes notes read from outside the checkout",
+    "daw new pushes notes read from the repository's .git directory",
+    "daw new pushes notes read from a gitignored file",
+    "an unexpected error mid approve loses the marks of the tickets created before it",
+    "a rerun of daw explore approve opens a second issue for the same ticket",
+    "an open DISCOVERY ticket can no longer close",
+    "the DISCOVERY refusal blocks the resume of a paused ticket",
+    "DISCOVERY closes with no commit and no pull request",
+)
+
+
+def test_160_every_rule_of_daw_explore_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_160 if r not in listed]
+    assert not missing, "rules of #160 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_160_the_explore_tests_reach_no_forge_and_no_model():
+    src = _source("test_daw_explore.py")
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex)["']""", src)
+    assert '"init", "-q", "--bare"' in src, "every test pushes to a bare origin of its own"
+    assert not re.search("|".join(("ANTHROPIC" + "_API_KEY", "OPENAI" + "_API_KEY")), src)

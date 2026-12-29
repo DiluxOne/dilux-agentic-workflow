@@ -28,8 +28,11 @@ The canonical tables — every phase, every tier, every gate — are in
 
 Fixing a typo cannot cost you a PRD. A process that expensive is a process people quietly stop
 using. So CLASSIFY assigns a tier, and the tier picks the pipeline: a question gets an answer, a
-ten-line fix gets a short lane with no PLAN and no VERIFY, a defect or a feature gets the full run,
-and DISCOVERY thinks an idea through without touching your source.
+ten-line fix gets a short lane with no PLAN and no VERIFY, and a defect or a feature gets the full
+run. An idea that is not yet a change gets no tier at all: `/daw-explore` thinks it through without
+touching your source or the state, and creates only the tickets you approve, each with notes its
+DEFINE starts from. (It replaced the DISCOVERY tier; a DISCOVERY ticket opened before goes on and
+closes by its own rules.)
 
 The short lane has a guard of its own: a hook stops it the moment the change reaches a sensitive path
 or grows past ten lines, and tells you to reclassify.
@@ -194,7 +197,16 @@ journal.
 
 **The hooks** refuse a transition or a release by a session that is not the owner, with the
 remedies: wait, ask the owner, or take it over once it is orphaned. `daw.py release <ID> --session <S>`, a
-pause and the closeout clear `owner` and delete the heartbeat ref. Settings and what origin must
+pause and the closeout clear `owner` and delete the heartbeat ref.
+
+**The helper checks too.** The hooks guess the ticket and the write from the text of a shell
+line, and a second clone without hooks has none, so `transition.py --write` checks the owner
+itself: it reads `owner` from origin's branch and, on a ticket somebody owns, refuses a write
+that names no `--session` or another session than the owner, before any file, commit or push. A
+ticket nobody owns needs no session. A session id is a label, not a secret: this keeps two
+cooperating sessions from colliding, it does not authenticate anyone. Under the hooks the
+`--session` a command names must be the event's own session; without them, whoever runs the
+command chooses to act as that session, as with `daw release --session`. Settings and what origin must
 accept: [`docs/INSTALL.md`](INSTALL.md#tickets-on-origin-the-push-the-heartbeat-and-the-lease).
 
 ## Where the time went

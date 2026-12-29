@@ -625,7 +625,8 @@ def test_c8_a_pause_releases_the_ticket(tmp_path, env):
     origin, a, _ = two_machines(tmp_path)
     live(a, "session-a")
     daw_lease.take(str(a), TICKET, "session-a", proc=Procs(), host="host-a", spawn=None)
-    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write")
+    r = transition(a, "--to", "IDLE", "--action", "pause: later", "--write",
+                   "--session", "session-a")
     assert r.returncode == 0, r.stderr
     state = origin_state(origin)
     assert state["phase"] == "IDLE" and state["owner"] is None
@@ -640,18 +641,23 @@ def test_c8_the_closeout_after_the_pull_request_releases_with_one_commit(tmp_pat
     assert r.returncode == 0, r.stderr
     (a / ".daw-work").mkdir(exist_ok=True)
     (a / ".daw-work" / "context-check-DISC-001.md").write_text("Nothing to report.\n")
-    r = transition(a, "--to", "DISCOVERY", "--tier", "DISCOVERY", "--ticket", "DISC-001",
-                   "--title", "t", "--branch-name", "market-research",
-                   "--action", "classified: a discovery", "--write")
+    # Opened as the method did before #160: no new ticket enters DISCOVERY now.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from legacy_discovery import legacy_transition
+    r = legacy_transition(tmp_path, a, "--to", "DISCOVERY", "--tier", "DISCOVERY",
+                          "--ticket", "DISC-001", "--title", "t",
+                          "--branch-name", "market-research",
+                          "--action", "classified: a discovery", "--write")
     assert r.returncode == 0, r.stderr
     branch = "discovery/DISC-001-market-research"
     live(a, "session-a")
     daw_lease.take(str(a), "DISC-001", "session-a", proc=Procs(), host="host-a", spawn=None)
     for args in (("--claim", "commit"), ("--claim", "pr")):
-        r = transition(a, *args, "--write")
+        r = transition(a, *args, "--write", "--session", "session-a")
         assert r.returncode == 0, r.stderr
     head = git(a, "rev-parse", "HEAD")
-    r = transition(a, "--to", "IDLE", "--action", "done: the discovery closed", "--write")
+    r = transition(a, "--to", "IDLE", "--action", "done: the discovery closed", "--write",
+                   "--session", "session-a")
     assert r.returncode == 0, r.stderr
     # One commit on top of the head the reviewers saw: the owner, and only it.
     assert git(a, "rev-parse", "HEAD~1") == head
