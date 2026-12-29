@@ -30,6 +30,10 @@
     "issue": {
       "description": "The issue or work item the ID's number is, under `tickets.id-source: issue`.",
       "type": "string"
+    },
+    "autonomy": {
+      "description": "The autonomy a person chose with `daw new --autonomy` (#112): CLASSIFY takes it as theirs instead of asking again. A run never writes it.",
+      "enum": ["step-by-step", "autopilot"]
     }
   }
 }

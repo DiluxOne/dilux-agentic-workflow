@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.14.0
+version: 2.15.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -218,6 +218,13 @@ exact proposal (an approval of one question never passes another), as it takes t
 **`daw unpark` is a person's command, never yours:** the hook refuses it in the agent's shell,
 because an approval the agent could give itself is no approval. Say what is parked, and end the
 turn.
+
+**Under `daw run` (#112), every approval is a park.** A headless run's prompt is no person's turn,
+so under `step-by-step` the next arrow, a commit and the merge are asked with
+`python3 .daw/scripts/daw.py park <ID> --approval arrow|commit|merge` (a commit's or a merge's
+proposal written first, as in a session), and the run ends there. `daw unpark <ID> --approve`, run
+by the person, writes the turn and the seal those gates read; the next run goes on. Under
+`autopilot` only the go-back and the merge wait. A run never chooses or changes `autonomy`.
 
 **`parked` is written by `daw park` and `daw unpark` alone.** A write of the state that clears,
 sets or changes it is refused, in-phase or not: the answer has to be journaled. A pause keeps it

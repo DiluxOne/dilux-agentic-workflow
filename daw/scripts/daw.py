@@ -6,14 +6,17 @@
     python3 .daw/scripts/daw.py test red|green <BLOCK> [--repo .]
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
+    python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE] [--repo .]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
+                                    [--autonomy step-by-step|autopilot] [--repo .]
     python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
                                      [--tier T] [--json] [--repos A,B,C] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
     python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
-    python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back) [--repo .]
+    python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
+                                               | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
     python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
 
@@ -84,10 +87,19 @@ repositories' own registries. It only reads; `daw_list.py` holds it, and docs/TI
 says what each column means. Exit: 0 = printed · 2 = the registry cannot be
 read (the reason on stderr).
 
+`run` (#112) takes a ticket, runs its phases headless with the tool `--tool`
+or `run.tool` names, one fixed prompt per phase, and releases it at the end;
+every run is an `attempt` in the ticket's journal, and a park, a limit, a
+failure, a lost reservation or `.daw-stop` ends it. The rules are
+`daw_run.py`'s, and docs/HEADLESS.md says what a run may do. Exit: 0 = the
+run ended (how, and any park, on stdout and stderr) · 1 = a park the run
+needed (an approval, a credential found, a time-out) did not land, and the
+ticket is not parked · 2 = refused before any tool started.
+
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md). The later roadmap commands (`run`,
-`worker`) are subparsers of this same entry point, on the shape
-`ticket_worktree.py` uses.
+recorded (docs/MEASURING.md), and each headless run under "Runs". The later
+roadmap command (`worker`) is a subparser of this same entry point, on the
+shape `ticket_worktree.py` uses.
 
 **The report only reads.** It opens the ticket's state and `.daw-journal.jsonl`,
 never writes either, and the ticket id is matched as a string against records,
@@ -370,7 +382,25 @@ def build(repo, ticket):
             "totals": totals, "retries": {"backward_edges": backward, "spent": spent,
                                           "total": backward + spent},
             "models": NOT_MEASURED if "model" in not_measured else models,
-            "not_measured": not_measured, "untimed": untimed}
+            "not_measured": not_measured, "untimed": untimed,
+            "runs": runs_of(journal, ticket)}
+
+
+def runs_of(journal, ticket):
+    """Each headless run of the ticket (`daw run`, #112), oldest first: the
+    `attempt` records of scope `run`, with the phases, outcome and duration."""
+    out = []
+    for r in journal:
+        if r.get("record") != "attempt" or r.get("scope") != "run":
+            continue
+        if r.get("ticket") not in (None, ticket):
+            continue
+        secs = r.get("seconds")
+        out.append({"phase_before": r.get("phase_before"), "phase_after": r.get("phase_after"),
+                    "outcome": r.get("outcome"),
+                    "seconds": secs if isinstance(secs, int) and not isinstance(secs, bool)
+                    else None, "at": r.get("at")})
+    return out
 
 
 # ── Printing ─────────────────────────────────────────────────────────────────
@@ -413,6 +443,13 @@ def render(rep):
     lines.append("%d records untimed, left out" % rep["untimed"])
     models = rep["models"]
     lines.append("model: " + (models if isinstance(models, str) else ", ".join(models)))
+    if rep.get("runs"):
+        lines += ["", "Runs"]
+        for n, r in enumerate(rep["runs"], 1):
+            lines.append("  %d. %s → %s  %s  %s" % (
+                n, r.get("phase_before") or "?", r.get("phase_after") or "?",
+                r.get("outcome") or "?", dur(r["seconds"]) if r.get("seconds") is not None
+                else "untimed"))
     if rep.get("parked"):
         detail = rep["parked"].get("detail")
         lines.append("parked: %s%s" % (rep["parked"].get("reason"),
@@ -472,6 +509,29 @@ def lease(args):
     return 0
 
 
+def running(args):
+    """`daw run`: the rules are `daw_run`'s (#112)."""
+    sys.path.insert(0, _HERE)
+    import daw_run
+    import daw_state
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        said = daw_run.run(root, args.ticket, tool=args.tool, until=args.until)
+    except daw_run.Refused as why:
+        print("daw run: %s" % why, file=sys.stderr)
+        return 2
+    except daw_run.NotParked as why:
+        print("daw run: %s" % why, file=sys.stderr)
+        return 1
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw run: could not finish (%s: %s); check the ticket's state on origin before "
+              "going on." % (type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    print(said)
+    return 0
+
+
 def parking(args):
     """`daw park` and `daw unpark`: the rules are `daw_park`'s (#109)."""
     sys.path.insert(0, _HERE)
@@ -483,6 +543,8 @@ def parking(args):
         if args.cmd == "park":
             if args.go_back:
                 said = daw_park.park_go_back(root, args.ticket)
+            elif args.approval:
+                said = daw_park.park_approval(root, args.ticket, args.approval)
             else:
                 question = daw_park._clean(args.question)
                 if not question:
@@ -532,6 +594,13 @@ def main(argv=None):
     release.add_argument("--session", required=True,
                          help="this session's id: a ticket another session owns is refused")
     release.add_argument("--repo", default=".")
+    runp = sub.add_parser("run", help="take a ticket, run its phases headless, release it (#112)")
+    runp.add_argument("ticket")
+    runp.add_argument("--tool", default=None,
+                      help="the adapter to start (default: run.tool, one of run.tools)")
+    runp.add_argument("--until", default=None, metavar="PHASE",
+                      help="stop once the ticket reaches this phase")
+    runp.add_argument("--repo", default=".")
     check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
     check.add_argument("--branch", default=None,
                        help="the pull request's branch (default: the current branch); CI "
@@ -550,6 +619,8 @@ def main(argv=None):
     new.add_argument("--notes", default=None,
                      help="a file of notes (from /daw-explore), inside this checkout, written "
                           "beside the record, in its own commit")
+    new.add_argument("--autonomy", default=None, choices=("step-by-step", "autopilot"),
+                     help="the person's choice of autonomy, recorded for CLASSIFY (#112)")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
     listing = sub.add_parser("list", help="every ticket of the workspace, one row per part, "
                                           "read from origin (#108)")
@@ -588,6 +659,8 @@ def main(argv=None):
     why = park.add_mutually_exclusive_group(required=True)
     why.add_argument("--question", default=None,
                      help="the question a person must answer before the ticket goes on")
+    why.add_argument("--approval", default=None, choices=("arrow", "commit", "merge"),
+                     help="ask a person to approve the next arrow, the commit or the merge (#112)")
     why.add_argument("--go-back", action="store_true",
                      help="the go-back proposal in .daw-work/goback-proposal.txt waits on "
                           "its approval")
@@ -596,7 +669,8 @@ def main(argv=None):
     unpark.add_argument("ticket")
     how = unpark.add_mutually_exclusive_group(required=True)
     how.add_argument("--answer", default=None, help="the answer, journaled for the next run")
-    how.add_argument("--approve", action="store_true", help="approve the parked go-back")
+    how.add_argument("--approve", action="store_true",
+                     help="approve the parked go-back, arrow, commit or merge")
     unpark.add_argument("--repo", default=".")
     explore = sub.add_parser("explore", help="the rules of /daw-explore: propose tickets, "
                                              "approve some or none (#160)")
@@ -623,6 +697,8 @@ def main(argv=None):
         return parking(args)
     if args.cmd in ("take", "release"):
         return lease(args)
+    if args.cmd == "run":
+        return running(args)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
         import daw_verify  # same directory
@@ -633,7 +709,7 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue,
-                                    notes_file=args.notes)
+                                    notes_file=args.notes, autonomy=args.autonomy)
     if args.cmd == "notes":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory

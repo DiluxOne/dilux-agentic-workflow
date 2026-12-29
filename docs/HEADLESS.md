@@ -1,6 +1,6 @@
 # Running a tool without a person
 
-A run (`daw run` and `daw worker`, which come in later versions) starts an agent tool with no
+A run (`daw run`, and `daw worker` in a later version) starts an agent tool with no
 person at the keyboard. How each tool does that, and whether DAW's hooks load when it does, is the
 `headless` profile in the tool's `adapters/<tool>/adapter.json` (the fields are in
 [adapter.schema.md](../adapters/adapter.schema.md)). `daw/scripts/headless.py` starts a run from it,
@@ -46,5 +46,54 @@ there would be an agent nothing judges.
   group, then `SIGKILL` (`taskkill /T /F` on Windows).
 
 The outcome is `complete` when the ticket's history grew during the run, `no_progress` when the
-tool exited 0 without a transition, `timed_out`, `failed` with the exit code, or `refused` with the
-reason.
+tool exited 0 without a transition, `timed_out`, `failed` with the exit code, `stopped` when it was
+asked to stop, or `refused` with the reason.
+
+## `daw run`
+
+    python3 .daw/scripts/daw.py run <ID> [--tool <adapter>] [--until <PHASE>] [--repo .]
+
+`daw run` takes a ticket, runs its phases one after the other, and releases it at the end
+(`daw/scripts/daw_run.py`).
+
+- **The tool** is `--tool`, else `run.tool` (organization, repository or user; default `claude`),
+  and must be one of the organization's `run.tools` (default: the six adapters). A tool whose hooks
+  do not load headless, or `run.full-access` without `DAW_ISOLATED=1`, is refused before anything
+  is taken.
+- **The reservation.** The run is a session of its own (`run-<host>-<pid>-…`) and takes the ticket
+  as `daw take` does. A ticket another live session owns is refused, naming the owner, and no tool
+  starts. A ticket nobody classified (IDLE or CLASSIFY) is refused: autonomy is chosen there by a
+  person (or with `daw new --autonomy`), never by a run.
+- **Each phase** gets a short fixed prompt, built in code: the ticket, the phase, the phase's rule
+  file (`daw/rules/<phase>.instructions.md`) and how to ask for an approval. Nothing in it comes from
+  the model or from the ticket's text. The tool's output is captured and written, redacted, to
+  `.daw-work/runs/<ID>-<n>.log`.
+- **Each run is journaled**: an `attempt` record of scope `run`, with the phases before and after,
+  the outcome and the seconds. `daw report <ID>` lists them under "Runs" (and `--json` under
+  `runs`). A run that moved nothing parks `no-progress`, a failed one `error`, a stopped one
+  `stopped`, and the runs' minutes park `time-limit` at `limits.ticket-minutes`.
+- **Approvals.** Under `step-by-step`, every arrow, every commit and the merge wait for a person:
+  the tool asks with `daw park <ID> --approval arrow|commit|merge`, and the runner itself parks
+  `approval` after an arrow, before the next phase. The park's `needs` names the person who started
+  the run (`DAW_RUN_BY`). Under `autopilot` the arrows do not park; the go-back and the merge still
+  do, because their gates need a person's seal. `daw unpark <ID> --approve`, in the person's own
+  terminal, records the approval and writes the person's turn the gates read, in the ticket's
+  checkout: the turn counter goes up by one, and a commit's, a merge's or a go-back's seal is
+  written only while its proposal still has the digest its park recorded. The next `daw run` goes
+  on from there.
+  A commit or merge proposal longer than the park's detail can show (500 characters with its
+  `approve the …:` prefix) is refused by `daw park --approval`: the seal covers the whole
+  proposal, so the person is shown all of it. A park the runner needs that does not land (its
+  push refused, for example) ends the run with exit 1, saying the ticket is not parked, never as
+  if it were.
+- **Stops.** A park, a limit, `timed_out`, `failed`, a lost reservation or a stop file end the run
+  and release the reservation, with the reason in `parked`. The stop file is `.daw-stop` at the
+  repository root: it is checked before each phase and every 2 seconds while the tool runs, and
+  stops the tool's whole process group (`stopped`). Whether the reservation is still this run's is
+  checked before each phase and at most every 30 seconds during one (it fetches): a ticket another
+  session took over stops the run, which then writes nothing more and releases nothing, and only
+  stops its own heartbeat (`lost-reservation` when the reservation was released instead).
+- **Credentials.** Every text the run writes goes through the redaction of
+  [worker.md](worker.md#credentials): the tool's output, every park's detail, every journal record,
+  and the files the run changed. When something was replaced, the ticket is parked `error`, naming
+  the variable and where it was found (the stream or the file), never the value.

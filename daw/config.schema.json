@@ -238,10 +238,10 @@
       }
     },
     "run": {
-      "description": "How a run (`daw run` and `daw worker`, which come in later versions) starts the tool it runs.",
+      "description": "How a run (`daw run`, and `daw worker` in a later version) starts the tool it runs.",
       "type": "object",
       "additionalProperties": false,
-      "x-daw-levels": ["organization", "repository"],
+      "x-daw-levels": ["organization", "repository", "user"],
       "x-daw-merge": "own",
       "properties": {
         "timeout-minutes": {
@@ -258,6 +258,22 @@
           "default": false,
           "x-daw-levels": ["organization"],
           "x-daw-merge": "fixed"
+        },
+        "tools": {
+          "description": "The adapters a run may start (`daw run`, docs/HEADLESS.md). Only the organization sets it, and `run.tool` is one of them.",
+          "type": "array",
+          "items": {"type": "string"},
+          "default": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"],
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        },
+        "tool": {
+          "description": "The adapter `daw run` starts when `--tool` names none. A repository or a person picks another among the organization's `run.tools` (`allowed-in`).",
+          "type": "string",
+          "default": "claude",
+          "x-daw-levels": ["organization", "repository", "user"],
+          "x-daw-merge": "allowed-in",
+          "x-daw-allowed-in": "tools"
         }
       }
     }

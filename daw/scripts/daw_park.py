@@ -287,7 +287,7 @@ def remedy(ticket, parked):
     reason = parked.get("reason")
     if reason == "corrupt-state":
         return "The state must be restored by a person before anything moves."
-    if reason == "go-back":
+    if reason in ("go-back", "approval"):
         how = "daw unpark %s --approve" % ticket
     else:
         how = 'daw unpark %s --answer "…"' % ticket
@@ -365,7 +365,7 @@ def _record_row(root, ticket, reason, err=None):
 
 
 def park(root, ticket, reason, detail, by=None, needs=None, now=None, digest=None,
-         record_row=True):
+         record_row=True, approval=None):
     """Park the ticket: `parked` and a `park` record, committed and pushed.
     Returns the sentence to print; raises Refused."""
     if reason not in REASONS or reason == "corrupt-state":
@@ -378,6 +378,8 @@ def park(root, ticket, reason, detail, by=None, needs=None, now=None, digest=Non
            "needs": parked["needs"], "by": parked["by"], "at": at}
     if digest:
         rec["digest"] = digest
+    if approval:
+        rec["approval"] = approval
 
     def change(wt):
         saved = [_journal_saved(wt, ticket, rec)]
@@ -399,8 +401,10 @@ def _last_park(root, ticket):
 
 
 def unpark(root, ticket, answer=None, approve=False, by=None, now=None, record_row=True):
-    """Clear `parked`, journaling the answer (or the approval of a go-back).
-    Returns the sentence to print; raises Refused."""
+    """Clear `parked`, journaling the answer (or the approval of a go-back or
+    of a run's step). An approval is also the person's turn the gates expect
+    (`persons_turn`), journaled as a `turn` record naming them. Returns the
+    sentence to print; raises Refused."""
     if bool(answer) == bool(approve):
         raise Refused("give the answer (--answer \"…\") or, for a go-back, --approve: one of them")
     by = by or daw_receipt.author(root)
@@ -419,19 +423,29 @@ def unpark(root, ticket, answer=None, approve=False, by=None, now=None, record_r
         holder["parked"] = parked
         rec = {"record": "answer", "ticket": ticket, "reason": parked.get("reason"),
                "by": _clean(by, 200), "at": at}
+        saved = []
         if approve:
             rec["approved"] = True
-            park_rec = _last_park(wt, ticket)
-            if park_rec and park_rec.get("digest"):
+            park_rec = _last_park(wt, ticket) or {}
+            if park_rec.get("digest"):
                 rec["digest"] = park_rec["digest"]
+            what = park_rec.get("approval") or (
+                "go-back" if parked.get("reason") == "go-back" else "arrow")
+            holder["turn"] = (what, park_rec.get("digest"))
         else:
             rec["answer"] = _clean(answer, 2000)
         rec["asked"] = _clean(parked.get("detail"))
-        saved = [_journal_saved(wt, ticket, rec)]
+        saved.append(_journal_saved(wt, ticket, rec))
+        if approve:
+            saved.append(_journal_saved(wt, ticket, {
+                "record": "turn", "ticket": ticket, "by": _clean(by, 200),
+                "approved": holder["turn"][0], "at": at}))
         saved.append(_set_parked(wt, ticket, None))
         return saved
 
     wt = _save(root, ticket, change, "\U0001f527 chore(daw): unpark %s" % ticket)
+    if "turn" in holder:
+        persons_turn(wt, *holder["turn"])
     if record_row:
         _record_row(wt, ticket, None)
     parked = holder.get("parked") or {}
@@ -474,6 +488,89 @@ def park_go_back(root, ticket, by=None, role=None):
         raise Refused("the go-back proposal at %s is empty" % GOBACK)
     return park(root, ticket, "go-back", text.strip(), by=by,
                 needs=needs_for("go-back", role), digest=proposal_digest(text))
+
+
+# What each approval approves: the proposal the model wrote, and the seal the
+# gate reads (hook-gate.py's `_paths`, `_merge_paths`, `_goback_paths`). An
+# arrow has no proposal: its approval is the turn alone.
+PROPOSALS = {"commit": (os.path.join(".daw-work", "commit-message.txt"),
+                        os.path.join(".daw-sessions", "commit-seen")),
+             "merge": (os.path.join(".daw-work", "merge-proposal.txt"),
+                       os.path.join(".daw-sessions", "merge-seen")),
+             "go-back": (GOBACK, os.path.join(".daw-sessions", "goback-seen"))}
+APPROVALS = ("arrow", "commit", "merge")
+TURN = os.path.join(".daw-sessions", "turn")
+
+
+def park_approval(root, ticket, what, by=None, role=None, env=None):
+    """`daw park <ID> --approval arrow|commit|merge` (#112): a run asks a
+    person for the step only their turn allows. A commit or a merge parks
+    with its proposal as the detail and its digest, which `unpark --approve`
+    seals only while the proposal still has it. `needs` is the edge's role,
+    else the person who started the run (`DAW_RUN_BY`)."""
+    if what not in APPROVALS:
+        raise Refused("--approval takes %s, not %r" % (", ".join(APPROVALS), what))
+    env = os.environ if env is None else env
+    needs = needs_for("approval", role or env.get("DAW_RUN_BY"))
+    if what == "arrow":
+        st = daw_state.load(daw_state.ticket_path(root, ticket)) if \
+            os.path.isfile(daw_state.ticket_path(root, ticket)) else {}
+        return park(root, ticket, "approval", "approve the next arrow of %s, from %s"
+                    % (ticket, (st or {}).get("phase") or "its phase"), by=by, needs=needs,
+                    approval=what)
+    rel = PROPOSALS[what][0]
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        raise Refused("there is no %s proposal at %s: write it first, as it will be used"
+                      % (what, rel))
+    if not text.strip():
+        raise Refused("the %s proposal at %s is empty" % (what, rel))
+    # The digest seals the whole proposal, so the person must be shown all of
+    # it: a detail `_clean` would cut is refused, never approved half-read.
+    head = "approve the %s: " % what
+    if len(head) + len(text.strip()) > DETAIL_MAX:
+        raise Refused("the %s proposal at %s is %d characters, and an approval shows at most "
+                      "%d: shorten it, or ask for this %s in a session with a person"
+                      % (what, rel, len(text.strip()), DETAIL_MAX - len(head), what))
+    return park(root, ticket, "approval", head + text.strip(), by=by,
+                needs=needs, digest=proposal_digest(text), approval=what)
+
+
+def persons_turn(wt, what, digest):
+    """What a person's turn leaves for the gates, written by `unpark
+    --approve` in the ticket's checkout, as the turn hook writes it in a
+    session: the turn counter goes up by one, and the proposal's seal is
+    written only while the proposal on disk has the digest the park recorded.
+    Never fails the unpark: what it cannot write, the gate still refuses."""
+    try:
+        path = os.path.join(wt, TURN)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                n = int(fh.read().strip())
+        except (OSError, ValueError):
+            n = 0
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(str(n + 1))
+    except OSError:
+        pass
+    if what not in PROPOSALS or not digest:
+        return
+    proposal, seal = (os.path.join(wt, p) for p in PROPOSALS[what])
+    try:
+        with open(proposal, encoding="utf-8") as fh:
+            now = proposal_digest(fh.read())
+    except OSError:
+        return
+    if now != digest:
+        return
+    try:
+        with open(seal, "w", encoding="utf-8") as fh:
+            fh.write(digest)
+    except OSError:
+        pass
 
 
 def proposal_digest(text):

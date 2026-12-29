@@ -21,8 +21,9 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5},
            # #109's limits, where a ticket parks on its own.
            "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
-# The default #111 added (`run.full-access`): `load` carries it.
-RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20}}
+# The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
+RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
+                        "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
 SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "tickets.heartbeat-minutes": {"value": 5, "level": "default"},
          "tickets.lease-minutes": {"value": 30, "level": "default"},
@@ -37,6 +38,9 @@ FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json"
 # The defaults #105 added (`verify.*`): `load` and `config show` carry them.
 VERIFY_DEFAULTS = {"verify": {"allow-no-ticket": False, "allow-legacy": True}}
 SHOWN_DEFAULTS = {"run.full-access": {"value": False, "level": "default"},
+                  "run.tool": {"value": "claude", "level": "default"},
+                  "run.tools": {"value": ["claude", "codex", "copilot", "cursor", "gemini",
+                                          "opencode"], "level": "default"},
                   "verify.allow-legacy": {"value": True, "level": "default"},
                   "verify.allow-no-ticket": {"value": False, "level": "default"}}
 
@@ -531,7 +535,9 @@ def test_config_show_prints_lines_and_defaults(repo, home):
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "\n".join(
         ["forge: github  (organization)"]
-        + sorted(["run.full-access: false  (default)"]
+        + sorted(["run.full-access: false  (default)", "run.tool: claude  (default)",
+                  'run.tools: ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]'
+                  "  (default)"]
                  + ["%s: %s  (default)" % (k, v["value"]) for k, v in SHOWN.items()])
         + ["verify.allow-legacy: true  (default)", "verify.allow-no-ticket: false  (default)"])
     out = daw(home, "config", "show", "--json", "--repo", str(repo), "--workspace", str(repo))

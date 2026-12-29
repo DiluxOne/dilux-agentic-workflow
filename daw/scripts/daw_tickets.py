@@ -88,7 +88,10 @@ _SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
-           ("Issue", "issue"))
+           ("Issue", "issue"), ("Autonomy", "autonomy"))
+# What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
+# then takes instead of asking again.
+AUTONOMIES = ("step-by-step", "autopilot")
 # What a push refused because the tip moved under it says: a retry rebuilds on
 # the new tip. Anything else is a refusal a retry cannot change.
 _MOVED = ("fetch first", "non-fast-forward", "stale info", "failed to update ref",
@@ -301,6 +304,8 @@ def render(rec, where="the record"):
               "created-by": rec.get("created-by"), "created": rec.get("created")}
     if rec.get("issue") is not None:
         header["issue"] = rec["issue"]
+    if rec.get("autonomy") is not None:
+        header["autonomy"] = rec["autonomy"]
     _check_header(header, where)
     _check_id(header["id"], header["tier"], where)
     why = title_problem(header["title"])
@@ -709,13 +714,15 @@ def repo_name(root):
     return name
 
 
-def _record(root, ticket, tier, title, issue_url, author):
+def _record(root, ticket, tier, title, issue_url, author, autonomy=None):
     import daw_receipt
     rec = {"id": ticket, "title": title, "tier": tier, "created-by": author,
            "created": daw_receipt.now_iso(),
            "parts": [{"repo": repo_name(root), "depends": [], "status": "active"}]}
     if issue_url:
         rec["issue"] = issue_url
+    if autonomy:
+        rec["autonomy"] = autonomy
     return rec
 
 
@@ -745,7 +752,7 @@ def _opened_but(opened, why, tier, title):
     return failed
 
 
-def new(root, tier, title, issue=None, out=None, err=None, notes=None):
+def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=None):
     """Allocate a ticket and push its record; `{"id", "path", "issue"}`.
     `notes` (text, from `/daw-explore`) are written beside it, in the same
     commit: a ticket never exists without them, nor they without it.
@@ -762,6 +769,8 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None):
     why = title_problem(title)
     if why:
         raise Failed(why)
+    if autonomy is not None and autonomy not in AUTONOMIES:
+        raise Failed("--autonomy takes %s, not %r" % (" or ".join(AUTONOMIES), autonomy))
     if notes is not None:
         why = notes_problem(notes)
         if why:
@@ -800,7 +809,7 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None):
         number, url = None, None
     try:
         return _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url,
-                            author, notes)
+                            author, notes, autonomy)
     except (Failed, Invalid) as why:         # any failure once the issue exists names it
         if opened is not None:
             raise _opened_but(opened, str(why), tier, title) from None
@@ -811,7 +820,7 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None):
 
 
 def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author,
-                 notes=None):
+                 notes=None, autonomy=None):
     """The retry loop of `new`: the record pushed, `{"id", "path", "issue"}`.
     Raises `Failed` with the bare reason; `new` names the issue it opened."""
     if source == "issue":
@@ -828,7 +837,7 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
             raise Failed("%s was given a record by someone else while this one was being pushed"
                          % issue_taken(names, number)[:-3])
         path = "%s/%s.md" % (FOLDER, ticket)
-        text = render(_record(root, ticket, tier, title, url, author), path)
+        text = render(_record(root, ticket, tier, title, url, author, autonomy), path)
         files = {path: text}
         if notes is not None:
             files[notes_path(ticket)] = notes
@@ -931,7 +940,8 @@ def unpublished(root, path):
     return None
 
 
-def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None):
+def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None,
+             autonomy=None):
     """`daw new`: exit 0 with the ID, or 2 with the reason."""
     out = out or sys.stdout
     err = err or sys.stderr
@@ -946,7 +956,7 @@ def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None)
                 raise Failed("--notes: %s is not for the registry branch: %s; name a tracked "
                              "file, or one in .daw-work/" % (notes_file, why))
             notes = read_text(notes_file, "--notes")
-        got = new(root, tier, title, issue, err=err, notes=notes)
+        got = new(root, tier, title, issue, err=err, notes=notes, autonomy=autonomy)
     except (Failed, Invalid) as why:
         print("daw new: %s" % why, file=err)
         return 2
