@@ -92,8 +92,9 @@ or `run.tool` names, one fixed prompt per phase, and releases it at the end;
 every run is an `attempt` in the ticket's journal, and a park, a limit, a
 failure, a lost reservation or `.daw-stop` ends it. The rules are
 `daw_run.py`'s, and docs/HEADLESS.md says what a run may do. Exit: 0 = the
-run ended (how, and any park, on stdout and stderr) · 2 = refused before any
-tool started.
+run ended (how, and any park, on stdout and stderr) · 1 = a park the run
+needed (an approval, a credential found, a time-out) did not land, and the
+ticket is not parked · 2 = refused before any tool started.
 
 `report` is the first: where a ticket's time went, read from what the hooks
 recorded (docs/MEASURING.md), and each headless run under "Runs". The later
@@ -520,6 +521,9 @@ def running(args):
     except daw_run.Refused as why:
         print("daw run: %s" % why, file=sys.stderr)
         return 2
+    except daw_run.NotParked as why:
+        print("daw run: %s" % why, file=sys.stderr)
+        return 1
     except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
         print("daw run: could not finish (%s: %s); check the ticket's state on origin before "
               "going on." % (type(exc).__name__, exc), file=sys.stderr)

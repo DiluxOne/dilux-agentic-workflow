@@ -527,7 +527,14 @@ def park_approval(root, ticket, what, by=None, role=None, env=None):
                       % (what, rel))
     if not text.strip():
         raise Refused("the %s proposal at %s is empty" % (what, rel))
-    return park(root, ticket, "approval", "approve the %s: %s" % (what, text.strip()), by=by,
+    # The digest seals the whole proposal, so the person must be shown all of
+    # it: a detail `_clean` would cut is refused, never approved half-read.
+    head = "approve the %s: " % what
+    if len(head) + len(text.strip()) > DETAIL_MAX:
+        raise Refused("the %s proposal at %s is %d characters, and an approval shows at most "
+                      "%d: shorten it, or ask for this %s in a session with a person"
+                      % (what, rel, len(text.strip()), DETAIL_MAX - len(head), what))
+    return park(root, ticket, "approval", head + text.strip(), by=by,
                 needs=needs, digest=proposal_digest(text), approval=what)
 
 

@@ -81,6 +81,11 @@ asked to stop, or `refused` with the reason.
   checkout: the turn counter goes up by one, and a commit's, a merge's or a go-back's seal is
   written only while its proposal still has the digest its park recorded. The next `daw run` goes
   on from there.
+  A commit or merge proposal longer than the park's detail can show (500 characters with its
+  `approve the …:` prefix) is refused by `daw park --approval`: the seal covers the whole
+  proposal, so the person is shown all of it. A park the runner needs that does not land (its
+  push refused, for example) ends the run with exit 1, saying the ticket is not parked, never as
+  if it were.
 - **Stops.** A park, a limit, `timed_out`, `failed`, a lost reservation or a stop file end the run
   and release the reservation, with the reason in `parked`. The stop file is `.daw-stop` at the
   repository root: it is checked before each phase and every 2 seconds while the tool runs, and

@@ -305,6 +305,64 @@ def test_c2_a_commit_approval_needs_its_proposal(tmp_path, env):
     assert state(repo).get("parked") is None
 
 
+@pytest.mark.parametrize("what,proposal", [
+    ("commit", "commit-message.txt"),
+    ("merge", "merge-proposal.txt"),
+])
+def test_c2_a_proposal_longer_than_the_park_shows_is_refused_never_sealed_half_read(
+        tmp_path, env, what, proposal):
+    origin, repo = open_ticket(tmp_path, autonomy="step-by-step")
+    text = "feat(catalog): list the products\n\n" + "harmless words " * 32 + "and the rest\n"
+    assert len(text) > 500
+    (repo / ".daw-work" / proposal).write_text(text)
+    r = daw(repo, "park", TICKET, "--approval", what)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "an approval shows at most" in r.stderr and proposal in r.stderr, r.stderr
+    assert state(repo).get("parked") is None
+    assert origin_state(origin).get("parked") is None
+    # One that fits is parked with all of it in the detail the person reads.
+    short = "feat(catalog): list the products\n"
+    (repo / ".daw-work" / proposal).write_text(short)
+    assert daw(repo, "park", TICKET, "--approval", what).returncode == 0
+    assert state(repo)["parked"]["detail"] == "approve the %s: %s" % (what, short.strip())
+
+
+def refuse_parks(origin):
+    """Origin refuses every push that leaves the ticket parked, the way a
+    push race or a protected branch would: the park does not land."""
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nwhile read old new ref; do\n"
+                    "  if git show \"$new:%s\" 2>/dev/null | grep -q '\"parked\": {'; then\n"
+                    "    echo 'refused: no parks here' >&2; exit 1\n  fi\ndone\nexit 0\n" % STATE)
+    hook.chmod(0o755)
+
+
+def test_c2_an_arrow_park_that_does_not_land_ends_the_run_saying_so(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="step-by-step")
+    refuse_parks(origin)
+    r = run(tmp_path, repo, "--until", "CODE", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "FEAT-007 is NOT parked (approval)" in r.stderr, r.stderr
+    assert "waits for the approval" not in r.stdout + r.stderr
+    assert starts(tmp_path) == 1
+    assert state(repo).get("parked") is None
+    assert origin_state(origin).get("parked") is None
+    # Released all the same.
+    assert origin_state(origin).get("owner") is None
+
+
+def test_c6_a_credential_park_that_does_not_land_ends_the_run_saying_so(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    refuse_parks(origin)
+    r = run(tmp_path, repo, "--until", "PLAN", DAW_GITHUB_TOKEN=TOKEN,
+            FAKE_TOOL_PRINT="pushing with %s now" % TOKEN, FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "FEAT-007 is NOT parked (error)" in r.stderr, r.stderr
+    assert TOKEN not in r.stdout + r.stderr
+    assert origin_state(origin).get("parked") is None
+    assert files_holding(tmp_path, TOKEN) == []
+
+
 # ── C3: a run that moved nothing parks no-progress, after one attempt ────────
 
 def test_c3_a_tool_that_exits_without_a_transition_parks_no_progress_once(tmp_path, env):
@@ -479,6 +537,47 @@ def test_c6_a_token_in_a_file_the_run_wrote_is_replaced_and_parks_error(tmp_path
     assert files_holding(tmp_path, TOKEN) == []
 
 
+def in_process_env(tmp_path, **fake):
+    bindir = fake_tool(tmp_path)
+    run_env = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
+    run_env.update(PATH=str(bindir) + os.pathsep + os.environ.get("PATH", ""),
+                   FAKE_TOOL_LOG=str(tmp_path / "log"))
+    run_env.update({k: str(v) for k, v in fake.items()})
+    return run_env
+
+
+def test_c3_a_run_that_times_out_parks_error_and_releases(tmp_path, env, monkeypatch):
+    import daw_run
+    import headless
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    monkeypatch.setattr(headless, "timeout_minutes", lambda root: 0.05)     # 3 seconds
+    said = daw_run.run(str(repo), TICKET, env=in_process_env(tmp_path, FAKE_TOOL_SLEEP=60),
+                       poll=0.2, say=lambda _: None)
+    assert starts(tmp_path) == 1
+    assert [a["outcome"] for a in runs(repo)] == ["timed_out"], runs(repo)
+    parked = origin_state(origin)["parked"]
+    assert parked["reason"] == "error" and "timed out" in parked["detail"], parked
+    assert "timed out" in said, said
+    assert origin_state(origin).get("owner") is None
+
+
+def test_c5_a_take_that_fails_unexpectedly_leaves_no_live_session_behind(tmp_path, env,
+                                                                         monkeypatch):
+    import daw_lease
+    import daw_run
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+
+    def broken(*args, **kw):
+        raise RuntimeError("the disk went away")
+
+    monkeypatch.setattr(daw_lease, "take", broken)
+    with pytest.raises(RuntimeError):
+        daw_run.run(str(repo), TICKET, env=in_process_env(tmp_path), say=lambda _: None)
+    harness = repo / ".daw-sessions" / "harness"
+    assert not (harness.exists() and list(harness.glob("run-*.json")))
+    assert starts(tmp_path) == 0
+
+
 # ── C7: fake tools, bare repositories, no model; each rule has its fault ─────
 
 def test_c7_a_tool_the_organization_does_not_allow_is_refused_before_anything(tmp_path, env):
@@ -522,6 +621,10 @@ RULES_112 = (
     "daw run never notices a reservation lost during the run",
     "a run's stop is never asked while the tool runs",
     "daw run starts a tool outside run.tools",
+    "an approval park seals a proposal longer than the detail it shows",
+    "daw run reports a park that did not land as made",
+    "daw run does not park a run that timed out",
+    "daw run leaves its live session behind when the take fails unexpectedly",
 )
 
 

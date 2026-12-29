@@ -1,4 +1,4 @@
 # #112: `daw run`. The faults of daw/scripts/daw_run.py, of the approval parks and of the turn `daw unpark --approve` writes (tests/test_daw_run.py, RULES_112).
-mutations +13
+mutations +17
 # The suite checks that every script compiles, one check each: daw/scripts/daw_run.py is one more.
 checks source-integrity +1

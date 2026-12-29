@@ -78,6 +78,11 @@ class Refused(Exception):
     """A run that does not start, or stops, with the reason."""
 
 
+class NotParked(Exception):
+    """A park the run needed (an approval, a credential found) did not land:
+    the run ends with the reason, and never as if the ticket were parked."""
+
+
 # ── Settings ─────────────────────────────────────────────────────────────────
 
 def _setting(root, key):
@@ -224,6 +229,16 @@ def _park(wt, ticket, reason, detail, env, **kw):
     return None
 
 
+def _must_park(wt, ticket, reason, detail, env, **kw):
+    """Park, or raise NotParked: a park the next run relies on is never
+    reported as made when it did not land."""
+    why = _park(wt, ticket, reason, detail, env, **kw)
+    if why is not None:
+        raise NotParked("%s is NOT parked (%s): %s; the next `daw run` would not stop for it, "
+                        "so park it by hand before running it again"
+                        % (ticket, reason, daw_worker.redact(why, env)[0]))
+
+
 def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
         owner_every=OWNER_EVERY_SECONDS, say=None):
     """`daw run`: returns the sentence that says how it ended; raises Refused
@@ -252,6 +267,9 @@ def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
     except daw_lease.Refused as why:
         _forget(root, session)
         raise Refused(str(why))
+    except BaseException:
+        _forget(root, session)
+        raise
     wt = root
     lost = {}
     try:
@@ -321,8 +339,9 @@ def _loop(root, wt, ticket, tool, until, session, env, poll, owner_every, lost, 
         if owner:
             return _lose(wt, ticket, owner, lost, env)
         if took_arrow and stepwise:
-            _park(wt, ticket, "approval", "approve the next arrow of %s, from %s (step-by-step)"
-                  % (ticket, phase), env, needs=daw_park.needs_for("approval", approver(env)))
+            _must_park(wt, ticket, "approval", "approve the next arrow of %s, from %s "
+                       "(step-by-step)" % (ticket, phase), env,
+                       needs=daw_park.needs_for("approval", approver(env)))
             return "%s waits for the approval of its next arrow, from %s." % (ticket, phase)
         n += 1
         said = _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost)
@@ -376,22 +395,29 @@ def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost
         lost["owner"] = seen["owner"] if seen["owner"].get("session") != "none" else None
         if lost["owner"]:
             return "%s was taken over during run %d; nothing of it is written." % (ticket, n)
+    unparked = None
     if leaked or files:
         where = (["in %s" % stream for stream, _ in leaked]
                  + ["in the file %s" % name for name, _ in files])
         names = sorted({v for _, vs in leaked + files for v in vs}) or ["a worker credential"]
-        _park(wt, ticket, "error", "a credential (%s) was in the tool's output of run %d (%s), "
-              "%s; it was replaced before anything was written"
-              % (", ".join(names), n, phase, ", ".join(where)), env)
+        detail = ("a credential (%s) was in the tool's output of run %d (%s), %s; it was "
+                  "replaced before anything was written"
+                  % (", ".join(names), n, phase, ", ".join(where)))
+        if _park(wt, ticket, "error", detail, env) is not None:
+            unparked = ("error", detail)
     if seen["why"] == "lost":
         _park(wt, ticket, "lost-reservation", "the run's reservation was released during run "
               "%d (%s)" % (n, phase), env)
     outcome = got["outcome"]
     record = daw_park.record_run(wt, ticket, outcome, seconds, phase,
                                  _phase(wt, ticket) or phase)
+    if unparked:
+        # The attempt is journaled; the park is tried once more, and when it
+        # still does not land the run ends saying so, never as `complete`.
+        _must_park(wt, ticket, unparked[0], unparked[1], env)
     if outcome in ("timed_out",) and not daw_park.parked_of(wt, ticket):
-        _park(wt, ticket, "error", "run %d (%s) timed out: %s"
-              % (n, phase, got.get("reason") or ""), env)
+        _must_park(wt, ticket, "error", "run %d (%s) timed out: %s"
+                   % (n, phase, got.get("reason") or ""), env)
     return "run %d of %s (%s) ended %s%s" % (
         n, ticket, phase, record["outcome"],
         (", parked: %s" % record["parked"]) if record.get("parked") else "")
