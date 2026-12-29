@@ -357,3 +357,62 @@ def test_c4_a_stop_file_already_there_starts_no_tool(tmp_path, env):
     assert starts(tmp_path) == 0
     assert origin_state(origin)["parked"]["reason"] == "stopped"
     assert origin_state(origin).get("owner") is None
+
+
+# ── C5: a ticket someone else owns is refused, naming them, and nothing runs ─
+
+def test_c5_a_ticket_owned_by_another_session_is_refused_and_no_tool_starts(tmp_path, env):
+    import daw_lease
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", BRANCH)
+    live = other / ".daw-sessions" / "harness" / "session-a.json"
+    live.parent.mkdir(parents=True)
+    live.write_text(json.dumps({"pid": os.getpid(),
+                                "pid_started": daw_lease.ProcessTable().started(os.getpid())}))
+    daw_lease.take(str(other), TICKET, "session-a", spawn=None)
+    r = run(tmp_path, repo, FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "taken by t <t@t> (session session-a" in r.stderr, r.stderr
+    assert starts(tmp_path) == 0
+    assert origin_state(origin)["owner"]["session"] == "session-a"
+    assert not runs(repo)
+    # The refused run leaves no record of a live session of its own behind.
+    assert not list((repo / ".daw-sessions" / "harness").glob("run-*.json")) \
+        if (repo / ".daw-sessions" / "harness").exists() else True
+
+
+def test_c5_a_reservation_lost_during_the_run_stops_it_and_is_not_released(tmp_path, env):
+    import threading
+    import time
+    import daw_run
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    bindir = fake_tool(tmp_path)
+    run_env = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
+    run_env.update(PATH=str(bindir) + os.pathsep + os.environ.get("PATH", ""),
+                   FAKE_TOOL_LOG=str(tmp_path / "log"), FAKE_TOOL_SLEEP="60")
+    got = {}
+    runner = threading.Thread(target=lambda: got.update(said=daw_run.run(
+        str(repo), TICKET, env=run_env, poll=0.2, owner_every=0.5, say=lambda _: None)))
+    runner.start()
+    for _ in range(200):
+        if starts(tmp_path):
+            break
+        time.sleep(0.1)
+    assert starts(tmp_path) == 1
+    # Another session takes the ticket on origin while the tool runs.
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", BRANCH)
+    st = json.loads((other / STATE).read_text())
+    st["owner"] = dict(st["owner"], session="session-b", who="someone <s@s>")
+    (other / STATE).write_text(json.dumps(st, indent=2) + "\n")
+    git(other, "commit", "-q", "-am", "taken over")
+    git(other, "push", "-q", "origin", BRANCH)
+    runner.join(60)
+    assert not runner.is_alive(), "the run did not stop"
+    assert "taken by another session" in got.get("said", ""), got
+    on_origin = origin_state(origin)
+    assert on_origin["owner"]["session"] == "session-b", on_origin["owner"]
+    assert on_origin.get("parked") is None
