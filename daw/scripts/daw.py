@@ -8,7 +8,8 @@
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE] [--repo .]
+    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
+                                    [--autonomy step-by-step|autopilot] [--repo .]
     python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
                                      [--tier T] [--json] [--repos A,B,C] [--repo .]
@@ -86,10 +87,18 @@ repositories' own registries. It only reads; `daw_list.py` holds it, and docs/TI
 says what each column means. Exit: 0 = printed · 2 = the registry cannot be
 read (the reason on stderr).
 
+`run` (#112) takes a ticket, runs its phases headless with the tool `--tool`
+or `run.tool` names, one fixed prompt per phase, and releases it at the end;
+every run is an `attempt` in the ticket's journal, and a park, a limit, a
+failure, a lost reservation or `.daw-stop` ends it. The rules are
+`daw_run.py`'s, and docs/HEADLESS.md says what a run may do. Exit: 0 = the
+run ended (how, and any park, on stdout and stderr) · 2 = refused before any
+tool started.
+
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md). The later roadmap commands (`run`,
-`worker`) are subparsers of this same entry point, on the shape
-`ticket_worktree.py` uses.
+recorded (docs/MEASURING.md), and each headless run under "Runs". The later
+roadmap command (`worker`) is a subparser of this same entry point, on the
+shape `ticket_worktree.py` uses.
 
 **The report only reads.** It opens the ticket's state and `.daw-journal.jsonl`,
 never writes either, and the ticket id is matched as a string against records,
@@ -372,7 +381,25 @@ def build(repo, ticket):
             "totals": totals, "retries": {"backward_edges": backward, "spent": spent,
                                           "total": backward + spent},
             "models": NOT_MEASURED if "model" in not_measured else models,
-            "not_measured": not_measured, "untimed": untimed}
+            "not_measured": not_measured, "untimed": untimed,
+            "runs": runs_of(journal, ticket)}
+
+
+def runs_of(journal, ticket):
+    """Each headless run of the ticket (`daw run`, #112), oldest first: the
+    `attempt` records of scope `run`, with the phases, outcome and duration."""
+    out = []
+    for r in journal:
+        if r.get("record") != "attempt" or r.get("scope") != "run":
+            continue
+        if r.get("ticket") not in (None, ticket):
+            continue
+        secs = r.get("seconds")
+        out.append({"phase_before": r.get("phase_before"), "phase_after": r.get("phase_after"),
+                    "outcome": r.get("outcome"),
+                    "seconds": secs if isinstance(secs, int) and not isinstance(secs, bool)
+                    else None, "at": r.get("at")})
+    return out
 
 
 # ── Printing ─────────────────────────────────────────────────────────────────
@@ -415,6 +442,13 @@ def render(rep):
     lines.append("%d records untimed, left out" % rep["untimed"])
     models = rep["models"]
     lines.append("model: " + (models if isinstance(models, str) else ", ".join(models)))
+    if rep.get("runs"):
+        lines += ["", "Runs"]
+        for n, r in enumerate(rep["runs"], 1):
+            lines.append("  %d. %s → %s  %s  %s" % (
+                n, r.get("phase_before") or "?", r.get("phase_after") or "?",
+                r.get("outcome") or "?", dur(r["seconds"]) if r.get("seconds") is not None
+                else "untimed"))
     if rep.get("parked"):
         detail = rep["parked"].get("detail")
         lines.append("parked: %s%s" % (rep["parked"].get("reason"),
@@ -581,6 +615,8 @@ def main(argv=None):
     new.add_argument("--notes", default=None,
                      help="a file of notes (from /daw-explore), inside this checkout, written "
                           "beside the record, in its own commit")
+    new.add_argument("--autonomy", default=None, choices=("step-by-step", "autopilot"),
+                     help="the person's choice of autonomy, recorded for CLASSIFY (#112)")
     new.add_argument("--repo", default=".", help="the repository (default: .)")
     listing = sub.add_parser("list", help="every ticket of the workspace, one row per part, "
                                           "read from origin (#108)")
@@ -669,7 +705,7 @@ def main(argv=None):
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
         return daw_tickets.main_new(args.repo, args.tier, args.title, args.issue,
-                                    notes_file=args.notes)
+                                    notes_file=args.notes, autonomy=args.autonomy)
     if args.cmd == "notes":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory

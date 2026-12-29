@@ -7,8 +7,9 @@ do, and how the tool a run starts logs in.
 
 **What is here today, and what comes later.** This version brings the pieces: the settings, the
 check that a worker may start, the environment of its git and forge commands, and the redaction of
-its credentials. The commands that use them, `daw run` and `daw worker`, come in later versions;
-there is no `daw run`, `daw worker` or `--as-worker` to call yet.
+its credentials. `daw run` ([HEADLESS.md](HEADLESS.md#daw-run)) uses the redaction and the
+full-access check today; `daw worker`, which acts as this identity, comes in a later version, and
+there is no `daw worker` or `--as-worker` to call yet.
 
 ## The settings
 

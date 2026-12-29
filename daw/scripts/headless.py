@@ -19,7 +19,9 @@ own.
   `DAW_RUN_PHASE` in its environment, which every hook then holds the run to,
   stops the whole group on timeout (`run.timeout-minutes`), and says what
   came of it: `complete` (the ticket's history grew), `no_progress`,
-  `timed_out`, `failed` (with the exit code) or `refused`.
+  `timed_out`, `failed` (with the exit code), `stopped` (its `should_stop`
+  asked for it) or `refused`. With `capture`, the tool's output comes back
+  in the result instead of going to this process's own.
 
 The command is an argument list and never goes through a shell; the profile
 comes from the method's own adapters (never the project's), never from the prompt. Standard

@@ -542,3 +542,35 @@ def test_c7_the_tests_run_fake_tools_on_bare_repositories_and_no_model():
     import re
     assert not re.search(r"""\[\s*["'](gh|az|claude|codex|opencode)["']""", src), \
         "a test starts a real tool"
+
+
+# ── Autonomy is a person's: `daw new --autonomy` records it for CLASSIFY ─────
+
+def test_daw_new_records_the_persons_autonomy_in_the_ticket_record(tmp_path, env):
+    import daw_tickets
+    origin = make_origin(tmp_path)
+    repo = tmp_path / "repo"
+    git(tmp_path, "clone", "-q", str(origin), str(repo))
+    r = daw(repo, "new", "--tier", "FEATURE", "--title", "the catalog", "--autonomy",
+            "autopilot")
+    assert r.returncode == 0, r.stdout + r.stderr
+    ticket = r.stdout.splitlines()[0]
+    text = git(origin, "show", "daw/tickets:%s/%s.md" % (daw_tickets.FOLDER, ticket))
+    assert "- Autonomy: autopilot" in text, text
+    assert daw_tickets.parse(text + "\n")["autonomy"] == "autopilot"
+    r = daw(repo, "new", "--tier", "FEATURE", "--title", "another", "--autonomy", "minimal")
+    assert r.returncode == 2
+
+
+def test_daw_report_lists_each_run_with_its_phases_outcome_and_duration(tmp_path, env):
+    origin, repo = open_ticket(tmp_path, autonomy="autopilot")
+    r = run(tmp_path, repo, "--until", "PLAN", FAKE_TOOL_TRANSITION="next")
+    assert r.returncode == 0, r.stdout + r.stderr
+    rep = daw(repo, "report", TICKET)
+    assert rep.returncode == 0, rep.stderr
+    assert "Runs" in rep.stdout and "1. DEFINE → PLAN  complete" in rep.stdout, rep.stdout
+    rep = daw(repo, "report", TICKET, "--json")
+    got = json.loads(rep.stdout)["runs"]
+    assert [(g["phase_before"], g["phase_after"], g["outcome"]) for g in got] == [
+        ("DEFINE", "PLAN", "complete")], got
+    assert isinstance(got[0]["seconds"], int)

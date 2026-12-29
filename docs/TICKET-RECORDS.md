@@ -80,7 +80,9 @@ to whoever can read the repository.
 ```
 
 - The header is checked against [`daw/ticket-record.schema.json`](../daw/ticket-record.schema.json);
-  `Issue` is there only under `tickets.id-source: issue`.
+  `Issue` is there only under `tickets.id-source: issue`. `Autonomy` (`step-by-step` or
+  `autopilot`) is there only when the person chose it with `daw new --autonomy` (#112): CLASSIFY
+  takes it as their choice instead of asking again, and a run never writes it.
 - The table has one row per repository the ticket touches. **Status** is `pending`, `active`,
   `done` or `dropped: <why>`, the vocabulary of the multirepo index; **Depends on** is `-` or a
   comma list of other rows' repositories. `daw new` writes one row, the current repository's, as

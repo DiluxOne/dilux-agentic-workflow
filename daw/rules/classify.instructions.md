@@ -521,6 +521,12 @@ the mode use the person's language ("paso a paso", "piloto automático" for a Sp
 A ticket opened before these names keeps the value it has until it closes; the helper still takes
 the old names and stores the new one, saying so.
 
+**A choice already recorded is the person's.** When the ticket record (`daw/tickets/<ID>.md` on
+`daw/tickets`) carries `- Autonomy: step-by-step` or `- Autonomy: autopilot`, the person chose it
+with `daw new --autonomy` (#112): show it in the box as their choice and pass it to `--autonomy`,
+without asking again. Only a person chooses it, here or with `daw new`: a run (`daw run`) never
+does, and refuses a ticket that has not been through CLASSIFY with one.
+
 `autopilot` is a mode of DAW: it is not the autopilot of DiluxOne's GitHub engine, which writes code
 in a forge's runners. One decides whether DAW's arrows wait for a person; the other is who writes
 the change.
