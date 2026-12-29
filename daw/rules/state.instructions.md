@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.14.0
+version: 2.15.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`

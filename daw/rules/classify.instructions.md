@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.23.0
+version: 2.24.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
