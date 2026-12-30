@@ -505,3 +505,53 @@ def test_c3_each_role_is_held_to_its_own_list(tmp_path, home, role):
         resolved(ws, repo)
     said = str(exc.value)
     assert "`models.roles.%s.size`" % role in said and "`allowed-in`" in said, said
+
+
+# ── C4: the roles are not the user's: only the sizes are ─────────────────────
+
+def test_c4_a_user_config_that_sets_a_role_is_refused(tmp_path, home):
+    import daw_config
+    user_config(home, USER + "  roles:\n    implement:\n      size: large\n")
+    repo = project(tmp_path)
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.load(str(repo))
+    said = str(exc.value)
+    # Refused for whose it is, not as a key nobody knows.
+    assert "`models.roles` in %s cannot be set at the user level" % (
+        home / ".daw" / "config.yml") in said, said
+    assert "only organization, repository may set it" in said, said
+    # …and no subagent starts on what it asked for.
+    assert gate(repo, subagent_type="daw-implementer", prompt="x") is None
+    start = subagents(repo)[-1]
+    assert start["model"] == "inherit" and "size" not in start, start
+
+
+def test_c4_the_sizes_are_the_users_and_nobody_elses(tmp_path, home):
+    import daw_config
+    user_config(home)
+    repo = project(tmp_path)
+    effective, origin = daw_config.resolve(daw_config.levels_for(str(repo)))
+    assert effective["models"]["sizes"]["claude"]["small"] == "haiku"
+    assert origin["models.sizes.claude.small"] == "user"
+    assert origin["models.roles.implement.size"] == "organization"
+    # A repository, or an organization, cannot choose a person's model.
+    theirs = "  sizes:\n    claude:\n      small: opus\n"
+    for organization, repository, level in ((ORG + theirs, "version: 2\n", "organization"),
+                                            (ORG, "version: 2\nmodels:\n" + theirs, "repository")):
+        (tmp_path / level).mkdir()
+        ws, member_repo = member(tmp_path / level, repository, organization)
+        with pytest.raises(daw_config.Invalid) as exc:
+            resolved(ws, member_repo)
+        assert "`models.sizes` in" in str(exc.value), str(exc.value)
+        assert "cannot be set at the %s level: only user may set it" % level in str(exc.value)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot", "cursor", "gemini", "opencode"])
+def test_c4_the_user_maps_the_three_sizes_of_each_tool(tmp_path, home, tool):
+    import daw_config
+    user_config(home, "version: 2\nmodels:\n  sizes:\n    %s:\n      small: a/one\n"
+                      "      medium: two\n      large: three\n" % tool)
+    assert daw_config.user_sizes(tool) == {"small": "a/one", "medium": "two", "large": "three"}
+    assert daw_config.user_sizes("another") == {}
+    assert [e for e in daw_config.resolve(daw_config.levels_for(str(tmp_path)))[1]
+            if e.startswith("models.sizes.%s." % tool)]
