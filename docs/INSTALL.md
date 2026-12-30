@@ -277,9 +277,11 @@ CLI's own agent files, stays your step: `/daw-init` only suggests it, and never 
 
 `openspec/specs/` says what the product does today, and DAW keeps it true: on the way into CLOSEOUT a
 new FEATURE's change is applied to it and archived, in the ticket's own commit, with no OpenSpec CLI
-and no step of yours. `openspec/` must not be in `.gitignore`. A ticket under way when DAW was
-updated (its state has no `specs`), a FIX and a QUICK-FIX work as before: archive such a change with
-`openspec archive` after the merge.
+and no step of yours. When the branch takes the default branch, `python3 .daw/scripts/daw.py specs
+apply` writes the change again over what the other tickets left: both stay when they touch different
+requirements, and when they touch the same one it stops and shows both versions. `openspec/` must not
+be in `.gitignore`. A ticket under way when DAW was updated (its state has no `specs`), a FIX and a
+QUICK-FIX work as before: archive such a change with `openspec archive` after the merge.
 
 Skipping it keeps today's flow: a project that sets nothing runs on the schema's defaults. The file
 is written at IDLE only, so the settings do not change under a ticket that is running.

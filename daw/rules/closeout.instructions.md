@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.9.0
+version: 2.10.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -81,6 +81,18 @@ the step in silence.
 ---
 
 ## Step 3: Pull Request (MANDATORY)
+
+**First, the drift** (checkpoint 3 of "Staying current" in `.daw/rules/branches.instructions.md`). If
+the user takes the default branch now and the state has `specs: "daw"`, run
+`python3 .daw/scripts/daw.py specs apply` right after, and before `git merge --continue` in a merge
+that stopped: it applies this ticket's change again over what the other tickets wrote, updates the
+receipt and stages both. Commit what it staged before the pull request.
+
+- **After the pull request is open** it writes only `openspec/specs/`: commit only that, and push.
+- **Exit 2 with two versions of a requirement:** nothing was written. `git merge --abort` if a merge
+  is open, go back to DEFINE through the return edges, take the default branch there, write the
+  requirement over the text that is there now, and have it approved again. A closed ticket has no
+  edge back: the correction is a new ticket. Never settle a description by hand.
 
 1. Run `daw-create-pr`. **It checks first whether this repo can host a PR** (remote, `gh`,
    authentication). If it cannot, it reports why and offers the options — it does not fail silently
