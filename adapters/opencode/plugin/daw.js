@@ -29,6 +29,9 @@ const V2_WRITE_TOOLS = new Set(["patch"])
 // check that exists to catch that could never see it.
 const POST_TOOLS = new Set([...WRITE_TOOLS, ...V2_WRITE_TOOLS, "bash", "shell"])
 // The subagent call, timed before and after for `daw report` (docs/MEASURING.md).
+// With `--tool`, the gate also journals the role's model: `inherit` here, with
+// the reason, because this adapter cannot choose one per subagent (adapter.json,
+// `models`).
 // Bookkeeping only: the gate's subagent mode never refuses, and a failure here
 // is swallowed, so timing can never stop a subagent.
 const SUBAGENT_TOOLS = new Set(["task"])
@@ -238,7 +241,7 @@ const wire = (directory) => {
     }
     try {
       execFileSync("python3", [gate, "--dialect", "standard", "--mode", "subagent", "--event", event,
-                               "--graph", graph, "--repo", directory], {
+                               "--tool", "opencode", "--graph", graph, "--repo", directory], {
         input: envelope(tool, args ?? {}),
         stdio: ["pipe", "ignore", "ignore"],
       })

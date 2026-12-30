@@ -94,7 +94,7 @@ def ticket(repo, phase="CODE"):
     path.write_text(json.dumps({
         "phase": phase, "ticket": TICKET, "tier": "FEATURE", "title": "the ticket",
         "what": "openspec", "gates": {}, "history": [{
-            "timestamp": "2026-01-01T00:00:0%dZ" % n, "from": src, "to": dst,
+            "timestamp": "2020-01-01T00:00:0%dZ" % n, "from": src, "to": dst,
             "action": "moved for the test", "ticket": TICKET, "tier": "FEATURE"}
             for n, (src, dst) in enumerate(zip(way, way[1:]))],
     }, indent=2) + "\n")
@@ -555,3 +555,130 @@ def test_c4_the_user_maps_the_three_sizes_of_each_tool(tmp_path, home, tool):
     assert daw_config.user_sizes("another") == {}
     assert [e for e in daw_config.resolve(daw_config.levels_for(str(tmp_path)))[1]
             if e.startswith("models.sizes.%s." % tool)]
+
+
+# ── C5: a tool that cannot choose a model per subagent says `inherit`, and why
+
+OPENCODE = "version: 2\nmodels:\n  sizes:\n    opencode:\n      small: openai/mini\n"
+
+
+def plugin_call(repo, event, agent):
+    """The subagent hook with the very arguments OpenCode's plugin passes."""
+    import re
+    with open(os.path.join(ROOT, "adapters", "opencode", "plugin", "daw.js"),
+              encoding="utf-8") as fh:
+        js = fh.read()
+    call = re.search(r'execFileSync\("python3", \[([^\]]*"--mode", "subagent"[^\]]*)\]', js)
+    names = {"gate": GATE, "event": event, "graph": GRAPH, "directory": str(repo)}
+    args = [json.loads(a) if a.startswith('"') else names[a]
+            for a in re.split(r",\s*", call.group(1).strip())]
+    r = subprocess.run([sys.executable] + args, capture_output=True, text=True, cwd=str(repo),
+                       input=json.dumps({"tool_name": "task",
+                                         "tool_input": {"subagent_type": agent, "prompt": "x"}}))
+    assert r.returncode == 0 and r.stdout == "", r.stdout + r.stderr
+
+
+def report(repo):
+    """`daw report`, as text and as data."""
+    out = [subprocess.run([sys.executable, DAW, "report", TICKET, "--repo", str(repo), *extra],
+                          capture_output=True, text=True, check=True).stdout
+           for extra in ((), ("--json",))]
+    return out[0], json.loads(out[1])
+
+
+def section(text, title):
+    """The lines of one section of the report."""
+    lines = text.splitlines()
+    assert title in lines, text
+    body = lines[lines.index(title) + 1:]
+    return body[:body.index("")] if "" in body else body
+
+
+def test_c5_a_tool_that_cannot_choose_journals_inherit_and_the_report_lists_it(tmp_path, home):
+    user_config(home, OPENCODE)
+    repo = project(tmp_path)
+    for _ in range(2):
+        plugin_call(repo, "start", "daw-implementer")
+        plugin_call(repo, "end", "daw-implementer")
+    start = subagents(repo)
+    assert len(start) == 2
+    want = {"tool": "opencode", "role": "implement", "size": "small", "model": "inherit",
+            "why": "OpenCode cannot choose a model per subagent"}
+    assert {k: start[0].get(k) for k in want} == want, start
+    text, data = report(repo)
+    assert data["not_chosen"] == [{"role": "implement", "phase": None, "tool": "opencode",
+                                   "size": "small", "runs": 2, "why": want["why"]}], data
+    listed = section(text, "Not chosen")
+    assert len(listed) == 1 and "implement" in listed[0] and want["why"] in listed[0] \
+        and "2 runs" in listed[0], text
+
+
+@pytest.mark.parametrize("tool,label", [
+    ("codex", "OpenAI Codex CLI"), ("copilot", "GitHub Copilot CLI"), ("cursor", "Cursor"),
+    ("gemini", "Google Gemini CLI")])
+def test_c5_a_tool_whose_hooks_never_see_a_subagent_is_listed_from_its_session(
+        tmp_path, home, tool, label):
+    repo = project(tmp_path)
+    (repo / ".daw-journal.jsonl").write_text(json.dumps({
+        "record": "session", "at": "2020-01-01T00:00:00Z", "tool": tool, "model": "unknown",
+        "measures": {"human_wait": False, "subagents": False, "model": False}}) + "\n")
+    text, data = report(repo)
+    assert data["not_chosen"] == [{
+        "role": None, "phase": None, "tool": tool, "size": None, "runs": None,
+        "why": "%s cannot choose a model per subagent" % label}], data
+    assert label in section(text, "Not chosen")[0], text
+
+
+def test_c5_every_adapter_says_whether_it_can_choose(tmp_path):
+    import daw_models
+    for tool in ("claude", "codex", "copilot", "cursor", "gemini", "opencode"):
+        with open(os.path.join(ROOT, "adapters", tool, "adapter.json"), encoding="utf-8") as fh:
+            recipe = json.load(fh)
+        assert "subagent" in recipe["models"] and recipe["_models_note"], tool
+        assert (daw_models.cannot_choose(tool) is None) == bool(recipe["models"]["subagent"]), tool
+    assert daw_models.cannot_choose("nothing-here")
+
+
+def test_c5_the_report_shows_the_model_of_each_role_and_each_run(tmp_path, home):
+    user_config(home)
+    repo = project(tmp_path, org=ORG + "    plan:\n      size: large\n", phase="PLAN")
+    run(tmp_path, repo)
+    ticket(repo, "CODE")
+    ran = {"tool_name": "Agent", "tool_response": {"resolvedModel": "claude-haiku-5-5"}}
+    gate(repo, subagent_type="daw-implementer", prompt="x")
+    r = subprocess.run([sys.executable, GATE, "--mode", "subagent", "--event", "end", "--tool",
+                        "claude", "--graph", GRAPH, "--repo", str(repo)], text=True,
+                       input=json.dumps(dict(ran, tool_input={"subagent_type":
+                                                              "daw-implementer"})))
+    assert r.returncode == 0
+    fail(repo, 2)
+    gate(repo, subagent_type="daw-implementer", prompt="x")
+    gate(repo, subagent_type="daw-arch-auditor", prompt="x")
+    text, data = report(repo)
+    rows = [tuple(r[k] for k in ("role", "size", "asked", "model", "runs", "escalated"))
+            for r in data["roles"]]
+    assert rows == [("plan", "large", "opus", "opus", 1, 0),
+                    # What ran, where the tool names it, and not only what was asked.
+                    ("implement", "small", "haiku", "claude-haiku-5-5", 1, 0),
+                    ("implement", "medium", "sonnet", "sonnet", 1, 1),
+                    ("audit", None, "inherit", "inherit", 1, 0)], rows
+    assert [r["model"] for r in data["runs"]] == ["opus"], data["runs"]
+    assert [(r["role"], r["why"]) for r in data["not_chosen"]] == [
+        ("audit", "the config sets no size for `audit`")], data["not_chosen"]
+    models = section(text, "Models")
+    assert len(models) == 4 and "small → claude-haiku-5-5 (asked: haiku)" in models[1] \
+        and "1 escalated" in models[2], text
+    assert section(text, "Runs")[0].endswith("model opus"), text
+
+
+def test_c5_records_written_before_this_are_read_as_they_were(tmp_path, home):
+    repo = project(tmp_path)
+    fail(repo, 1)
+    import daw_park
+    daw_park.record_attempt(str(repo), TICKET, "run", TICKET, "complete", seconds=3,
+                            phase_before="PLAN", phase_after="CODE")
+    gate(repo, tool=None, subagent_type="daw-implementer")
+    text, data = report(repo)
+    assert data["roles"] == [] and data["not_chosen"] == [] and data["runs"][0]["model"] is None
+    assert "Models" not in text.splitlines() and "Not chosen" not in text, text
+    assert section(text, "Runs") == ["  1. PLAN → CODE  complete  3s"], text
