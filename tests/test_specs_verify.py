@@ -327,3 +327,41 @@ def test_verify_refuses_an_archived_change_edited_after_it_was_applied(closed):
     assert r.returncode == 1 and len(failed) == 1 and "edited" in failed[0], r.stdout[-2500:]
     # The approvals seal it by its open path, wherever it is, so they drop too.
     assert any("V2-gate define" in ln for ln in D.lines(r, "FAIL")), r.stdout[-2500:]
+
+
+# ── #209, C2: V7 recomputes the descriptions and the archived change ─────────
+
+def v7(repo, *extra):
+    """`daw verify` on the checkout CI makes, and its V7 rows as (verdict, subject, reason)."""
+    git(repo, "checkout", "-q", "--detach")
+    r = D.verify(repo, "--json", today=None)
+    return r, [(c["verdict"], c["subject"], c["reason"])
+               for c in json.loads(r.stdout)["checks"] if c["rule"] == "V7-specs"]
+
+
+def reword(repo, rel, old, new):
+    text = (repo / rel).read_text(encoding="utf-8")
+    assert old in text, rel + ": " + text[:1500]
+    (repo / rel).write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_c2_that_commit_passes(closed):
+    before = git(closed, "status", "--porcelain")
+    r, rows = v7(closed)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+    assert [(verdict, subject) for verdict, subject, _ in rows] == [("PASS", TICKET)], rows
+    assert git(closed, "status", "--porcelain") == before, "V7 wrote something"
+
+
+@pytest.mark.parametrize("name", ["", "proposal.md", "specs/invoices/spec.md"],
+                         ids=["description", "archived-proposal", "archived-delta"])
+def test_c2_one_edited_word_fails_naming_the_file(closed, name):
+    rel = "%s/%s" % (archived(closed), name) if name else DESCRIPTION
+    reword(closed, rel, *(("export", "exports") if name == "proposal.md" else ("SHALL", "MAY")))
+    D.commit_all(closed, "docs: one word")
+    r, rows = v7(closed)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-1500:]
+    assert [(verdict, subject) for verdict, subject, _ in rows] == [("FAIL", rel)], rows
+    assert "edited" in rows[0][2], rows
+    if not name:
+        assert "daw.py specs apply" in rows[0][2], rows

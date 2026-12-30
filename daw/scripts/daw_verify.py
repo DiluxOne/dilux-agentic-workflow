@@ -30,6 +30,10 @@ asked when it was written, with the same code:
   from the registry branch after a fetch; a repository with no registry
   remote (no `origin`, or a family member with no clone of its workspace
   beside it) is not applicable, and one that cannot be fetched is no verdict.
+- `V7-specs`: for a ticket whose state has `specs: "daw"` (#209, `daw_specs`),
+  its receipt recomputes at its own base, the archived change is the one that
+  was applied, and `openspec/specs/` holds what the changes make of it at
+  today's merge base.
 
 It only reads the ticket: nothing in the working tree is written, the only
 write is V6's `git fetch` of the registry branch into its tracking ref (refs
@@ -339,6 +343,25 @@ def _check_facts(run, root, ticket):
                 "default branch")
 
 
+# ── V7: the descriptions are what the changes make of them (#209) ───────────
+
+def _check_specs(run, root, ticket, state):
+    """`daw_specs.verify_findings`, for a ticket the step into CLOSEOUT is for;
+    any other gets no row."""
+    try:
+        import daw_specs
+        state = daw_specs.carried(state)
+        if not daw_specs.applies(state):
+            return
+        rows = daw_specs.verify_findings(root, ticket, state)
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V7-specs", NO_VERDICT, ticket, "the descriptions could not be recomputed (%s)"
+                % type(exc).__name__)
+        return
+    for verdict, subject, reason in rows:
+        run.add("V7-specs", verdict, subject, reason)
+
+
 # ── V3: the journal is the state's history, and replays ──────────────────────
 
 def _arrow(entry):
@@ -567,6 +590,7 @@ def verify(root, branch, as_json=False, today=None):
         run.add("V1-receipt", PASS, ticket, "no receipt to recompute")
     _check_gates(run, root, ticket, state, receipts)
     _check_facts(run, root, ticket)
+    _check_specs(run, root, ticket, state)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
     _check_family(run, root, ticket)

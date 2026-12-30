@@ -6823,7 +6823,7 @@ MUTATIONS = [
     # ── #208: the change, applied again over what the default branch has ─────
     # One fault for each rule, killed by tests/test_specs_merge.py.
     ("#208: the changes under a ticket are applied in the order of their IDs",
-     edit("daw/scripts/daw_specs.py", "        found.append((str(first.get(\"at\") or \"\"), other))\n",
+     edit("daw/scripts/daw_specs.py", "        found.append((_witnessed(root, other)[0], other))\n",
           "        found.append((\"\", other))\n")),
     ("#208: a change the base has already is applied again",
      edit("daw/scripts/daw_specs.py", "    names = _archived_here(root, ticket, base) - _archived_at(root, base)\n",
@@ -6898,8 +6898,8 @@ MUTATIONS = [
      edit("daw/scripts/daw_specs.py", "    renew = ours and daw_tests",
           "    renew = False and daw_tests")),
     ("#208: a closed ticket's descriptions are nobody's",
-     edit("daw/scripts/daw_specs.py", "        state = dict(state, specs=last.get(\"specs\"), tier=last.get(\"tier\"))\n",
-          "        pass\n")),
+     edit("daw/scripts/daw_specs.py", "    return dict(state, specs=last.get(\"specs\"), tier=last.get(\"tier\"))\n",
+          "    return state\n")),
     ("#208: a receipt written to fit an edited change is witnessed",
      edit("daw/scripts/daw_specs.py", "        return held == body and was[\"change_sha256\"] == body[\"change_sha256\"]\n",
           "        return held == body\n")),
