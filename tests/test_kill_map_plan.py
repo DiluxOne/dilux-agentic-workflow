@@ -303,6 +303,8 @@ NEW_FAULTS = (
     "a slow kill-map shard is not named",
     "a slow kill-map shard fails the ledger",
     "the plan falls back to a constant when the measured figure is missing",
+    "the kill map's shard goes back to a ceiling it does not fit under",
+    "the plan goes back to a 90-minute kill map the workflow no longer has",
 )
 
 
@@ -314,6 +316,29 @@ def test_c6_each_new_fault_is_in_the_list():
     labels = [label for label, _ in mod().MUTATIONS]
     for fault in NEW_FAULTS:
         assert fault in labels, "the fault is gone from mutate.py: %s" % fault
+
+
+@pytest.mark.parametrize("fault, limits", [
+    ("the kill map's shard goes back to a ceiling it does not fit under", (90, 180)),
+    ("the plan goes back to a 90-minute kill map the workflow no longer has", (180, 90)),
+])
+def test_227_c5_each_fault_puts_90_back_in_only_one_of_the_two_places(tmp_path, fault, limits):
+    """#227: (the workflow's, mutate.py's). The test above goes red for each, as the next one runs."""
+    if os.environ.get("DAW_KILL_MAP_PLAN_INNER"):
+        pytest.skip("inside a copy already")
+    mutation = dict(mod().MUTATIONS).get(fault)
+    assert mutation, "the fault is gone from mutate.py: %s" % fault
+    os.makedirs(tmp_path / "scripts")
+    os.makedirs(tmp_path / ".github" / "workflows")
+    shutil.copy(MUTATE, tmp_path / "scripts" / "mutate.py")
+    shutil.copy(WORKFLOW, tmp_path / ".github" / "workflows" / "mutations.yml")
+    assert mutation(str(tmp_path)) is None, "the fault no longer applies: %s" % fault
+    jobs = yaml.safe_load((tmp_path / ".github" / "workflows" / "mutations.yml")
+                          .read_text(encoding="utf-8"))["jobs"]
+    constant = re.findall(r"^KILL_MAP_LIMIT_MINUTES = (\d+)$",
+                          (tmp_path / "scripts" / "mutate.py").read_text(encoding="utf-8"), re.M)
+    assert (jobs["kill-map"]["timeout-minutes"], [int(n) for n in constant]) == (
+        limits[0], [limits[1]])
 
 
 @pytest.mark.parametrize("fault", NEW_FAULTS)

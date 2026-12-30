@@ -4450,6 +4450,10 @@ MUTATIONS = [
           "    timeout-minutes: 180",
           "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 90")),
+    # …and the other half: the limit is written in two places, and each one put
+    # back alone is a fault (#227).
+    ("the plan goes back to a 90-minute kill map the workflow no longer has",
+     edit("scripts/mutate.py", "KILL_MAP_LIMIT_MINUTES = 180", "KILL_MAP_LIMIT_MINUTES = 90", last=True)),
     # The kill-map plan reads its own measured minutes and aims at two thirds
     # of the job's limit, a baseline included (#181); the ledger names a shard
     # past two thirds without failing for it. tests/test_kill_map_plan.py.
