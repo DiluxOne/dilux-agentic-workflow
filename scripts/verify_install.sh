@@ -7675,10 +7675,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 103 validation rules", "The 109 validation rules")
+rewrite("daw/rules/README.md", "The 106 validation rules", "The 109 validation rules")
 code, out = lint()
-assert code != 0 and "103" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 109 validation rules", "The 103 validation rules")
+assert code != 0 and "106" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 109 validation rules", "The 106 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]
