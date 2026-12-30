@@ -812,6 +812,13 @@ def main(argv=None):
     step = steps.add_parser("end", help="clear the proposal and create nothing")
     step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
     args = ap.parse_args(argv)
+    if args.cmd in ("take", "release", "park", "unpark", "run", "blocks"):
+        sys.path.insert(0, _HERE)
+        import daw_state  # same directory
+        refusal = daw_state.run_block_reason("`daw %s`" % args.cmd)
+        if refusal:
+            print("daw %s: %s" % (args.cmd, refusal), file=sys.stderr)
+            return 2
     if args.cmd == "list":
         sys.path.insert(0, _HERE)
         import daw_list  # same directory

@@ -227,7 +227,11 @@ def _journal(root, ticket):
 def block_in_progress(root, state):
     """The number of the block in progress, from the last `block` record of the
     ticket's journal: `N/M` means block N is done, so N+1 is in progress; no
-    record is block 1; a marker cleared after it was set is none (None)."""
+    record is block 1; a marker cleared after it was set is none (None). In a
+    block's own run (#118) it is that block: several are in progress then."""
+    own = daw_state.block_number(daw_state.run_block())
+    if own is not None:
+        return own
     ticket = (state or {}).get("ticket")
     recs = [r for r in _journal(root, ticket)
             if r.get("record") == "block" and r.get("ticket") in (None, ticket)]

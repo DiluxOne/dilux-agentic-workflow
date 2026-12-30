@@ -319,7 +319,11 @@ def _where(root, ticket):
 def _save(root, ticket, change, message):
     """Apply `change(wt)` (which writes the folder and returns the saved
     `(path, text)` pairs to put back), commit the folder and push it. The
-    worktree; raises Refused with everything put back."""
+    worktree; raises Refused with everything put back. Never from a block's
+    run (#118), whose validators would park the ticket under its siblings."""
+    refusal = daw_state.run_block_reason("parking %s" % ticket)
+    if refusal:
+        raise Refused(refusal)
     wt, branch, pushes = _where(root, ticket)
     saved = []
     try:

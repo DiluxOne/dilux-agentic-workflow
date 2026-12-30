@@ -49,6 +49,7 @@ test tests/repro/test_issue_88.py 0.00
 test tests/test_autonomy_modes.py 0.33
 test tests/test_autonomy_policy.py 0.02
 test tests/test_bare_remote_scoping.py 0.24
+test tests/test_block_scope.py 0.40
 test tests/test_branch_match.py 0.00
 test tests/test_cannot_fail_four.py 0.70
 test tests/test_check_facts.py 0.30

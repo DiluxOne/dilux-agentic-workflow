@@ -1256,6 +1256,13 @@ def main():
         args.action = args.action or "resume: %s" % args.resume
         args.ticket = args.ticket or args.resume
 
+    # A block's run (#118) moves no ticket, whatever its phase allows.
+    if args.write:
+        _block = daw_state.run_block_reason("`transition.py --write`")
+        if _block:
+            print("daw-transition: " + _block, file=sys.stderr)
+            sys.exit(2)
+
     # Only the owner's session writes a taken ticket (#167): checked here, by
     # the script itself, so it holds with or without the hooks and whatever the
     # shell line looked like, before any file, commit or push.
