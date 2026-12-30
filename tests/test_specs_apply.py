@@ -394,8 +394,8 @@ def _both(repo):
 
 @pytest.mark.parametrize("how, said", [
     (lambda r: V.P.write(r, path_of("invoices"), INVOICES + "By hand.\n"), path_of("invoices")),
-    (lambda r: V.P.write(r, path_of("reports"), "# from the ticket under this one\n"),
-     path_of("reports")),
+    (lambda r: V.P.write(r, path_of("reports"), "# in no receipt of this branch\n"),
+     "daw.py specs apply"),
     (lambda r: os.unlink(r / path_of("legacy")) or V.P.write(
         r, CHANGE + "/specs/legacy/spec.md", _delta("ADDED", "FR-05 Pigeon")), path_of("legacy")),
     (_symlinked, "symlink"), (_symlinked_archive, "symlink"), (_both, "2 places"),
@@ -405,7 +405,7 @@ def _both(repo):
      "requirement `X`"),
     (lambda r: V.P.write(r, CHANGE + "/specs/spec.md", DELTA_REPORTS), "under no capability"),
     (lambda r: (r / path_of("invoices")).write_bytes(b"\xff\xfe"), "UTF-8"),
-], ids=["edited", "stacked", "deleted", "symlink", "archive-symlink", "both", "archive-ignored",
+], ids=["edited", "unexplained", "deleted", "symlink", "archive-symlink", "both", "archive-ignored",
         "specs-ignored", "does-not-apply", "no-capability", "not-utf8"])
 def test_a_refusal_comes_before_any_write(repo, how, said):
     how(repo)

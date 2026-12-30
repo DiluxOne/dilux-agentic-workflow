@@ -6744,7 +6744,7 @@ MUTATIONS = [
     ("#207: the undo leaves the index as the step left it",
      edit("daw/scripts/daw_specs.py", "                  (\"the index\", self._index),\n", "")),
     ("#207: going back drops an edit made after the step",
-     edit("daw/scripts/daw_specs.py", "        if now not in (row[\"after\"], row[\"before\"]):\n",
+     edit("daw/scripts/daw_specs.py", "        if now not in known:\n",
           "        if False:\n")),
     ("#207: going back trusts a receipt nobody witnessed",
      edit("daw/scripts/daw_specs.py",
