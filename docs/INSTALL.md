@@ -618,8 +618,8 @@ spelling split across variables, is not matched. A `parked` cleared or set by ha
 ## A model for each role: `models`
 
 By default DAW names no model: a subagent runs on what the tool gives it, the session's on most
-tools. Two settings change that (#115), each at its own level of `.daw/config.yml` (a `version: 2` file). The organization says how large a model each
-role gets, never which one:
+tools. Two settings change that (#115), each at its own level of `.daw/config.yml` (a `version: 2`
+file). The organization says how large a model each role gets, never which one:
 
 ```yaml
 version: 2
