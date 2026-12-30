@@ -494,6 +494,11 @@ def test_c5_every_missing_test_is_named(repo):
         assert "`%s`" % each in said, said
 
 
+def missing(repo, texts):
+    assert hasattr(specs(), "missing_tests"), "daw_specs looks no test up"
+    return specs().missing_tests(repo, texts)
+
+
 def _linked_file(repo):
     V.P.write(repo, "elsewhere.py", "def test_export():\n    pass\n")
     (repo / "tests").mkdir()
@@ -576,7 +581,7 @@ def test_c5_a_line_that_is_not_one_is_missing_and_opens_nothing(repo, monkeypatc
     real = open
     monkeypatch.setattr("builtins.open", lambda path, *a, **k: outside.append(str(path))
                         or real(path, *a, **k))
-    got = specs().missing_tests(str(repo), {"invoices": SCENARIO_WITH % line})
+    got = missing(str(repo), {"invoices": SCENARIO_WITH % line})
     assert [(cap, scn) for cap, scn, _ in got] == [("invoices", "S")], got
     assert not [p for p in outside if p.endswith(("out.py", "hosts"))], outside
 
@@ -586,7 +591,7 @@ def test_c5_a_line_that_is_not_one_is_missing_and_opens_nothing(repo, monkeypatc
     "- **TEST** here.py::test_x[one-1]", "- **TEST** here.py::exports the whole list  "])
 def test_c5_a_line_whose_test_is_there_is_not_missing(repo, line):
     V.P.write(repo, "here.py", "class TestX:\n    def test_x(self):\n        'exports the whole list'\n")
-    assert specs().missing_tests(str(repo), {"invoices": SCENARIO_WITH % line, "none": None}) == []
+    assert missing(str(repo), {"invoices": SCENARIO_WITH % line, "none": None}) == []
 
 
 @pytest.mark.parametrize("text", [
@@ -597,7 +602,7 @@ def test_c5_a_line_whose_test_is_there_is_not_missing(repo, line):
     SCENARIO_WITH % "The word TEST, and gone.py::test_x.",
 ], ids=["fence", "outside-a-scenario", "no-requirement", "after-it", "prose"])
 def test_c5_what_is_not_in_a_scenario_is_no_test_line(repo, text):
-    assert specs().missing_tests(str(repo), {"invoices": text}) == []
+    assert missing(str(repo), {"invoices": text}) == []
 
 
 # ── C7: a step cut off halfway, run again, ends as in one go ─────────────────
@@ -906,6 +911,7 @@ def test_a_ticket_paused_at_closeout_resumes_without_the_step_again(walked):
 
 
 def test_c5_the_edge_into_closeout_names_the_scenario_and_its_missing_test(walked):
+    assert hasattr(V, "TESTS"), "the ticket's change names no test"
     os.unlink(walked / V.TESTS)
     git(walked, "commit", "-q", "-am", "test: gone")
     was = all_of(walked)
