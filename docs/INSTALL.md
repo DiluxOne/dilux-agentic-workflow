@@ -623,6 +623,24 @@ import of it), so it is a guard, not a sandbox: a script file written first and 
 spelling split across variables, is not matched. A `parked` cleared or set by hand, with no
 `daw unpark` or `daw park` in the journal, is still reported by the post hook.
 
+## Several blocks at once: `parallel.blocks`
+
+CODE implements a FEATURE's blocks one by one. One setting lets the ones that do not wait for each
+other run at the same time (#118), each in a headless run and a worktree of its own:
+
+```yaml
+version: 2
+parallel:
+  blocks: 3     # at most three blocks at work; 1 when unset, and then nothing changes
+```
+
+The organization sets the most, and a person may lower it in `~/.daw/config.yml`, or raise their own
+when the organization sets none. A repository cannot set it. The order is the spec's: every block says
+what it waits for, `**Depends on:** none` or `**Depends on:** 1, 3`, and two blocks that list the same
+file must declare an order. Past CLASSIFY a ticket keeps the value it recorded. It needs a tool whose
+hooks load headless, and DAW committed in the repository (or installed as a plugin). What happens, what
+it costs and when to leave it at 1 are in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-parallelblocks).
+
 ## A model for each role: `models`
 
 By default DAW names no model: a subagent runs on what the tool gives it, the session's on most
@@ -657,7 +675,7 @@ models:
 | Role | Who runs on it |
 |---|---|
 | `define`, `plan` | the phase's own session, in a headless run (`daw run`) |
-| `implement` | the implementer subagent; in a headless run of CODE on a tool that cannot choose a model per subagent, the run's own session |
+| `implement` | the implementer subagent, or the implementer's own run with `parallel.blocks` above 1; in a headless run of CODE on a tool that cannot choose a model per subagent, the run's own session |
 | `review` | the module verifier in CODE |
 | `audit` | the architecture and security auditors, and PLAN's impact scan |
 | `verify` | the module verifier outside CODE; VERIFY's own session in a headless run |

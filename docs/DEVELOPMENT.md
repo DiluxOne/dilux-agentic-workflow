@@ -201,7 +201,8 @@ transition holds. Two things decide what it writes over:
   witnessed receipts. A receipt of one of those that cannot be used stops it, naming its ticket. For
   a base older than today's, only what the branch had when it wrote its own receipt counts.
 - The approval. The edge `DEFINE → PLAN` writes `{"record": "specs-approved", …}` in the ticket's
-  journal, with HEAD and the sha256 of each requirement the change touches. `compute` compares them
+  journal, with HEAD, the digest of the change (`change_defined`, so the TEST lines PLAN adds later
+  leave it standing) and the sha256 of each requirement the change touches. `compute` compares these
   with the new base by name, numbers left out. One that changed, or a name that both tickets added,
   is a `SpecsConflict`: it stops the command and the edge into CLOSEOUT, with both versions and
   nothing written. A ticket approved before this has no line: the commit its define receipt came
@@ -209,6 +210,19 @@ transition holds. Two things decide what it writes over:
 
 Git's text merge decides neither: it conflicts on two requirements added side by side, and joins two
 edits of one requirement when their lines are apart.
+
+Each scenario the change adds or modifies names its test, `- **TEST** <file>::<name>`, a line PLAN
+writes (`F-SPEC-OS-03`, #210). `missing_tests` looks it up among the checks, before any write, and the
+edge is refused naming the scenario and the test when the file is not there or does not hold the name:
+the same question `daw test red` asks (`daw_tests.holds_test`), and nothing is run. A path that is not
+well formed, goes through a symlink or is no regular file is missing, and is never opened.
+Requirements the ticket does not touch are not asked, and neither is a ticket whose `spec` receipts
+carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`).
+
+`daw_change.test_lines` is the one reader of the line. DEFINE's receipt hashes `change_defined`, the
+change without the well-formed ones, so PLAN adds them under a standing approval; the Spec's receipt
+and `specs-applied.json` hash every byte. What DEFINE approved is read from the ticket's journal
+(`define_approved`), never from the receipts on disk: validating again from PLAN writes one more.
 
 **What the pull request is asked** (#209) is `verify_findings`, the rule `V7-specs` of `daw verify`. It
 writes nothing and trusts no text on disk: the receipt is recomputed at its own base, the descriptions
@@ -284,6 +298,15 @@ in `.claude/agents/`.
 
 The division of labor is deliberate: `daw-implementer` writes; the other four never do. Reviewing is
 worth something only when the reviewer is not the author.
+
+With `parallel.blocks` above 1 the same three roles of CODE run headless, one run each, over several
+blocks at once (#118). `daw/scripts/block_graph.py` is the one reader of the spec's `Depends on:`
+lines, for `validate_spec.py` (F-SPEC-11, 17, 18, 19) and for the scheduler, so what was approved is
+what runs; it is text in, answers out. `daw/scripts/daw_blocks.py` is the loop, and holds no rule of its
+own: `headless.py` starts the runs, `daw_models.py` says on what, `daw_park.py` counts and parks,
+`daw_tests.py` runs the tests, `transition.py` moves the marker. Its threads only wait on processes; the
+main loop alone writes the journal, the state, the ticket's branch and git's list of worktrees. What it
+does, seen from outside, is in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-parallelblocks).
 
 ## Rules
 
@@ -560,7 +583,7 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
   repeated still refused): the suite runs them in its own order, not the plan's.
 - **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
-  … `tests-5` (a fifth since #108): `suite_shards.py --tests I/5` computes each part's files from every file pytest
+  … `tests-6` (a fifth since #108, a sixth since #118): `suite_shards.py --tests I/6` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
   exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
   `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts

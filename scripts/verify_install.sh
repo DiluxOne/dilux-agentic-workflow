@@ -224,7 +224,7 @@ settle_units() {
 
 # ── parts: begin ──
 # The two checks that outgrew a shard run in parts, each part a unit of its own
-# (#173): `tests/` in five (#108), its files assigned by `suite_shards.py` from what
+# (#173): `tests/` in six (#108, #118), its files assigned by `suite_shards.py` from what
 # each one costs (nobody lists them, so a new file is in a part the moment it
 # exists), and the suite's own guards in three. What each part ran goes into
 # the report, and `suite_shards.py --cover` proves every file and every guard
@@ -888,13 +888,12 @@ Formulario publico con persistencia.
 | FR-01 | Block 1 |
 | NFR-01 | Strategy: render server-side sin bundle JS, medido p95 bajo 3 s |
 
-## Dependencies between blocks
-Block 1 no depende de nadie.
-
 ## Facts about the code
 Ninguno — el bloque crea una ruta nueva y no se apoya en codigo existente.
 
 ## Block 1 — Formulario publico
+
+**Depends on:** none
 
 **Files**
 - `app/routes/public.py` (new) — rutas del formulario
@@ -6431,7 +6430,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "run.timeout-minutes": {"value": 20, "level": "default"}, "run.tool": {"value": "claude", "level": "default"}, "run.tools": {"value": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"], "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "run.timeout-minutes": {"value": 20, "level": "default"}, "run.tool": {"value": "claude", "level": "default"}, "run.tools": {"value": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"], "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "parallel.blocks": {"value": 1, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -7584,11 +7583,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **82** | **18** | **100** |", "| **Total** | **86** | **18** | **104** |")
+        "| **Total** | **85** | **18** | **103** |", "| **Total** | **86** | **18** | **104** |")
 code, out = lint()
-assert code != 0 and "82" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "85" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **86** | **18** | **104** |", "| **Total** | **82** | **18** | **100** |")
+        "| **Total** | **86** | **18** | **104** |", "| **Total** | **85** | **18** | **103** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
@@ -7676,10 +7675,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 100 validation rules", "The 102 validation rules")
+rewrite("daw/rules/README.md", "The 103 validation rules", "The 109 validation rules")
 code, out = lint()
-assert code != 0 and "100" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 102 validation rules", "The 100 validation rules")
+assert code != 0 and "103" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 109 validation rules", "The 103 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]
@@ -10864,24 +10863,28 @@ PYEOF
 # is the only thing that catches a state written with sed or jq.
 fi
 if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 5"
-suite_tests 1/5
+section "The fast layer over the enforcement core, part 1 of 6"
+suite_tests 1/6
 fi
 if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 5"
-suite_tests 2/5
+section "The fast layer over the enforcement core, part 2 of 6"
+suite_tests 2/6
 fi
 if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 5"
-suite_tests 3/5
+section "The fast layer over the enforcement core, part 3 of 6"
+suite_tests 3/6
 fi
 if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 5"
-suite_tests 4/5
+section "The fast layer over the enforcement core, part 4 of 6"
+suite_tests 4/6
 fi
 if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 5"
-suite_tests 5/5
+section "The fast layer over the enforcement core, part 5 of 6"
+suite_tests 5/6
+fi
+if unit tests-6; then
+section "The fast layer over the enforcement core, part 6 of 6"
+suite_tests 6/6
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"

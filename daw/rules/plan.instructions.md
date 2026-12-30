@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.20.0
+version: 1.22.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -112,7 +112,11 @@ because:
    - New files to create
    - Existing files to modify
    - New dependencies
-4. Split it into numbered implementation blocks. Each block must be independently verifiable.
+4. Split it into numbered implementation blocks. Each block must be independently verifiable, and
+   says what it waits for in one line, `**Depends on:** none` or `**Depends on:** 1, 3` (F-SPEC-11):
+   the numbers of blocks this spec has (F-SPEC-17), with no cycle (F-SPEC-18). Declare only what the
+   block really needs to be there first: CODE may run at once the blocks that do not wait for each
+   other (`parallel.blocks`), so two blocks that list the same file declare an order (F-SPEC-19).
    **Then ask what step 3 decided that a reader six months from now could not reconstruct**, and
    write an ADR for each one through the `daw-create-adr` skill (`docs/adr/adr-NNN-title.md`,
    outside `docs/daw/`, because the decision belongs to the project and not to the tool that helped
@@ -275,8 +279,23 @@ back to DEFINE and change it there, through `daw-create-prd`. A ticket whose sta
 no `what` was classified before 0.58.0 and keeps its PRD: its spec covers the PRD, from the PRD
 variant of the template in `.daw/LEGACY-PRD.md`.
 
+**Each scenario names its test (`F-SPEC-OS-03`).** With `specs: "daw"` in the state, PLAN writes one
+line in every `#### Scenario:` of an ADDED or MODIFIED requirement of the change, right after its last
+bullet:
+
+    - **TEST** <file>::<name>
+
+`<file>` is relative to the repository and `<name>` is a Required test of the spec, which names it as
+`<file>::<name>` or lists the file in that block's **Files**. A MODIFIED requirement repeats all its
+scenarios, so each needs its test there, also one whose behaviour stays. It is the only edit PLAN
+makes in the change: any other one, a blank line included, fails, and validating the change again
+from here does not approve it. Write these lines before `validate_spec.py` and before the impact
+scan, which both seal the change with them, and commit the change with the spec. CODE writes the
+tests: on the way into CLOSEOUT DAW looks each one up and refuses a scenario whose test does not
+exist.
+
 A FIX is not held to it: a fix-plan answers to its RCA and needs no OpenSpec change. If it names
-one anyway (`**OpenSpec change:**`), both rules apply to it and its receipt seals that change.
+one anyway (`**OpenSpec change:**`), `F-SPEC-OS-01/02` apply to it and its receipt seals that change.
 
 The spec's receipt seals the change with it. **Editing the change after the spec is approved drops
 the approval**: the spec gate refuses until `daw-validate-spec` passes again and the user approves
@@ -464,7 +483,7 @@ Wait for the user's explicit confirmation.
 ### On confirmation:
 
 1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the spec/fix-plan, the threat
-   model, and the ADR if one was written. Documentation commit — `📝 docs`, no source code. The
+   model, the change with its TEST lines (`F-SPEC-OS-03`), and the ADR if one was written. Documentation commit — `📝 docs`, no source code. The
    design is on the record before a single line gets written against it.
 2. Update `daw/tickets/<ID>/state.json`:
 - `phase` → `"CODE"`

@@ -563,6 +563,35 @@ def test_a_ticket_approved_before_this_is_compared_with_its_receipts_commit(repo
     assert "The second ticket's print." in described(repo)
 
 
+@pytest.mark.parametrize("held", ["line", "receipt"])
+def test_the_test_lines_plan_writes_leave_the_approval_standing(repo, held):
+    """#210: PLAN writes a TEST line in each scenario of a change DEFINE approved.
+    What it was approved against is still known, so another ticket's text is not
+    written over."""
+    start(repo, ONE, modifies(PRINT, "Printed in colour."))
+    close(repo, ONE)
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    if held == "receipt":                       # approved before the edge left a line
+        _forget_the_approval(repo, TWO)
+        R = importlib.import_module("daw_receipt")
+        write(repo, folder(TWO) + "receipts/prd-validated-"
+              + R.digest_of(R.change_defined(str(repo), change(TWO))), "x\n")
+        commit(repo, "docs: approved")
+    write(repo, change(TWO) + "/specs/invoices/spec.md",
+          SECOND_PRINT + "- **TEST** tests/test_print.py::test_print\n")
+    write(repo, "tests/test_print.py", "def test_print():\n    pass\n")
+    commit(repo, "docs: the spec")
+    lands(repo, ONE)
+    merge_main(repo)
+    was = everything(repo)
+    for r in (lambda: specs().run_step(str(repo), TWO, state_of(TWO, "CLOSEOUT")),
+              lambda: specs().compute(str(repo), TWO, main_at(repo))):
+        with pytest.raises(specs().SpecsConflict) as why:
+            r()
+        assert "Printed in colour." in str(why.value) and "second ticket's print" in str(why.value)
+    assert everything(repo) == was
+
+
 def test_an_approval_that_does_not_name_a_requirement_is_no_verdict(repo):
     start(repo, ONE, modifies(PRINT, "Printed in colour."))
     line = approvals(repo)[-1]

@@ -40,6 +40,7 @@ NAME = CHANGE.rsplit("/", 1)[-1]
 DESCRIPTION = "openspec/specs/invoices/spec.md"
 RECEIPT = "daw/tickets/%s/receipts/specs-applied.json" % TICKET
 CODE = "app/export.py"
+TESTS = P.TESTS
 git, ok, transition = P.git, P.ok, P.transition
 
 
@@ -89,6 +90,8 @@ def to_verify(repo, classified=None):
     scan(repo)
     ok(transition(repo, "--to", "CODE", "--action", "approved", "--write"))
     P.write(repo, CODE, "def export(rows):\n    return rows\n")
+    P.write(repo, TESTS, "".join("def %s():\n    pass\n\n\n" % name
+                                 for name in P.SCENARIO_TESTS.values()))
     P.write(repo, "docs/daw/reports/tests-%s.md" % TICKET,
             fx('cat > "$VP/docs/daw/reports/tests-FEAT-001.md" <<\'TSTEOF\'', "TSTEOF")
             .replace("80% (AGENTS.md)", "80% (default)"))
@@ -316,6 +319,34 @@ def test_verify_fails_the_ticket_on_such_a_receipt(closed):
     D.commit_all(closed, "chore: the receipt, edited")
     r, failed = v1(closed, "FAIL")
     assert r.returncode == 1 and len(failed) == 1 and "journal" in failed[0], r.stdout[-2500:]
+
+
+@pytest.mark.parametrize("key, count", [("tests", 4), ("depends", 1)])
+def test_verify_compares_what_the_specs_receipt_counts(closed, key, count):
+    receipts = P.folder(closed) / "receipts"
+    name, = [n for n in os.listdir(receipts) if n.startswith("spec-validated-")]
+    text = (receipts / name).read_text(encoding="utf-8")
+    line = "\n%s: %d\n" % (key, count)
+    assert line in text, text
+    (receipts / name).write_text(text.replace(line, "\n%s: %d\n" % (key, count + 1)),
+                                 encoding="utf-8")
+    D.commit_all(closed, "chore: the receipt, edited")
+    git(closed, "checkout", "-q", "--detach")
+    r = D.verify(closed, today=None)
+    failed = [ln for ln in D.lines(r, "FAIL") if "V1-receipt" in ln and name in ln]
+    assert r.returncode == 1 and len(failed) == 1 and "`%s`" % key in failed[0], r.stdout[-2500:]
+
+
+def test_verify_refuses_a_test_line_changed_after_the_spec_was_approved(closed):
+    path = closed / archived(closed) / "specs" / "invoices" / "spec.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("::test_columnas", "::test_export_grande"), encoding="utf-8")
+    D.commit_all(closed, "docs: another test")
+    git(closed, "checkout", "-q", "--detach")
+    r = D.verify(closed, today=None)
+    failed = D.lines(r, "FAIL")
+    assert r.returncode == 1 and any("spec-validated-" in ln for ln in failed), r.stdout[-2500:]
+    assert not any("V2-gate define" in ln for ln in failed), "DEFINE approved no TEST line"
 
 
 def test_verify_refuses_an_archived_change_edited_after_it_was_applied(closed):

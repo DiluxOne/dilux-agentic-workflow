@@ -28,6 +28,18 @@ with `DAW_RUN_TICKET` and `DAW_RUN_PHASE` set:
 - `FAKE_TOOL_TOUCH_STOP=1`: it creates `.daw-stop` in the checkout, then
   sleeps (`FAKE_TOOL_SLEEP`, 60 seconds by default) until it is stopped.
 
+For the blocks of a spec, several at once (#118): with `FAKE_TOOL_BLOCKS=<dir>`,
+a run whose environment names a block does only what `<dir>/plan.json` says of
+it, `{"<N>": {"attempts": [{...}], "verifier": [...], "arch": [...]}}`:
+
+- It appends `{block, role, head, cwd, …, prompt, feedback, patch}` to
+  `<dir>/starts.jsonl`, one line per start.
+- As the implementer, its k-th attempt (the last one, past the end) writes the
+  files of `write` (`{path: text}`), runs `daw test red <N>` first when `red`
+  is set, waits for `<dir>/go-<N>` when `hold` is set, and prints `print`.
+- As a reviewer, it writes the files of its `write`, and its k-th verdict is
+  the line it ends with: `<role>: PASS — fine` when the plan has none.
+
 For the model per role (#115), in a project with DAW installed for Claude Code:
 
 - `FAKE_TOOL_HOOKED_WRITE=<path>=<text>`: it writes that text to that file as
@@ -81,10 +93,73 @@ def main():
         doc.setdefault("history", []).append({"from": "CODE", "to": "VERIFY"})
         with open(state, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
-    run_actions()
+    if os.environ.get("FAKE_TOOL_BLOCKS") and os.environ.get("DAW_RUN_BLOCK"):
+        run_block(os.environ["FAKE_TOOL_BLOCKS"], os.environ["DAW_RUN_BLOCK"], data)
+    else:
+        run_actions()
     if os.environ.get("FAKE_TOOL_SLEEP"):
         time.sleep(float(os.environ["FAKE_TOOL_SLEEP"]))
     return int(os.environ.get("FAKE_TOOL_EXIT") or 0)
+
+
+def run_block(folder, block, prompt):
+    """One run of a block (#118), as its implementer or one of its reviewers."""
+    role = {"implementer": "implementer", "module verifier": "verifier",
+            "architecture auditor": "arch"}[
+                re.match(r"You are DAW's ([a-z ]+) \(", prompt).group(1)]
+    with open(os.path.join(folder, "plan.json"), encoding="utf-8") as fh:
+        plan = json.load(fh).get(block) or {}
+    log = os.path.join(folder, "starts.jsonl")
+    seen = 0
+    if os.path.exists(log):
+        with open(log, encoding="utf-8") as fh:
+            seen = sum(1 for l in fh if (json.loads(l)["block"], json.loads(l)["role"])
+                       == (block, role))
+    named = re.search(r"Read why in (\S+) first", prompt)
+    feedback = None
+    if named:
+        with open(named.group(1), encoding="utf-8") as fh:
+            feedback = fh.read()
+    patch = re.search(r"`(\S+\.patch)`", feedback or "")
+    if patch:
+        with open(patch.group(1), encoding="utf-8") as fh:
+            patch = fh.read()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    line = json.dumps({"block": block, "role": role, "head": head, "cwd": os.getcwd(),
+                       "branch": os.environ.get("DAW_BRANCH"), "argv": sys.argv[1:],
+                       "project": os.environ.get("CLAUDE_PROJECT_DIR"),
+                       "pwd": os.environ.get("PWD"), "prompt": prompt, "feedback": feedback,
+                       "patch": patch})
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+    if role != "implementer":
+        for path, text in (plan.get("write") or {}).items():
+            put(path, text)
+        said = plan.get(role) or []
+        print(said[min(seen, len(said) - 1)] if said else "%s: PASS \u2014 fine" % role)
+        return
+    steps = plan.get("attempts") or [{}]
+    step = steps[min(seen, len(steps) - 1)]
+    if step.get("red"):
+        for path, text in step["write"].items():
+            if path.startswith("tests/"):
+                put(path, text)
+        subprocess.run([sys.executable, DAW, "test", "red", block], check=True,
+                       stdin=subprocess.DEVNULL)
+    for path, text in (step.get("write") or {}).items():
+        put(path, text)
+    go = os.path.join(folder, "go-%s" % block)
+    deadline = time.monotonic() + 90
+    while step.get("hold") and not os.path.exists(go) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    print(step.get("print") or "Done: the block's files are written.")
+
+
+def put(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
 
 
 ORDER = ("CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT")

@@ -7,6 +7,7 @@
     python3 .daw/scripts/daw.py take <TICKET> --session <ID> [--orphan] [--repo .]
     python3 .daw/scripts/daw.py release <TICKET> --session <ID> [--repo .]
     python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
+    python3 .daw/scripts/daw.py blocks <TICKET> --session <ID> [--tool <adapter>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
                                     [--autonomy step-by-step|autopilot] [--repo .]
@@ -41,6 +42,13 @@ is written · 2 = refused · 3 = skipped, the command could not start.
 `take` makes a ticket this session's on origin, and `release` clears its owner
 (#104); the rules, the heartbeat and the lease are `daw_lease.py`'s. Exit: 0 =
 done · 2 = refused, with the reason and the remedies on stderr.
+
+`blocks` implements the blocks of the ticket's spec in CODE, up to
+`parallel.blocks` at once, each in a headless run and a worktree of its own
+(`daw_blocks`, #118). Started again, it goes on from what is integrated. Exit:
+0 = every block is integrated · 1 = it ended before, and says why (a park, a
+commit's approval, a stop) · 2 = refused · 3 = the session implements them one
+by one (`parallel.blocks` is 1, or the spec declares no order).
 
 `new` allocates a ticket's ID and pushes its record, `daw/tickets/<ID>.md`, to
 the registry branch `daw/tickets` (#106, docs/TICKET-RECORDS.md): the next
@@ -467,6 +475,7 @@ def runs_of(journal, ticket):
         secs = r.get("seconds")
         out.append({"phase_before": r.get("phase_before"), "phase_after": r.get("phase_after"),
                     "outcome": r.get("outcome"), "model": r.get("model"),
+                    "block": r.get("block"), "role": r.get("role"),
                     "seconds": secs if isinstance(secs, int) and not isinstance(secs, bool)
                     else None, "at": r.get("at")})
     return out
@@ -522,7 +531,9 @@ def render(rep):
             lines.append("  %d. %s → %s  %s  %s%s" % (
                 n, r.get("phase_before") or "?", r.get("phase_after") or "?",
                 r.get("outcome") or "?", dur(r["seconds"]) if r.get("seconds") is not None
-                else "untimed", ("  model %s" % r["model"]) if r.get("model") else ""))
+                else "untimed", (("  block %s, %s" % (r["block"], r.get("role") or "run"))
+                                 if r.get("block") else "")
+                + (("  model %s" % r["model"]) if r.get("model") else "")))
     if rep.get("parked"):
         detail = rep["parked"].get("detail")
         lines.append("parked: %s%s" % (rep["parked"].get("reason"),
@@ -617,6 +628,35 @@ def running(args):
         return 2
     print(said)
     return 0
+
+
+def blocks(args):
+    """`daw blocks`: the rules are `daw_blocks`'s (#118)."""
+    sys.path.insert(0, _HERE)
+    import daw_blocks
+    import daw_run
+    import daw_state
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        how, said = daw_blocks.for_session(root, args.ticket, args.session, tool=args.tool,
+                                           say=lambda line: print("daw blocks: " + line,
+                                                                  file=sys.stderr))
+    except daw_blocks.Refused as why:
+        print("daw blocks: %s" % why, file=sys.stderr)
+        return 2
+    except daw_run.NotParked as why:
+        print("daw blocks: %s" % why, file=sys.stderr)
+        return 1
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw blocks: could not finish (%s: %s); run it again to go on from what is "
+              "integrated." % (type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    if how is None:
+        print("Implement the blocks of %s one by one, in this session: %s." % (args.ticket, said))
+        return 3
+    print(said)
+    return 0 if how == "done" else 1
 
 
 def parking(args):
@@ -721,6 +761,13 @@ def main(argv=None):
     runp.add_argument("--until", default=None, metavar="PHASE",
                       help="stop once the ticket reaches this phase")
     runp.add_argument("--repo", default=".")
+    blk = sub.add_parser("blocks", help="implement the spec's blocks, several at once (#118)")
+    blk.add_argument("ticket")
+    blk.add_argument("--session", required=True,
+                     help="this session's id, as the session start printed it")
+    blk.add_argument("--tool", default=None,
+                     help="the adapter to start (default: run.tool, one of run.tools)")
+    blk.add_argument("--repo", default=".")
     check = sub.add_parser("verify", help="the pull request check: recompute the ticket's proof")
     check.add_argument("--branch", default=None,
                        help="the pull request's branch (default: the current branch); CI "
@@ -809,6 +856,13 @@ def main(argv=None):
         "apply", help="write the ticket's descriptions again, over what the default branch has")
     again.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
+    if args.cmd in ("take", "release", "park", "unpark", "run", "blocks"):
+        sys.path.insert(0, _HERE)
+        import daw_state  # same directory
+        refusal = daw_state.run_block_reason("`daw %s`" % args.cmd)
+        if refusal:
+            print("daw %s: %s" % (args.cmd, refusal), file=sys.stderr)
+            return 2
     if args.cmd == "specs":
         return specs(args)
     if args.cmd == "list":
@@ -825,6 +879,8 @@ def main(argv=None):
         return lease(args)
     if args.cmd == "run":
         return running(args)
+    if args.cmd == "blocks":
+        return blocks(args)
     if args.cmd == "verify":
         sys.path.insert(0, _HERE)
         import daw_verify  # same directory

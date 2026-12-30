@@ -2669,12 +2669,13 @@ def _prd_receipt_missing(root, state):
         return _receipt_missing(root, state, "define", *_artifact_row("define", "specs"),
                                 "root cause analysis")
     # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
-    # receipt seals every file of the change (`daw_receipt.change_sealed`, the
+    # receipt seals every file of the change (`daw_receipt.change_defined`, the
     # one definition the validator hashes too), so an edit to any of them —
     # the proposal or a capability's spec — drops the gate until the change is
-    # validated again. For a ticket classified with `what: openspec` the change
-    # is the only what: a PRD beside it opens nothing. A ticket with no `what`
-    # was classified before, and there a PRD on disk wins, as it always did.
+    # validated again; only the TEST lines PLAN adds to a scenario do not.
+    # For a ticket classified with `what: openspec` the change is the only what:
+    # a PRD beside it opens nothing. A ticket with no `what` was classified
+    # before, and there a PRD on disk wins, as it always did.
     ticket = state.get("ticket")
     try:
         what = _daw_module("daw_receipt").what_of_state(state)
@@ -2709,7 +2710,7 @@ def _prd_receipt_missing(root, state):
 
             def _seal(_path, _text, _root, _change=change):
                 try:
-                    return _daw_module("daw_receipt").change_sealed(_root, _change), None
+                    return _daw_module("daw_receipt").change_defined(_root, _change), None
                 except ImportError:
                     return _text, "daw_receipt.py, which seals the change, could not be loaded"
                 except ValueError as exc:   # SealError
@@ -4006,6 +4007,39 @@ def run_scope_denied(root, state_path, state_real, targets, lexicals, tool_name,
     return daw_state.run_scope_reason(root, phase=phase)
 
 
+def block_scope_denied(root, targets, lexicals):
+    """The refusal for a write of a block's run (#118) to a file its block does
+    not list, or None: judged on where the path leads and on its name, and
+    outside the repository too, where another block's worktree is. A value that
+    names no block, or a spec that cannot be read, refuses every write."""
+    value = daw_state.run_block()
+    if value is None:
+        return None
+    head = "this run works on block %s alone (DAW_RUN_BLOCK)" % value
+    number = daw_state.block_number(value)
+    if number is None:
+        return head + ", and that is not the number of a block, so no write can be its own."
+    daw_tests = _daw_module("daw_tests")
+    ticket = daw_tests.current_ticket(root)
+    if not ticket:
+        return head + ", and no ticket is in progress here, so no spec lists its files."
+    try:
+        block = daw_tests.find_block(daw_tests.read_blocks(root, ticket), number)
+    except daw_tests.Refused as why:
+        return "%s, and %s: with no list of its files, every write is refused." % (head, why)
+    normal = _daw_module("block_graph").normal
+    files = {normal(f) for f in block["files"]}
+    for target, lexical in zip(targets, lexicals):
+        for path in (target, lexical):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if _outside_repo(path, root) or rel not in files:
+                return ("%s, and `%s` is not one of the files block %d lists: %s. If the block "
+                        "cannot be done without it, say so in your report and end."
+                        % (head, path if _outside_repo(path, root) else rel, number,
+                           ", ".join("`%s`" % f for f in sorted(files)) or "none"))
+    return None
+
+
 def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, raw_tool=None,
                method=None):
     """PreToolUse: judge a pending write. `paths` is every path the event names.
@@ -4070,6 +4104,13 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             denied = _method_write_denied(target, method, repo)
             if denied:
                 return denied
+
+        # A block's run (#118) writes its block's files and nothing else, and
+        # that is asked of a path outside the repository too: another block's
+        # worktree is one.
+        reason = block_scope_denied(root, targets, lexicals)
+        if reason:
+            return reason
 
     # Nothing this event names is in the repository, so none of it is DAW's to
     # judge. The per-target guards below already say that — but they run after

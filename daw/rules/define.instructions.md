@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.20.0
+version: 2.21.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -201,7 +201,9 @@ the split and multirepo indexes, are unchanged (each sub-ticket of a split write
 CLASSIFY) has its change applied to `openspec/specs/` and archived by DAW on the way into CLOSEOUT,
 in the ticket's own commit: nobody runs `openspec archive` for it. The description matches by name,
 so a `MODIFIED`, `REMOVED` or `RENAMED` requirement is named exactly as `openspec/specs/` names it;
-the `FR-NN`, `NFR-NN` and `AC-NN` numbers are the ticket's and are never written there. A ticket with
+the `FR-NN`, `NFR-NN` and `AC-NN` numbers are the ticket's and are never written there. The test of
+each scenario is PLAN's to name, in a `- **TEST** <file>::<name>` line: DEFINE writes none, and its
+receipt leaves out those lines and nothing else, so PLAN adding them drops no approval. A ticket with
 no `specs` was classified before: `openspec archive` after the merge stays the user's step.
 
 ---

@@ -40,8 +40,8 @@ what the implementation is judged against.
 1. Read the change DEFINE wrote and the `define` gate sealed:
    `openspec/changes/{ticket-lowercase}-{short-name}/proposal.md` and its
    `specs/{capability}/spec.md`. Its `### Requirement: FR-NN` / `NFR-NN` headings are the
-   requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Do not edit it here:
-   a change to the what goes back to DEFINE.
+   requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Step 7 adds its TEST
+   lines and nothing else: a change to the what goes back to DEFINE.
 2. Read the architecture conventions.
 3. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`, naming that
    change, the ticket's, and no other (`F-SPEC-OS-01`).
@@ -51,7 +51,26 @@ what the implementation is judged against.
    tasks, execution order, final verification — never a `### Requirement:`, a `#### Scenario:` or a
    line copied from the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by
    its ID.
-6. Every block carries: files to create/modify, logic, required tests, completion criterion.
+6. Every block carries: files to create/modify, logic, required tests, completion criterion. List
+   the test files under **Files** too.
+7. **Name each scenario's test in the change** (`F-SPEC-OS-03`), when the state has `specs: "daw"`:
+   one line right after the last bullet of every `#### Scenario:` under ADDED or MODIFIED, with a
+   Required test of the spec, and no other edit, not even a blank line:
+
+   ```markdown
+   #### Scenario: AC-01 Owner exports the filtered list
+   - **WHEN** the owner asks for an export of a filtered list
+   - **THEN** THE system SHALL return a CSV with one row per invoice the filter shows
+   - **TEST** tests/test_export.py::test_export_filtered
+   ```
+
+   The file is relative to the repository. The spec names the same test, as
+   `` `tests/test_export.py::test_export_filtered` `` or by its name in a block whose **Files** list
+   `tests/test_export.py`. A MODIFIED requirement repeats all its scenarios, so each needs its test in
+   this spec, also one whose behaviour stays; a REMOVED one owes none. Do it before
+   `validate_spec.py` and before the impact scan: both seal the change with these lines. The test
+   itself is CODE's to write, with that name in that file: a scenario whose test does not exist stops
+   the ticket on its way into CLOSEOUT.
 
 A ticket whose state has no `what` was classified before 0.58.0 and keeps its PRD: its
 spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LEGACY-PRD.md`.
@@ -109,9 +128,6 @@ keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 | FR-02 | Block 2, Block 3 |
 | NFR-01 | Strategy: [how it is met] |
 
-## Dependencies between blocks
-[Which block depends on which, and the execution order. "None" if they are independent.]
-
 ## Facts about the code
 [What this design rests on in today's code, each with an ID. `validate_spec.py` checks every one
 against HEAD with `check_facts.py` before it writes the receipt (F-SPEC-20/21), and a refuted one
@@ -139,9 +155,15 @@ ticket goes back to DEFINE through the go-back. One line per reply to the impact
 
 ## Block 1 — [name]
 
+**Depends on:** none
+[The blocks this one waits for, by number: `none`, or `1, 3`. The line is read by code
+(F-SPEC-11, 17, 18): CODE starts a block when every block it names is integrated. Two blocks that
+list the same file declare an order between them (F-SPEC-19).]
+
 **Files**
 - `path/to/file.ts` (new) — [what it does]
 - `path/to/other.ts` (modified) — [what changes]
+- `path/to/file.test.ts` (new) — [the block's tests]
 
 **Logic**
 [What this block implements, citing the facts it rests on by ID (FACT-01).]
@@ -242,16 +264,16 @@ formulario y su ruta.
 | FR-01 | Block 1 |
 | NFR-01 | Strategy: render server-side sin bundle JS, p95 medido bajo 3 s |
 
-## Dependencies between blocks
-None — Block 1 stands alone.
-
 ## Facts about the code
 None — the form, its route and its table are new; nothing here rests on existing code.
 
 ## Block 1 — Formulario público de alta
 
+**Depends on:** none
+
 **Files**
 - `app/routes/public.py` (new) — las rutas del formulario
+- `tests/test_public.py` (new) — sus pruebas
 
 **Logic**
 Implements FR-01: the anonymous form posts a ticket and receives its id.
@@ -286,19 +308,23 @@ Implements FR-01: the anonymous form posts a ticket and receives its id.
 **Completion criterion**
 The three tests pass and `POST /tickets` returns 201 with the created id.
 
-## Block 3 — [a block that reuses Block 2's schema]
+## Block 2 — [a block that reuses Block 1's schema]
+
+**Depends on:** 1
+
 **Files**
 - `app/routes/listing.py` (new) — el listado protegido
+- `tests/test_listing.py` (new) — sus pruebas
 
 **Logic**
-Implements FR-02: the listing reads the tickets Block 2 persists.
+Implements FR-02: the listing reads the tickets Block 1 persists.
 
 **Runs it**
 - run by: the same route table, which mounts `app/routes/listing.py`.
 - dead if: the route is mounted under another prefix, and the listing is never reached.
 
 **Data model**
-- Reuses `ticket` from Block 2 — no schema change; constraints as declared there: NOT NULL,
+- Reuses `ticket` from Block 1 — no schema change; constraints as declared there: NOT NULL,
   default "Pendiente", index on estado.
 
 **Input validation**
@@ -325,7 +351,7 @@ only after they are exported, and the export is kept for 30 days.
 
 Name every sad-path test with the failure word its error bullet uses — `faltante`, `inválido`,
 `rechazado` (or `missing`, `invalid`, `rejected`) — because F-SPEC-16 pairs errors to tests by
-those words, and a test called `test_post_sin_email` names none of them. Block 3 above is not
+those words, and a test called `test_post_sin_email` names none of them. Block 2 above is not
 decoration: the block that reuses an earlier schema is where two different models failed
 F-SPEC-08 three times, and its Data model sentence is the accepted shape, verbatim.
 
@@ -386,7 +412,8 @@ the receipt is written. One line, `None — <why>`, when it rests on none.]
 ```
 
 > The `FR-`/`NFR-`/`AC-` identifiers and these section names are what `daw-validate-spec` matches on
-> (rules F-SPEC-01 to F-SPEC-26; F-SPEC-20 to 26 are the facts and the new pieces). Write the *content* in the user's language, but keep the
+> (rules F-SPEC-01 to F-SPEC-26; F-SPEC-17 to 19 are the order between blocks, F-SPEC-20 to 26 the
+> facts and the new pieces). Write the *content* in the user's language, but keep the
 > identifiers and the structure as written here.
 
 ### The fix-plan, in the shape the validator reads
@@ -449,7 +476,7 @@ Low — the only caller is the config writer, and its output is asserted byte fo
 - At most ~200 lines of code per task.
 - 2+ concrete, verifiable checkboxes per task.
 - List EVERY file that gets created/modified.
-- Explicit dependencies between tasks and blocks.
+- Explicit dependencies: one `**Depends on:**` line in every block, read by code.
 
 ## Output Format
 ```

@@ -491,7 +491,7 @@ refusing to ship.
 - **Agents:** `daw-impact-scanner`, `daw-arch-auditor`
 - **Blocked:** 🔒 source code. Modifying the PRD directly (if it needs changes → roll back to DEFINE,
   see `.daw/rules/plan.instructions.md`). Writing outside `docs/daw/specs/`, `docs/daw/security/`
-  and `docs/adr/`.
+  and `docs/adr/`, but for the TEST line of each scenario of the ticket's change (F-SPEC-OS-03).
 - **Status line:** `📐 {TIER} · Planning spec [2/5] | {ticket}: {title}`
 - **Do NOT use EnterPlanMode.** Design here is conversational.
 - **Critical rule:** the Impact Scan is MANDATORY before presenting the plan (existence, siblings,
@@ -520,6 +520,8 @@ refusing to ship.
 - **FIRST action:** `/daw-validate-arch` BEFORE writing code.
 - **Per block:** dispatch `daw-implementer`, then review in two stages (`daw-module-verifier` for
   spec compliance, `daw-arch-auditor` for quality). Details in `.daw/rules/code.instructions.md`.
+  With `parallel.blocks` above 1, `python3 .daw/scripts/daw.py blocks <ID> --session <id>` does it
+  instead, several blocks at once; exit 3 means one by one, as here.
   With `tests.local` set, the block's tests are written first and
   `python3 .daw/scripts/daw.py test red <N>` runs them before any production file of the block is
   written (the pre hook refuses that write until the red receipt exists), and

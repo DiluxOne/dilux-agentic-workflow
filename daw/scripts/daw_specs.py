@@ -541,6 +541,12 @@ def _texts_at(root, change, commit):
     return {c: _at_commit(root, commit, description_path(c)) for c in change["capabilities"]}
 
 
+def _approval_digest(root, change):
+    """The sha256 of the change as DEFINE approves it: without the TEST lines
+    PLAN writes in it later (#210), which are no other text of the change."""
+    return _digest(daw_receipt.change_defined(root, change))
+
+
 def approval_line(root, ticket, state):
     """The record the edge DEFINE -> PLAN leaves in the ticket's journal: the
     change approved, and each requirement it touches as HEAD describes it. The
@@ -555,7 +561,7 @@ def approval_line(root, ticket, state):
     commit = out.decode("ascii").strip()
     name, change = _parsed(root, ticket)
     return {"record": APPROVED, "ticket": ticket, "change": name,
-            "change_sha256": _digest(daw_receipt.change_sealed(root, name)), "commit": commit,
+            "change_sha256": _approval_digest(root, name), "commit": commit,
             "requirements": _digests(_texts_at(root, change, commit), change)}
 
 
@@ -564,7 +570,7 @@ def _approved(root, ticket, change):
     when nothing says it: the last approval of the change as it is now, or, for
     a ticket approved before there was one, the commit its define receipt came
     with."""
-    sealed = _digest(daw_receipt.change_sealed(root, change["change"]))
+    sealed = _approval_digest(root, change["change"])
     lines = [r for r in daw_tests._journal(root, ticket)
              if r.get("record") == APPROVED and r.get("change") == change["change"]
              and r.get("change_sha256") == sealed]
@@ -905,6 +911,46 @@ def _without_last_witness(data):
 
 # ── The step, and going back over it ─────────────────────────────────────────
 
+def missing_tests(root, texts):
+    """`[(capability, scenario, test)]` for each TEST line of `texts`
+    (`{capability: a spec.md's text}`) whose file is not there or does not hold
+    the name; `test` is `<file>::<name>`. Empty when all exist.
+
+    A line that is not well formed, and a file that is no regular one or is
+    reached through a symlink, is missing, and is never opened."""
+    out = []
+    for capability, text in texts.items():
+        for _, scenario, mark in daw_change.test_lines(text or ""):
+            if not mark["file"]:
+                out.append((capability, scenario, mark["text"]))
+                continue
+            try:
+                _no_symlink(root, mark["file"])
+                there = daw_tests.holds_test(root, mark["file"], mark["name"])
+            except SpecsRefused:
+                there = False
+            if not there:
+                out.append((capability, scenario, "%s::%s" % (mark["file"], mark["name"])))
+    return out
+
+
+def _tested(root, parsed):
+    """Refuse a change that writes a scenario whose test does not exist. Only
+    what the change adds or modifies is asked: a requirement no ticket touches
+    owes nothing here."""
+    texts = {}
+    for req in parsed["requirements"]:
+        if req["delta"] in ("ADDED", "MODIFIED"):
+            texts.setdefault(req["capability"], []).extend(
+                ["### Requirement: " + req["header"]] + req["body"])
+    missing = missing_tests(root, {c: "\n".join(lines) for c, lines in texts.items()})
+    if missing:
+        raise SpecsRefused("%s. Write the test, with that name in that file; if the line is "
+                           "wrong, go back to PLAN and correct it in the change" % "; ".join(
+                               "capability `%s`, scenario `%s`: its test `%s` does not exist" % row
+                               for row in missing))
+
+
 def _not_ignored(root, rels):
     code, out, why = _git(root, "check-ignore", "-z", "--stdin",
                           data=b"\0".join(os.fsencode(r) for r in rels) + b"\0")
@@ -935,6 +981,8 @@ def run_step(root, ticket, state):
     before, after, known = _compute(root, ticket, parsed, base)
     if not known:
         print("daw-transition: %s." % (_UNKNOWN % ticket), file=sys.stderr)
+    if not daw_receipt.approved_before_tests(root, ticket):
+        _tested(root, parsed)
     rels = {description_path(c): c for c in before}
     raw, done = {}, False
     for rel, cap in rels.items():

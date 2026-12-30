@@ -453,6 +453,8 @@ def test_a_spec_block_owes_what_can_go_wrong_with_it(tmp_path):
 QUIETO = """
 ## Block 2 — Pagina de ayuda estatica
 
+**Depends on:** 1
+
 **Files**
 - `app/templates/help.html` (new) — texto de ayuda
 
@@ -505,11 +507,11 @@ def test_la_declaracion_se_refusa_donde_no_puede_ser_cierta(tmp_path):
 
 
 def test_a_spec_owes_the_order_its_blocks_run_in(tmp_path):
-    """F-SPEC-11. Once for the whole document, and without it the execution
-    order goes undeclared."""
+    """F-SPEC-11. In a line of each block, and without it the execution order
+    goes undeclared."""
     base = _spec()
-    nodeps = re.sub(r"^## Dependencies between blocks.*?(?=^## )", "", base, flags=re.M | re.S)
-    assert nodeps != base, "the healthy spec no longer carries the dependencies section"
+    nodeps = re.sub(r"^\*\*Depends on:\*\* none\n\n", "", base, flags=re.M)
+    assert nodeps != base, "the healthy spec no longer says what its block depends on"
     _, refused = _validate(tmp_path, "validate_spec.py", "spec-FEAT-003.md", nodeps, *_prd(tmp_path))
     assert _refuses(refused, "F-SPEC-11"), \
         "a spec with no declared execution order passed: " + "\n".join(refused)
@@ -1918,6 +1920,7 @@ def ticket_repo(tmp_path, monkeypatch):
     for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
         subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
     walk.to_plan(repo)
+    walk.name_tests(repo)
     walk.write(repo, walk.SPEC, walk.SPEC_TEXT)
     docs = {
         "docs/daw/security/sast-FEAT-001.md": _worked("daw-security-sast",
