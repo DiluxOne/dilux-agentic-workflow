@@ -227,10 +227,28 @@ def test_214_c3_the_old_split_fails_the_sum_and_only_the_sum():
         _check_fits_the_limit(step)
 
 
-def test_c3_ci_runs_the_fast_layer_split_across_shards_inside_the_limit():
-    step, job = _flake_step()
+def _check_condition(step, job, planned):
+    """Pull requests alone, shards the plan has, and the job's limit unmoved."""
     shards, _ = _split(step)
-    assert "pull_request" in step["if"], "the step runs outside a pull request: %r" % step["if"]
+    # The whole condition: an `||` beside these two would run the step elsewhere.
+    assert step["if"] == ("github.event_name == 'pull_request' && matrix.shard <= %d" % shards), (
+        "the step does not run only on pull requests: if: %r" % step["if"])
+    assert 1 <= shards <= planned, "the plan has %d shards, not %d" % (planned, shards)
+    assert job["timeout-minutes"] == LIMIT_MINUTES, "the job's time limit moved"
+
+
+def test_214_c4_only_on_pull_requests_in_shards_the_plan_has_inside_75_minutes():
+    step, job = _flake_step()
     mutate = _mutate()
-    assert shards <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
-    assert job["timeout-minutes"] == 75, "the job's time limit moved"
+    planned = mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
+    _check_condition(step, job, planned)
+    shards, _ = _split(step)
+    everywhere = dict(step, **{"if": "matrix.shard <= %d" % shards})
+    either = dict(step, **{"if": step["if"] + " || always()"})
+    longer = dict(job, **{"timeout-minutes": 90})
+    for refused, args in (("only on pull requests", (everywhere, job, planned)),
+                          ("only on pull requests", (either, job, planned)),
+                          ("the plan has", (step, job, shards - 1)),
+                          ("limit moved", (step, longer, planned))):
+        with pytest.raises(AssertionError, match=refused):
+            _check_condition(*args)
