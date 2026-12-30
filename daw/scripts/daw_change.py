@@ -239,10 +239,12 @@ def fenced(lines):
     one missing mark cannot hide the rest of a file.
     """
     out = [False] * len(lines)
+    open_ended = {}           # mark -> the shortest fence found never closed
     i = 0
     while i < len(lines):
         m = _FENCE.match(lines[i])
-        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+        if (m and not (m.group(1)[0] == "`" and "`" in m.group(2))
+                and len(m.group(1)) < open_ended.get(m.group(1)[0], len(m.group(1)) + 1)):
             mark = m.group(1)
             for j in range(i + 1, len(lines)):
                 end = _FENCE.match(lines[j])
@@ -251,6 +253,10 @@ def fenced(lines):
                     out[i:j + 1] = [True] * (j + 1 - i)
                     i = j
                     break
+            else:
+                # Nothing after closes this one, nor a longer one: not looked
+                # for again, or a file of them would be read once for each.
+                open_ended[mark[0]] = len(mark)
         i += 1
     return out
 
@@ -299,8 +305,9 @@ def parse_change(root, change):
 
     The files are read where `change_folder` says they are, and named so.
 
-    Raises ChangeError when the change is in no one place, and OSError / UnicodeDecodeError when the proposal cannot be read, so
-    a caller that cannot read the what never reads it as empty.
+    Raises ChangeError when the change is in no one place, and OSError /
+    UnicodeDecodeError when the proposal cannot be read, so a caller
+    that cannot read the what never reads it as empty.
     """
     folder = os.path.join(root, *change_folder(root, change).split("/"))
     with open(os.path.join(folder, "proposal.md"), encoding="utf-8") as fh:

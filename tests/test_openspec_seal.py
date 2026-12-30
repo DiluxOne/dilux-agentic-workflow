@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -377,6 +378,17 @@ def test_a_symlink_in_the_archive_is_refused(repo, tmp_path):
     os.symlink(repo / "openspec" / "elsewhere", repo / ARCHIVED)
     with pytest.raises(daw_receipt.SealError):
         daw_receipt.change_files(str(repo), CHANGE)
+
+
+def test_a_code_fence_hides_headings_only_when_it_is_closed():
+    lines = ["```", "# a", "````", "# b", "~~~ sh", "# c", "~~~", "# d", "```sh", "# e"]
+    assert daw_change.fenced(lines) == [True] * 3 + [False] + [True] * 3 + [False] * 3
+    assert daw_change.fenced(["````", "# a", "```", "# b", "```"]) == [False, False] + [True] * 3
+    # A file of fences nobody closes is read in one pass, not once for each.
+    many = ["```x"] * 200000
+    start = time.monotonic()
+    assert not any(daw_change.fenced(many))
+    assert time.monotonic() - start < 10
 
 
 def test_find_change_names_an_archived_change_by_its_open_path(repo):

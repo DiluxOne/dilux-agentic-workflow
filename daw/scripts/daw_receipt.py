@@ -297,6 +297,9 @@ def change_files(root, change):
     wherever the folder is now (`daw_change.change_folder`): archiving a change
     moves it and changes nothing anyone approved, so its seals hold.
     """
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
     import daw_change  # same directory; imported here, as it imports this one
     try:
         folder = os.path.join(root, *daw_change.change_folder(root, change).split("/"))

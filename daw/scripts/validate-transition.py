@@ -641,7 +641,7 @@ SPECS_VALUES = ("daw",)
 
 
 def _pause_behind(history, upto, entry):
-    """The pause a resume or a split child rests on, or None: a resume answers
+    """The pause a resume or a split child rests on, or {}: a resume answers
     this ticket's last unresumed pause; a split child, its parent's split-pause."""
     if _is_resume(entry):
         pause = _paused_entry(history, upto, entry.get("ticket"))
