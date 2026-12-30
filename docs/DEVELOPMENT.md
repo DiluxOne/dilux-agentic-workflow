@@ -189,6 +189,19 @@ Each action is skipped when its result is there, so a run after a killed one end
 What a transition that does not land did (a refused commit, a rejected push) is undone, and
 `CLOSEOUT → VERIFY` takes the step back from its receipt (`revert_step`).
 
+Each scenario the change adds or modifies names its test, `- **TEST** <file>::<name>`, a line PLAN
+writes (`F-SPEC-OS-03`, #210). `missing_tests` looks it up among the checks, before any write, and the
+edge is refused naming the scenario and the test when the file is not there or does not hold the name:
+the same question `daw test red` asks (`daw_tests.holds_test`), and nothing is run. A path that is not
+well formed, goes through a symlink or is no regular file is missing, and is never opened.
+Requirements the ticket does not touch are not asked, and neither is a ticket whose `spec` receipts
+carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`).
+
+`daw_change.test_lines` is the one reader of the line. DEFINE's receipt hashes `change_defined`, the
+change without the well-formed ones, so PLAN adds them under a standing approval; the Spec's receipt
+and `specs-applied.json` hash every byte. What DEFINE approved is read from the ticket's journal
+(`define_approved`), never from the receipts on disk: validating again from PLAN writes one more.
+
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
 the open path wherever that is, so archiving drops no approval.

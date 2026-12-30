@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.9.0
+version: 2.10.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -20,7 +20,8 @@ Read the state's `tier` to determine your behavior.
 > paths. Never run `openspec archive`, and never edit those files by hand: they go in this phase's
 > commit as they are, with the code and the CHANGELOG. If the edge refused, nothing was written and
 > its message names the file or the requirement: a change that does not apply is corrected in DEFINE,
-> through the return edges. Going back to VERIFY takes the step back. A ticket with no `specs` was
+> through the return edges. A scenario whose test does not exist is refused too, by its name and its
+> `<file>::<name>`: write the test in CODE, or correct the line in PLAN. Going back to VERIFY takes the step back. A ticket with no `specs` was
 > classified before: its change stays open, and the user archives it after the merge.
 
 ---
