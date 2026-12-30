@@ -424,6 +424,13 @@ def test_an_older_base_does_not_count_what_the_branch_took_later(repo):
     assert "The first ticket's list." in before(repo, TWO)
 
 
+@pytest.mark.parametrize("base", ["0" * 40, "nowhere"])
+def test_a_base_git_cannot_read_is_named_and_never_an_empty_description(repo, base):
+    start(repo, ONE, modifies(PRINT, "Printed in colour."))
+    with pytest.raises(specs().SpecsUnknown, match="cannot read the commit " + base):
+        before(repo, ONE, base)
+
+
 def _stack(repo):
     start(repo, ONE, modifies(LIST, "The first ticket's list."))
     close(repo, ONE)
@@ -564,6 +571,16 @@ def test_an_approval_that_does_not_name_a_requirement_is_no_verdict(repo):
         fh.write(json.dumps(line) + "\n")
     with pytest.raises(specs().SpecsUnknown, match="does not say"):
         specs().compute(str(repo), ONE, main_at(repo))
+
+
+def test_an_approval_of_another_text_of_the_change_is_not_its_own(repo):
+    start(repo, ONE, modifies(PRINT, "Printed in colour."))
+    write(repo, change(ONE) + "/specs/invoices/spec.md", FIRST_LIST)
+    known = specs()._compute(str(repo), ONE, specs()._parsed(str(repo), ONE)[1], main_at(repo))[2]
+    assert known is False
+    approve(repo, ONE)
+    known = specs()._compute(str(repo), ONE, specs()._parsed(str(repo), ONE)[1], main_at(repo))[2]
+    assert known is True
 
 
 def test_an_approval_git_cannot_place_is_no_verdict(repo):
@@ -850,12 +867,17 @@ def test_a_description_in_conflict_this_ticket_does_not_touch_is_only_named(repo
     assert conflicted(repo) == [other]
 
 
-def test_what_it_prints_shows_no_credential_and_drives_no_terminal(repo):
+def test_what_it_prints_shows_no_credential_and_drives_no_terminal(repo, monkeypatch):
     both_closed(repo, modifies(PRINT, "Token s3cr3t-value \x1b[2J\x07 here.")[CAPABILITY], SECOND_PRINT)
     merge_main(repo)
     r = daw_specs_apply(repo, DAW_GITHUB_TOKEN="s3cr3t-value")
     assert r.returncode == 2 and "here." in r.stderr, r.stderr
-    assert "s3cr3t-value" not in r.stderr and "\x1b" not in r.stderr and "\x07" not in r.stderr
+    # Nor does what the edge into CLOSEOUT prints, which is the conflict itself.
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", "s3cr3t-value")
+    with pytest.raises(specs().SpecsConflict) as why:
+        specs().compute(str(repo), TWO, main_at(repo))
+    for text in (r.stderr, str(why.value)):
+        assert "s3cr3t-value" not in text and "\x1b" not in text and "\x07" not in text, text
 
 
 def test_the_command_waits_for_a_transition_to_end(repo):
