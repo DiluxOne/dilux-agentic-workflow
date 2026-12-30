@@ -274,3 +274,25 @@ def test_c6_every_mutation_still_finds_what_it_breaks():
                           "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
                          timeout=300)
     assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
+
+
+# ── C7: the words agree ──────────────────────────────────────────────────────
+
+def test_c7_the_docs_say_a_close_cancels_the_run_and_main_runs_the_merged_code():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("### 5. CI")
+    section = " ".join(text[start:text.index("\n### ", start + 1)].split())
+    with open(os.path.join(WORKFLOWS, MUTATIONS), encoding="utf-8") as fh:
+        text = fh.read()
+    comment = " ".join(line.lstrip("# ") for line in
+                       text[text.index("\npermissions:"):text.index("\nconcurrency:")].splitlines())
+    for where, said, words in (
+            ("docs/DEVELOPMENT.md, section 5,", section,
+             ("Closing or merging a pull request cancels its run of `mutations.yml`",
+              "`main` runs the workflow on the merged code")),
+            ("the comment on `concurrency`", " ".join(comment.split()),
+             ("Closing or merging a pull request cancels its run",
+              "`main` runs this workflow on the merged code"))):
+        for phrase in words:
+            assert phrase in said, "%s does not say: %s" % (where, phrase)
