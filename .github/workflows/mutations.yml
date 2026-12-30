@@ -223,7 +223,7 @@ jobs:
     # two thirds of this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal
     # to it by a test), and the ledger job measures the figure again from the
     # parts and names in its log every shard that took more (#181).
-    timeout-minutes: 90
+    timeout-minutes: 105
     strategy:
       fail-fast: false
       # Shared runners, as in the mutations job (#192). 100, not 50: about 240
