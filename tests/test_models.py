@@ -59,9 +59,33 @@ def git(cwd, *args):
     return r.stdout.strip()
 
 
+# The binaries the six adapters start, and the tests that start no process
+# but this repository's own.
+BINARIES = ("claude", "codex", "copilot", "cursor-agent", "gemini", "opencode")
+UNGUARDED = ("test_c2_the_code_rules_write_the_failed_review_before_the_next_dispatch",
+             "test_c5_every_adapter_says_whether_it_can_choose",
+             "test_c6_every_rule_has_a_mutation_in_the_list")
+
+
 @pytest.fixture()
-def home(tmp_path, monkeypatch):
-    """A HOME of its own, so a real ~/.daw/config.yml never takes part."""
+def started_for_real(tmp_path, monkeypatch):
+    """A PATH where each tool's own binary is a stub that writes its name to
+    this file: a test that starts one, and so could spend on a model, fails."""
+    guard = tmp_path / "guard"
+    guard.mkdir()
+    real = tmp_path / "real-tools-started"
+    for name in BINARIES:
+        (guard / name).write_text("#!/bin/sh\necho %s >> '%s'\nexit 97\n" % (name, real))
+        (guard / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(guard) + os.pathsep + os.environ["PATH"])
+    yield real
+    assert not real.exists(), "a real tool was started: %s" % real.read_text()
+
+
+@pytest.fixture()
+def home(tmp_path, started_for_real, monkeypatch):
+    """A HOME of its own, so a real ~/.daw/config.yml never takes part, and
+    no tool's own binary within reach."""
     h = tmp_path / "home"
     h.mkdir()
     cfg = h / ".gitconfig"
@@ -224,7 +248,7 @@ def test_c1_each_agent_has_its_role_and_another_subagent_is_left_alone(tmp_path,
     (ORG, USER.replace("haiku", '"--dangerous"'), "is not a model name"),
     (ORG, USER.replace("haiku", "inherit"), "maps `small` to `inherit`"),
     (ORG + "nonsense: 1\n", USER, "config cannot be read"),
-    (ORG, "version: 2\nsecret: hunter2\n", "config cannot be read"),
+    (ORG, "version: 2\nforge: hunter2\n", "config cannot be read"),
 ])
 def test_c1_when_no_model_can_be_chosen_the_call_goes_on_and_says_why(
         tmp_path, home, org, user, why):
@@ -682,3 +706,61 @@ def test_c5_records_written_before_this_are_read_as_they_were(tmp_path, home):
     assert data["roles"] == [] and data["not_chosen"] == [] and data["runs"][0]["model"] is None
     assert "Models" not in text.splitlines() and "Not chosen" not in text, text
     assert section(text, "Runs") == ["  1. PLAN → CODE  complete  3s"], text
+
+
+# ── C6: every rule has a fault the suite catches, with no paid model ─────────
+
+# The faults of #115 in scripts/mutate.py, each killed by a test above or by
+# tests/test_daw_config_levels.py.
+RULES_115 = (
+    "the subagent hook drops the rest of the call when it sets the model",
+    "the subagent hook approves the call whose model it sets",
+    "a full model ID is passed to a subagent whose input takes an alias",
+    "a mapping that is a command's option is passed as a model",
+    "a subagent that is not DAW's is given a role",
+    "a role climbs one failure early",
+    "an escalation can go down",
+    "a block's ladder counts every block's failures",
+    "a role climbs outside CODE",
+    "a subagent's model is read from the ticket's committed record",
+    "the journal quotes the user's file when it cannot be read",
+    "a tool that cannot choose a model per subagent journals one",
+    "the journal of a subagent says nothing of its role's model",
+    "the end of a subagent forgets the model that ran",
+    "Claude Code's hook swallows the model the gate chose",
+    "OpenCode's plugin does not say which tool its subagent runs on",
+    "daw run starts every phase on the tool's own model",
+    "the session that coordinates CODE takes the implementer's model",
+    "a run's attempt does not say its model",
+    "a repository moves a role's `size` and `after` against the organization",
+    "an `escalate` holds a size `allowed` leaves out",
+    "a list the user level may set decides what is allowed",
+    "a user's file sets `models.roles`, and a repository `models.sizes`",
+    "daw report does not say what was not chosen",
+)
+
+
+def test_c6_every_rule_has_a_mutation_in_the_list():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    import re
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    missing = [r for r in RULES_115 if r not in listed]
+    assert not missing, "rules of #115 with no fault in scripts/mutate.py: %s" % missing
+
+
+def test_c6_every_criterion_runs_with_fake_tools_and_no_model(home, started_for_real):
+    import re
+    with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+        src = fh.read()
+    for n in range(1, 7):
+        assert "def test_c%d_" % n in src, "no test for C%d" % n
+    # Every test that can start a process has the guard of the `home` fixture,
+    # which fails it when one of the six tools' own binaries is started; and
+    # the guard does see one.
+    for name, args in re.findall(r"^def (test_\w+)\(\s*([^)]*)\)", src, re.M):
+        if name not in UNGUARDED:
+            assert "home" in args, "%s has no guard against a real tool" % name
+    r = subprocess.run(["claude", "--version"], capture_output=True, text=True)
+    assert r.returncode == 97 and started_for_real.read_text() == "claude\n", r.stdout
+    started_for_real.unlink()

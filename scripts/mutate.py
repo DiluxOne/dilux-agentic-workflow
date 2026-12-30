@@ -191,6 +191,25 @@ def _cursor_open(d):
     d["hooks"]["preToolUse"][0]["failClosed"] = False
 
 
+def _models_free(d):
+    """`size` and `after` of every role in `models.roles` set by whoever sets
+    them last (#115)."""
+    for role in d["properties"]["models"]["properties"]["roles"]["properties"].values():
+        role["properties"]["size"].pop("x-daw-allowed-in")
+        for key in ("size", "after"):
+            role["properties"][key]["x-daw-merge"] = "own"
+
+
+def _models_levels(rule):
+    """`rule` and what is under it settable at every level (#115), except the
+    `subset` lists: the schema check would refuse the whole file over them,
+    and the fault would be caught for that and not for its level."""
+    if rule.get("x-daw-merge") != "subset":
+        rule["x-daw-levels"] = ["organization", "repository", "user"]
+    for sub in rule.get("properties", {}).values():
+        _models_levels(sub)
+
+
 MUTATIONS = [
     # ── The defects a real ticket found, one arrow at a time ────────────────
     #
@@ -6572,6 +6591,87 @@ MUTATIONS = [
     ("the autonomy file lowers the human-issue lane's max-complexity",
      edit(".github/autonomy.yml", "  human-issue:\n    merge: {max-risk: high, max-complexity: high}\n",
           "  human-issue:\n    merge: {max-risk: high, max-complexity: medium}\n")),
+
+    # #115: a model per role. Each rule of daw/scripts/daw_models.py, of the
+    # config's `models` and the two shapes its schema check took for them, of
+    # the subagent hook on each side and of what `daw report` says, killed by
+    # tests/test_models.py (C6) or tests/test_daw_config_levels.py. One fault for
+    # each rule and no second one: the kill map's matrix ends at 1536 faults.
+    ("the subagent hook drops the rest of the call when it sets the model",
+     edit("daw/scripts/daw_models.py", 'dict(given, **{how["field"]: chosen["model"]})',
+          '{how["field"]: chosen["model"]}')),
+    ("the subagent hook approves the call whose model it sets",
+     edit("daw/scripts/daw_models.py", '{"hookEventName": "PreToolUse",',
+          '{"hookEventName": "PreToolUse", "permissionDecision": "allow",')),
+    ("a full model ID is passed to a subagent whose input takes an alias",
+     edit("daw/scripts/daw_models.py", '    if subagent and model not in how["values"]:\n',
+          "    if False:\n")),
+    ("a mapping that is a command's option is passed as a model",
+     edit("daw/scripts/daw_models.py", "    if not name_ok(model):\n", "    if False:\n")),
+    ("a subagent that is not DAW's is given a role",
+     edit("daw/scripts/daw_models.py", "    return AGENTS.get(name)\n",
+          '    return AGENTS.get(name, "implement")\n')),
+    ("a role climbs one failure early",
+     edit("daw/scripts/daw_models.py", "    failed = (attempt or 1) - 1\n",
+          "    failed = attempt or 0\n")),
+    ("an escalation can go down",
+     edit("daw/scripts/daw_models.py",
+          '    larger = [s for s in SIZES[SIZES.index(size) + 1:] if s in (rule.get("escalate") or [])]\n',
+          '    larger = list(rule.get("escalate") or [])\n')),
+    ("a block's ladder counts every block's failures",
+     edit("daw/scripts/daw_models.py", '"review", "block %d" % block) + 1', '"review", None) + 1')),
+    ("a role climbs outside CODE",
+     edit("daw/scripts/daw_models.py",
+          'state.get("phase") != "CODE" or not state.get("ticket")', 'not state.get("ticket")')),
+    ("a subagent's model is read from the ticket's committed record",
+     edit("daw/scripts/daw_config.py", "    data = _level_file(path, path) or {}\n",
+          "    data = load('.') or {}\n")),
+    ("the journal quotes the user's file when it cannot be read",
+     edit("daw/scripts/daw_models.py",
+          "    except Exception:                                         # noqa: BLE001\n"
+          '        return cannot or "the config cannot be read: `daw.py config show` says why"\n',
+          "    except Exception as exc:                                  # noqa: BLE001\n"
+          '        return cannot or "the config cannot be read: %s" % exc\n')),
+    ("a tool that cannot choose a model per subagent journals one",
+     multi(edit("daw/scripts/daw_models.py", "    if cannot:\n        return cannot\n", ""),
+           edit("daw/scripts/daw_models.py",
+                '    if subagent and model not in how["values"]:\n',
+                '    if subagent and how and model not in how["values"]:\n'))),
+    ("the journal of a subagent says nothing of its role's model",
+     edit("daw/scripts/hook-gate.py", "            record.update(more)\n", "")),
+    ("the end of a subagent forgets the model that ran",
+     edit("daw/scripts/hook-gate.py",
+          '            return ({"resolved_model": ran} if ran else {}), None\n',
+          "            return {}, None\n")),
+    ("Claude Code's hook swallows the model the gate chose",
+     edit("adapters/claude/hooks/subagent.sh", "  printf '%s\\n' \"$OUT\"\n", "  :\n")),
+    ("OpenCode's plugin does not say which tool its subagent runs on",
+     edit("adapters/opencode/plugin/daw.js",
+          '                               "--tool", "opencode", "--graph", graph,',
+          '                               "--graph", graph,')),
+    ("daw run starts every phase on the tool's own model",
+     edit("daw/scripts/daw_run.py", "ticket, phase, prompt, model=model, env=env,",
+          "ticket, phase, prompt, env=env,")),
+    ("the session that coordinates CODE takes the implementer's model",
+     edit("daw/scripts/daw_models.py",
+          '            role = "implement" if cannot_choose(tool) else None\n',
+          '            role = "implement"\n')),
+    ("a run's attempt does not say its model",
+     edit("daw/scripts/daw_run.py", "phase, chosen=chosen)", "phase)")),
+    ("a repository moves a role's `size` and `after` against the organization",
+     json_edit("daw/config.schema.json", _models_free)),
+    ("an `escalate` holds a size `allowed` leaves out",
+     edit("daw/scripts/daw_config.py", '        if "x-daw-allowed-in" in rule:\n            _allowed(',
+          '        if rule.get("x-daw-merge") == "allowed-in":\n            _allowed(')),
+    ("a list the user level may set decides what is allowed",
+     edit("daw/scripts/daw_config.py",
+          '        and "organization" in levels and "user" not in levels)\n',
+          '        and "organization" in levels)\n')),
+    ("a user's file sets `models.roles`, and a repository `models.sizes`",
+     json_edit("daw/config.schema.json", lambda d: _models_levels(d["properties"]["models"]))),
+    ("daw report does not say what was not chosen",
+     edit("daw/scripts/daw.py", "    return list(roles.values()), rows\n",
+          "    return list(roles.values()), []\n")),
 ]
 
 
