@@ -158,3 +158,39 @@ def test_c2_two_pull_requests_never_share_a_group():
         groups = {concurrency(w, pull_request("closed", number, "refs/heads/main", merged=True))[0]
                   for number in (1, 20, 205)}
         assert len(groups) == 3, (name, groups)
+
+
+# ── C3: closing starts no shard, runs no code and needs no permission ────────
+
+def test_c3_nothing_that_runs_on_a_close_starts_a_shard_or_checks_out_the_code():
+    running = that_run_on_a_close()
+    assert MUTATIONS not in running, "a close starts the mutations again"
+    for name, w in running.items():
+        for job, body in w["jobs"].items():
+            for step in body.get("steps") or []:
+                for script in ("mutate.py", "kill_map_ledger.py"):
+                    assert script not in str(step.get("run", "")), (name, job, script)
+                assert "actions/checkout" not in str(step.get("uses", "")), (name, job)
+
+
+def wider_than_reading_the_code(permissions):
+    """What a `permissions:` block grants past `contents: read`. Left out, it
+    is the token's default, which can write."""
+    if not isinstance(permissions, dict):
+        return "nothing declared" if permissions is None else permissions
+    return {scope: level for scope, level in permissions.items()
+            if level != "none" and (scope, level) != ("contents", "read")}
+
+
+def test_c3_closing_needs_no_permission():
+    for name, w in that_run_on_a_close().items():
+        assert not wider_than_reading_the_code(w.get("permissions")), (name, w.get("permissions"))
+    # Down to its jobs for what ends the run; issues.yml, the organisation's,
+    # gives each of its jobs what it needs.
+    for name, w in that_cancel_on_a_close().items():
+        for job, body in w["jobs"].items():
+            assert not wider_than_reading_the_code(body.get("permissions", {})), (name, job)
+            assert "secrets" not in body and "secrets." not in yaml.safe_dump(body), (name, job)
+            # Fixed text only: nothing of the pull request reaches a shell.
+            for step in body.get("steps") or []:
+                assert "${{" not in str(step.get("run", "")), (name, job, step)
