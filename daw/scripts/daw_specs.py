@@ -587,6 +587,46 @@ def _without_last_witness(data):
 
 # ── The step, and going back over it ─────────────────────────────────────────
 
+def missing_tests(root, texts):
+    """`[(capability, scenario, test)]` for each TEST line of `texts`
+    (`{capability: a spec.md's text}`) whose file is not there or does not hold
+    the name; `test` is `<file>::<name>`. Empty when all exist.
+
+    A line that is not well formed, and a file that is no regular one or is
+    reached through a symlink, is missing, and is never opened."""
+    out = []
+    for capability, text in texts.items():
+        for _, scenario, mark in daw_change.test_lines(text or ""):
+            if not mark["file"]:
+                out.append((capability, scenario, mark["text"]))
+                continue
+            try:
+                _no_symlink(root, mark["file"])
+                there = daw_tests.holds_test(root, mark["file"], mark["name"])
+            except SpecsRefused:
+                there = False
+            if not there:
+                out.append((capability, scenario, "%s::%s" % (mark["file"], mark["name"])))
+    return out
+
+
+def _tested(root, parsed):
+    """Refuse a change that writes a scenario whose test does not exist. Only
+    what the change adds or modifies is asked: a requirement no ticket touches
+    owes nothing here."""
+    texts = {}
+    for req in parsed["requirements"]:
+        if req["delta"] in ("ADDED", "MODIFIED"):
+            texts.setdefault(req["capability"], []).extend(
+                ["### Requirement: " + req["header"]] + req["body"])
+    missing = missing_tests(root, {c: "\n".join(lines) for c, lines in texts.items()})
+    if missing:
+        raise SpecsRefused("%s. Write the test, with that name in that file; if the line is "
+                           "wrong, go back to PLAN and correct it in the change" % "; ".join(
+                               "capability `%s`, scenario `%s`: its test `%s` does not exist" % row
+                               for row in missing))
+
+
 def _not_ignored(root, rels):
     code, out, why = _git(root, "check-ignore", "-z", "--stdin",
                           data=b"\0".join(os.fsencode(r) for r in rels) + b"\0")
@@ -615,6 +655,8 @@ def run_step(root, ticket, state):
                            "there is %s" % against)
     change, parsed = _parsed(root, ticket)
     before, after = _compute(root, parsed, base)
+    if not daw_receipt.approved_before_tests(root, ticket):
+        _tested(root, parsed)
     rels = {description_path(c): c for c in before}
     raw, done = {}, False
     for rel, cap in rels.items():

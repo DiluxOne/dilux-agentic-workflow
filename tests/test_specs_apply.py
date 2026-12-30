@@ -445,6 +445,161 @@ def test_a_description_with_crlf_keeps_it(repo):
     assert undo() is None and files(repo) == was
 
 
+# ── C5: a scenario whose test does not exist ─────────────────────────────────
+
+TESTED = "tests/test_export.py"
+SCENARIO = "AC-01 The owner exports"
+
+
+def names_test(repo, line, scenario=SCENARIO, capability="invoices"):
+    """The change with `line` at the end of one of its scenarios."""
+    path = "%s/specs/%s/spec.md" % (CHANGE, capability)
+    head, sep, rest = (repo / path).read_text(encoding="utf-8").partition(
+        "#### Scenario: %s\n" % scenario)
+    assert sep, scenario
+    body, end, after = rest.partition("\n\n")
+    V.P.write(repo, path, head + sep + body + "\n" + line + (end or "\n") + after)
+
+
+def refused_step(repo):
+    """The step's refusal, once it is known that nothing was written."""
+    was = all_of(repo)
+    with pytest.raises(specs().SpecsRefused) as why:
+        step(repo)
+    assert all_of(repo) == was, "a refused step wrote something"
+    return str(why.value)
+
+
+@pytest.mark.parametrize("content", [None, "def test_other():\n    pass\n",
+                                     "def test_export_all():\n    pass\n",
+                                     "def my_test_export():\n    pass\n"],
+                         ids=["no-file", "no-name", "longer-name", "ends-alike"])
+def test_c5_a_scenario_whose_test_is_missing_stops_the_step_naming_both(repo, content):
+    names_test(repo, "- **TEST** %s::test_export" % TESTED)
+    if content is not None:
+        V.P.write(repo, TESTED, content)
+    said = refused_step(repo)
+    assert "`%s`" % SCENARIO in said and "`%s::test_export`" % TESTED in said, said
+    assert "`invoices`" in said and "PLAN" in said, said
+    # Written, it lets the step through.
+    V.P.write(repo, TESTED, "def test_export():\n    pass\n")
+    step(repo)
+
+
+def test_c5_every_missing_test_is_named(repo):
+    names_test(repo, "- **TEST** tests/test_a.py::test_a")
+    names_test(repo, "- **TEST** tests/test_b.py::test_b", scenario="AC-02")
+    said = refused_step(repo)
+    for each in (SCENARIO, "AC-02", "tests/test_a.py::test_a", "tests/test_b.py::test_b"):
+        assert "`%s`" % each in said, said
+
+
+def _linked_file(repo):
+    V.P.write(repo, "elsewhere.py", "def test_export():\n    pass\n")
+    (repo / "tests").mkdir()
+    os.symlink(repo / "elsewhere.py", repo / TESTED)
+
+
+def _linked_folder(repo):
+    V.P.write(repo, "elsewhere/test_export.py", "def test_export():\n    pass\n")
+    os.symlink(repo / "elsewhere", repo / "tests")
+
+
+def _a_pipe(repo):
+    (repo / "tests").mkdir()
+    os.mkfifo(repo / TESTED)
+
+
+@pytest.mark.parametrize("how", [_linked_file, _linked_folder, _a_pipe,
+                                 lambda r: (r / TESTED).mkdir(parents=True)],
+                         ids=["symlink", "symlinked-folder", "pipe", "folder"])
+def test_c5_a_test_is_a_regular_file_of_the_repository(repo, monkeypatch, how):
+    names_test(repo, "- **TEST** %s::test_export" % TESTED)
+    how(repo)
+    real = open
+
+    def guarded(path, *args, **kwargs):     # reading the pipe would never end
+        assert not str(path).endswith(TESTED), "it was opened"
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr("builtins.open", guarded)
+    assert "`%s::test_export`" % TESTED in refused_step(repo)
+
+
+def test_c5_a_requirement_the_ticket_does_not_touch_is_not_looked_up(repo):
+    gone = "- **TEST** tests/gone.py::test_gone"
+    described = INVOICES.replace("SHALL show their invoices\n",
+                                 "SHALL show their invoices\n%s\n" % gone)
+    assert gone in described
+    V.P.write(repo, path_of("invoices"), described)
+    git(repo, "commit", "-q", "-m", "docs: described", "--", path_of("invoices"))
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    # Nor a scenario under a requirement the change removes.
+    V.P.write(repo, CHANGE + "/specs/legacy/spec.md",
+              DELTA_LEGACY + "\n#### Scenario: AC-07 Telex\n%s\n" % gone)
+    step(repo)
+    assert gone in (repo / path_of("invoices")).read_text(encoding="utf-8")
+
+
+def test_c5_the_test_line_goes_into_the_description_with_its_scenario(repo):
+    line = "- **TEST** %s::test_export" % TESTED
+    names_test(repo, line)
+    V.P.write(repo, TESTED, "def test_export():\n    pass\n")
+    step(repo)
+    assert (repo / path_of("invoices")).read_text(encoding="utf-8") == INVOICES_AFTER.replace(
+        "SHALL return a CSV\n", "SHALL return a CSV\n%s\n" % line)
+
+
+def test_c5_a_ticket_approved_before_its_spec_named_tests_is_not_held_to_it(repo):
+    names_test(repo, "- **TEST** %s::test_export" % TESTED)
+    receipt = "daw/tickets/%s/receipts/spec-validated-0123456789ab" % TICKET
+    V.P.write(repo, receipt, "spec-%s.md\ntier: FEATURE\nfacts: none\ntests: 1\n" % TICKET)
+    assert SCENARIO in refused_step(repo)
+    V.P.write(repo, receipt, "spec-%s.md\ntier: FEATURE\nfacts: none\n" % TICKET)
+    step(repo)
+
+
+SCENARIO_WITH = "### Requirement: R\nTHE system SHALL.\n\n#### Scenario: S\n- **WHEN** x\n%s\n"
+
+
+@pytest.mark.parametrize("line", [
+    "- **TEST** ../out.py::test_x", "- **TEST** tests/../../out.py::test_x",
+    "- **TEST** /etc/hosts::localhost", "- **TEST** C:/out.py::test_x",
+    "- **TEST** ./here.py::test_x", "- **TEST** tests//here.py::test_x",
+    "- **TEST** tests\\here.py::test_x", "- **TEST** here.py", "- **TEST** here.py::",
+    "- **TEST** ::test_x", "- **TEST** `here.py::test_x`", "- **TEST** here.py::[x]",
+    "- **TEST**", "  - **TEST** here.py::test_x", "* **TEST** here.py::test_x",
+    "- **TEST:** here.py::test_x", "- **TEST** here.py::test_x\0"])
+def test_c5_a_line_that_is_not_one_is_missing_and_opens_nothing(repo, monkeypatch, line):
+    V.P.write(repo, "here.py", "def test_x():\n    pass\n")
+    V.P.write(repo.parent, "out.py", "def test_x():\n    pass\n")
+    outside = []
+    real = open
+    monkeypatch.setattr("builtins.open", lambda path, *a, **k: outside.append(str(path))
+                        or real(path, *a, **k))
+    got = specs().missing_tests(str(repo), {"invoices": SCENARIO_WITH % line})
+    assert [(cap, scn) for cap, scn, _ in got] == [("invoices", "S")], got
+    assert not [p for p in outside if p.endswith(("out.py", "hosts"))], outside
+
+
+@pytest.mark.parametrize("line", [
+    "- **TEST** here.py::test_x", "- **TEST** here.py::TestX::test_x",
+    "- **TEST** here.py::test_x[one-1]", "- **TEST** here.py::exports the whole list  "])
+def test_c5_a_line_whose_test_is_there_is_not_missing(repo, line):
+    V.P.write(repo, "here.py", "class TestX:\n    def test_x(self):\n        'exports the whole list'\n")
+    assert specs().missing_tests(str(repo), {"invoices": SCENARIO_WITH % line, "none": None}) == []
+
+
+@pytest.mark.parametrize("text", [
+    SCENARIO_WITH % "```\n- **TEST** gone.py::test_x\n```",
+    "### Requirement: R\n- **TEST** gone.py::test_x\n",
+    "#### Scenario: under no requirement\n- **TEST** gone.py::test_x\n",
+    SCENARIO_WITH % "\n## Notes\n- **TEST** gone.py::test_x",
+    SCENARIO_WITH % "The word TEST, and gone.py::test_x.",
+], ids=["fence", "outside-a-scenario", "no-requirement", "after-it", "prose"])
+def test_c5_what_is_not_in_a_scenario_is_no_test_line(repo, text):
+    assert specs().missing_tests(str(repo), {"invoices": text}) == []
+
+
 # ── C7: a step cut off halfway, run again, ends as in one go ─────────────────
 
 # Another process runs the step (or the whole transition) and dies right after,
@@ -748,3 +903,14 @@ def test_a_ticket_paused_at_closeout_resumes_without_the_step_again(walked):
     transition = V._load("transition", "daw/scripts/transition.py")
     assert transition._specs_step(str(walked), TICKET, old, new) is None
     assert result(walked) == was
+
+
+def test_c5_the_edge_into_closeout_names_the_scenario_and_its_missing_test(walked):
+    os.unlink(walked / V.TESTS)
+    git(walked, "commit", "-q", "-am", "test: gone")
+    was = all_of(walked)
+    r = V.to_closeout(walked)
+    assert r.returncode == 2 and "nothing was written" in r.stderr, r.stderr[-1500:]
+    assert "`AC-01 Owner exports the filtered list`" in r.stderr, r.stderr[-1500:]
+    assert "`%s::test_form_visible`" % V.TESTS in r.stderr, r.stderr[-1500:]
+    assert all_of(walked) == was and V.state(walked)["phase"] == "VERIFY"

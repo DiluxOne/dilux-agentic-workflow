@@ -12,7 +12,8 @@ asked when it was written, with the same code:
   branch that names none pass).
 - `V1-receipt`: every receipt is the one its validator computes, run with
   `--check` on the committed artifact (same digest, file, tier, OpenSpec
-  seal and, for a Spec, its `facts:` count, #152); `at:` and `asof:` are not compared, and SAST runs against today.
+  seal and, for a Spec, its `facts:` count, #152, and its `tests:` count,
+  #210); `at:` and `asof:` are not compared, and SAST runs against today.
   `specs-applied.json` (#207) is the one the edge into CLOSEOUT wrote, for the ticket's change as it is archived.
 - `V2-gate`: every receipt gate the state holds true has its receipt, and
   every receipt is witnessed by the journal and not spent.
@@ -230,11 +231,11 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
                        % (name, artifact, computed.get("name")))
     if computed.get("file") != filename:
         differs.append("it names `%s`, the validator `%s`" % (filename, computed.get("file")))
-    for key in ("tier", "openspec", "facts"):
+    for key in ("tier", "openspec", "facts", "tests"):
         if computed.get(key) != fields.get(key):
             differs.append("its `%s` is %s, the validator's %s"
                            % (key, json.dumps(fields.get(key)), json.dumps(computed.get(key))))
-    extra = sorted(k for k in fields if k not in ("tier", "openspec", "asof", "facts"))
+    extra = sorted(k for k in fields if k not in ("tier", "openspec", "asof", "facts", "tests"))
     if extra:
         differs.append("it carries lines no validator writes (%s)" % ", ".join(extra))
     if differs:

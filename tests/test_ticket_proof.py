@@ -53,9 +53,15 @@ def _openspec_define():
 # and its spec links that change and covers every FR and AC of it.
 _OS = _openspec_define()
 CHANGE = _OS.CHANGE
+# The test each scenario of the change names (#210), in the file Block 1 lists.
+TESTS = "tests/test_public.py"
+SCENARIO_TESTS = {"AC-01": "test_form_visible", "AC-02": "test_campo_faltante_devuelve_400",
+                  "AC-03": "test_columnas", "AC-04": "test_export_grande"}
 SPEC_TEXT = _OS.linked(_fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF").replace(
     "| PRD | docs/daw/prd/prd-FEAT-001.md |\n", "").replace(
     "| FR-01 | Block 1 |", "| FR-01 | Block 1 |\n| FR-02 | Block 1 |").replace(
+    "— rutas del formulario\n", "— rutas del formulario\n- `%s` (new) — sus pruebas\n"
+    % TESTS).replace(
     "- [ ] test_form_visible — validates AC-01",
     "- [ ] test_form_visible — validates AC-01\n- [ ] test_columnas — validates AC-03\n"
     "- [ ] test_export_grande — validates AC-04"))
@@ -148,8 +154,22 @@ def to_plan(repo):
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
 
 
+def name_tests(repo, tests=SCENARIO_TESTS):
+    """PLAN's one edit of the change: the TEST line of each scenario (#210)."""
+    path = repo / CHANGE / _OS.CAPABILITY
+    out, ac = [], None
+    for ln in path.read_text(encoding="utf-8").split("\n"):
+        head = ln.partition("#### Scenario: ")[2]
+        ac = head.split()[0] if head else ac
+        out.append(ln)
+        if ln.startswith("- **THEN**") and ac in tests:
+            out.append("- **TEST** %s::%s" % (TESTS, tests[ac]))
+    path.write_text("\n".join(out), encoding="utf-8")
+
+
 def earn_spec(repo):
     """The spec validated and its gate claimed: the claim's commit carries the receipt."""
+    name_tests(repo)
     write(repo, SPEC, SPEC_TEXT)
     r = ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
     assert "Receipt: daw/tickets/FEAT-001/receipts/spec-validated-" in r.stdout, r.stdout[-500:]
@@ -505,6 +525,7 @@ def test_c7_yesterdays_sast_receipt_is_refused_and_last_weeks_spec_opens(tmp_pat
     write(repo, SAST, SAST_TEXT.replace("$SAST_D", yesterday).replace("$SAST_RB", yesterday))
     ok(run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE",
            "--today", yesterday))
+    name_tests(repo)
     write(repo, SPEC, SPEC_TEXT)
     ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
     commit_docs(repo, "docs: the spec and the SAST report")

@@ -149,6 +149,42 @@ SPECS_RULES_207 = (
     "archiving a change drops the approvals that seal it",
 )
 
+# The rules of #210 (each scenario a ticket writes names its test): each has its fault.
+SCENARIO_TESTS_210 = (
+    "the step does not look a scenario's test up",
+    "the step says a test is missing and not which scenario's",
+    "the step looks up the test of a requirement the change removes",
+    "the step asks a ticket approved before for its tests",
+    "a test behind a symlink is a test of this repository",
+    "a TEST line that is not well formed is passed over by the step",
+    "a test whose name is only part of another exists",
+    "a test with no name exists in any file",
+    "a pipe is opened to look for a test",
+    "a TEST line names a file outside the repository",
+    "a TEST line inside a code fence is one",
+    "a TEST line outside a scenario is one",
+    "a TEST line under no requirement is left out of the define seal",
+    "a TEST line is part of its scenario's sentence",
+    "a TEST line that is not well formed is left out of the define seal",
+    "the TEST lines PLAN writes drop the approval of DEFINE",
+    "DEFINE's receipt seals the TEST lines PLAN writes later",
+    "the define seal leaves TEST lines out of files nobody parses",
+    "a scenario with no TEST line passes",
+    "a scenario with two TEST lines passes",
+    "a TEST line that is not well formed passes the Spec",
+    "a TEST line names a test the Spec does not require",
+    "a test of the same name in a file the block does not list is the Required one",
+    "a removed requirement owes a test",
+    "PLAN edits the change DEFINE approved",
+    "a change no receipt of DEFINE names is taken as approved",
+    "validating the change again from PLAN approves an edit",
+    "a receipt of DEFINE written after its edge stands in for a missing one",
+    "a Spec approved before is asked for its tests",
+    "a ticket whose state cannot be read is not asked for its tests",
+    "the Spec's receipt does not say how many scenarios name a test",
+    "daw verify does not compare the tests a Spec's receipt counts",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -169,6 +205,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #107 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in SPECS_RULES_207 if "#207: " + r not in listed]
     assert not missing, "rules of #207 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SCENARIO_TESTS_210 if "#210: " + r not in listed]
+    assert not missing, "rules of #210 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():
