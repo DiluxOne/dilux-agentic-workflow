@@ -655,27 +655,27 @@ def approved_before_facts(root, ticket=None, filename=None):
     return approved_before("facts:", root, ticket, filename)
 
 
-def approved_before_tests(root, ticket=None, filename=None):
-    return approved_before("tests:", root, ticket, filename)
+def approved_before_tests(root, ticket=None, filename=None, folder=None):
+    return approved_before("tests:", root, ticket, filename, folder)
 
 
 def approved_before_depends(root, filename):
     return approved_before("depends:", root, filename=filename)
 
 
-def approved_before(line, root, ticket=None, filename=None):
+def approved_before(line, root, ticket=None, filename=None, folder=None):
     """True when the receipts folder of this checkout holds a `spec` receipt
     for this Spec and none of them carries a `line` (`facts:`, `tests:`, `depends:`).
 
     `filename` (`spec-<ticket>.md` or `fix-<ticket>.md`) narrows a shared
     folder (`.daw-sessions/`) to this Spec's receipts; with only `ticket`,
-    either name counts. A receipt that cannot be read counts as new: the
+    either name counts. `folder` is where the receipts of a ticket that is not
+    this checkout's own are (#212). A receipt that cannot be read counts as new: the
     newer rules are the safe side to be wrong on."""
-    if ticket:
+    if ticket and not folder:
         ds = _state_module()
         folder = ds.receipts_dir(root, ds.proof_ticket_for(root, ticket))
-    else:
-        folder = location(root)[0]
+    folder = folder or location(root)[0]
     names = ({filename} if filename else
              {"spec-%s.md" % ticket, "fix-%s.md" % ticket} if ticket else None)
     try:

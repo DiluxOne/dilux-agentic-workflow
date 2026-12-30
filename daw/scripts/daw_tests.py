@@ -386,20 +386,27 @@ def _test_exists(root, tid, paths):
     return bool(sep) and is_test_file(path, paths) and holds_test(root, path, rest)
 
 
-def holds_test(root, path, test):
-    """Is `path` a regular file under `root` that holds the name of `test`: its
-    last `::` part, the parameters in `[…]` left out? The one answer to whether
-    a test is there: it is looked up, never run."""
+def names_test(text, test):
+    """Does the text of a file hold the name of `test`: its last `::` part, the
+    parameters in `[…]` left out?"""
     name = test.rsplit("::", 1)[-1].split("[", 1)[0]
+    return bool(name) and re.search(
+        r"(?<![\w])%s(?![\w])" % re.escape(name), text) is not None
+
+
+def holds_test(root, path, test):
+    """Is `path` a regular file under `root` that holds the name of `test`? The
+    one answer to whether a test is there: it is looked up, never run.
+    `names_test` is the same question of a file read from a commit."""
     full = os.path.join(root, *path.split("/"))
-    if not name or not os.path.isfile(full):
+    if not os.path.isfile(full):
         return False
     try:
         with open(full, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return False
-    return re.search(r"(?<![\w])%s(?![\w])" % re.escape(name), text) is not None
+    return names_test(text, test)
 
 
 def missing_tests(root, block, paths):

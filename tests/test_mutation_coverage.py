@@ -324,6 +324,49 @@ FIX_RULES_211 = (
     "a FIX owes the tests of a change that is not its own",
 )
 
+# The rules of #212 (a described test stays, and CI proves the descriptions): each has its fault.
+SPECS_RULES_212 = (
+    "a described test the branch removed passes",
+    "a test the merge base had lost already fails the branch",
+    "a test the ticket under this one brought may go",
+    "a test the ticket's own change brought may go after the step",
+    "a test the ticket has still to write fails before CLOSEOUT",
+    "a requirement the change removes owes its test until CLOSEOUT",
+    "a change that does not apply lets every test go",
+    "only the descriptions the ticket touches are asked for their tests",
+    "a capability in conflict is asked for its tests",
+    "a capability in conflict before CLOSEOUT stops V7",
+    "a TEST line taken out by hand takes its test with it",
+    "a Spec approved before #210 owes the tests its change brought",
+    "the Spec of the ticket under this one is looked for among this one's receipts",
+    "a symlink at the merge base stops V7",
+    "a test file at the merge base that is no UTF-8 stops V7",
+    "a description with CRLF at the merge base names no test",
+    "a test git cannot read at the merge base was never there",
+    "the row names one removed test of several",
+    "the row does not say which scenario lost its test",
+    "the OpenSpec check takes an example without the four operations",
+    "a validator that had nothing to validate passes",
+    "a description the validator refuses passes",
+    "a validator that refuses nothing passes",
+    "the validator's exit is not read",
+    "a validator that gives no result passes",
+    "the validator is given the descriptions before the change",
+    "a validator that could not be asked passes",
+    "the validator is installed with its install scripts",
+    "the validator sees this process's environment",
+    "the validator reports its use",
+    "a Node too old for the validator is not named",
+    "a validator that hangs is waited for",
+    "the validator is not pinned to one version",
+    "the required checks do not wait for the OpenSpec validator",
+    "the required checks do not read what the OpenSpec validator said",
+    "CI does not run the OpenSpec validator",
+    "make pre-pr does not run the OpenSpec validator where npm is",
+    "make pre-pr leaves the OpenSpec validator out and does not say so",
+    "a package under the validator has no hash",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -352,6 +395,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #210 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in FIX_RULES_211 if "#211: " + r not in listed]
     assert not missing, "rules of #211 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SPECS_RULES_212 if "#212: " + r not in listed]
+    assert not missing, "rules of #212 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():
@@ -367,6 +412,31 @@ def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():
     assert '"init", "-q", "--bare"' in parts, "the registry is a local bare repository"
     assert not re.search(r"(clone|remote\W+add|fetch)[^\n]*https?://", parts), \
         "test_family_parts.py wires a remote it could reach"
+
+
+def test_212_the_tests_of_the_descriptions_reach_no_network_and_no_model():
+    """C9 of #212: every test of `openspec/specs/` runs on temporary
+    repositories. None runs a forge's CLI, a model's or npm itself, and none
+    wires a remote it could reach. The two whose code would ask one of them put
+    a stand-in first on PATH: the whole flow, which also proves that nothing
+    asked it, and the check that installs the OpenSpec validator."""
+    names = sorted(n for n in os.listdir(os.path.join(ROOT, "tests"))
+                   if re.match(r"test_specs_\w+\.py$", n)) + ["test_openspec_validator.py"]
+    assert {"test_specs_apply.py", "test_specs_fix.py", "test_specs_flow.py", "test_specs_merge.py",
+            "test_specs_upgrade.py", "test_specs_verify.py"} <= set(names), names
+    for name in names:
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|npm|npx|node)["']""", src), name
+        assert not re.search(r"""(clone|fetch|pull|push|remote\W+(add|set-url))[^\n]*(https?|ssh)://""",
+                             src), "%s wires a remote it could reach" % name
+    flow = _source("test_specs_flow.py")
+    for said in ("FakeCLI(tmp_path, monkeypatch)", 'monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")',
+                 "dict.fromkeys(NEVER_ASKED, [])"):
+        assert said in flow, "test_specs_flow.py no longer proves that it asks nobody: " + said
+    never = re.search(r"^NEVER_ASKED = \((.*)\)$", flow, re.M).group(1)
+    assert re.findall(r'"(\w+)"', never) == ["npm", "npx", "node", "claude", "opencode", "az"]
+    validator = _source("test_openspec_validator.py")
+    assert 'monkeypatch.setenv("PATH", "%s%s%s" % (here, os.pathsep, os.environ["PATH"]))' in validator
 
 
 # #103: every check that moved into a ticket's folder has its fault (C9).
