@@ -106,16 +106,25 @@ def unblock_command(ticket, by):
     return "daw unblock %s --by %s" % (ticket, by)
 
 
+# What the forge says of one repository, issue or work item, which is no word on
+# the next one: it is not there, or its answer has another shape. Any other
+# failure (no CLI, no login, no network) is the forge's own.
+_ONE = re.compile(r"HTTP 404|Could not resolve to|TF401232|TF401019|TF200016|\banswered\b"
+                  r"|is not owner/repo|cannot be handed to az")
+
+
 class Asker:
     """Answers `blocked` for the tickets of one registry, and keeps what it
-    read (the records, each repository's branches, each pull request asked
-    about) for as long as it lives: one command, never longer."""
+    read (the records, each repository's branches, each issue and pull request
+    asked about) for as long as it lives: one command, never longer. A forge
+    that failed once is not waited for again: the rest get the same reason."""
 
     def __init__(self, root, env=None):
         self.root = os.path.abspath(root)
         self.env = env
         self.records = self.broken = None
         self._repos = None
+        self._down = None                     # why the forge does not answer, once it did not
         self._verdicts, self._merged, self._items, self._links = {}, {}, {}, {}
 
     def blocked(self, ticket):
@@ -241,12 +250,22 @@ class Asker:
         import forge
         if ticket not in self._links:
             try:
-                self._links[ticket] = forge.issue_blockers(
-                    daw_tickets.issue_home(self.root), issue_number(ticket),
-                    self.records[ticket].get("issue"), env=self.env, seen=self._items)
+                home = daw_tickets.issue_home(self.root)
             except daw_tickets.Failed as why:
-                self._links[ticket] = None, str(why)
+                return None, str(why)
+            if self._down:
+                return None, self._down
+            self._links[ticket] = links, why = forge.issue_blockers(
+                home, issue_number(ticket), self.records[ticket].get("issue"), env=self.env,
+                seen=self._items)
+            if links is None:
+                self._failed(why)
         return self._links[ticket]
+
+    def _failed(self, why):
+        """Keep `why` for whatever is asked next, unless it is of one thing alone."""
+        if not _ONE.search(why):
+            self._down = why
 
     def _open_blockers(self, ticket, notes):
         """The tickets `ticket`'s issue waits on that are still open: the walk
@@ -387,8 +406,14 @@ class Asker:
         slug = repo if daw_tickets.is_slug(repo) else self._slug(repo, why)
         if slug is None:
             return None, "whether %s merged is not known: %s" % (by, _o(why[0]))
-        with forge._using(self.env):
-            pr = forge.merged_pr_for(slug, by, cwd=self.root, why=why)
+        pr = forge.NO_VERDICT
+        if self._down:
+            why.append(self._down)
+        else:
+            with forge._using(self.env):
+                pr = forge.merged_pr_for(slug, by, cwd=self.root, why=why)
+            if pr is forge.NO_VERDICT and why:
+                self._failed(why[0])
         if pr is forge.NO_VERDICT:
             return None, ("whether a pull request naming %s merged in %s is not known: %s"
                           % (by, slug, _o(why[0] if why else "no reason given")))

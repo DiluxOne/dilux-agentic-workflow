@@ -328,7 +328,10 @@ def test_c3_what_is_read_wrong_is_refused_naming_the_tickets_and_unblock_repairs
 
 
 def test_c3_every_reason_is_listed_and_refused_comes_first(shop):
-    clone, _ = shop
+    clone, cli = shop
+    gone = "GraphQL: Could not resolve to a Repository with the name 'acme/gone'.\n"
+    cli.add("gh", {SHOP: {"out": NONE_MERGED},
+                   "pr list --repo acme/gone": {"rc": 1, "err": gone}})
     record(clone, "FEAT-003", parts=(("acme/gone", "active"),))
     record(clone, "FEAT-004", by=("FEAT-003", "FEAT-001", "FEAT-077"))
     got = blocked(clone, "FEAT-004")

@@ -1119,6 +1119,23 @@ def _undo_resume_checkout(args):
               "back to %s: %s" % (back[1], err), file=sys.stderr)
 
 
+def _check_blockers(root, ticket):
+    """What the ticket waits on (#154), asked of `daw_blockers`, the one place
+    that knows, before a forward edge records or writes anything. Nobody reads
+    a warning in a run, so there only `clear` goes on: False when it stops."""
+    import daw_blockers
+    verdict = daw_blockers.blocked(root, ticket)
+    if verdict["state"] == daw_blockers.CLEAR:
+        return True
+    unattended = daw_state.run_scope() is not None
+    for line in daw_blockers.lines(verdict):
+        print("daw-transition: %s" % line, file=sys.stderr)
+    if unattended:
+        print("daw-transition: whether %s may go on is `%s`, and a run goes on only when it is "
+              "`clear`. Nothing was written." % (ticket, verdict["state"]), file=sys.stderr)
+    return not unattended
+
+
 def _pre_pause_header(root, ticket):
     """The ticket's state as its branch last committed it outside IDLE: what the
     pause set aside. {} when git has no such version."""
@@ -1508,15 +1525,23 @@ def main():
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker, in_folder=_kind != "legacy")
 
+    _appended = (new_state.get("history") or [])[len(old_state.get("history") or []):]
     # A parked ticket waits (#109): said first, before any gate asks for its
     # evidence, because no evidence moves it. `validate()` below refuses the
     # same edge with the same words; this only says it before the rest.
     try:
         vt._check_not_parked(old_state, new_state,
-                             (new_state.get("history") or [])[len(old_state.get("history") or []):],
-                             graph)
+                             _appended, graph)
     except vt.Block as exc:
         print("daw-transition: %s" % exc, file=sys.stderr)
+        sys.exit(2)
+
+    # So does one that waits on another ticket (#154), whatever the phase. A
+    # legacy ticket was born in no registry, so nothing blocks it.
+    if (args.write and _kind != "legacy"
+            and vt.forward_edges(old_state, new_state, _appended, graph)
+            and not _check_blockers(daw_state.root_of(args.state),
+                                    new_state.get("ticket") or old_state.get("ticket"))):
         sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header

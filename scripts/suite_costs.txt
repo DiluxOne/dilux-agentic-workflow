@@ -113,6 +113,9 @@ test tests/test_state_signing.py 0.02
 test tests/test_state_writer_docs.py 0.00
 test tests/test_suite_parts.py 0.16
 test tests/test_suite_split.py 0.12
+test tests/test_ticket_blockers.py 0.34
+test tests/test_ticket_blockers_forge.py 0.27
+test tests/test_ticket_blockers_moves.py 0.50
 test tests/test_ticket_lease.py 0.82
 test tests/test_ticket_proof.py 0.66
 test tests/test_ticket_push.py 0.08

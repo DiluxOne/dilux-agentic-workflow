@@ -1304,16 +1304,18 @@ def _check_gate_owner(old_state, new_state, graph, appended):
         )
 
 
-def _check_not_parked(old_state, new_state, appended, graph):
-    """Refuse a forward edge out of a parked state, naming the reason (#109)."""
-    parked = old_state.get("parked")
-    if not isinstance(parked, dict):
-        return
+def forward_edges(old_state, new_state, appended, graph):
+    """The edges among `appended` that take the ticket forward, `[(from, to)]`:
+    every one but a walkaway (a pause, an abandon) and one that goes back,
+    which carries `clears`. A resume, the exit of CLASSIFY and the closing edge
+    are forward. What a parked ticket (#109) and one that waits on another
+    (#154) are held at."""
     tier = new_state.get("tier") or old_state.get("tier")
     try:
         edges = _effective_edges(graph, tier) if isinstance(tier, (str, type(None))) else {}
     except Block:
         edges = {}
+    forward = []
     for entry in appended:
         src, dst = entry.get("from"), entry.get("to")
         if src == dst or (dst == IDLE and _is_walkaway(entry)):
@@ -1321,6 +1323,16 @@ def _check_not_parked(old_state, new_state, appended, graph):
         cfg = edges.get("%s->%s" % (src, dst))
         if isinstance(cfg, dict) and cfg.get("clears"):
             continue                    # going back is how a parked ticket is corrected
+        forward.append((src, dst))
+    return forward
+
+
+def _check_not_parked(old_state, new_state, appended, graph):
+    """Refuse a forward edge out of a parked state, naming the reason (#109)."""
+    parked = old_state.get("parked")
+    if not isinstance(parked, dict):
+        return
+    for src, dst in forward_edges(old_state, new_state, appended, graph):
         import daw_park
         ticket = old_state.get("ticket") or new_state.get("ticket") or "the ticket"
         raise Block("%s. %s->%s is a forward transition and waits until it is unparked. %s"
