@@ -1,0 +1,3 @@
+# #207: a FEATURE's change is applied to openspec/specs/ and archived on the edge into CLOSEOUT.
+# The suite checks that every script compiles, one check each: daw/scripts/daw_specs.py is one more.
+checks source-integrity +1

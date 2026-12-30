@@ -299,3 +299,99 @@ def test_the_change_may_be_written_while_planning(repo):
         assert vt.source_write_denied(os.path.join(root, CHANGE, "proposal.md"), root, phase) is None
     assert vt.source_write_denied(os.path.join(root, "openspecx", "a.py"), root, "PLAN")
     assert "openspec/" in vt.ALLOWED_DIR_PREFIXES
+
+
+# ── #207: a change that was archived keeps its name and its seals ─────────────
+
+import daw_change  # noqa: E402
+
+ARCHIVED = "openspec/changes/archive/2026-03-02-add-export"
+
+
+def archive(repo, to=ARCHIVED, copy=False):
+    (repo / to).parent.mkdir(parents=True, exist_ok=True)
+    (shutil.copytree if copy else os.rename)(repo / CHANGE, repo / to)
+
+
+def test_change_folder_is_the_open_path_or_the_archived_one(repo):
+    assert daw_change.change_folder(str(repo), CHANGE) == CHANGE
+    archive(repo)
+    assert daw_change.change_folder(str(repo), CHANGE) == ARCHIVED
+
+
+@pytest.mark.parametrize("how", ["both", "two archived", "none"])
+def test_change_folder_never_picks(repo, how):
+    if how == "none":
+        shutil.rmtree(repo / CHANGE)
+    else:
+        archive(repo, copy=True)
+        if how == "two archived":
+            archive(repo, to=ARCHIVED.replace("2026-03-02", "2026-04-01"))
+    with pytest.raises(daw_change.ChangeError):
+        daw_change.change_folder(str(repo), CHANGE)
+    with pytest.raises(daw_receipt.SealError):
+        daw_receipt.change_files(str(repo), CHANGE)
+
+
+@pytest.mark.parametrize("name", ["openspec/changes/archive", "openspec/changes/../x",
+                                  "changes/add-export", ARCHIVED, "openspec/changes/Add"])
+def test_change_folder_takes_only_a_changes_open_path(repo, name):
+    archive(repo)
+    with pytest.raises(daw_change.ChangeError):
+        daw_change.change_folder(str(repo), name)
+
+
+def test_a_folder_in_the_archive_that_only_ends_alike_is_another_change(repo):
+    archive(repo, to="openspec/changes/archive/2026-03-02-re-add-export", copy=True)
+    archive(repo, to="openspec/changes/archive/add-export", copy=True)
+    assert daw_change.change_folder(str(repo), CHANGE) == CHANGE
+
+
+def test_the_digests_are_the_same_before_and_after_the_archive(repo):
+    out, path = validate(repo, linked())
+    assert out.returncode == 0 and gate(repo) is None
+    text = path.read_text(encoding="utf-8")
+    before = (daw_receipt.sealed_text(str(path), text), daw_receipt.change_sealed(str(repo), CHANGE),
+              daw_receipt.change_files(str(repo), CHANGE))
+    archive(repo)
+    assert (daw_receipt.sealed_text(str(path), text), daw_receipt.change_sealed(str(repo), CHANGE),
+            daw_receipt.change_files(str(repo), CHANGE)) == before
+    assert before[2][0][0] == CHANGE + "/proposal.md"
+    assert gate(repo) is None, "archiving the change dropped the spec's approval"
+    out, _ = validate(repo, text)
+    assert out.returncode == 0 and "✅ F-SPEC-OS-01" in out.stdout, out.stdout[-800:]
+
+
+def test_an_edit_to_the_archived_change_still_drops_the_approval(repo):
+    out, _ = validate(repo, linked())
+    assert out.returncode == 0
+    archive(repo)
+    with open(repo / ARCHIVED / "proposal.md", "a", encoding="utf-8") as fh:
+        fh.write("- And PDFs, while we are at it.\n")
+    assert gate(repo), "an archived change can be edited under its approval"
+
+
+def test_a_symlink_in_the_archive_is_refused(repo, tmp_path):
+    archive(repo, to="openspec/elsewhere")
+    (repo / "openspec" / "changes" / "archive").mkdir()
+    os.symlink(repo / "openspec" / "elsewhere", repo / ARCHIVED)
+    with pytest.raises(daw_receipt.SealError):
+        daw_receipt.change_files(str(repo), CHANGE)
+
+
+def test_find_change_names_an_archived_change_by_its_open_path(repo):
+    mine = "openspec/changes/feat-001-export"
+    archive(repo, to=mine)
+    assert daw_change.find_change(str(repo), "FEAT-001") == mine
+    kept = "openspec/changes/archive/2026-03-02-feat-001-export"
+    os.makedirs(repo / kept.rsplit("/", 1)[0])
+    os.rename(repo / mine, repo / kept)
+    assert daw_change.find_change(str(repo), "FEAT-001") == mine
+    assert daw_change.find_change(str(repo), "FEAT-00") is None
+    for path in (kept, kept + "/proposal.md", mine, mine + "/proposal.md"):
+        assert daw_change.change_of(str(repo / path)) == (str(repo), mine), path
+    assert daw_change.change_of(str(repo / "openspec/changes/archive")) is None
+    # Two different ones, open or archived, are still never picked from.
+    (repo / "openspec/changes/feat-001-import").mkdir()
+    with pytest.raises(daw_change.ChangeError):
+        daw_change.find_change(str(repo), "FEAT-001")

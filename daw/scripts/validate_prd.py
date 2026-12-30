@@ -485,8 +485,15 @@ def _change_target(path):
     """(root, change) when `path` names a change, or a PRD path that does not
     exist for a ticket that has one. None otherwise. ChangeError propagates."""
     hit = daw_change.change_of(path)
-    if hit and os.path.isfile(os.path.join(hit[0], *hit[1].split("/"), "proposal.md")):
-        return hit
+    if hit:
+        try:
+            folder = daw_change.change_folder(*hit)
+        except daw_change.ChangeError:
+            if os.path.lexists(path):
+                raise              # it is there, and in more than one place
+            folder = None
+        if folder and os.path.isfile(os.path.join(hit[0], *folder.split("/"), "proposal.md")):
+            return hit
     if os.path.exists(path):
         return None
     m = re.match(r"^prd-(.+)\.md$", os.path.basename(path))
@@ -527,14 +534,15 @@ def _loop_rule(text, fail, ok, label="PRD loops", ceiling=3):
 
 def _main_change(args, root, change):
     """Validate the change DEFINE wrote; returns the exit code."""
-    folder = os.path.join(root, *change.split("/"))
-    proposal_path = os.path.join(folder, "proposal.md")
     try:
+        place = daw_change.change_folder(root, change)
+        folder = os.path.join(root, *place.split("/"))
+        proposal_path = os.path.join(folder, "proposal.md")
         parsed = daw_change.parse_change(root, change)
         # What the receipt seals, taken BEFORE the report is written: the
         # report is excluded from the seal, and everything else is the change.
         sealed = daw_receipt.change_sealed(root, change)
-    except (OSError, UnicodeDecodeError, daw_receipt.SealError) as exc:
+    except (OSError, UnicodeDecodeError, daw_change.ChangeError, daw_receipt.SealError) as exc:
         print(f"validate_prd: cannot read the change {change}: {exc}", file=sys.stderr)
         return 3
     owner = daw_change.ticket_of(change)
@@ -576,7 +584,7 @@ def _main_change(args, root, change):
                 fh.write("```\n" + "\n".join(report) + "\n"
                          + f"Total: {passed} passed, {fails} failed, {warns} warnings\n"
                          + f"Result: {verdict}\n```\n")
-            print(f"Report: {change}/proposal.validation.md")
+            print(f"Report: {place}/proposal.validation.md")
         except OSError:
             pass
     # One attempt of the `gate` counter (#109), keyed by the change.

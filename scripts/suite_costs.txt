@@ -87,6 +87,7 @@ test tests/test_pre_pr.py 0.02
 test tests/test_retire_spec_format.py 0.06
 test tests/test_shard_plan.py 0.08
 test tests/test_spec_facts.py 0.15
+test tests/test_specs_verify.py 0.34
 test tests/test_state_hooks.py 0.68
 test tests/test_state_legacy.py 0.04
 test tests/test_state_literal.py 0.00

@@ -481,6 +481,12 @@ def _check_idle_invariant(new_state):
             "version a ticket was classified under, and it ends with the ticket: the next one "
             "records its own when it leaves CLASSIFY."
         )
+    if new_state.get("specs") is not None:
+        raise Block(
+            f"at IDLE `specs` must be null (it is {new_state.get('specs')!r}). It says who keeps "
+            "openspec/specs/ true for a ticket, and it ends with the ticket: the next one records "
+            "its own when it leaves CLASSIFY."
+        )
     if new_state.get("config") is not None:
         raise Block(
             "at IDLE `config` must be null. It names the config a ticket recorded when it left "
@@ -631,14 +637,12 @@ def _check_autonomy(old_state, new_state, appended):
 WHAT_VALUES = ("openspec",)
 
 
-def reentry_what(history, upto, entry):
-    """The `what` a resume or a split child re-enters with: the one stamped on
-    the pause it rests on (null when that run was a legacy ticket's).
+SPECS_VALUES = ("daw",)
 
-    A resume answers this ticket's last unresumed pause; a split child, its
-    parent's split-pause. The helper restores it from here, and the hook
-    demands exactly this value, so neither can pick another path on the way
-    back in."""
+
+def _pause_behind(history, upto, entry):
+    """The pause a resume or a split child rests on, or None: a resume answers
+    this ticket's last unresumed pause; a split child, its parent's split-pause."""
     if _is_resume(entry):
         pause = _paused_entry(history, upto, entry.get("ticket"))
     elif _is_split_open(entry):
@@ -646,8 +650,24 @@ def reentry_what(history, upto, entry):
         pause = _split_pause_of(history, upto, parent) if parent else None
     else:
         pause = None
-    what = pause.get("what") if isinstance(pause, dict) else None
+    return pause if isinstance(pause, dict) else {}
+
+
+def reentry_what(history, upto, entry):
+    """The `what` a resume or a split child re-enters with: the one stamped on
+    the pause it rests on (null when that run was a legacy ticket's).
+
+    The helper restores it from here, and the hook demands exactly this value,
+    so neither can pick another path on the way back in."""
+    what = _pause_behind(history, upto, entry).get("what")
     return what if what in WHAT_VALUES else None
+
+
+def reentry_specs(history, upto, entry):
+    """The `specs` a resume or a split child re-enters with, as `reentry_what`:
+    null when the run it rests on was classified before #207."""
+    specs = _pause_behind(history, upto, entry).get("specs")
+    return specs if specs in SPECS_VALUES else None
 
 
 def _check_what(old_state, new_state, appended, history_before):
@@ -695,6 +715,45 @@ def _check_what(old_state, new_state, appended, history_before):
         "the ticket was classified under, recorded on the edge out of CLASSIFY, and it holds "
         "until the ticket ends. To change it, walk away from this ticket (action \"abandon: …\") "
         "and classify it again."
+    )
+
+
+def _check_specs(old_state, new_state, appended, history_before):
+    """`specs`, who keeps `openspec/specs/` true, holds from CLASSIFY to IDLE.
+
+    With `specs: "daw"` the edge into CLOSEOUT applies the ticket's change and
+    archives it (`daw_specs`, #207); with none, a person archives it, as every
+    ticket classified before did. So dropping the field is a way past the step,
+    and it is guarded as `what` is: null to `daw` only on an edge out of
+    CLASSIFY (or back from a pause, to the value the pause carried), and back
+    to null only at IDLE. Leaving CLASSIFY without it is `specs_missing`'s.
+    """
+    raw_new, old_specs = new_state.get("specs"), old_state.get("specs")
+    if raw_new is not None and raw_new not in SPECS_VALUES:
+        raise Block(
+            f"`specs` must be null or \"daw\", got {raw_new!r}. It says who keeps openspec/specs/ "
+            "true for the ticket, and the helper writes it; nothing else is a value."
+        )
+    if old_specs == raw_new or new_state.get("phase", IDLE) == IDLE:
+        return                       # at IDLE `_check_idle_invariant` demands null
+    edges = [e for e in appended if isinstance(e, dict)]
+    if old_specs is None and any(e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY)
+                                 for e in edges):
+        return
+    history = list(history_before) + edges
+    for idx, e in enumerate(edges):
+        if e.get("from") == IDLE and (_is_resume(e) or _is_split_open(e)):
+            expected = reentry_specs(history, len(history_before) + idx, e)
+            if raw_new == expected:
+                return
+            raise Block(
+                f"`specs` is {raw_new!r} on the way back in, and the pause this rests on carried "
+                f"{expected!r}. A ticket keeps the value it was classified with."
+            )
+    raise Block(
+        f"`specs` changed {old_specs!r}→{raw_new!r} outside CLASSIFY. It is recorded on the edge "
+        "out of CLASSIFY and holds until the ticket ends: with \"daw\", the edge into CLOSEOUT "
+        "applies the ticket's change to openspec/specs/ and archives it."
     )
 
 
@@ -937,6 +996,26 @@ def what_missing(root, old_state, new_state):
     return ("leaving CLASSIFY needs the ticket's method version: the state's `what` is "
             f"{new_state.get('what')!r}, and a new ticket is classified as \"openspec\". A "
             "state with no `what` would take the legacy PRD path for good. Take this edge "
+            "with `transition.py`, which writes it.")
+
+
+def specs_missing(root, old_state, new_state, state_path):
+    """A FEATURE leaves CLASSIFY with `specs: "daw"` (#207).
+
+    As `what_missing`: `_check_specs` refuses it dropped or changed later, and
+    a state that left CLASSIFY without it would read for good as a ticket
+    classified before, whose descriptions nobody updates. A ticket in the
+    legacy state file has no folder for the step's receipt, so it owes none."""
+    old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
+    fresh = new_h[len(old_h):]
+    if len(fresh) != 1 or not _leaves_classify(fresh[0]) or new_state.get("tier") != "FEATURE":
+        return None
+    if (new_state.get("specs") == "daw" or not new_state.get("ticket")
+            or daw_state.kind_of(state_path)[0] == "legacy"):
+        return None
+    return ("leaving CLASSIFY needs the state's `specs`, which is "
+            f"{new_state.get('specs')!r}: a new FEATURE is classified with \"daw\", so that its "
+            "change is applied to openspec/specs/ and archived in its own commit. Take this edge "
             "with `transition.py`, which writes it.")
 
 
@@ -1353,6 +1432,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_the_ticket_has_a_name(new_state, appended, replaying=_replaying)
     _check_autonomy(old_state, new_state, appended)
     _check_what(old_state, new_state, appended, old_h)
+    _check_specs(old_state, new_state, appended, old_h)
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
@@ -2619,7 +2699,9 @@ def _prd_receipt_missing(root, state):
             if why:
                 return ("the define gate cannot tell which OpenSpec change is ticket %s's: %s."
                         % (ticket, why))
-            proposal = os.path.join(root, *change.split("/"), "proposal.md")
+            proposal = os.path.join(
+                root, *_daw_module("daw_change").change_folder(root, change).split("/"),
+                "proposal.md")
 
             def _seal(_path, _text, _root, _change=change):
                 try:
@@ -2653,7 +2735,8 @@ def _daw_module(name):
 
 def _define_change(root, ticket):
     """`(change, why_not)` for the ticket's OpenSpec change, or None when it has
-    none. Two changes for one ticket come back with the reason, never a pick;
+    none. Two changes for one ticket, or one both open and archived, come back
+    with the reason, never a pick;
     a module that cannot be loaded while a change folder exists fails closed."""
     try:
         daw_change = _daw_module("daw_change")
@@ -2665,6 +2748,8 @@ def _define_change(root, ticket):
         return None
     try:
         change = daw_change.find_change(root, ticket)
+        if change:
+            daw_change.change_folder(root, change)
     except daw_change.ChangeError as why:
         return "openspec/changes", str(why)
     return (change, None) if change else None
@@ -2729,7 +2814,8 @@ def _commit_evidence_missing(root, state):
     dirty = "\n".join(ln for ln in (dirty or "").splitlines()
                       if not _in_ticket_folder(ln[2:].strip().strip('"')))
     if not dirty:
-        return None                # clean, or git could not answer: never raise here
+        # Clean, or git could not answer: never raise here.
+        return _specs_uncommitted(root, state)
     # `XY PATH`, and _git already stripped the leading space off the first line —
     # a fixed offset ate a character of the first filename and named a file that
     # does not exist. Slice past the status columns, then strip what is left.
@@ -2738,6 +2824,27 @@ def _commit_evidence_missing(root, state):
     return ("the commit gate says this work is committed, and git reports tracked changes "
             "still in the working tree: %s%s. Commit them, or this ticket closes over work that "
             "only exists on your disk." % (", ".join(names), more))
+
+
+def _specs_uncommitted(root, state):
+    """Anything of `openspec/` a `specs: "daw"` ticket's commit left out (#207).
+
+    Untracked files too: a new capability's description and the archived change
+    are new files, and a commit without them closes a ticket whose descriptions
+    exist on one disk only."""
+    if state.get("specs") != "daw":
+        return None
+    dirty = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "openspec")
+    if dirty == "":
+        return None
+    if dirty is None:
+        return ("the commit gate needs git to say whether openspec/ is committed, and it could "
+                "not. Run `git status -- openspec` and claim the gate again.")
+    names = [ln[2:].strip() for ln in dirty.splitlines() if ln[2:].strip()]
+    return ("the commit gate says this work is committed, and openspec/ is not: %s%s. DAW updated "
+            "the descriptions and archived the change on the way into CLOSEOUT, and staged them: "
+            "they go in the ticket's own commit."
+            % (", ".join(names[:3]), "" if len(names) <= 3 else " (and others)"))
 
 
 def _in_ticket_folder(rel):
@@ -4101,6 +4208,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = what_missing(root, old_state, new_state)
+            if reason:
+                return reason
+            reason = specs_missing(root, old_state, new_state, state_path)
             if reason:
                 return reason
             reason = _check_ticket_registered(root, old_state, new_state, state_path)

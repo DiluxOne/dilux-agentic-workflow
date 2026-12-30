@@ -49,6 +49,8 @@
                  "at": {"description": "When it was parked, UTC.", "type": "string"},
                  "by": {"description": "The git identity that parked it: recorded, never trusted.", "type": "string"},
                  "needs": {"description": "Who may unpark it: `owner`, or the approver role the edge names.", "type": "string"}}},
+    "specs": {"description": "Who keeps openspec/specs/ true (#207): with daw, the edge into CLOSEOUT applies the ticket's OpenSpec change to the descriptions, archives it and writes receipts/specs-applied.json; null or absent is a ticket classified before, or of a tier with no step, whose change a person archives. Written on the edge out of CLASSIFY, null at IDLE.",
+              "type": ["string", "null"], "enum": ["daw", null]},
     "history": {
       "description": "Append-only: one entry per transition or claim of this ticket.",
       "type": "array",
