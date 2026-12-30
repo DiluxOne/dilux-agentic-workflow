@@ -117,9 +117,17 @@ def _tree(tmp_path, bad):
 
 
 def _flake(tree):
+    # Its own temporary directory: the logs it keeps have fixed names, and one
+    # another user left in /tmp cannot be written over. And PYTHONPATH made
+    # absolute: it runs pytest from another directory, where the relative path
+    # of the "Test first" sandbox finds none.
+    env = dict(os.environ, TMPDIR=str(tree.parent))
+    if env.get("PYTHONPATH"):
+        env["PYTHONPATH"] = os.pathsep.join(
+            os.path.abspath(p) for p in env["PYTHONPATH"].split(os.pathsep))
     return subprocess.run([sys.executable, str(tree / "scripts" / "mutate.py"),
                            "--flake-check", "3", "--fast-layer", "--jobs", "1"],
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, timeout=300, env=env)
 
 
 def test_c3_fast_layer_names_the_test_that_fails_one_run_in_three(tmp_path):
