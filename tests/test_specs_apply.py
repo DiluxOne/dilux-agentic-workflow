@@ -8,6 +8,7 @@ one of the step's actions. What a transition undoes when its commit is refused
 runs through `transition.py`, on the ticket `tests/test_specs_verify.py` walks.
 No model, no forge.
 """
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -430,8 +431,9 @@ def test_a_branch_with_no_default_branch_is_no_verdict(repo):
 def test_the_step_is_only_a_features_with_specs_daw(repo, state):
     was = all_of(repo)
     for name in ("run_step", "revert_step"):
-        assert getattr(specs(), name)(str(repo), TICKET, state)() is None
-    assert all_of(repo) == was
+        undo = getattr(specs(), name)(str(repo), TICKET, state)
+        assert all_of(repo) == was, name
+        assert undo() is None and all_of(repo) == was, name
 
 
 def test_a_description_with_crlf_keeps_it(repo):
@@ -600,16 +602,26 @@ def test_going_back_opens_the_change_and_restores_the_descriptions(repo):
 
 def test_going_back_over_nothing_does_nothing(repo):
     was = all_of(repo)
-    assert specs().revert_step(str(repo), TICKET, STATE)() is None
+    undo = specs().revert_step(str(repo), TICKET, STATE)
     assert all_of(repo) == was
+    assert undo() is None and all_of(repo) == was
+
+
+def _edited_with_its_receipt(repo):
+    """The description edited, and the receipt told that it is what the step wrote."""
+    V.P.write(repo, path_of("invoices"), "By hand.\n")
+    body = json.loads((repo / RECEIPT).read_text(encoding="utf-8"))
+    body["specs"][path_of("invoices")]["after"] = hashlib.sha256(b"By hand.\n").hexdigest()
+    V.P.write(repo, RECEIPT, json.dumps(body, indent=2, sort_keys=True) + "\n")
 
 
 @pytest.mark.parametrize("how, said", [
+    (_edited_with_its_receipt, "specs-applied.json"),
     (lambda r: V.P.write(r, path_of("invoices"), "By hand.\n"), path_of("invoices")),
     (lambda r: V.P.write(r, path_of("legacy"), "By hand.\n"), path_of("legacy")),
     (lambda r: os.unlink(r / RECEIPT), "specs-applied.json"),
     (lambda r: V.P.write(r, RECEIPT, "{}\n"), "specs-applied.json")],
-    ids=["edited", "written-again", "no-receipt", "forged-receipt"])
+    ids=["edited-receipt", "edited", "written-again", "no-receipt", "forged-receipt"])
 def test_going_back_refuses_what_it_would_lose_naming_it(repo, how, said):
     step(repo)
     how(repo)
