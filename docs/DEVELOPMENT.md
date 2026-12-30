@@ -187,7 +187,28 @@ Every check comes before the first write, and a description that holds neither t
 the applied one is somebody's edit: the edge is refused, naming the file. Nothing records progress.
 Each action is skipped when its result is there, so a run after a killed one ends with the same tree.
 What a transition that does not land did (a refused commit, a rejected push) is undone, and
-`CLOSEOUT → VERIFY` takes the step back from its receipt (`revert_step`).
+`CLOSEOUT → VERIFY` takes the step back (`revert_step`): the descriptions are read where the branch
+rests today, so what the default branch brought since stays.
+
+**When the branch takes the default branch** (#208), `daw specs apply` (`apply_again`) writes the
+descriptions again: read at the new merge base, or at the commit an open merge brings, with the
+change applied when the step already ran. It stages what it wrote, git's conflict on those files
+included, renews the receipt until the `pr` gate is claimed, and commits nothing. It holds the lock a
+transition holds. Two things decide what it writes over:
+
+- `base_descriptions` is what the ticket's change rests on: the text at the base, with the changes of
+  the tickets under this one (archived on the branch, not at the base) applied in the order of their
+  witnessed receipts. A receipt of one of those that cannot be used stops it, naming its ticket. For
+  a base older than today's, only what the branch had when it wrote its own receipt counts.
+- The approval. The edge `DEFINE → PLAN` writes `{"record": "specs-approved", …}` in the ticket's
+  journal, with HEAD and the sha256 of each requirement the change touches. `compute` compares them
+  with the new base by name, numbers left out. One that changed, or a name that both tickets added,
+  is a `SpecsConflict`: it stops the command and the edge into CLOSEOUT, with both versions and
+  nothing written. A ticket approved before this has no line: the commit its define receipt came
+  with is read instead, and with neither the change is applied and stderr says so.
+
+Git's text merge decides neither: it conflicts on two requirements added side by side, and joins two
+edits of one requirement when their lines are apart.
 
 Each scenario the change adds or modifies names its test, `- **TEST** <file>::<name>`, a line PLAN
 writes (`F-SPEC-OS-03`, #210). `missing_tests` looks it up among the checks, before any write, and the

@@ -8,11 +8,15 @@ whose state has `specs: "daw"`: it applies the change to the descriptions,
 archives it and leaves a receipt, and nobody runs `openspec archive`.
 
 - `apply_change(before, change)` is pure: the descriptions after the change.
-- `compute(root, ticket, base)` reads the descriptions at a commit and applies
-  the ticket's change to them. It never reads `openspec/specs/` from disk.
-- `run_step` and `revert_step` are the only writers. Every check comes before
-  the first write, a run cut halfway is finished by the next one, and both
-  return the undo of what they did.
+- `base_descriptions(root, ticket, base)` reads the descriptions at a commit and
+  applies to them the changes of the tickets this branch is stacked on.
+- `compute(root, ticket, base)` applies the ticket's own change to those. It
+  never reads `openspec/specs/` from disk.
+- `run_step`, `revert_step` and `apply_again` are the only writers. Every check
+  comes before the first write, a run cut halfway is finished by the next one,
+  and what a run that fails did is undone. `apply_again` is `daw specs apply`
+  (#208): the branch took the default branch, so the change is applied again
+  over what is there now.
 
 The numbers of a ticket (`FR-01`, `AC-02`) start again in the next one, so
 nothing here is matched by them or written with them: a requirement is its name.
@@ -26,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -36,10 +41,13 @@ import daw_coverage  # noqa: E402 — the one merge base with the default branch
 import daw_receipt  # noqa: E402 — what a change's seal covers, and the one clock
 import daw_state  # noqa: E402 — where the ticket's folder is
 import daw_tests  # noqa: E402 — a JSON receipt witnessed by its sha256
+import daw_worker  # noqa: E402 — what of a worker is never printed
 
 DAW = "daw"                            # the one value of the state's `specs`
 SPECS = "openspec/specs"
 RECEIPT = "specs-applied.json"
+APPROVED = "specs-approved"            # the journal's record of what was approved
+COMMAND = "python3 .daw/scripts/daw.py specs apply"
 _DESCRIPTION = re.compile(r"^openspec/specs/(.+)/spec\.md$")
 _ARCHIVED = re.compile(r"^openspec/changes/archive/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -47,8 +55,37 @@ _COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _LITERAL = "--literal-pathspecs"       # a folder named `a*` is that folder
 
 
+_UNKNOWN = ("what the change of ticket %s was approved against is not recorded, so a requirement "
+            "another ticket changed since would not be noticed")
+
+
 class SpecsRefused(ValueError):
     """The change does not apply, or applying it would lose something."""
+
+
+class SpecsConflict(SpecsRefused):
+    """Requirements that are not what a ticket's change was approved against.
+
+    `conflicts` has one `{ticket, capability, requirement, now, ours}` for each:
+    the text there now, None when it is not there any more, and what the ticket
+    says of it. As text it shows both versions of each, and how to go on."""
+
+    how = ("Run `git merge --abort` if a merge is open, go back to DEFINE, take the default branch "
+           "there, write the requirement over the text that is there now, and approve it again. "
+           "Never settle a description by hand")
+
+    def __init__(self, conflicts):
+        super().__init__(conflicts)
+        self.conflicts = conflicts
+
+    def __str__(self):
+        out = ["the change was approved over another text of %s:" % (
+            "this requirement" if len(self.conflicts) == 1 else "these requirements")]
+        for c in self.conflicts:
+            out += ["", "capability `%s`, requirement `%s`" % (c["capability"], c["requirement"]),
+                    "--- there now", c["now"] or "(not there any more)",
+                    "--- ticket %s" % c["ticket"], c["ours"]]
+        return shown("\n".join(out + ["", self.how]))
 
 
 class SpecsUnknown(ValueError):
@@ -255,6 +292,63 @@ def apply_change(before, change):
     return after
 
 
+# ── What the change was approved against ─────────────────────────────────────
+
+def _touched(change):
+    """What the change does to each requirement it names, `{capability: {name:
+    (what the ticket says of it, does it only bring the name in)}}`, the names
+    without their numbers."""
+    said = {c: {} for c in change["capabilities"]}
+
+    def add(capability, header, text, new):
+        name = _name_of(capability, header)
+        was = said[capability].get(name)
+        said[capability][name] = (was[0] + "\n" + text if was else text,
+                                  new and (was is None or was[1]))
+    for pair in change["renames"]:
+        if pair["from"] and pair["to"]:          # a half alone is refused when it is applied
+            for side, text in (("from", "renames it to `%s`" % daw_change.bare(pair["to"])),
+                               ("to", "gives this name to `%s`" % daw_change.bare(pair["from"]))):
+                add(pair["capability"], pair[side], text, side == "to")
+    for req in change["requirements"]:
+        add(req["capability"], req["header"],
+            "removes it" if req["delta"] == "REMOVED" else
+            "\n".join(_requirement(daw_change.bare(req["header"]), req["body"])),
+            req["delta"] == "ADDED")
+    return said
+
+
+def _requirements_of(capability, text, names):
+    """`{name: its text or None}` of a description, headings without numbers and
+    the blank lines at the end left out, so neither makes a difference."""
+    if text is None or not text.strip():
+        return dict.fromkeys(names)
+    doc = _Description(capability, text)
+    found = {name: doc.find(name) for name in names}
+    return {name: None if at is None else "\n".join(_trimmed(doc.blocks[at][1]))
+            for name, at in found.items()}
+
+
+def _digests(texts, change):
+    """`{capability: {name: sha256 or None}}` of what the change touches."""
+    return {c: {name: _digest(text) for name, text in
+                _requirements_of(c, texts[c], names).items()}
+            for c, names in _touched(change).items()}
+
+
+def _conflicts(ticket, texts, change, approved):
+    """The requirements of `change` that `texts` no longer has as `approved` does."""
+    out = []
+    for capability, names in _touched(change).items():
+        now = _requirements_of(capability, texts[capability], names)
+        for name, (ours, new) in names.items():
+            if (_digest(now[name]) != approved[capability][name]
+                    and not (new and now[name] is None)):
+                out.append({"ticket": ticket, "capability": capability, "requirement": name,
+                            "now": now[name], "ours": ours})
+    return out
+
+
 # ── The descriptions at a commit ─────────────────────────────────────────────
 
 def _git(root, *args, data=None, timeout=60):
@@ -276,6 +370,13 @@ def _text(data, rel):
         return data.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise SpecsRefused("%s is not UTF-8 text" % rel)
+
+
+def shown(text):
+    """Text of the repository, safe on a person's terminal: no credential of a
+    worker, and no control character that could drive it."""
+    return "".join(c for c in daw_worker.scrub(text)
+                   if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
 def _digest(text):
@@ -322,24 +423,218 @@ def _parsed(root, ticket):
                            % (ticket, type(exc).__name__, exc))
 
 
-def _compute(root, parsed, base):
-    before = {c: _at_commit(root, base, description_path(c)) for c in parsed["capabilities"]}
-    return before, apply_change(before, parsed)
+def _archived_at(root, commit):
+    """The names of the changes the tree of `commit` has archived."""
+    code, out, why = _git(root, "ls-tree", "-z", "--name-only", commit, "--",
+                          "/".join(daw_change.CHANGES + (daw_change.ARCHIVE, "")))
+    if code != 0:
+        raise SpecsUnknown("git cannot list the changes archived at %s (%s)" % (commit, why))
+    found = (daw_change.ARCHIVED_NAME.match(os.fsdecode(path).rsplit("/", 1)[-1])
+             for path in out.split(b"\0"))
+    return {m.group(1) for m in found if m}
+
+
+def _archived_here(root, ticket, base):
+    """The names of the changes this branch has archived: the working tree's.
+
+    For a `base` older than today's (a receipt's own, asked about after the
+    branch took the default branch), the tree of the last commit that wrote the
+    ticket's receipt: what arrived after it is not what the ticket rested on."""
+    code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "%s^{commit}" % base)
+    if code == 0 and out.decode("ascii").strip() not in (daw_coverage.merge_base(root)[0],
+                                                         _merge_head(root)):
+        code, out, why = _git(root, _LITERAL, "log", "-1", "--format=%H", "--",
+                              _rel(root, _receipt_path(root, ticket)))
+        if code != 0:
+            raise SpecsUnknown("git cannot read the history of the receipt %s (%s)"
+                               % (RECEIPT, why))
+        if out.strip():
+            return _archived_at(root, out.decode("ascii").strip())
+    try:
+        return {name for _, name in daw_change._archived(root)}
+    except daw_change.ChangeError as why:
+        raise SpecsUnknown(str(why))
+
+
+def _ticket_folders(root):
+    """The IDs with a folder here, the longest first: `feat-007a-x` is FEAT-007a's."""
+    try:
+        listed = os.listdir(_full(root, daw_state.TICKETS))
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise SpecsUnknown("%s cannot be read (%s)" % (daw_state.TICKETS, type(exc).__name__))
+    return sorted((t for t in listed if daw_state.ticket_id_ok(t)), key=lambda t: (-len(t), t))
+
+
+def _stacked(root, ticket, capabilities, base):
+    """The changes of other tickets this branch carries and `base` does not have:
+    `[(ticket, its parsed change)]`, in the order their receipts were written.
+
+    Each counts only with the receipt the step wrote for it, whole and
+    witnessed. A change `base` has archived is in its descriptions already, and
+    is dropped by name before any file of it is read."""
+    names = _archived_here(root, ticket, base) - _archived_at(root, base)
+    folders, found = _ticket_folders(root), []
+    for name in sorted(names):
+        other = next((t for t in folders if name.startswith(t.lower() + "-")), None)
+        if other == ticket:
+            continue
+        said = "%s/%s, which this branch has and %s does not" % (
+            "/".join(daw_change.CHANGES), name, base[:12])
+        held = _bytes(_receipt_path(root, other)) if other else None
+        if held is None:
+            place = _full(root, _place(root, "/".join(daw_change.CHANGES + (name,))))
+            if any(os.path.lexists(os.path.join(place, "specs", *c.split("/"), "spec.md"))
+                   for c in capabilities):
+                raise SpecsRefused("%s, was archived with no receipt %s%s, so what it did to the "
+                                   "descriptions is not known" % (
+                                       said, RECEIPT, " of ticket " + other if other else ""))
+            continue
+        if _of_no_change(held):
+            continue
+        why = receipt_problem(root, other)
+        if why:
+            raise SpecsRefused("%s, is ticket %s's, whose receipt %s cannot be used: %s"
+                               % (said, other, RECEIPT, why))
+        first = next(r for r in daw_tests._journal(root, other)
+                     if r.get("record") == "receipt" and r.get("name") == RECEIPT)
+        found.append((str(first.get("at") or ""), other))
+    return [(other, _parsed(root, other)[1]) for _, other in sorted(found)]
+
+
+def _place(root, change):
+    """`daw_change.change_folder`, its refusal as this module's."""
+    try:
+        return daw_change.change_folder(root, change)
+    except daw_change.ChangeError as why:
+        raise SpecsRefused(str(why))
+
+
+def _of_no_change(data):
+    """Is this the receipt of a ticket that changed no behaviour?"""
+    try:
+        body = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return False
+    return not _malformed(body) and body["change"] is None
+
+
+def _texts_at(root, change, commit):
+    return {c: _at_commit(root, commit, description_path(c)) for c in change["capabilities"]}
+
+
+def approval_line(root, ticket, state):
+    """The record the edge DEFINE -> PLAN leaves in the ticket's journal: the
+    change approved, and each requirement it touches as HEAD describes it. The
+    digests are what is compared later: a rebase or a clone can lose the commit.
+    None for a ticket the step is not for."""
+    if not applies(state):
+        return None
+    code, out, why = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    if code != 0:
+        raise SpecsUnknown("git cannot read HEAD, the commit the change is approved against (%s)"
+                           % why)
+    commit = out.decode("ascii").strip()
+    name, change = _parsed(root, ticket)
+    return {"record": APPROVED, "ticket": ticket, "change": name,
+            "change_sha256": _digest(daw_receipt.change_sealed(root, name)), "commit": commit,
+            "requirements": _digests(_texts_at(root, change, commit), change)}
+
+
+def _approved(root, ticket, change):
+    """What the ticket's change was approved against, as `_digests`, or None
+    when nothing says it: the last approval of the change as it is now, or, for
+    a ticket approved before there was one, the commit its define receipt came
+    with."""
+    sealed = _digest(daw_receipt.change_sealed(root, change["change"]))
+    lines = [r for r in daw_tests._journal(root, ticket)
+             if r.get("record") == APPROVED and r.get("change") == change["change"]
+             and r.get("change_sha256") == sealed]
+    if lines:
+        held, want = lines[-1].get("requirements"), _touched(change)
+        if not (isinstance(held, dict)
+                and all(isinstance(held.get(c), dict) and set(held[c]) == set(want[c])
+                        for c in want)):
+            raise SpecsUnknown("the approval of %s in the journal of ticket %s does not say what "
+                               "it was approved against" % (change["change"], ticket))
+        return held
+    receipt = _rel(root, os.path.join(daw_state.receipts_dir(root, ticket),
+                                      "prd-validated-" + sealed[:12]))
+    code, out, why = _git(root, _LITERAL, "log", "--format=%H", "--", receipt)
+    if code != 0:
+        raise SpecsUnknown("git cannot say when ticket %s was approved (%s)" % (ticket, why))
+    commits = out.decode("ascii").split()
+    return _digests(_texts_at(root, change, commits[-1]), change) if commits else None
+
+
+def _checked(root, ticket, texts, change):
+    """Raise SpecsConflict when `texts` is not what the change was approved
+    against; else say whether that is known."""
+    approved = _approved(root, ticket, change)
+    found = _conflicts(ticket, texts, change, approved) if approved is not None else []
+    if found:
+        raise SpecsConflict(found)
+    return approved is not None
+
+
+def _before(root, ticket, capabilities, base, check=False):
+    """The descriptions of `capabilities` at `base`, with the changes this
+    branch is stacked on applied; `check` stops on one of those that `base` is
+    in conflict with, which would be written over it."""
+    texts = {c: _at_commit(root, base, description_path(c)) for c in capabilities}
+    for other, parsed in _stacked(root, ticket, capabilities, base):
+        shared = [c for c in parsed["capabilities"] if c in texts]
+        parsed = dict(parsed, capabilities=shared, **{
+            k: [r for r in parsed[k] if r["capability"] in shared]
+            for k in ("requirements", "renames")})
+        try:
+            if check:
+                _checked(root, other, texts, parsed)
+            texts = apply_change(texts, parsed)
+        except SpecsConflict as why:
+            why.how = ("Ticket %s is under this one: settle it on that ticket's branch, and take "
+                       "that branch here" % other)
+            raise
+        except SpecsRefused as why:
+            raise SpecsRefused("the change of ticket %s, which this branch is stacked on, does "
+                               "not apply to %s: %s" % (other, base[:12], why))
+    return texts
+
+
+def base_descriptions(root, ticket, base):
+    """`{capability: text or None}`: the descriptions the ticket's change touches
+    as the commit `base` has them, with the changes of other tickets that were
+    applied on this branch and that `base` does not have applied first, in the
+    order of their receipts. Raises as `compute` does."""
+    return _before(root, ticket, _parsed(root, ticket)[1]["capabilities"], base)
+
+
+def _compute(root, ticket, parsed, base):
+    """(before, after, whether what the change was approved against is known)."""
+    before = _before(root, ticket, parsed["capabilities"], base, check=True)
+    known = _checked(root, ticket, before, parsed)
+    return before, apply_change(before, parsed), known
 
 
 def compute(root, ticket, base):
     """`(before, after)`, both `{capability: text or None}`: the descriptions the
-    ticket's change touches as the commit `base` has them, and the same with the
-    change applied, wherever its folder is now. Reads nothing under
-    `openspec/specs/` from disk and writes nothing. Raises SpecsRefused, or
-    SpecsUnknown with its reason when `base` cannot be read."""
-    return _compute(root, _parsed(root, ticket)[1], base)
+    ticket's change touches as `base_descriptions` gives them, and the same with
+    the change applied, wherever its folder is now. Reads nothing under
+    `openspec/specs/` from disk and writes nothing. Raises SpecsRefused
+    (SpecsConflict when a requirement is not the one the change was approved
+    against), or SpecsUnknown with its reason when `base` cannot be read."""
+    return _compute(root, ticket, _parsed(root, ticket)[1], base)[:2]
 
 
 # ── The working tree ─────────────────────────────────────────────────────────
 
 def _full(root, rel):
     return os.path.join(root, *rel.split("/"))
+
+
+def _rel(root, path):
+    return os.path.relpath(path, root).replace(os.sep, "/")
 
 
 def _no_symlink(root, rel):
@@ -654,7 +949,9 @@ def run_step(root, ticket, state):
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
     change, parsed = _parsed(root, ticket)
-    before, after = _compute(root, parsed, base)
+    before, after, known = _compute(root, ticket, parsed, base)
+    if not known:
+        print("daw-transition: %s." % (_UNKNOWN % ticket), file=sys.stderr)
     if not daw_receipt.approved_before_tests(root, ticket):
         _tested(root, parsed)
     rels = {description_path(c): c for c in before}
@@ -666,9 +963,8 @@ def run_step(root, ticket, state):
             raise SpecsRefused(
                 "%s holds neither what %s (%s) describes nor what %s makes of it, so writing it "
                 "would lose an edit. If it was edited by hand, put it back (`git checkout %s -- "
-                "%s`, or remove it if it is not there) and say it in the change; if it comes from "
-                "another ticket's branch under this one, merge that ticket first and take the "
-                "default branch" % (rel, against, base[:12], change, base[:12], rel))
+                "%s`, or remove it if it is not there) and say it in the change; if another "
+                "branch brought it, run `%s`" % (rel, against, base[:12], change, base[:12], rel, COMMAND))
         done = done or (text == after[cap] and text != before[cap])
     place = daw_change.change_folder(root, change)
     name = change.rsplit("/", 1)[-1]
@@ -713,12 +1009,26 @@ def run_step(root, ticket, state):
     return undo
 
 
-def revert_step(root, ticket, state):
-    """Going back from CLOSEOUT: the descriptions as the receipt's `base` has
-    them, the change open again and the receipt gone. Returns its own undo.
+def _way_back(root, rel, known, base):
+    """The command that gives `rel` one of the `known` texts, or nothing."""
+    code, out, _ = _git(root, _LITERAL, "log", "-n", "50", "--format=%H", "--", rel)
+    for commit in [base] + (out.decode("ascii").split() if code == 0 else []):
+        text = _at_commit(root, commit, rel)
+        if _digest(text) in known:
+            return " (`%s`)" % ("rm %s" % rel if text is None else
+                                "git checkout %s -- %s" % (commit[:12], rel))
+    return ""
 
-    Refuses, naming the file, when a description no longer holds what the step
-    wrote: somebody edited it since, and that edit is not DAW's to drop.
+
+def revert_step(root, ticket, state):
+    """Going back from CLOSEOUT: the descriptions without the ticket's change,
+    the change open again and the receipt gone. Returns its own undo.
+
+    They are read where the branch rests today, so what the default branch
+    brought since the step stays. A requirement another ticket changed does not
+    stop it: going back is how that is settled. It refuses, naming the file and
+    the command that puts it back, when a description holds nothing DAW wrote:
+    somebody edited it since, and that edit is not DAW's to drop.
     """
     if not applies(state):
         return _nothing
@@ -736,18 +1046,22 @@ def revert_step(root, ticket, state):
         raise SpecsRefused("the receipt %s is missing, or it is not the one the step wrote, so "
                            "what it did cannot be taken back. Restore it from the ticket's last "
                            "commit" % RECEIPT)
-    texts, raw = {}, {}
+    caps = {rel: _DESCRIPTION.match(rel).group(1) for rel in body["specs"]}
+    base = daw_coverage.merge_base(root)[0] or body["base"]
+    before = _before(root, ticket, list(caps.values()), base)
+    try:
+        after = apply_change(before, _parsed(root, ticket)[1])
+    except SpecsRefused:
+        after = before                   # it does not apply today: nobody can have written it
+    texts, raw = {rel: before[cap] for rel, cap in caps.items()}, {}
     for rel, row in body["specs"].items():
-        texts[rel] = _at_commit(root, body["base"], rel)
-        if _digest(texts[rel]) != row["before"]:
-            raise SpecsRefused("%s at %s is not what the receipt %s says the step found"
-                               % (rel, body["base"][:12], RECEIPT))
         raw[rel] = _on_disk(root, rel)
         now = _digest(None if raw[rel] is None else _text(raw[rel], rel))
-        if now not in (row["after"], row["before"]):
+        known = {row["after"], row["before"], _digest(texts[rel]), _digest(after[caps[rel]])}
+        if now not in known:
             raise SpecsRefused("%s was edited after the step wrote it, and going back would lose "
-                               "that edit. Put it back as it was, and say the edit in the change"
-                               % rel)
+                               "that edit. Put it back as it was%s, and say the edit in the change"
+                               % (rel, _way_back(root, rel, known, base)))
     archived = body["archived"]
     paths = list(texts) + [change, archived]
     _no_symlink(root, archived)
@@ -766,3 +1080,206 @@ def revert_step(root, ticket, state):
             raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
         raise
     return undo
+
+
+# ── The branch took the default branch: the change, applied again ────────────
+
+def _merge_head(root):
+    """The commit an open merge brings, or None with no merge open."""
+    code, out, why = _git(root, "rev-parse", "--git-path", "MERGE_HEAD")
+    if code != 0:
+        raise SpecsUnknown("git cannot say whether a merge is open (%s)" % why)
+    held = _bytes(os.path.join(root, os.fsdecode(out).rstrip("\n")))
+    if held is None:
+        return None
+    heads = held.decode("ascii", "replace").split()
+    if len(heads) > 1:
+        raise SpecsRefused("the open merge brings %d branches at once, and the descriptions of "
+                           "one would be written over the others'. Merge them one by one"
+                           % len(heads))
+    if not heads or not _COMMIT.match(heads[0]):
+        raise SpecsUnknown("MERGE_HEAD names no commit")
+    return heads[0]
+
+
+def _base_now(root):
+    """(commit, what it is, whether a merge is open): where the descriptions
+    this branch rests on are read today."""
+    base, against = daw_coverage.merge_base(root)
+    if base is None:
+        raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
+                           "there is %s" % against)
+    head = _merge_head(root)
+    if head is None:
+        return base, against, False
+    code, _, why = _git(root, "merge-base", "--is-ancestor", base, head)
+    if code not in (0, 1):
+        raise SpecsUnknown("git cannot compare the open merge with %s (%s)" % (against, why))
+    if code == 1:
+        raise SpecsRefused("the open merge brings %s, which does not have what this branch took "
+                           "from %s already (%s), so its descriptions are older than the branch's. "
+                           "Finish or abort that merge, and take the default branch"
+                           % (head[:12], against, base[:12]))
+    return head, "the open merge", True
+
+
+def _ticket_here(root):
+    """(ticket, its state) of the branch, also once it is closed: at IDLE the
+    tier and `specs` are the ones its last entry in the history carries."""
+    kind, path, _ = daw_state.resolve(root)
+    if kind == "legacy":
+        return (daw_state._read_json(path) or {}).get("ticket"), {}
+    ticket = daw_state.branch_ticket(root)
+    if ticket is None:
+        raise SpecsRefused("this branch names no ticket with a folder in %s/. In a rebase, run it "
+                           "when the rebase ends" % daw_state.TICKETS)
+    state = daw_state._read_json(daw_state.ticket_path(root, ticket)) or {}
+    if state.get("phase", "?") == "?":
+        raise SpecsUnknown("the state of ticket %s cannot be read" % ticket)
+    if state["phase"] == daw_state.IDLE:
+        history = state.get("history") or []
+        last = history[-1] if history and isinstance(history[-1], dict) else {}
+        state = dict(state, specs=last.get("specs"), tier=last.get("tier"))
+    return ticket, state
+
+
+def _has_change(root, ticket):
+    try:
+        return daw_change.find_change(root, ticket) is not None
+    except daw_change.ChangeError as why:
+        raise SpecsRefused(str(why))
+
+
+def _as_staged(root, rel):
+    """Is the file on disk the one the index holds, with no conflict on it?"""
+    code, out, why = _git(root, _LITERAL, "status", "--porcelain", "-z", "--no-renames",
+                          "--untracked-files=all", "--", rel)
+    if code != 0:
+        raise SpecsUnknown("git cannot say whether %s has changes (%s)" % (rel, why))
+    return not out or out[1:2] == b" "
+
+
+def _in_conflict(root):
+    """The descriptions git left in conflict."""
+    code, out, why = _git(root, "ls-files", "-u", "-z", "--", SPECS)
+    if code != 0:
+        raise SpecsUnknown("git cannot say what is in conflict (%s)" % why)
+    paths = (os.fsdecode(line.split(b"\t", 1)[1]) for line in out.split(b"\0") if line)
+    return {rel for rel in paths if _DESCRIPTION.match(rel)}
+
+
+def _cut_receipt(root, ticket, body):
+    """Is the receipt on disk the one a run cut before its witness left: `body`
+    itself, over a committed one of the same change?"""
+    try:
+        held = json.loads(_bytes(_receipt_path(root, ticket)).decode("utf-8"))
+        was = json.loads(_at_commit(root, "HEAD", _rel(root, _receipt_path(root, ticket))))
+        return held == body and was["change_sha256"] == body["change_sha256"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def apply_again(root):
+    """Write the descriptions of the branch's ticket again over what is there
+    now: the merge base with the default branch, or what an open merge brings.
+
+    With the change applied already, they are written with it, and until the
+    `pr` gate is claimed the receipt says the new base; before CLOSEOUT they
+    are what the other tickets wrote. It stages what it writes, which also
+    settles git's conflict on those files, and commits nothing.
+
+    Returns `{"ticket", "base", "written": [paths], "said": [notices]}`. Raises
+    SpecsRefused or SpecsUnknown, with nothing changed.
+    """
+    ticket, state = _ticket_here(root)
+    done = {"ticket": ticket, "base": None, "written": [], "said": []}
+    if not applies(state):
+        done["said"].append("ticket %s keeps no description: only a FEATURE classified with "
+                            "`specs: \"daw\"` does" % ticket)
+        return done
+    base, against, merging = _base_now(root)
+    if state["phase"] == "DEFINE" and not _has_change(root, ticket):
+        done["said"].append("ticket %s has no change yet, so there is nothing of it to write"
+                            % ticket)
+        return done
+    done["base"] = base
+    change, parsed = _parsed(root, ticket)
+    name = change.rsplit("/", 1)[-1]
+    place = _place(root, change)
+    applied = place != change or os.path.lexists(_receipt_path(root, ticket))
+    landed = name in _archived_at(root, base)      # its pull request was merged
+    if landed or state["phase"] == "DEFINE":
+        # In DEFINE the change is still being written: it is approved, over what
+        # is there by then, on the way out.
+        before = after = _before(root, ticket, parsed["capabilities"], base, check=True)
+    else:
+        try:
+            before, after, known = _compute(root, ticket, parsed, base)
+        except SpecsConflict as why:
+            if daw_state.closed_in_state(root, ticket) and why.conflicts[0]["ticket"] == ticket:
+                why.how = ("The ticket is closed, so it has no edge back: abort the merge if one is "
+                           "open, and write the correction as a new ticket")
+            raise
+        if not known:
+            done["said"].append(_UNKNOWN % ticket)
+    target = after if applied else before
+    rels = {description_path(c): c for c in before}
+    body = {"change": change, "change_sha256": _digest(daw_receipt.change_sealed(root, change)),
+            "archived": place, "base": base,
+            "specs": {rel: {"before": _digest(before[cap]), "after": _digest(after[cap])}
+                      for rel, cap in rels.items()},
+            "unchanged": None}
+    # Once the pull request is open DAW writes nothing in the ticket's folder.
+    open_still = (state["phase"] != daw_state.IDLE
+                  and (state.get("gates") or {}).get("pr") is not True)
+    if applied:
+        why = receipt_problem(root, ticket)
+        if why and not (open_still and _cut_receipt(root, ticket, body)):
+            raise SpecsRefused("the receipt %s of ticket %s cannot be used: %s"
+                               % (RECEIPT, ticket, why))
+    torn, raw, todo = _in_conflict(root), {}, []
+    for rel, cap in rels.items():
+        raw[rel] = _on_disk(root, rel)
+        text = None if raw[rel] is None else _text(raw[rel], rel)
+        staged = _as_staged(root, rel)
+        if text != target[cap] and rel not in torn and (
+                not staged if merging else text != _at_commit(root, "HEAD", rel)):
+            raise SpecsRefused("%s has an edit nobody committed, and writing it again would lose "
+                               "it. Put it back (`git checkout %s-- %s`, or remove it if it is new) "
+                               "and say it in the change"
+                               % (rel, "" if merging else "HEAD ", rel))
+        if text != target[cap] or not staged:
+            todo.append(rel)
+    kept = [rel for rel in todo if target[rels[rel]] is not None]
+    if kept:
+        _not_ignored(root, kept)
+    for rel in sorted(torn - set(rels)):
+        done["said"].append("%s is in conflict too, and the change of %s does not touch it: it is "
+                            "the ticket's under this one, or yours to settle" % (rel, ticket))
+    proof = [_rel(root, _receipt_path(root, ticket)),
+             _rel(root, daw_state.ticket_journal_path(root, ticket))]
+    ours = applied and open_still and not landed
+    renew = ours and daw_tests.read_named(root, ticket, RECEIPT) != body
+    # A run cut before it staged the receipt left it written and not staged.
+    paths = todo + (proof if renew or (ours and not _as_staged(root, proof[0])) else [])
+    undo = _Back(root, ticket, {rel: raw[rel] for rel in todo}, (place, place), paths,
+                 _bytes(_receipt_path(root, ticket)),
+                 _bytes(daw_state.ticket_journal_path(root, ticket)),
+                 _index_entries(root, paths) if paths else [])
+    try:
+        for rel in todo:
+            if raw[rel] is None or _text(raw[rel], rel) != target[rels[rel]]:
+                _put(root, rel, _encoded(target[rels[rel]], raw[rel]))
+        if renew:
+            daw_tests.write_receipt(root, ticket, RECEIPT, body)
+            why = receipt_problem(root, ticket)
+            if why:
+                raise SpecsUnknown("the receipt %s did not land: %s" % (RECEIPT, why))
+        _stage(root, paths)
+    except BaseException as exc:
+        left = undo()
+        if isinstance(exc, (OSError, SpecsUnknown)):
+            raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
+        raise
+    done["written"] = paths
+    return done

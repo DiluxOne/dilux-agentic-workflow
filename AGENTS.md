@@ -78,7 +78,7 @@ step-by-step flow with its commands is in
    is [DiluxOne/.github, `docs/model.md`](https://github.com/DiluxOne/.github/blob/main/docs/model.md).
 10. **Who signs what.** A model is never a co-author: a commit written
    with its help carries `Assisted-by: <model> (<maker>)`, e.g.
-   `Assisted-by: Claude Opus 5.5 (Anthropic)`, never a `Co-authored-by`
+   `Assisted-by: Claude Opus 5.6 (Anthropic)`, never a `Co-authored-by`
    that names a model (the conventions check refuses it). A person is a
    co-author, `Co-authored-by: Name <id+login@users.noreply.github.com>`
    (GitHub's noreply address, never a private e-mail), when they wrote

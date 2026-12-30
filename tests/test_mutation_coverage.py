@@ -149,6 +149,42 @@ SPECS_RULES_207 = (
     "archiving a change drops the approvals that seal it",
 )
 
+# The rules of #208 (the change is applied again over what the default branch has): each has its fault.
+SPECS_RULES_208 = (
+    "the changes under a ticket are applied in the order of their IDs",
+    "a change the base has already is applied again",
+    "an older base counts what the branch took later",
+    "a receipt under this ticket that nobody witnessed is used",
+    "a change archived under this ticket with no receipt is passed over",
+    "a change under this ticket is written over what the default branch changed",
+    "the edge that approves a change does not record what it was approved against",
+    "a commit git cannot read is recorded as what was approved",
+    "an approval that leaves a requirement out is taken",
+    "a ticket approved before this is compared with nothing",
+    "an approval of the change as it was before counts for it as it is",
+    "a requirement both tickets changed is written over",
+    "a name both tickets added is no conflict",
+    "only one of the requirements in conflict is shown",
+    "a conflict does not show what is there now",
+    "a conflict shows a credential and drives the terminal",
+    "what the command prints can drive the terminal",
+    "in an open merge the descriptions are read at the old base",
+    "a merge of two branches at once is taken for one",
+    "a merge older than what the branch took is taken",
+    "daw specs apply writes over an edit nobody committed",
+    "daw specs apply writes over an edit made in an open merge",
+    "before CLOSEOUT the change is written in the descriptions",
+    "the receipt is written again once the pull request is open",
+    "the receipt keeps the base the branch left behind",
+    "a closed ticket's descriptions are nobody's",
+    "a receipt written to fit an edited change is witnessed",
+    "daw specs apply leaves git's conflict on what it wrote",
+    "daw specs apply that fails halfway leaves what it wrote",
+    "going back drops what the default branch brought",
+    "a refused daw specs apply exits 0",
+    "daw specs apply does not wait for a transition to end",
+)
+
 # The rules of #210 (each scenario a ticket writes names its test): each has its fault.
 SCENARIO_TESTS_210 = (
     "the step does not look a scenario's test up",
@@ -205,6 +241,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #107 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in SPECS_RULES_207 if "#207: " + r not in listed]
     assert not missing, "rules of #207 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SPECS_RULES_208 if "#208: " + r not in listed]
+    assert not missing, "rules of #208 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in SCENARIO_TESTS_210 if "#210: " + r not in listed]
     assert not missing, "rules of #210 with no fault in scripts/mutate.py: %s" % missing
 

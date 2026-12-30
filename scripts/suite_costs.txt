@@ -96,6 +96,7 @@ test tests/test_retire_spec_format.py 0.06
 test tests/test_shard_plan.py 0.08
 test tests/test_spec_facts.py 0.15
 test tests/test_specs_apply.py 0.38
+test tests/test_specs_merge.py 0.55
 test tests/test_specs_upgrade.py 0.32
 test tests/test_specs_verify.py 0.34
 test tests/test_state_hooks.py 0.68
