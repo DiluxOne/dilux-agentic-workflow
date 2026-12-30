@@ -163,16 +163,20 @@ jobs:
           fi
       # Is tests/ itself steady under a shard's load? It failed now and then on
       # an unchanged tree, here, and passed minutes later (#139). 50 runs in
-      # all, never 50 a shard: 5 in each of the first 10 shards, so each shard
-      # stays well inside its 75 minutes. Only on a pull request that touches
-      # tests/, mutate.py or the boot, where a new flaky test could come from.
-      # `tests/test_mutate_baseline.py` holds the arithmetic to 50.
+      # all, never 50 a shard: 2 in each of the first 25 shards, one round of
+      # two at a time. Measured, a shard's faults take 42 minutes and a round
+      # 13: 55 of its 75 minutes. 5 runs in each of the first 10 shards were
+      # three rounds, 81 minutes by the same figures, and the limit cut them
+      # (#214). Only on a pull request that touches tests/, mutate.py or the
+      # boot, where a new flaky test could come from.
+      # `tests/test_mutate_baseline.py` holds the product to 50 and the sum to
+      # 60 minutes.
       - name: is tests/ steady under a shard's load?
-        if: github.event_name == 'pull_request' && matrix.shard <= 10
+        if: github.event_name == 'pull_request' && matrix.shard <= 25
         run: |
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           if grep -qE '^(tests/|scripts/mutate\.py$|daw/scripts/session-boot\.py$)' <<<"$changed"; then
-            python3 scripts/mutate.py --flake-check 5 --fast-layer
+            python3 scripts/mutate.py --flake-check 2 --fast-layer
           else
             echo "this pull request touches neither tests/, mutate.py nor the boot"
           fi
