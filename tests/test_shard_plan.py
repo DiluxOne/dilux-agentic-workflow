@@ -187,6 +187,18 @@ def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():
     assert mod.shard_minutes("kill-map", 32) > timeout
 
 
+def test_227_c2_a_shard_of_seven_is_estimated_at_what_such_shards_took(monkeypatch):
+    """#227: in run 52726883953 a kill-map shard of 7 faults took 73 to 87 minutes."""
+    mod = mutate_module()
+    estimate = mod.shard_minutes("kill-map", 7, 9.0)
+    assert estimate == 85 and 73 <= estimate <= 87, (
+        "a shard of 7 faults is estimated at %s minutes, and such shards took 73 to 87" % estimate)
+    # The figures it replaces put the same shard under every one that ran.
+    monkeypatch.setattr(mod, "WHOLE_SUITE_MINUTES", 9)
+    monkeypatch.setattr(mod, "KILL_MAP_BASELINE_MINUTES", 12)
+    assert mod.shard_minutes("kill-map", 7, 7.0) == 56
+
+
 def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
     """#178: at a kill-map target of 66 under a 75-minute timeout, 13 of 116
     shards were still cancelled. The estimate is a mean, and the runners spread."""

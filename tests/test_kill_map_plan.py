@@ -77,10 +77,12 @@ def test_c1_every_kill_map_shard_of_the_tree_fits_two_thirds_of_its_limit():
         % (worst, ceiling))
 
 
-def test_c1_it_holds_for_any_figure_from_one_to_six_minutes():
+def test_c1_it_holds_for_any_figure_from_one_to_twelve_minutes():
+    # Past 9.2 the measured figure decides the plan, not the floor's 12 faults:
+    # a range that ends before it never sees the baseline forgotten.
     ceiling = kill_map_limit() * 2 / 3
     count = len(mod().MUTATIONS)
-    for tenths in range(10, 61):
+    for tenths in range(10, 121):
         minutes = tenths / 10
         worst = max(estimates(count, minutes))
         assert worst <= ceiling + 1e-9, (minutes, worst, ceiling)
@@ -146,7 +148,8 @@ def test_c3_the_tree_file_has_a_run_url_and_a_positive_figure():
 
 def test_c3_the_plan_changes_when_the_figure_changes():
     count = len(mod().MUTATIONS)
-    assert mod().shard_plan(count, 2.0)["kill-map"] < mod().shard_plan(count, 6.0)["kill-map"]
+    # 9.0 is the floor's 12 faults a shard; at 12.0 the measured figure holds 9.
+    assert mod().shard_plan(count, 9.0)["kill-map"] < mod().shard_plan(count, 12.0)["kill-map"]
 
 
 def _tree_with(tmp_path, text):

@@ -2967,7 +2967,7 @@ MUTATIONS = [
     # #178: every kill-map shard ran to its 75 minutes, a whole run of the
     # suite priced at the fast layer's two minutes.
     ("a whole run of the suite is priced at the fast layer's two minutes again",
-     edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 9", "WHOLE_SUITE_MINUTES = 2", last=True)),
+     edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 15", "WHOLE_SUITE_MINUTES = 2", last=True)),
     # …and 13 of its 116 shards still ran past their limit at a target of 88%
     # of it: an estimate with no margin under the timeout is cancelled by the
     # spread. 158 is that share of 180.
@@ -7935,15 +7935,16 @@ SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": KILL_MAP_LIMIT_MINUTES * WA
 # minutes on a 4-core runner of the autopilot's. A shard now has to run half
 # again over its estimate to be cancelled.
 # `tests/test_shard_plan.py` holds every target at two thirds of its timeout.
-# Beside the measured figure, a floor the plan never goes under: measured on a
-# GitHub 4-core runner on 21-Dec-2026, one whole run alone, 7.6 minutes; two at
-# once (the default `--jobs` there), 8.3 minutes each. So a whole run is priced
-# at 9 minutes, two at a time, and the shard's baseline (a whole run, then
-# tests/ alone) at 12. `tests/test_shard_plan.py` holds WHOLE_SUITE_MINUTES at
-# or above what `scripts/suite_costs.txt` says the suite costs. A kill-map
-# shard's estimate is the larger of the two, the measured one and this floor.
-WHOLE_SUITE_MINUTES = 9
-KILL_MAP_BASELINE_MINUTES = 12
+# Beside the measured figure, a floor the plan never goes under: a whole run is
+# priced at 15 minutes, two at a time (the default `--jobs` on GitHub's
+# runners), and the shard's baseline (a whole run, then tests/ alone) at 25. The
+# two come from https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953,
+# where a shard of 7 faults took 73 to 87 minutes: they put it at 85 (#227).
+# `tests/test_shard_plan.py` holds that estimate, and WHOLE_SUITE_MINUTES at or
+# above what `scripts/suite_costs.txt` says the suite costs. A kill-map shard's
+# estimate is the larger of the two, the measured one and this floor.
+WHOLE_SUITE_MINUTES = 15
+KILL_MAP_BASELINE_MINUTES = 25
 RUNNER_JOBS = 2
 # GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
 # red with the reason, instead of a workflow that never starts.
