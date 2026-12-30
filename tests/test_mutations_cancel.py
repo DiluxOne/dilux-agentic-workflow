@@ -137,3 +137,24 @@ def test_c1_every_close_ends_the_run_whatever_the_pull_request_changes():
     # A `paths:` or `branches:` filter would leave some closed pull requests' runs alive.
     for name, w in that_cancel_on_a_close().items():
         assert set(triggers(w)["pull_request"]) == {"types"}, (name, triggers(w))
+
+
+# ── C2: and never the group of `main` ────────────────────────────────────────
+
+def test_c2_a_merged_close_whose_ref_is_main_does_not_join_the_group_of_main():
+    mutations = workflows()[MUTATIONS]
+    main, _ = concurrency(mutations, on_main("push"))
+    assert MERGED["ref"] == on_main("push")["ref"]
+    own, _ = concurrency(mutations, pull_request("synchronize"))
+    assert own != main
+    for name, w in that_cancel_on_a_close().items():
+        group, _ = concurrency(w, MERGED)
+        assert group == own, "%s joins %r, not the group of its pull request" % (name, group)
+        assert group != main, "%s joins the group of main" % name
+
+
+def test_c2_two_pull_requests_never_share_a_group():
+    for name, w in dict(that_cancel_on_a_close(), **{MUTATIONS: workflows()[MUTATIONS]}).items():
+        groups = {concurrency(w, pull_request("closed", number, "refs/heads/main", merged=True))[0]
+                  for number in (1, 20, 205)}
+        assert len(groups) == 3, (name, groups)
