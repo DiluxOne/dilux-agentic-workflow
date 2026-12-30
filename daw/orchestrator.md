@@ -30,7 +30,8 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    `step-by-step`.**
    Extract `config` too: it names the config the ticket recorded when it left CLASSIFY, and it is
    the helper's, never yours to write. And `specs`: with `"daw"`, the edge into CLOSEOUT applies the
-   ticket's change to `openspec/specs/` and archives it, so never run `openspec archive`.
+   ticket's change to `openspec/specs/` and archives it, so never run `openspec archive`; a fix with
+   no change leaves them as they are and says why. Never edit `openspec/specs/` by hand.
    `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones
@@ -473,12 +474,13 @@ refusing to ship.
   `.daw/rules/validation-rules.instructions.md`
 - **Skills:** `/daw-create-prd`, `/daw-validate-prd`, `/daw-commit`, `/daw-self-check`, `/daw-status`
 - **Blocked:** 🔒 source code. Specs/fix-plans. Writing outside `docs/daw/prd/` (plus
-  `docs/daw/specs/rca-{ticket}.md` on a FIX). Committing anything but this phase's artifacts.
+  `docs/daw/specs/rca-{ticket}.md` on a FIX, and the ticket's own `openspec/changes/`). Committing anything but this phase's artifacts.
 - **Status line:** `📋 {TIER} · Defining PRD [1/5] | {ticket}: {title}`
 - **FIRST action:** verify the ticket's branch.
 - **Critical rule:** `/daw-validate-prd` is ALWAYS MANDATORY — even if the PRD came from DISCOVERY
   or was validated before. No exceptions.
-- **Exit:** branch OK + `define` gate approved (requires validate-prd PASSED) + (FIX: RCA) +
+- **Exit:** branch OK + `define` gate approved (requires validate-prd PASSED) + (FIX: RCA, with its
+  `**Described behaviour:**` line or its OpenSpec change) +
   (FEATURE: scope check) + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`PLAN`, `gates.define`=true.
 
 ---
@@ -604,7 +606,8 @@ VERIFY **do not exist** for this tier (the graph blocks them).
 - **DEFINE:** produce the fix-brief (4 lines) via `Skill(skill="daw-create-prd")` (QUICK-FIX
   branch), commit it with `Skill(skill="daw-commit")`, mark the `define` gate. Transition straight
   to **CODE**. Run `daw-validate-prd` under its QUICK-FIX modifier (the 4 sections present and
-  non-empty), never with the full `F-PRD-*` rules.
+  non-empty, and the line `**Described behaviour:** unchanged — <why>`), never with the full
+  `F-PRD-*` rules.
 - **CODE:** implement the fix + `Skill(skill="daw-test")` (gate `tests`) +
   `Skill(skill="daw-security-sast")` (gate `sast`), then commit it. Transition straight to
   **CLOSEOUT**. Do NOT go through VERIFY.

@@ -25,7 +25,7 @@ gaps get resolved before the PRD is approved.
 ## The rules live in the catalog, not here
 
 **`.daw/rules/validation-rules.instructions.md` §1 is the single source of truth**: F-PRD-01 to
-F-PRD-12 (FAIL) and W-PRD-01 to W-PRD-06 (WARNING). Do not re-derive criteria from memory and do not
+F-PRD-14 (FAIL) and W-PRD-01 to W-PRD-07 (WARNING). Do not re-derive criteria from memory and do not
 duplicate them in this file — read the catalog and evaluate its rules mechanically, citing each
 rule's ID in the report.
 
@@ -42,6 +42,8 @@ Summary of what each ID covers, so you know what you are looking for:
 | F-PRD-07 | A cross-reference is not declared under "Dependencies" |
 | F-PRD-08 | A mandatory structural section is missing |
 | F-PRD-09 | An AC matches none of the five EARS patterns (not DISCOVERY, kept for tickets opened before `/daw-explore`; not QUICK-FIX) |
+| F-PRD-13 | The change does not apply to `openspec/specs/`, tried in DEFINE: it names a requirement that is not there, or adds one that is |
+| F-PRD-14 | A FIX says neither `**Described behaviour:** unchanged — <why>` nor has a change, or has both; a QUICK-FIX has no such line, or has a change; a FEATURE has the line |
 
 **An OpenSpec change.** A FEATURE's what is the change
 `openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`).
@@ -53,7 +55,13 @@ AC a `#### Scenario: AC-NN`, and F-PRD-06 asks for `SHALL` or `MUST`). The repor
 `proposal.validation.md` inside the change, and the receipt seals every other file of it.
 
 **Tier modifier:** if `tier == "QUICK-FIX"`, none of `F-PRD-*` applies. Require only the
-fix-brief's 4 sections (Bug, Change, Regression test, Risk) present and non-empty → PASS.
+fix-brief's 4 sections (Bug, Change, Regression test, Risk) present and non-empty → PASS. The one
+exception is `F-PRD-14`: a new ticket's brief also has the line `**Described behaviour:** unchanged —
+<why>`.
+
+**A FIX** is validated on its RCA, `docs/daw/specs/rca-{ticket}.md`, also when it has an OpenSpec change:
+the script judges the change with it (the rows that say `the change:`) and one receipt seals both. On the
+change's folder it exits 3 and names the RCA.
 
 ## Execution Protocol
 

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.22.0
+version: 1.23.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -294,8 +294,13 @@ scan, which both seal the change with them, and commit the change with the spec.
 tests: on the way into CLOSEOUT DAW looks each one up and refuses a scenario whose test does not
 exist.
 
-A FIX is not held to it: a fix-plan answers to its RCA and needs no OpenSpec change. If it names
-one anyway (`**OpenSpec change:**`), `F-SPEC-OS-01/02` apply to it and its receipt seals that change.
+**A FIX.** One whose RCA says `**Described behaviour:** unchanged — <why>` is held to none of this: its
+fix-plan answers to the RCA. One that has a change (it alters what is described) names it in its
+fix-plan (`**OpenSpec change:**`, `F-SPEC-OS-01/02`), and each scenario of the change names its test as
+above; a fix-plan has no blocks, so its `## Tests` name them whole, `<file>::<name>`. Beside those
+lines PLAN edits neither the change nor the RCA, which DEFINE approved together. A FIX with no
+`specs` in its state was classified before: its fix-plan owes no change, and one it names is held to
+`F-SPEC-OS-01/02` alone.
 
 The spec's receipt seals the change with it. **Editing the change after the spec is approved drops
 the approval**: the spec gate refuses until `daw-validate-spec` passes again and the user approves

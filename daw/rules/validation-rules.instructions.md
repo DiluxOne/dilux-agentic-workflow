@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.27.0
+version: 1.28.0
 ---
 
 # Validation Rules — Central Catalog
@@ -52,7 +52,7 @@ catalog's rules apply with the following conditionality:
 
 | Family | Behavior with QUICK-FIX |
 |---|---|
-| `F-PRD-*` / `W-PRD-*` (PRD validation) | **Do not apply.** `daw-validate-prd` for QUICK-FIX requires ONLY the fix-brief's 4 sections: **Bug**, **Change**, **Regression test**, **Risk**. If all 4 are present and non-empty → PASS. |
+| `F-PRD-*` / `W-PRD-*` (PRD validation) | **Do not apply.** `daw-validate-prd` for QUICK-FIX requires ONLY the fix-brief's 4 sections: **Bug**, **Change**, **Regression test**, **Risk**. If all 4 are present and non-empty → PASS. **One exception, `F-PRD-14`:** with `specs: "daw"` in the state the brief also carries the line `**Described behaviour:** unchanged — <why>`. |
 | `F-SPEC-*` / `W-SPEC-*` (spec/fix-plan) | **Do not apply.** QUICK-FIX has no PLAN phase, so it has no spec, no rollback plan and no RCA — it is too small for any of the three to be worth writing. The regression test is declared in the fix-brief (the "Regression test" field). |
 | `F-TM-*` / `W-TM-*` (threat model) | **Skipped** if the diff does NOT touch security-sensitive paths (backed by the shared gate's QUICK-FIX scope guard, which is a path/LOC denylist, not a proof that no attack surface exists; SAST runs regardless). They are replaced by the automatic entry: "No new attack surface — diff confined to `{paths}`, ≤ 10 LOC, no auth/API/schema/input-validation". |
 | `F-SAST-*` (SAST) | **Apply in full.** SAST is QUICK-FIX's only security validation and it is a blocking gate (the `sast` gate). It is NOT relaxed. |
@@ -92,6 +92,8 @@ in `.daw/LEGACY-PRD.md`), and to the split and multirepo index files.
 | F-PRD-12 | Family table that cannot be held to | **Only for a multirepo index** (`Status: Multirepo split`). Every row is `\| owner/repo \| TICKET \| scope \| depends on \| status \|`: at least one well-formed row, every row naming a full `owner/repo` (or `org/project/repo`) slug and a child ticket id, every dependency resolving to another listed repo, every `Status` cell speaking the fixed vocabulary (`active`, `pending`, `done`, `dropped: <why>`, `done (unverified: <why>)`), and a `dropped:` carrying its reason. A row the parser cannot read → FAIL, quoted. | The rows are promises the family write gate reads — a row may say `done` only when the forge confirms that repo's child PR merged. A row the gate cannot parse is a part of the initiative the gate cannot hold, so shape is coverage here, not style. |
 | F-PRD-11 | Sub-PRD renumbers its index's criteria | **Only for a split index**, and only for sub-PRD files that already exist next to it. AC ids are global across a split: a part assigned AC-09..AC-17 carries those ids, it does not restart at AC-01. A sub-PRD on disk that never names an AC its index assigns it → FAIL, naming both numberings. | Measured on a live split: the index said "b takes AC-09..AC-17", the sub-PRD restarted at AC-01, and every cross-reference between the two documents had two possible answers. F-PRD-10 forces the partition onto the index; this holds the parts to the same names, because a convention enforced on one side of a seam is a defect factory on the other. |
 | F-PRD-09 | AC not in EARS form | Every acceptance criterion must match one of the five EARS patterns (see below). An AC that matches none → FAIL, quoting it and naming the pattern it most likely wants. **Does not apply to DISCOVERY**, whose PRDs are exploratory, or to QUICK-FIX, whose artifact is the 4-line fix-brief. | EARS (Easy Approach to Requirements Syntax, Rolls-Royce) turns a criterion into a shape a reader can check rather than a sentence they have to interpret. It is what AWS's Kiro adopted for spec-driven work with agents, for the same reason: a template makes an *absent* case visible, and free prose does not. |
+| F-PRD-13 | Change that does not apply | **Only while a ticket with `specs: "daw"` is in DEFINE** and has an OpenSpec change. The change is applied in memory over the descriptions the branch rests on (the merge base with the default branch, or what an open merge brings, with the changes of the tickets under it), and nothing is written. A MODIFIED, REMOVED or RENAMED requirement whose name `openspec/specs/` does not have, an ADDED one it has already, or a capability with nothing to apply → FAIL naming the capability and the requirement. When git cannot say what the base is, it is a warning with the reason: the edge into CLOSEOUT refuses while it cannot. Outside DEFINE it is not run, and says so. | The step into CLOSEOUT refuses the same change four phases later, when the way back costs the whole pipeline. A wrong name is a DEFINE mistake, so it shows in DEFINE. |
+| F-PRD-14 | What the ticket does to what is described | **Only when the ticket's state has `specs: "daw"`**; a state that cannot be read → FAIL, never read as one that owes nothing. A FIX's RCA carries exactly one line `**Described behaviour:** unchanged — <why>`, outside a code fence, or the ticket has an OpenSpec change: both or neither → FAIL (a line in the change's `proposal.md` counts as the line). A QUICK-FIX's brief has the line, and a change beside it → FAIL: a fix that alters what is described is a FIX. A FEATURE owes no line, and one in its `proposal.md` → FAIL. Two lines, any other wording, or a reason that is empty or still a placeholder → FAIL. | A fix either restores what `openspec/specs/` says or alters it, and in silence nobody can tell which. The reason goes in the receipt and the closing box, and the edge into CLOSEOUT refuses a description edited with no change that says so. |
 
 ### WARNING rules
 
@@ -103,6 +105,7 @@ in `.daw/LEGACY-PRD.md`), and to the split and multirepo index files.
 | W-PRD-04 | No unwanted-behaviour AC | **No acceptance criterion uses the EARS unwanted-behaviour pattern** (`IF … THEN … SHALL`). Count them: zero → WARNING naming the FRs whose failure modes nobody wrote down. | Completeness, made checkable. Phrased as "an FR does not mention what happens if it fails" this was a judgement the reader had to make and could quietly not make; as a count of a pattern it is either there or it is not. Still does not block at PRD level — a feature can legitimately have no error path, and the rule that *does* block is F-SPEC-16, one phase later, where the answer is actionable. |
 | W-PRD-05 | Empty "Risks and Mitigations" | The section exists but has no content, or does not exist. | Planning. Does not block, because technical risks are explored further in the spec and threat model. |
 | W-PRD-06 | More acceptance criteria than Scope Control names | More than 7 ACs on one FEATURE PRD. Reported, never blocking. | Keeping a ticket whole is the user's decision and `define.instructions.md` says so. But a split into four that left children of 11, 12, 16 and 12 ACs was reported as "4 sub-tickets" and approved, because the number that would have said the split changed nothing was on nobody's screen. |
+| W-PRD-07 | Dropped scenario | A MODIFIED requirement of the change leaves out a scenario the described one has (names compared without their numbers, through a rename in the same change). It names the capability, the requirement and the scenario. A REMOVED requirement drops nothing: it says it goes. Run with F-PRD-13. | A MODIFIED text replaces the one described whole, so a scenario nobody copied is behaviour nobody described any more. Does not block, because dropping it can be the point. |
 
 ### The five EARS patterns (for F-PRD-09 and W-PRD-04)
 
@@ -149,6 +152,13 @@ holds; each judges, in the change:
 | `F-PRD-08` | the proposal's sections (Why, Goals, What Changes, Out of Scope, Dependencies, Impact) and at least one requirement exist |
 | F-PRD-LOOP | the validation-round counter, the same ceiling, read from `proposal.md`'s header (`Define loops`, `Loops since last human decision`) |
 | W-PRD-01 to 06 | the same warnings, on the same elements; W-PRD-04's unwanted-behaviour check runs on the scenarios, where the ACs are |
+| `F-PRD-13`, W-PRD-07 | the change, tried over `openspec/specs/` as the branch rests on it |
+
+**A FIX that has a change** (F-PRD-14) is validated through its RCA: `validate_prd.py` on
+`docs/daw/specs/rca-{ticket}.md` judges the RCA and, in rows that say `the change:`, the change by the
+rules above, and the RCA's receipt seals both. No NFR is asked of a FIX's change (`F-PRD-05`) nor an
+Out of Scope: made up for the fix, they would stay in the descriptions for good. On the change's own
+folder the script gives no verdict and names the RCA.
 
 F-PRD-10, 11 and 12 stay on DAW's split and multirepo index files, unchanged: each sub-ticket of a
 split, or of a family, gets its own change. The report is `proposal.validation.md` inside the change,
@@ -238,15 +248,18 @@ and validated again (`daw_facts.py`).
 ### 2.6 The OpenSpec bridge
 
 Like `F-SPEC-LOOP`, these sit outside the numbered rules and the summary below. They hold every
-FEATURE spec of a ticket whose state records `what: openspec`. A FIX fix-plan answers to
-an RCA, not to a change, and a ticket with no `what` (classified before 0.58.0) to its PRD: each is
-held to them only when its spec names a change itself. A state that cannot be read fails
+FEATURE spec of a ticket whose state records `what: openspec`, and the fix-plan of a FIX with
+`specs: "daw"` that has a change (F-PRD-14). Any other FIX fix-plan answers to an RCA, not to a change,
+and a ticket with no `what` (classified before 0.58.0) to its PRD: each is held to them only when its
+spec names a change itself. A state that cannot be read fails
 `F-SPEC-OS-01`; it is never read as the legacy path. A change that was archived
 (`openspec/changes/archive/<date>-<name>/`) is still named by its open path, and its files are read
 where they are now: the seal hashes them under the open path, so archiving drops no approval, and a
 change both open and archived is refused.
 
-`F-SPEC-OS-03` holds only a FEATURE whose state has `specs: "daw"`. Its receipt then carries
+`F-SPEC-OS-03` holds only a FEATURE, or a FIX with a change, whose state has `specs: "daw"`. A fix-plan
+has no blocks, so its `## Tests` name each test whole, `<file>::<name>`, and what DEFINE approved is its
+RCA and its change together. Its receipt then carries
 `tests: <n>`, how many scenarios name their test. A ticket whose `spec` receipts have no such line was
 approved before: neither this rule nor the step into CLOSEOUT asks it for its tests.
 
@@ -509,14 +522,14 @@ orders instead — a document no gate reads, competing with the spec for authori
 
 | Area | FAIL rules | WARNING rules | Total |
 |---|---|---|---|
-| PRD | 12 | 6 | 18 |
+| PRD | 14 | 7 | 21 |
 | Spec / Fix-Plan | 26 | 3 | 29 |
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
 | Module Verify | 8 | 3 | 11 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **85** | **18** | **103** |
+| **Total** | **87** | **19** | **106** |
 
 ---
 

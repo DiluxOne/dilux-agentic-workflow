@@ -51,8 +51,8 @@ and closes by its own rules (`DISCOVERY → IDLE`).
 | Tier | What it is | Pipeline | Notes |
 |---|---|---|---|
 | `QUERY` | An informational question | none (stateless) | Read-only. Does not touch the state. |
-| `QUICK-FIX` | A ≤ 10 LOC change with no attack surface | `CLASSIFY → DEFINE → CODE → CLOSEOUT` | Artifact: a 4-line fix-brief. SAST still blocks. Guarded by the shared gate, on every tool. |
-| `FIX` | A defect in existing behavior, including a live production bug | the full pipeline | Fix-plan instead of a spec with blocks. Requires an RCA, a regression test and a rollback plan. |
+| `QUICK-FIX` | A ≤ 10 LOC change with no attack surface | `CLASSIFY → DEFINE → CODE → CLOSEOUT` | Artifact: a 4-line fix-brief, and the line that says why what is described stays as it is. SAST still blocks. Guarded by the shared gate, on every tool. |
+| `FIX` | A defect in existing behavior, including a live production bug | the full pipeline | Fix-plan instead of a spec with blocks. Requires an RCA, a regression test and a rollback plan. The RCA says why `openspec/specs/` stays as it is, or the ticket has a change that alters it. |
 | `FEATURE` | New functionality | the full pipeline | PRD + spec with blocks + scope control. |
 | `DISCOVERY` | Retired: only a ticket opened before `/daw-explore` | `DISCOVERY → IDLE` | No new ticket enters it; an open one closes with its `commit` and `pr`. |
 
@@ -207,7 +207,7 @@ rule and `scripts/check_versions.py` enforces it.
 - **Architecture conventions** — defined in the target project's `AGENTS.md` (not a DAW file; the
   user fills it in)
 - [state.instructions.md](state.instructions.md) — The `daw/tickets/<ID>/state.json` schema and how to write it
-- [validation-rules.instructions.md](validation-rules.instructions.md) — The 103 validation rules
+- [validation-rules.instructions.md](validation-rules.instructions.md) — The 106 validation rules
 - [testing.instructions.md](testing.instructions.md) — Testing and coverage conventions
 - [commits.instructions.md](commits.instructions.md) — Gitmoji + Conventional Commits and PRs
 - [security.instructions.md](security.instructions.md) — Security practices and SAST

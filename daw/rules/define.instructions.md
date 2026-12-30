@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.21.0
+version: 2.22.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -54,7 +54,8 @@ expensive.
 **QUICK-FIX validates too — against different rules.** That tier's artifact is the 4-line fix-brief,
 not a PRD, so `daw-validate-prd` runs under the tier modifier in
 `.daw/rules/validation-rules.instructions.md`: the four sections (Bug, Change, Regression test,
-Risk) present and non-empty → PASS. The `F-PRD-*` rules do not apply. What is never optional is
+Risk) present and non-empty → PASS, and for a new ticket the line `**Described behaviour:** unchanged —
+<why>` (F-PRD-14). The other `F-PRD-*` rules do not apply. What is never optional is
 *running* the validation; what changes per tier is what it demands.
 
 ---
@@ -140,7 +141,7 @@ encapsulates the template, naming, file location, `PRD loops` handling and outpu
 5. **ONLY when the PRD file is written to disk and complete** — never before,
    never in parallel with `daw-create-prd` — invoke `daw-validate-prd`, which
    RUNS `.daw/scripts/validate_prd.py <prd> --tier <tier>`. The script applies
-   the catalog's mechanical rules (F-PRD-01 to F-PRD-12, W-PRD-01 to W-PRD-06)
+   the catalog's mechanical rules (F-PRD-01 to F-PRD-14, W-PRD-01 to W-PRD-07)
    and writes the receipt the `define` gate demands; the MANUAL rules
    (F-PRD-02, F-PRD-07) you judge yourself and state explicitly. Loading both
    skill files together as reading material is not a sequence: create
@@ -194,10 +195,11 @@ the way to write the change. A ticket whose state has no `what` was classified b
 keeps its PRD, `docs/daw/prd/prd-{ticket}.md`, until its CLOSEOUT, with the rules and validators it
 had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
 The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
-sources. FIX, QUICK-FIX, DISCOVERY and FREE, and
-the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
+sources. A FIX has a change only when it alters what is described (below); QUICK-FIX, DISCOVERY and
+FREE have none, and the split and multirepo indexes are unchanged (each sub-ticket of a split writes
+its own change).
 
-**Who applies the change.** A FEATURE whose state has `specs: "daw"` (written when it leaves
+**Who applies the change.** A ticket whose state has `specs: "daw"` (written when it leaves
 CLASSIFY) has its change applied to `openspec/specs/` and archived by DAW on the way into CLOSEOUT,
 in the ticket's own commit: nobody runs `openspec archive` for it. The description matches by name,
 so a `MODIFIED`, `REMOVED` or `RENAMED` requirement is named exactly as `openspec/specs/` names it;
@@ -205,6 +207,11 @@ the `FR-NN`, `NFR-NN` and `AC-NN` numbers are the ticket's and are never written
 each scenario is PLAN's to name, in a `- **TEST** <file>::<name>` line: DEFINE writes none, and its
 receipt leaves out those lines and nothing else, so PLAN adding them drops no approval. A ticket with
 no `specs` was classified before: `openspec archive` after the merge stays the user's step.
+
+**`daw-validate-prd` tries the change here (`F-PRD-13`)**, over the descriptions the branch rests on, and
+writes nothing: a name that is not in `openspec/specs/`, or is there already, fails now and not in
+CLOSEOUT. `W-PRD-07` names a scenario a `MODIFIED` requirement leaves out of the one described: write it
+again if it still holds, or tell the user it goes.
 
 ---
 
@@ -282,7 +289,28 @@ no `specs` was classified before: `openspec archive` after the merge stays the u
    └─────────────────────────────────────────────────────────┘
    ```
 
-5. Save the root cause analysis as `docs/daw/specs/rca-{ticket}.md`.
+5. **Say what the fix does to what is described** (`F-PRD-14`, when the state has `specs: "daw"`). Read
+   `openspec/specs/` for the behaviour the defect is in, and ask the user when it is not clear which of
+   the two it is:
+   - **It restores what is described, or nothing describes it.** The RCA carries one line, with the
+     reason on that same line:
+
+         **Described behaviour:** unchanged — <why>
+
+     `openspec/specs/` then stays as it is, and the reason goes in the ticket's receipt and in the
+     closing box. It is written for the person who approves the RCA: *"the export had lost the header
+     `Export the list` asks for"*, never *"no change needed"*.
+   - **It alters what is described.** Write no line: write the ticket's OpenSpec change,
+     `openspec/changes/{ticket-lowercase}-{short-name}/`, with the templates of `daw-create-prd`. No
+     Out of Scope and no NFR are asked of it. DAW applies it on the way into CLOSEOUT.
+
+   Never both, never neither, and never an edit of `openspec/specs/` by hand: the edge into CLOSEOUT
+   refuses it.
+
+6. Save the root cause analysis as `docs/daw/specs/rca-{ticket}.md`, and run `daw-validate-prd` on it
+   (`python3 .daw/scripts/validate_prd.py docs/daw/specs/rca-{ticket}.md --tier FIX`). With a change, run
+   it on the RCA all the same: it judges the change too, and one receipt seals both, so an edit to
+   either drops the `define` gate.
 
 ---
 
@@ -653,6 +681,7 @@ For FIX (no new PRD, or a PRD with no changes):
 │                                                          │
 │  PRD: [unchanged / updated / not applicable]             │
 │  Root cause: [FIX only — summary]                        │
+│  Described behaviour: [unchanged — why | the change]     │
 │                                                          │
 │  📄 Documents produced:                                  │
 │     [docs/daw/prd/prd-{ticket}.md if applicable]         │
@@ -672,8 +701,8 @@ Wait for the user's explicit confirmation.
 
 ### On confirmation:
 
-1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the PRD, and the RCA if the
-   tier is FIX. Documentation commit — `📝 docs`, never source code. Thinking that is not committed
+1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the PRD, and the RCA (with its
+   change, when it has one) if the tier is FIX. Documentation commit — `📝 docs`, never source code. Thinking that is not committed
    is thinking that gets lost the day the ticket is abandoned or the branch is deleted.
 2. Update `daw/tickets/<ID>/state.json`:
    - `phase` → `"PLAN"`
