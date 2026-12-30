@@ -1410,3 +1410,293 @@ def test_v7_a_name_cannot_write_a_row_of_its_own(repo, monkeypatch):
     commit(repo, "merge the default branch")
     why = fails(repo, SPEC, "Print PASS V7-specs")
     assert len(why.splitlines()) == 1 and "s3cr3t" not in why and "\x1b" not in why, why
+
+
+# ── #212: a described test the branch removed ────────────────────────────────
+
+LIST_TEST, PRINT_TEST, FAX_TEST = "tests/test_list.py", "tests/test_print.py", "tests/test_fax.py"
+OPENS = "The owner opens the list"
+
+
+def names_test(text, scenario, test):
+    """`text` with the TEST line of a scenario, after its last bullet."""
+    head = "#### Scenario: %s\n" % scenario
+    at = text.index("\n- **THEN**", text.index(head)) + 1
+    end = text.index("\n", at) + 1
+    return text[:end] + "- **TEST** %s\n" % test + text[end:]
+
+
+def holds(repo, rel, name):
+    write(repo, rel, "def %s():\n    pass\n" % name)
+
+
+@pytest.fixture()
+def tested(repo):
+    """A default branch whose description names a test for each scenario, and has them."""
+    text = names_test(START, OPENS, LIST_TEST + "::test_list")
+    text = names_test(text, "Print", PRINT_TEST + "::test_print")
+    write(repo, SPEC, names_test(text, "Fax", FAX_TEST + "::test_fax"))
+    for rel, name in ((LIST_TEST, "test_list"), (PRINT_TEST, "test_print"),
+                      (FAX_TEST, "test_fax")):
+        holds(repo, rel, name)
+    commit(repo, "docs: each scenario and its test")
+    git(repo, "push", "-q", "origin", "main")
+    return repo
+
+
+def adds(name="Pay", scenario="Pays", test="tests/test_pay.py::test_pay"):
+    text = delta("ADDED", ("FR-01 " + name, "By card.")).replace("AC-01 It does", scenario)
+    return names_test(text, scenario, test)
+
+
+def _renamed(repo):
+    holds(repo, LIST_TEST, "test_list_of_the_owner")
+
+
+def _linked(repo):
+    os.unlink(repo / LIST_TEST)
+    write(repo, "elsewhere.py", "def test_list():\n    pass\n")
+    os.symlink("../elsewhere.py", repo / LIST_TEST)
+
+
+@pytest.mark.parametrize("capability", [CAPABILITY, "ledger"], ids=["touched", "untouched"])
+@pytest.mark.parametrize("phase", ["VERIFY", "CLOSEOUT"])
+@pytest.mark.parametrize("remove", [lambda r: os.unlink(r / LIST_TEST), _renamed, _linked],
+                         ids=["deleted", "renamed", "symlink"])
+def test_212_a_described_test_the_branch_removed_fails(tested, capability, phase, remove):
+    start(tested, TWO, {capability: adds()})
+    holds(tested, "tests/test_pay.py", "test_pay")
+    if phase == "CLOSEOUT":
+        close(tested, TWO)
+    passes(tested)
+    remove(tested)
+    commit(tested, "chore: that test goes")
+    fails(tested, SPEC, "`%s`" % OPENS, "`%s::test_list`" % LIST_TEST, "under that name",
+          "OpenSpec change")
+
+
+def test_212_one_row_for_each_description_names_every_test(tested):
+    write(tested, LEDGER, names_test(START, "Fax", "tests/test_ledger.py::test_ledger"))
+    holds(tested, "tests/test_ledger.py", "test_ledger")
+    git(tested, "checkout", "-q", "main")
+    commit(tested, "docs: the ledger")
+    git(tested, "push", "-q", "origin", "main")
+    start(tested, TWO, {CAPABILITY: adds()})
+    for rel in (LIST_TEST, FAX_TEST, "tests/test_ledger.py"):
+        os.unlink(tested / rel)
+    rows = v7(tested)
+    assert [row[:2] for row in rows] == [("FAIL", SPEC), ("FAIL", LEDGER)], rows
+    assert "test_list`" in rows[0][2] and "test_fax`" in rows[0][2], rows
+    assert "test_print" not in rows[0][2] and "test_ledger" not in rows[0][2], rows
+
+
+def test_212_a_test_line_taken_out_by_hand_with_its_test_still_fails(tested):
+    start(tested, TWO, {CAPABILITY: adds()})
+    line = "- **TEST** %s::test_list\n" % LIST_TEST
+    assert line in described(tested)
+    write(tested, SPEC, described(tested).replace(line, ""))
+    os.unlink(tested / LIST_TEST)
+    rows = v7(tested)
+    assert [row[:2] for row in rows] == [("FAIL", SPEC)] * 2, rows
+    assert any(LIST_TEST in row[2] for row in rows), rows
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["before", "applied"])
+def test_212_a_change_that_says_where_the_test_is_now_passes(tested, closed):
+    moved = delta("MODIFIED", (LIST, "Their list.")).replace("AC-01 It does", OPENS)
+    start(tested, TWO, {CAPABILITY: names_test(moved, OPENS, "tests/test_all.py::test_list")})
+    git(tested, "mv", LIST_TEST, "tests/test_all.py")
+    commit(tested, "test: moved")
+    if closed:
+        close(tested, TWO)
+    passes(tested)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["before", "applied"])
+def test_212_a_test_removed_with_its_requirement_passes(tested, closed):
+    """Before CLOSEOUT too: the code goes in CODE, and the description later."""
+    start(tested, TWO, {CAPABILITY: delta("REMOVED", (FAX, "Nobody faxes."))})
+    os.unlink(tested / FAX_TEST)
+    commit(tested, "feat: no fax")
+    if closed:
+        close(tested, TWO)
+    passes(tested)
+
+
+def test_212_a_change_that_does_not_apply_removes_no_test(tested):
+    start(tested, TWO, {CAPABILITY: delta("REMOVED", (FAX, "Nobody faxes."))
+                        + "\n" + delta("ADDED", (PRINT, "Another."))})
+    passes(tested)
+    os.unlink(tested / FAX_TEST)
+    fails(tested, SPEC, FAX_TEST)
+
+
+@pytest.mark.parametrize("phase", ["VERIFY", "CLOSEOUT"])
+def test_212_a_test_missing_at_the_merge_base_already_passes(tested, phase):
+    git(tested, "checkout", "-q", "main")
+    os.unlink(tested / LIST_TEST)
+    write(tested, SPEC, names_test(described(tested), OPENS, "../out.py::test_out"))
+    commit(tested, "chore: lost on the default branch")
+    git(tested, "push", "-q", "origin", "main")
+    start(tested, TWO, {CAPABILITY: adds()})
+    holds(tested, "tests/test_pay.py", "test_pay")
+    if phase == "CLOSEOUT":
+        close(tested, TWO)
+    passes(tested)
+
+
+def test_212_a_test_lost_on_the_default_branch_after_the_step_is_not_this_branchs(tested):
+    kept = names_test(delta("MODIFIED", (LIST, "Their list.")).replace("AC-01 It does", OPENS),
+                      OPENS, LIST_TEST + "::test_list")
+    start(tested, TWO, {CAPABILITY: kept})
+    close(tested, TWO)
+    git(tested, "checkout", "-q", "main")
+    os.unlink(tested / LIST_TEST)
+    commit(tested, "chore: lost on the default branch")
+    git(tested, "push", "-q", "origin", "main")
+    git(tested, "checkout", "-q", branch(TWO))
+    git(tested, "merge", "-q", "--no-edit", "origin/main")
+    assert not (tested / LIST_TEST).exists()
+    passes(tested)
+
+
+def test_212_a_test_not_written_yet_passes_until_the_step(tested):
+    start(tested, TWO, {CAPABILITY: adds()})
+    passes(tested)
+    holds(tested, "tests/test_pay.py", "test_pay")
+    commit(tested, "feat: pay")
+    close(tested, TWO)
+    passes(tested)
+    os.unlink(tested / "tests/test_pay.py")
+    fails(tested, SPEC, "`Pays`", "`tests/test_pay.py::test_pay`")
+
+
+def test_212_a_test_the_change_names_and_the_branch_removes_fails_before_the_step(tested):
+    start(tested, TWO, {CAPABILITY: adds(test=FAX_TEST + "::test_fax").replace(
+        "## ADDED", delta("REMOVED", (FAX, "Nobody faxes.")) + "\n## ADDED")})
+    passes(tested)
+    os.unlink(tested / FAX_TEST)
+    fails(tested, SPEC, "`Pays`", FAX_TEST)
+
+
+def approved_with(repo, ticket, *lines):
+    write(repo, folder(ticket) + "receipts/spec-validated-0123456789ab",
+          "\n".join(("spec-%s.md" % ticket, "tier: FEATURE", "facts: none") + lines) + "\n")
+
+
+@pytest.mark.parametrize("mine", [False, True], ids=["under", "own"])
+def test_212_the_test_of_a_change_applied_on_the_branch_is_owed(tested, mine):
+    """Of the ticket under this one, or its own; and not when its Spec is from before #210."""
+    start(tested, ONE, {CAPABILITY: adds()})
+    holds(tested, "tests/test_pay.py", "test_pay")
+    commit(tested, "feat: pay")
+    close(tested, ONE)
+    ticket = ONE
+    if not mine:
+        ticket = TWO
+        start(tested, TWO, {CAPABILITY: SECOND_PRINT}, frm=branch(ONE))
+    passes(tested, ticket)
+    os.unlink(tested / "tests/test_pay.py")
+    fails(tested, SPEC, "`Pays`", "tests/test_pay.py", ticket=ticket)
+    approved_with(tested, ONE, "tests: 1")
+    fails(tested, SPEC, "`Pays`", ticket=ticket)
+    approved_with(tested, ONE)
+    passes(tested, ticket)
+
+
+def test_212_a_fix_with_a_change_always_owes_its_tests(tested):
+    start(tested, TWO, {CAPABILITY: adds()})
+    holds(tested, "tests/test_pay.py", "test_pay")
+    commit(tested, "fix: pay")
+    close(tested, TWO)
+    set_state(tested, TWO, "CLOSEOUT", tier="FIX")
+    approved_with(tested, TWO)
+    passes(tested)
+    os.unlink(tested / "tests/test_pay.py")
+    fails(tested, SPEC, "tests/test_pay.py")
+
+
+def test_212_a_capability_in_conflict_is_not_asked_for_its_tests(tested):
+    both_closed(tested, FIRST_LAST, SECOND_PRINT)
+    merge_main(tested)
+    git(tested, "checkout", "--ours", "--", SPEC)
+    commit(tested, "merge the default branch")
+    os.unlink(tested / LIST_TEST)
+    assert LIST_TEST not in fails(tested, SPEC, "`%s`" % PRINT)
+
+
+def test_212_nor_is_one_the_ticket_under_this_one_left_in_conflict(tested):
+    start(tested, THREE, modifies(LIST, "The third ticket's list."))
+    close(tested, THREE)
+    git(tested, "checkout", "-q", "main")
+    _stack(tested)                       # before its own CLOSEOUT
+    lands(tested, THREE)
+    merge_main(tested)
+    git(tested, "checkout", "--ours", "--", SPEC)
+    commit(tested, "merge the default branch")
+    os.unlink(tested / FAX_TEST)
+    assert FAX_TEST not in fails(tested, SPEC, "ticket " + ONE, "`%s`" % LIST)
+
+
+def _drop_blob(repo, spec):
+    sha = git(repo, "rev-parse", spec)
+    for top in (repo, repo.parent / "origin.git"):
+        for held in top.glob("**/objects/%s/%s" % (sha[:2], sha[2:])):
+            held.chmod(0o644)
+            held.unlink()
+
+
+def test_212_a_test_git_cannot_read_at_the_base_is_no_verdict(tested):
+    start(tested, TWO, {CAPABILITY: adds()})
+    os.unlink(tested / LIST_TEST)
+    commit(tested, "chore: that test goes")
+    _drop_blob(tested, "origin/main:" + LIST_TEST)
+    rows = v7(tested)
+    assert [row[:2] for row in rows] == [("NO VERDICT", TWO)] and LIST_TEST in rows[0][2], rows
+
+
+@pytest.mark.parametrize("how", ["bytes", "symlink"])
+def test_212_what_the_base_has_under_that_path_is_read_as_the_disk_is(tested, how):
+    """A test file that is no UTF-8 is a test file; a symlink is none, there as here."""
+    git(tested, "checkout", "-q", "main")
+    if how == "bytes":
+        (tested / LIST_TEST).write_bytes(b"# caf\xe9\ndef test_list():\n    pass\n")
+    else:
+        _linked(tested)
+    commit(tested, "test: another file")
+    git(tested, "push", "-q", "origin", "main")
+    start(tested, TWO, {CAPABILITY: adds()})
+    passes(tested)
+    os.unlink(tested / LIST_TEST)
+    if how == "bytes":
+        fails(tested, SPEC, LIST_TEST)
+    else:
+        passes(tested)
+
+
+def test_212_a_description_nobody_can_read_whole_still_names_its_tests(tested):
+    git(tested, "checkout", "-q", "main")
+    (tested / LEDGER).parent.mkdir(parents=True)
+    (tested / LEDGER).write_bytes(described(tested).encode() + b"\nCaf\xe9.\n")
+    write(tested, "elsewhere.md", described(tested))
+    os.makedirs(tested / "openspec/specs/linked")
+    os.symlink("../../../elsewhere.md", tested / "openspec/specs/linked/spec.md")
+    commit(tested, "docs: two that are odd")
+    git(tested, "push", "-q", "origin", "main")
+    start(tested, TWO, {CAPABILITY: adds()})
+    passes(tested)
+    os.unlink(tested / LIST_TEST)
+    rows = v7(tested)
+    assert [row[:2] for row in rows] == [("FAIL", SPEC), ("FAIL", LEDGER)], rows
+
+
+def test_212_a_test_line_cannot_write_a_row_of_its_own(tested, monkeypatch):
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", "s3cr3t-value")
+    test = "tests/test_pay.py::pays s3cr3t-value"
+    start(tested, TWO, {CAPABILITY: adds(test=test)})
+    write(tested, "tests/test_pay.py", "# pays s3cr3t-value\n")
+    commit(tested, "feat: pay")
+    close(tested, TWO)
+    os.unlink(tested / "tests/test_pay.py")
+    why = fails(tested, SPEC, "tests/test_pay.py::pays")
+    assert "s3cr3t" not in why and len(why.splitlines()) == 1, why

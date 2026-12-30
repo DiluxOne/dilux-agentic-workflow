@@ -457,3 +457,17 @@ def test_v7_that_cannot_run_is_no_verdict_and_never_a_pass(closed, monkeypatch):
     run = daw_verify.Run(True)
     daw_verify._check_specs(run, str(closed), TICKET, state(closed))
     assert [(c["rule"], c["verdict"]) for c in run.checks] == [("V7-specs", "NO VERDICT")]
+
+
+# ── #212: a described test the branch removed ────────────────────────────────
+
+def test_212_the_pull_request_that_removes_a_described_test_fails(closed):
+    """The ticket's own, after CLOSEOUT, on the checkout CI makes."""
+    reword(closed, TESTS, "def test_columnas(", "def test_otra(")
+    D.commit_all(closed, "test: another name")
+    r, rows = v7(closed)
+    assert r.returncode == 1, r.stdout[-3000:] + r.stderr[-1500:]
+    assert [row[:2] for row in rows] == [("FAIL", DESCRIPTION)], rows
+    assert "%s::test_columnas" % TESTS in rows[0][2], rows
+    for name in P.SCENARIO_TESTS.values():
+        assert name == "test_columnas" or name not in rows[0][2], rows

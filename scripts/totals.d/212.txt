@@ -1,0 +1,3 @@
+# #212: `daw verify` fails a described test the branch removed (V7-specs).
+# One fault for each rule (tests/test_specs_merge.py; listed in tests/test_mutation_coverage.py, SPECS_RULES_212).
+mutations +18

@@ -23,7 +23,7 @@ has no change (#211): the descriptions stay as they are and the receipt keeps wh
   over what is there now.
 - `verify_findings(root, ticket, state)` is what `daw verify` asks of it all
   (V7, #209): the receipt, the archived change and the descriptions, recomputed
-  from git. It writes nothing.
+  from git, and the tests they name (#212). It writes nothing.
 
 The numbers of a ticket (`FR-01`, `AC-02`) start again in the next one, so
 nothing here is matched by them or written with them: a requirement is its name.
@@ -479,13 +479,20 @@ def _at_commit(root, base, rel):
 
     What git cannot read raises SpecsUnknown: a shallow clone or a commit that
     is not here must never read as a capability with no description."""
+    data = _blob_at(root, base, rel)
+    return None if data is None else _text(data, "%s at %s" % (rel, base))
+
+
+def _blob_at(root, base, rel):
+    """The bytes of the regular file `rel` at the commit `base`, None when it is
+    not there. Raises as `_at_commit` does."""
     if not isinstance(base, str) or not base or base.startswith("-"):
         raise SpecsUnknown("%r names no commit to read the descriptions at" % (base,))
     code, _, why = _git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
     if code != 0:
         raise SpecsUnknown("git cannot read the commit %s, where the descriptions are read (%s)"
                            % (base, why))
-    code, out, why = _git(root, "ls-tree", "-z", base, "--", rel)
+    code, out, why = _git(root, _LITERAL, "ls-tree", "-z", base, "--", rel)
     if code != 0:
         raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
     if not out:
@@ -496,7 +503,7 @@ def _at_commit(root, base, rel):
     code, out, why = _git(root, "cat-file", "blob", sha)
     if code != 0:
         raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
-    return _text(out, "%s at %s" % (rel, base))
+    return out
 
 
 def _parsed(root, ticket):
@@ -1043,16 +1050,30 @@ def missing_tests(root, texts):
     return out
 
 
-def _tested(root, parsed):
-    """Refuse a change that writes a scenario whose test does not exist. Only
-    what the change adds or modifies is asked: a requirement no ticket touches
-    owes nothing here."""
+def _written(parsed):
+    """`{capability: text}` of the requirements the change adds or modifies."""
     texts = {}
     for req in parsed["requirements"]:
         if req["delta"] in ("ADDED", "MODIFIED"):
             texts.setdefault(req["capability"], []).extend(
                 ["### Requirement: " + req["header"]] + req["body"])
-    missing = missing_tests(root, {c: "\n".join(lines) for c, lines in texts.items()})
+    return {c: "\n".join(lines) for c, lines in texts.items()}
+
+
+def _owes_tests(root, ticket, state):
+    """Does the ticket owe the test of each scenario its change writes? Not when
+    its Spec was approved before #210. A fix with `specs` is newer than the TEST
+    lines: a receipt of its fix-plan with none is from before it had a change,
+    not from before the rule."""
+    return state.get("tier") in FIXES or not daw_receipt.approved_before_tests(
+        root, ticket, folder=daw_state.receipts_dir(root, ticket))
+
+
+def _tested(root, parsed):
+    """Refuse a change that writes a scenario whose test does not exist. Only
+    what the change adds or modifies is asked: a requirement no ticket touches
+    owes nothing here."""
+    missing = missing_tests(root, _written(parsed))
     if missing:
         raise SpecsRefused("%s. Write the test, with that name in that file; if the line is "
                            "wrong, go back to PLAN and correct it in the change" % "; ".join(
@@ -1173,9 +1194,7 @@ def run_step(root, ticket, state):
     before, after, known = _compute(root, ticket, parsed, base)
     if not known:
         print("daw-transition: %s." % (_UNKNOWN % ticket), file=sys.stderr)
-    # A fix with `specs` is newer than the TEST lines: a receipt of its fix-plan
-    # with none is from before it had a change, not from before the rule.
-    if state.get("tier") in FIXES or not daw_receipt.approved_before_tests(root, ticket):
+    if _owes_tests(root, ticket, state):
         _tested(root, parsed)
     rels = {description_path(c): c for c in before}
     raw, done = {}, False
@@ -1625,9 +1644,9 @@ def _place_at_fault(root, ticket):
 
 def _judge(root, ticket, state, fail):
     """V7's questions, in order: the step ran, the archived change is the one it
-    applied, the receipt recomputes at its own base, and the descriptions hold
-    what they should at today's. Each file at fault goes to `fail`; returns what
-    a run with none of them says."""
+    applied, the receipt recomputes at its own base, the descriptions hold what
+    they should at today's, and the branch removed no test they name. Each file
+    at fault goes to `fail`; returns what a run with none of them says."""
     receipt = _rel(root, _receipt_path(root, ticket))
     change = _change_named(root, ticket)
     body = _receipt_body(root, ticket)
@@ -1658,7 +1677,8 @@ def _judge(root, ticket, state, fail):
         if why:
             fail(receipt, "it is not what the change makes of the descriptions at its own base, "
                  "%s: %s" % (body["base"][:12], why))
-    known = _descriptions(root, ticket, change, parsed, body, base, fail)
+    known, texts = _descriptions(root, ticket, change, parsed, body, base, fail)
+    _removed_tests(root, ticket, state, parsed if body is not None else None, texts, base, fail)
     said = "%s holds what %s (%s) describes" % (SPECS, against, base[:12])
     if change is None:
         return "%s, %s" % (said, "and ticket %s has no change" % ticket if body is None else
@@ -1813,7 +1833,10 @@ def _changed(root, base):
 def _descriptions(root, ticket, change, parsed, body, base, fail):
     """Each description holds what `base` says with the changes under the ticket
     in it and, once the step ran, the ticket's own. Returns whether what the
-    change was approved against is known."""
+    change was approved against is known, and `{capability: text}` of what is
+    described: as it should be, never as somebody left it, and with the ticket's
+    change in it before the step too, so the test of a requirement it removes
+    may go with the code. One in conflict is not there: its row says it."""
     own, known = parsed["capabilities"] if parsed else [], True
     landed = change is not None and change.rsplit("/", 1)[-1] in _archived_at(root, base)
 
@@ -1831,7 +1854,8 @@ def _descriptions(root, ticket, change, parsed, body, base, fail):
     except SpecsConflict as why:
         conflict(why)
         want = {}
-    for capability in sorted(_changed(root, base).difference(own)):
+    changed = _changed(root, base)
+    for capability in sorted(changed.difference(own)):
         try:
             want.update(_before(root, ticket, [capability], base, check=True))
         except SpecsConflict as why:
@@ -1846,7 +1870,87 @@ def _descriptions(root, ticket, change, parsed, body, base, fail):
                 fail(rel, _why_not(root, ticket, capability, own, body, base, text))
         except SpecsRefused as why:
             fail(rel, str(why))
-    return known
+    if body is None and own and want.keys() >= set(own):
+        try:
+            want.update(apply_change({c: want[c] for c in own}, parsed))
+        except SpecsRefused:
+            pass                         # it says nothing of them until it applies
+    for capability in _described_at(root, base).difference(own, changed):
+        data = _bytes(_full(root, description_path(capability)))     # git says it is the base's
+        want[capability] = (data or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+    return known, want
+
+
+def _described_at(root, commit):
+    """The capabilities the tree of `commit` describes, in a regular file."""
+    code, out, why = _git(root, "ls-tree", "-r", "-z", commit, "--", SPECS + "/")
+    if code != 0:
+        raise SpecsUnknown("git cannot list %s at %s (%s)" % (SPECS, commit, why))
+    entries = (line.split(b"\t", 1) for line in out.split(b"\0") if line)
+    paths = (os.fsdecode(path) for meta, path in entries if meta.startswith(b"100"))
+    return {m.group(1) for m in map(_DESCRIPTION.match, paths) if m}
+
+
+def _removed_tests(root, ticket, state, applied, texts, base, fail):
+    """The TEST lines of `texts` whose test this branch removed (#212): one row
+    for each description, naming every one.
+
+    The branch removed a test that is there at `base`, and one a change applied
+    on the branch brought: `applied`, the ticket's own once the step ran, or one
+    under it. A test `base` had lost already is not this branch's, nor is one
+    the ticket has still to write."""
+    for capability, text in sorted(texts.items()):
+        rel, gone = description_path(capability), []
+        missing = missing_tests(root, {capability: text})
+        if not missing:
+            continue
+        marks = {"%s::%s" % (mark["file"], mark["name"]): mark
+                 for _, _, mark in daw_change.test_lines(text) if mark["file"]}
+        was, brought = _tests_named(_read_at(root, base, rel)), None
+        for _, scenario, test in missing:
+            if test in marks and _test_at(root, base, marks[test]):
+                gone.append((scenario, test))
+            elif test not in was:
+                if brought is None:
+                    brought = _tests_brought(root, ticket, state, applied, capability, base)
+                if test in brought:
+                    gone.append((scenario, test))
+        if gone:
+            fail(rel, "this branch removed the test of %s. Put it back in that file, under that "
+                 "name, or say in an OpenSpec change where the test is now" % ", ".join(
+                     "scenario `%s`: `%s`" % item for item in gone))
+
+
+def _tests_named(text):
+    """The tests the TEST lines of a text name, as `missing_tests` writes them."""
+    return {"%s::%s" % (mark["file"], mark["name"]) if mark["file"] else mark["text"]
+            for _, _, mark in daw_change.test_lines(text or "")}
+
+
+def _tests_brought(root, ticket, state, applied, capability, base):
+    """The tests the changes applied on this branch name in `capability`, of the
+    tickets that owe them."""
+    changes = [(other, ticket_state(root, other) or {}, parsed)
+               for other, parsed in _stacked(root, ticket, [capability], base)]
+    if applied is not None:
+        changes.append((ticket, state, applied))
+    return {test for who, held, parsed in changes if _owes_tests(root, who, held)
+            for test in _tests_named(_written(parsed).get(capability))}
+
+
+def _test_at(root, commit, mark):
+    """`daw_tests.holds_test` of a TEST line, asked of the tree of `commit`."""
+    return daw_tests.names_test(_read_at(root, commit, mark["file"]) or "", mark["name"])
+
+
+def _read_at(root, commit, rel):
+    """The text of `rel` at `commit` as `holds_test` reads a file: a byte that is
+    no UTF-8 is replaced, and what is no regular file is not there (None)."""
+    try:
+        data = _blob_at(root, commit, rel)
+    except SpecsRefused:
+        return None
+    return None if data is None else data.decode("utf-8", "replace")
 
 
 def _why_not(root, ticket, capability, own, body, base, text):

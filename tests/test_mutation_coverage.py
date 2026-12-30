@@ -324,6 +324,28 @@ FIX_RULES_211 = (
     "a FIX owes the tests of a change that is not its own",
 )
 
+# The rules of #212 (a described test stays, and CI proves the descriptions): each has its fault.
+SPECS_RULES_212 = (
+    "a described test the branch removed passes",
+    "a test the merge base had lost already fails the branch",
+    "a test the ticket under this one brought may go",
+    "a test the ticket's own change brought may go after the step",
+    "a test the ticket has still to write fails before CLOSEOUT",
+    "a requirement the change removes owes its test until CLOSEOUT",
+    "a change that does not apply lets every test go",
+    "only the descriptions the ticket touches are asked for their tests",
+    "a capability in conflict is asked for its tests",
+    "a capability in conflict before CLOSEOUT stops V7",
+    "a TEST line taken out by hand takes its test with it",
+    "a Spec approved before #210 owes the tests its change brought",
+    "the Spec of the ticket under this one is looked for among this one's receipts",
+    "a symlink at the merge base stops V7",
+    "a test file at the merge base that is no UTF-8 stops V7",
+    "a test git cannot read at the merge base was never there",
+    "the row names one removed test of several",
+    "the row does not say which scenario lost its test",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -352,6 +374,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #210 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in FIX_RULES_211 if "#211: " + r not in listed]
     assert not missing, "rules of #211 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SPECS_RULES_212 if "#212: " + r not in listed]
+    assert not missing, "rules of #212 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():

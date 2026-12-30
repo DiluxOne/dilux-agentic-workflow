@@ -258,6 +258,14 @@ before changing it:
   sits over tickets that landed later. The recompute is then asked again without the changes today's base
   has archived: first those whose receipt is younger than the ticket's, then all of them.
 
+It also asks for the tests that are described (#212, `_removed_tests`): `missing_tests` over every
+description as it should be, so a line taken out by hand still counts, and with the ticket's own change
+in it before CLOSEOUT too, so the test of a requirement it removes may go in CODE. A missing test fails
+when it is there at today's merge base (`daw_tests.names_test` over git's blob), or when a change applied
+on this branch brought its line: the ticket's own once the step ran, or one under it, unless that Spec
+was approved before #210. One the merge base had lost already is not this branch's. The step into
+CLOSEOUT asks what the ticket writes, once; this asks what is described, on each pull request.
+
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
 the open path wherever that is, so archiving drops no approval.
