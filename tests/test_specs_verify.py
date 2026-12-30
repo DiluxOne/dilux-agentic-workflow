@@ -212,6 +212,13 @@ def test_c1_the_status_box_names_where_the_change_is_now(repo):
     assert "what: %s/" % archived(repo) in r.stderr, r.stderr
 
 
+def test_the_hooks_take_the_state_and_the_tree_the_step_leaves(repo):
+    ok(to_closeout(repo))
+    for mode in ("pre", "post"):
+        r = P.hook(repo, mode, rel="CHANGELOG.md")
+        assert r.returncode == 0, mode + ": " + r.stdout + r.stderr
+
+
 # ── The commit gate: nothing of openspec/ is left out ────────────────────────
 
 @pytest.mark.parametrize("left, how", [
