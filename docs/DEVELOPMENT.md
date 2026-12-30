@@ -436,6 +436,17 @@ one and a half hours with no limit; 50 for the kill map too would take about fou
 about 240 shards of 44 minutes. `tests/test_pre_pr.py` holds both numbers and the trigger, and
 `mutate.py` has a fault for each.
 
+**Closing or merging a pull request cancels its run of `mutations.yml`** (#205), queued or in
+progress. Nothing reads that result any more, `main` runs the workflow on the merged code, and the
+old run would hold up to 150 shared runners for hours. A merge is not a push, so the `concurrency`
+of `mutations.yml` alone does not see it: `mutations-cancel.yml` runs on `pull_request: closed` and
+joins the same group, `mutations-<the pull request's number>`, with `cancel-in-progress`. The group
+is never built from `github.ref` there, which may be `refs/heads/main` once the pull request is
+merged, and it needs no token and no checkout. On `main` a run still waits for the one in progress.
+After a cancel, the two gates with `if: always()` may still start, and fail at their first step.
+`tests/test_mutations_cancel.py` holds this, and `mutate.py` has a fault for the cancelling and one
+for the group.
+
 **The slice count is computed, not written** (#130). It used to live in three places — the
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the

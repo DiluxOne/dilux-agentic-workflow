@@ -2842,6 +2842,15 @@ MUTATIONS = [
     ("the merge queue goes back to running the mutations its pull request ran",
      edit(".github/workflows/mutations.yml", "  workflow_dispatch:\n\npermissions:",
           "  merge_group:\n    types: [checks_requested]\n  workflow_dispatch:\n\npermissions:")),
+    # A closed pull request ends its own run, and never main's: the group is
+    # the pull request's number, because `github.ref` may be the base branch
+    # once it is merged (#205). tests/test_mutations_cancel.py.
+    ("a merged pull request's run of the mutations goes on, on the shared runners",
+     edit(".github/workflows/mutations-cancel.yml",
+          "  cancel-in-progress: true\n", "  cancel-in-progress: false\n")),
+    ("closing a pull request cancels the group of its ref, which may be main's",
+     edit(".github/workflows/mutations-cancel.yml",
+          "mutations-${{ github.event.pull_request.number }}", "mutations-${{ github.ref }}")),
     ("a gate reads one document path and its skill documents another",
      edit("skills/daw-security-sast/SKILL.md",
           "docs/daw/security/sast-", "docs/daw/sast/sast-")),

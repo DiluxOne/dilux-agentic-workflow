@@ -1,0 +1,34 @@
+name: mutations-cancel
+
+# A closed pull request, merged or not, ends its own run of `mutations`.
+# Nothing in this repository reads that result any more, `main` starts its own
+# run on the merged code, and the old run holds up to 150 of the runners the
+# whole organisation shares, for hours (#205).
+#
+# A workflow of its own, and not `closed` in the types of mutations.yml: there,
+# every job would need an `if:`, a conditional shard job is not coverage
+# (`mutate.py --cover` refuses it), and one forgotten `if:` would start the
+# shards on every close.
+on:
+  pull_request:
+    types: [closed]
+
+# GitHub's `concurrency` does the cancelling, so no token is needed.
+permissions: {}
+
+# The group mutations.yml has for this pull request: GitHub shares a group
+# between the workflows of a repository, so joining it with
+# `cancel-in-progress` ends the run that holds it or waits in it. Built from
+# the pull request's number and never from `github.ref`: once merged, that ref
+# may be the base branch, and the group would be the one `main` runs in.
+concurrency:
+  group: "mutations-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+jobs:
+  ended:
+    name: end the mutations of a closed pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "The pull request is closed, so its run of the mutations workflow is cancelled, if one was left."
