@@ -466,8 +466,13 @@ class _Blocks:
 
     def run(self):
         """`(how, sentence)`: `done`, `parked`, `approval`, `stopped` or `lost`."""
-        self._check_start()
+        if not self.branch:
+            raise Refused("the checkout of %s is on no branch" % self.ticket)
         self.recover()
+        # With every block integrated nothing starts from this checkout, and
+        # CODE's closeout writes in it: what it left uncommitted is its own.
+        if len(self.done) < len(self.order):
+            self._check_start()
         try:
             self._advance()
             return self._loop()
@@ -497,9 +502,7 @@ class _Blocks:
         self._drain()
 
     def _check_start(self):
-        """Refused unless the ticket's checkout is what the blocks start from."""
-        if not self.branch:
-            raise Refused("the checkout of %s is on no branch" % self.ticket)
+        """Refused unless the ticket's checkout is what a block starts from."""
         self._check_clean()
         spec = SPEC % self.ticket
         if _git(self.wt, "cat-file", "-e", "HEAD:" + spec)[0] != 0:
@@ -645,6 +648,7 @@ class _Blocks:
                 continue
             if not set(self.blocks[n]["depends"]) <= self.done:
                 continue
+            self._check_start()           # a block that goes back may meet a closeout's work
             state = daw_run._state(self.wt, self.ticket)
             job = {"block": n, "tree": self.trees[n], "attempt": self._attempt_number(n),
                    "base": self._worktree(n),

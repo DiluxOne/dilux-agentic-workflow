@@ -628,6 +628,10 @@ RULES_118 = {
         "test_a_stop_file_stops_every_block_and_the_next_run_goes_on",
     "start: a block whose text changed since is taken as done":
         "test_a_block_whose_text_changed_since_is_implemented_again",
+    "start: a closeout left uncommitted refuses blocks that are all integrated":
+        "test_a_closeout_left_uncommitted_goes_on_when_every_block_is_integrated",
+    "start: a block that goes back starts over work that is not committed":
+        "test_a_block_that_goes_back_does_not_start_over_an_uncommitted_closeout",
     "start: the blocks run in worktrees that have no hooks":
         "test_the_blocks_do_not_start_where_nothing_would_judge_them",
     "start: the hooks of a block's run judge the ticket's checkout":

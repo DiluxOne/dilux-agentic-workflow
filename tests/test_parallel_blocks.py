@@ -606,6 +606,40 @@ def test_the_blocks_do_not_start_over_work_that_is_not_committed(tmp_path, env):
     assert (p.repo / "notes.txt").read_text() == "mine\n"
 
 
+def test_a_closeout_left_uncommitted_goes_on_when_every_block_is_integrated(tmp_path, env):
+    """CODE's own session writes in this checkout after the blocks, and may end
+    before it commits: nothing is left for the scheduler to start, so it refuses
+    nothing and the next run resumes the closeout."""
+    p = Project(tmp_path, **with_tests([GOOD % (1, "a")], GOOD % (2, "b")))
+    r = p.run(FAKE_TOOL_TRANSITION="none", FAKE_TOOL_WRITE="CHANGELOG.md=half a closeout")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.integrated()) == [1, 2] and state(p.repo)["phase"] == "CODE"
+    assert "CHANGELOG.md" in git(p.repo, "status", "--porcelain")
+    assert daw(p.repo, "unpark", TICKET, "--answer", "go on").returncode == 0
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert state(p.repo)["phase"] == "VERIFY", "CODE's closeout was not resumed"
+    assert len(p.starts()) == 2 and len(p.integrated()) == 2, "a block ran again"
+    assert "Implement none of them" in (tmp_path / "log" / "stdin.txt").read_text()
+    assert (p.repo / "CHANGELOG.md").read_text() == "half a closeout\n"
+
+
+def test_a_block_that_goes_back_does_not_start_over_an_uncommitted_closeout(tmp_path, env):
+    """The closeout broke a block's test and committed nothing: an attempt could
+    not be integrated over it, so none is paid for, and the park names the file."""
+    first = "def test_part1():\n    assert 'A = 1' in open('src/a.py').read()\n"
+    p = Project(tmp_path, **with_tests([first], GOOD % (2, "b")))
+    r = p.run(FAKE_TOOL_TRANSITION="none", FAKE_TOOL_WRITE="src/a.py=A = 2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert daw(p.repo, "unpark", TICKET, "--answer", "go on").returncode == 0
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = origin_state(p.origin)["parked"]
+    assert parked["reason"] == "error" and "`src/a.py`" in parked["detail"], parked
+    assert len(p.starts()) == 2 and p.worktrees() == [], "an attempt nothing could integrate"
+    assert (p.repo / "src" / "a.py").read_text() == "A = 2\n"
+
+
 def test_work_left_in_the_checkout_meanwhile_parks_once_the_others_finish(tmp_path, env):
     p = Project(tmp_path, spec(**THREE), {"1": held(a="A = 1\n"), "2": held(b="B = 1\n")})
     proc = p.start()

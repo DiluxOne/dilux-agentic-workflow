@@ -122,7 +122,10 @@ which then only closes the phase; in an interactive session, when it runs
 
 - **What it starts from.** The ticket's checkout with nothing uncommitted, the spec committed, and
   DAW itself in the branch's commits when it is installed in the checkout: a worktree has only what is
-  committed, and a run with no hooks is refused.
+  committed, and a run with no hooks is refused. Once every block is integrated nothing starts from
+  it, so what CODE's closeout left uncommitted does not stop the next run, which resumes the closeout.
+  If a block goes back then, that work has to be committed first: the ticket parks `error` and names
+  the files.
 - **One attempt of a block** is up to three runs of the tool, in a detached worktree beside the
   repository, `<repository>--wt-<id>-block-<N>`: the implementer, the verifier and the architecture
   auditor. Between the first two, DAW commits the files the block lists and, with `tests.local` set,
