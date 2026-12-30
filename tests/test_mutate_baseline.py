@@ -7,10 +7,13 @@ lost, and nobody could tell which test it was.
 """
 import importlib.util
 import os
+import re
 import shlex
 import subprocess
 import sys
 import types
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MUTATE = os.path.join(ROOT, "scripts", "mutate.py")
@@ -135,32 +138,54 @@ def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
     assert "3/3" in out, out
 
 
-# ── C3: the 50 runs in CI, split across shards, inside the job's time limit ──
+# ── The 50 runs in CI, split across shards, inside the job's time limit (#214) ──
 
-def _flake_step():
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "mutations.yml")
+
+
+def _flake_step(path=WORKFLOW):
+    """`(step, job)`: the one step of the mutations job that runs the fast layer."""
     import yaml
-    with open(os.path.join(ROOT, ".github", "workflows", "mutations.yml"), encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         job = yaml.safe_load(fh)["jobs"]["mutations"]
     steps = [s for s in job["steps"] if "--fast-layer" in str(s.get("run", ""))]
-    return job, steps
-
-
-def test_c3_ci_runs_the_fast_layer_50_times_in_all_split_across_shards():
-    """50 runs in all, never 50 in each shard, and the job keeps its limit."""
-    import re
-    job, steps = _flake_step()
     assert len(steps) == 1, "the mutations job has %d --fast-layer steps, not one" % len(steps)
-    step = steps[0]
+    return steps[0], job
+
+
+def _split(step):
+    """`(shards, runs of each shard)` as the step says them."""
     runs = re.findall(r"--flake-check\s+(\d+)", step["run"])
     assert len(runs) == 1, step["run"]
-    per_shard = int(runs[0])
     cond = str(step.get("if", ""))
     shards = re.findall(r"matrix\.shard\s*<=\s*(\d+)", cond)
-    assert shards, "the step runs in every shard, not a few: if: %r" % cond
-    assert "pull_request" in cond, "the step runs outside a pull request: if: %r" % cond
-    assert int(shards[0]) * per_shard == 50, (shards, per_shard)
+    assert len(shards) == 1, "the step runs in every shard, not a few: if: %r" % cond
+    return int(shards[0]), int(runs[0])
+
+
+def _check_fifty_runs(step):
+    shards, runs = _split(step)
+    assert shards * runs == 50, "%d shards of %d runs are not 50 runs" % (shards, runs)
+
+
+def test_214_c1_the_shards_times_the_runs_of_each_are_50():
+    step, _ = _flake_step()
+    _check_fifty_runs(step)
+
+
+def test_214_c1_a_step_with_no_shard_condition_is_refused():
+    """50 runs in every shard, the fault this list held before #214."""
+    step, _ = _flake_step()
+    with pytest.raises(AssertionError, match="runs in every shard"):
+        _check_fifty_runs(dict(step, **{"if": "github.event_name == 'pull_request'"}))
+
+
+def test_c3_ci_runs_the_fast_layer_split_across_shards_inside_the_limit():
+    step, job = _flake_step()
+    shards, per_shard = _split(step)
+    assert "pull_request" in step["if"], "the step runs outside a pull request: %r" % step["if"]
     mutate = _mutate()
-    assert int(shards[0]) <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
+    assert shards <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
     assert job["timeout-minutes"] == 75, "the job's time limit moved"
     # Two at a time (the default --jobs on a 4-core runner), each run of
     # tests/ well under five minutes even under load, on top of the shard's
