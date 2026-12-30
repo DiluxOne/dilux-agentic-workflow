@@ -125,11 +125,20 @@ GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2200, 2816)
 KILL_MAP_MINUTES = 4.0
 
 
+def planned(count, minutes=None):
+    """The plan of `count` faults. A list it refuses is a failed test, not a SystemExit."""
+    refusal = ""
+    try:
+        return mutate_module().shard_plan(count, minutes)
+    except SystemExit as exc:
+        refusal = str(exc)
+    assert not refusal, "the plan refuses a list of %d faults: %s" % (count, refusal)
+
+
 def test_the_plan_grows_with_the_list():
-    mod = mutate_module()
     previous = None
     for n in GROWING:
-        plan = mod.shard_plan(n, KILL_MAP_MINUTES)
+        plan = planned(n, KILL_MAP_MINUTES)
         assert set(plan) == set(SHARDED), plan
         for job, count in plan.items():
             assert 1 <= count <= n, (n, plan)
@@ -137,14 +146,14 @@ def test_the_plan_grows_with_the_list():
                 assert count >= previous[job], "%s shrank from %d to %d at %d faults" % (
                     job, previous[job], count, n)
         previous = plan
-    small, large = mod.shard_plan(100, KILL_MAP_MINUTES), mod.shard_plan(2000, KILL_MAP_MINUTES)
+    small, large = planned(100, KILL_MAP_MINUTES), planned(2000, KILL_MAP_MINUTES)
     assert all(large[j] > small[j] for j in SHARDED), (small, large)
 
 
 def test_a_shard_stays_under_its_target_time():
     mod = mutate_module()
     for n in GROWING:
-        for job, count in mod.shard_plan(n, KILL_MAP_MINUTES).items():
+        for job, count in planned(n, KILL_MAP_MINUTES).items():
             faults = -(-n // count)
             assert mod.shard_minutes(job, faults, KILL_MAP_MINUTES) <= \
                 mod.SHARD_TARGET_MINUTES[job], (job, n, count)
@@ -214,7 +223,7 @@ def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
     mod = mutate_module()
     for n in GROWING:
-        for job, count in mod.shard_plan(n, KILL_MAP_MINUTES).items():
+        for job, count in planned(n, KILL_MAP_MINUTES).items():
             seen = []
             for i in range(1, count + 1):
                 seen.extend(mod.slice_of("%d/%d" % (i, count), n))
@@ -231,12 +240,7 @@ def test_a_plan_past_the_matrix_limit_is_refused():
 
 def test_227_c3_a_list_of_2200_faults_is_planned():
     """#227: at 7 faults a shard the plan ended at 1792."""
-    mod = mutate_module()
-    try:
-        plan, refusal = mod.shard_plan(2200), ""
-    except SystemExit as exc:
-        plan, refusal = None, str(exc)
-    assert plan, "the plan refuses a list of 2200 faults: %s" % refusal
+    plan = planned(2200)
     assert 1 <= plan["kill-map"] <= 256, plan
 
 
