@@ -7575,19 +7575,19 @@ code, out = lint()
 assert code == 0, "the shipped tree does not lint clean, so nothing below means anything: " + out[-300:]
 
 # One area row overstated by one, exactly the shape the drift took.
-rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 12 | 6 | 18 |", "| PRD | 13 | 6 | 19 |")
+rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 14 | 7 | 21 |", "| PRD | 15 | 7 | 22 |")
 code, out = lint()
 assert code != 0 and "PRD" in out and "12" in out, \
     "an area row that overcounts its own rules passed: " + out[-300:]
-rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "| PRD | 12 | 6 | 18 |")
+rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 15 | 7 | 22 |", "| PRD | 14 | 7 | 21 |")
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **85** | **18** | **103** |", "| **Total** | **86** | **18** | **104** |")
+        "| **Total** | **87** | **19** | **106** |", "| **Total** | **88** | **19** | **107** |")
 code, out = lint()
 assert code != 0 and "85" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **86** | **18** | **104** |", "| **Total** | **85** | **18** | **103** |")
+        "| **Total** | **88** | **19** | **107** |", "| **Total** | **87** | **19** | **106** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
