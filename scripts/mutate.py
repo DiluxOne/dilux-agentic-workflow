@@ -4447,7 +4447,7 @@ MUTATIONS = [
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
           "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 90",
+          "    timeout-minutes: 105",
           "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 45")),
     # The kill-map plan reads its own measured minutes and aims at two thirds
@@ -7919,8 +7919,9 @@ KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
 # shard that took more, so the margin is spent in the open before it runs out.
 # 90, not the mutations job's 75: at 7 minutes a fault, 75 left room for six
 # faults a shard and so for 1536 in GitHub's 256 jobs, which the list reached
-# (#207). 90 holds seven, and 1792.
-KILL_MAP_LIMIT_MINUTES = 90
+# (#207). 90 held seven, and 1792, reached in its turn (#154): 105 holds nine,
+# and 2304.
+KILL_MAP_LIMIT_MINUTES = 105
 WARN_FRACTION = 2 / 3
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
