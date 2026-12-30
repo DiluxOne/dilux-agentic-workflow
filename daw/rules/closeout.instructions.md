@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.10.0
+version: 2.11.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
