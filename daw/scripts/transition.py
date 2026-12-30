@@ -1542,6 +1542,7 @@ def main():
             and vt.forward_edges(old_state, new_state, _appended, graph)
             and not _check_blockers(daw_state.root_of(args.state),
                                     new_state.get("ticket") or old_state.get("ticket"))):
+        _undo_resume_checkout(args)
         sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header

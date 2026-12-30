@@ -188,3 +188,126 @@ def test_c4_a_forge_that_failed_once_is_not_waited_for_again(shop):
     repo(clone.parent.parent, "gone")
     got = blocked(clone, TICKET)
     assert [b["state"] for b in got["blockers"]] == ["unknown", "blocked", "blocked"], got
+
+
+# ── C6: a blocked ticket's move forward, from any phase ──────────────────────
+
+@pytest.fixture()
+def waiting(shop):
+    """FEAT-7 in DEFINE, waiting on FEAT-3, which is in CODE."""
+    clone, cli = shop
+    git(clone, "checkout", "-q", "main")
+    branch(clone, "FEAT-3", "CODE")
+    git(clone, "checkout", "-q", NAME)
+    record(clone, TICKET, by=("FEAT-3",))
+    return clone, cli
+
+
+def warned(r):
+    return ("FEAT-7 waits on FEAT-3" in r.stderr and "in CODE" in r.stderr
+            and "daw unblock FEAT-7 --by FEAT-3" in r.stderr)
+
+
+FORWARD = [("DEFINE", "PLAN"), ("PLAN", "CODE"), ("CODE", "VERIFY"), ("VERIFY", "CLOSEOUT"),
+           ("CLOSEOUT", "IDLE")]
+
+
+@pytest.mark.parametrize("src, dst", FORWARD)
+def test_c6_from_any_phase_a_session_is_warned_and_goes_on_and_a_run_is_refused(
+        waiting, tmp_path, src, dst):
+    clone, _ = waiting
+    graph = open_graph(tmp_path)
+    decided = clone / "docs" / "daw" / "specs" / ("decisions-%s.md" % TICKET)
+    decided.parent.mkdir(parents=True)
+    decided.write_text("Nothing was decided outside the approved documents.\n")
+    git(clone, "add", "-A")
+    move_to(clone, src)
+    before = snapshot(clone)
+    r = transition(clone, "--to", dst, "--action", "done", "--write", graph=graph,
+                   env=dict(RUN, DAW_RUN_PHASE=src))
+    assert r.returncode == 2 and warned(r), r.stderr
+    untouched(clone, before)
+    r = transition(clone, "--to", dst, "--action", "done", "--write", graph=graph)
+    assert warned(r), r.stderr
+    assert r.returncode == 0 and state(clone)["phase"] == dst, r.stderr
+
+
+def test_c6_leaving_classify_is_a_start(tmp_path, env, monkeypatch):
+    clone = repo(tmp_path, "shop")
+    FakeCLI(tmp_path, monkeypatch).add("gh", {SHOP: {"out": NONE_MERGED}})
+    record(clone, "FEAT-3")
+    branch(clone, "FEAT-3", "CODE")
+    record(clone, TICKET, by=("FEAT-3",))
+    r = classify(clone, env=RUN)
+    assert r.returncode == 2 and warned(r), r.stderr
+    assert git(clone, "branch", "--show-current") == "main"
+    assert not git(clone, "for-each-ref", "refs/heads/feat/")
+    assert not (clone / "daw" / "tickets").exists()
+    r = classify_again(clone)
+    assert r.returncode == 0 and warned(r), r.stderr
+    assert state(clone)["phase"] == "DEFINE"
+
+
+def classify_again(clone):
+    """The same edge as `classify`, from the CLASSIFY the refusal left."""
+    return transition(clone, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+                      "--title", "the ticket", "--branch-name", "product-catalog",
+                      "--action", "classified: a feature", "--write")
+
+
+def test_c6_a_refused_resume_puts_the_checkout_back_and_a_warned_one_goes_on(waiting):
+    clone, _ = waiting
+    r = transition(clone, "--to", "IDLE", "--action", "pause: later", "--write", env=RUN)
+    assert r.returncode == 0 and "FEAT-3" not in r.stderr, "a pause is no start: " + r.stderr
+    assert git(clone, "branch", "--show-current") == "main"
+    before = snapshot(clone)
+    r = transition(clone, "--resume", TICKET, "--write", env=RUN)
+    assert r.returncode == 2 and warned(r), r.stderr
+    assert git(clone, "branch", "--show-current") == "main", "the checkout moved"
+    untouched(clone, before)
+    r = transition(clone, "--resume", TICKET, "--write")
+    assert r.returncode == 0 and warned(r), r.stderr
+    assert state(clone)["phase"] == "DEFINE"
+
+
+def test_c6_going_back_an_abandon_and_a_preview_ask_nothing(waiting):
+    clone, cli = waiting
+    move_to(clone, "PLAN")
+    asked = len(cli.calls("gh"))
+    r = transition(clone, "--to", "CODE", "--action", "planned")            # no --write
+    assert "FEAT-3" not in r.stderr, r.stderr
+    r = transition(clone, "--to", "DEFINE", "--action", "back: a gap", "--write", env=RUN)
+    assert "FEAT-3" not in r.stderr, r.stderr
+    r = transition(clone, "--to", "IDLE", "--action", "abandon: a wrong idea", "--write", env=RUN)
+    assert r.returncode == 0 and "FEAT-3" not in r.stderr, r.stderr
+    assert len(cli.calls("gh")) == asked, "the forge was asked for an edge that starts nothing"
+
+
+def test_c6_autopilot_is_a_session_a_person_started_so_it_is_warned(waiting, tmp_path):
+    clone, _ = waiting
+    st = state(clone)
+    st["autonomy"] = "autopilot"
+    (clone / STATE).write_text(json.dumps(st, indent=2) + "\n")
+    move_to(clone, "PLAN")
+    r = transition(clone, "--to", "CODE", "--action", "planned", "--write",
+                   graph=open_graph(tmp_path))
+    assert r.returncode == 0 and warned(r), r.stderr
+
+
+def test_c6_daw_run_refuses_a_blocked_ticket_before_it_takes_it(waiting, tmp_path):
+    clone, _ = waiting
+    before = snapshot(clone)
+    r, starts = daw_run(clone, tmp_path)
+    assert r.returncode == 2 and starts == 0 and warned(r), r.stdout + r.stderr
+    untouched(clone, before)
+    assert not git(clone, "ls-remote", "origin", "refs/daw/heartbeat/*")
+
+
+def test_c6_a_ticket_nothing_blocks_moves_in_silence(shop):
+    clone, cli = shop
+    r = transition(clone, "--to", "IDLE", "--action", "pause: later", "--write")
+    assert r.returncode == 0, r.stderr
+    r = transition(clone, "--resume", TICKET, "--write", env=RUN)
+    assert r.returncode == 0, r.stderr
+    assert "waits on" not in r.stderr and "blocked" not in r.stderr, r.stderr
+    assert cli.calls("gh") == []
