@@ -1203,7 +1203,8 @@ def apply_again(root):
         if text != target[cap] and rel not in torn and (
                 not staged if merging else text != _at_commit(root, "HEAD", rel)):
             raise SpecsRefused("%s has an edit nobody committed, and writing it again would lose "
-                               "it. Put it back (`git checkout %s-- %s`) and say it in the change"
+                               "it. Put it back (`git checkout %s-- %s`, or remove it if it is new) "
+                               "and say it in the change"
                                % (rel, "" if merging else "HEAD ", rel))
         if text != target[cap] or not staged:
             todo.append(rel)
