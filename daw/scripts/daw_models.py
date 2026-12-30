@@ -16,6 +16,11 @@ role get? Neither of them holds a rule about roles or sizes.
   command line from a file of the repository.
 - **What a tool can do** is the `models` block of its `adapter.json`: how a
   subagent's model is passed and which values it takes, or `subagent: false`.
+- **The ladder** is `escalate`, in CODE: after `after` failed review rounds of
+  the block in progress the next attempt gets the next larger size, up to the
+  last. The rounds are the ones `limits.review-rounds` counts
+  (`daw_park.failures`), so the two never disagree and an unpark of
+  `review-limit` starts both again.
 
 The answer is `{role, size, model, why, block, attempt, ...}`, with `model:
 inherit` and `why` whenever DAW chooses none, and it never raises: a model
@@ -38,6 +43,8 @@ VERIFIER = "daw-module-verifier"
 AGENTS = {"daw-implementer": "implement", "daw-arch-auditor": "audit",
           "daw-sec-auditor": "audit", "daw-impact-scanner": "audit"}
 PHASES = {"DEFINE": "define", "PLAN": "plan", "VERIFY": "verify"}
+SIZES = ("small", "medium", "large")
+AFTER_DEFAULT = 2
 # How a hook hands a subagent its model. A recipe that names another way is a
 # tool this version cannot choose for.
 UPDATED_INPUT = "updatedInput"
@@ -107,6 +114,18 @@ def _place(root, state):
     return block, daw_park.failures(root, state["ticket"], "review", "block %d" % block) + 1
 
 
+def _step(rule, attempt):
+    """`(size, escalated_from)` of the role's `attempt` at a block (None
+    outside one). Only larger sizes are steps, the smallest first: a repository
+    that starts a role higher never makes an escalation go down."""
+    size = rule["size"]
+    larger = [s for s in SIZES[SIZES.index(size) + 1:] if s in (rule.get("escalate") or [])]
+    sizes = [size] + larger
+    failed = (attempt or 1) - 1
+    at = min(failed // (rule.get("after") or AFTER_DEFAULT), len(larger))
+    return sizes[at], (sizes[at - 1] if at else None)
+
+
 def _choose(root, state, tool, role, subagent, out):
     """Fill `out`; the reason no model was chosen, or None when one was."""
     import daw_config
@@ -117,7 +136,8 @@ def _choose(root, state, tool, role, subagent, out):
         rule = _rule(root, role)
     except Exception:                                         # noqa: BLE001
         return cannot or "the config cannot be read: `daw.py config show` says why"
-    out["size"] = rule.get("size")
+    if rule.get("size"):
+        out["size"], out["escalated_from"] = _step(rule, out["attempt"])
     if cannot:
         return cannot
     if out["size"] is None:
@@ -153,6 +173,26 @@ def choose(root, state, tool, role, subagent=True):
     if why:
         out["why"] = why
     return {k: v for k, v in out.items() if v is not None}
+
+
+# ── A headless run's own session, for `daw run` ──────────────────────────────
+
+def for_run(root, state, tool, phase):
+    """The choice for the session `daw run` starts on `phase`. CODE is the
+    implementer's only where the tool cannot give a subagent its own model:
+    elsewhere the implementer has it, and the session that coordinates the
+    blocks keeps the tool's."""
+    role = PHASES.get(phase)
+    why = "%s has no role of its own" % phase
+    if phase == "CODE":
+        why = "the session that coordinates CODE keeps the tool's model, its subagents have theirs"
+        try:
+            role = "implement" if cannot_choose(tool) else None
+        except Exception as exc:                              # noqa: BLE001
+            why = "the model could not be chosen (%s)" % type(exc).__name__
+    if role is None:
+        return {"model": INHERIT, "why": why}
+    return choose(root, state, tool, role, subagent=False)
 
 
 # ── A subagent's call, for the hook ──────────────────────────────────────────

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.9.0
+version: 2.10.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -135,7 +135,10 @@ start):
    yourself.
 
    If (a) fails → dispatch the implementer again with the correction. If (b) fails → same, with the
-   violations pointed out. The rounds are counted, not remembered: each content of
+   violations pointed out. Either way, write the failing `.daw-work/review-block-N.md` **before** you
+   dispatch the implementer again: that write is what counts the round, and with `models.roles` set
+   the count decides the model the next attempt starts on. DAW sets that model on the call; you never
+   choose or name one. The rounds are counted, not remembered: each content of
    `.daw-work/review-block-N.md` whose `verifier:` or `arch:` verdict is a failure is one round in
    the ticket's journal, and at `limits.review-rounds` (3 unless the config lowers it) the hook
    parks the ticket with `review-limit`, naming the block. Every forward transition then waits for

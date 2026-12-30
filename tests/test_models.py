@@ -24,6 +24,7 @@ GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
 FAKE = os.path.join(ROOT, "tests", "fixtures", "fake_tool.py")
 TICKET = "FEAT-007"
 BRANCH = "feat/FEAT-007-product-catalog"
+PHASES = ("IDLE", "CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT")
 STATE = "daw/tickets/FEAT-007/state.json"
 JOURNAL = "daw/tickets/FEAT-007/journal.jsonl"
 
@@ -85,16 +86,17 @@ def config(repo, text):
 
 
 def ticket(repo, phase="CODE"):
-    """FEAT-007 in `phase` on its branch, the way its transitions leave it:
-    the gates are not what these tests are about."""
-    git(repo, "checkout", "-q", "-b", BRANCH)
+    """FEAT-007 in `phase`, with the arrows that lead there and no gate of
+    theirs: the gates are not what these tests are about."""
     path = repo / STATE
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    way = PHASES[:PHASES.index(phase) + 1]
     path.write_text(json.dumps({
         "phase": phase, "ticket": TICKET, "tier": "FEATURE", "title": "the ticket",
-        "autonomy": "autopilot", "gates": {},
-        "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE", "to": phase,
-                     "action": "moved for the test", "ticket": TICKET, "tier": "FEATURE"}],
+        "what": "openspec", "gates": {}, "history": [{
+            "timestamp": "2026-01-01T00:00:0%dZ" % n, "from": src, "to": dst,
+            "action": "moved for the test", "ticket": TICKET, "tier": "FEATURE"}
+            for n, (src, dst) in enumerate(zip(way, way[1:]))],
     }, indent=2) + "\n")
 
 
@@ -111,6 +113,7 @@ def project(tmp_path, org=ORG, phase="CODE", install=False):
         assert r.returncode == 0, r.stdout + r.stderr
     if org is not None:
         config(repo, org)
+    git(repo, "checkout", "-q", "-b", BRANCH)
     ticket(repo, phase)
     return repo
 
@@ -256,3 +259,162 @@ def test_c1_without_a_tool_the_gate_records_what_it_always_did(tmp_path, home):
     repo = project(tmp_path)
     assert gate(repo, tool=None, subagent_type="daw-implementer", prompt="x") is None
     assert set(subagents(repo)[-1]) == {"record", "name", "event", "at"}
+
+
+# ── C2: a block that failed twice gets the next size at its third attempt ────
+
+def test_c2_the_third_attempt_of_a_block_uses_the_medium_model(tmp_path, home):
+    user_config(home)
+    repo = project(tmp_path, install=True)
+    review = ".daw-work/review-block-1.md="
+    session(tmp_path, repo, FAKE_TOOL_AGENT="daw-implementer")
+    for said in ("verifier: FAIL the test never failed first", "verifier: FAIL still missing"):
+        # The post hook judges the whole state, and CODE's needs the receipts
+        # of every gate: the review is written while the state is one it takes.
+        ticket(repo, "DEFINE")
+        session(tmp_path, repo, FAKE_TOOL_HOOKED_WRITE=review + said)
+        ticket(repo, "CODE")
+        session(tmp_path, repo, FAKE_TOOL_AGENT="daw-implementer")
+    assert [g["input"]["model"] for g in started(tmp_path)] == ["haiku", "haiku", "sonnet"]
+    keys = ("size", "model", "block", "attempt", "escalated_from")
+    assert [tuple(r.get(k) for k in keys) for r in subagents(repo)] == [
+        ("small", "haiku", 1, 1, None), ("small", "haiku", 1, 2, None),
+        ("medium", "sonnet", 1, 3, "small")]
+
+
+def fail(repo, times, block=1, outcome="failed"):
+    import daw_park
+    for _ in range(times):
+        daw_park.record_attempt(str(repo), TICKET, "review", "block %d" % block, outcome)
+
+
+def chosen(repo, agent="daw-implementer"):
+    """(size, escalated_from, attempt) of the next dispatch of `agent`."""
+    gate(repo, subagent_type=agent, prompt="x")
+    last = subagents(repo)[-1]
+    return last["size"], last.get("escalated_from"), last.get("attempt")
+
+
+def ladder(size="small", escalate="[medium, large]", after="      after: 2\n"):
+    return ("version: 2\nmodels:\n  roles:\n    implement:\n      size: %s\n"
+            "      escalate: %s\n%s" % (size, escalate, after))
+
+
+def test_c2_the_ladder_climbs_a_step_each_after_failures_and_stops_at_its_last(tmp_path, home):
+    user_config(home)
+    repo = project(tmp_path, org=ladder())
+    assert chosen(repo) == ("small", None, 1)
+    fail(repo, 1)
+    assert chosen(repo) == ("small", None, 2)
+    fail(repo, 1, outcome="complete")          # a round that passed is no failure
+    assert chosen(repo) == ("small", None, 2)
+    fail(repo, 1)
+    assert chosen(repo) == ("medium", "small", 3)
+    fail(repo, 2)
+    assert chosen(repo) == ("large", "medium", 5)
+    fail(repo, 4)
+    assert chosen(repo) == ("large", "medium", 9)
+
+
+@pytest.mark.parametrize("org,want", [
+    (ladder(after=""), "medium"),                        # 2 when unset
+    (ladder(after="      after: 1\n"), "large"),
+    (ladder(after="      after: 3\n"), "small"),
+    (ladder(escalate="[large, medium]"), "medium"),      # from the smallest up
+    (ladder(size="medium", escalate="[small, medium, large]"), "large"),
+    (ladder(size="large", escalate="[medium]"), "large"),  # a climb never goes down
+    (ladder(escalate="[]"), "small"),
+])
+def test_c2_after_two_failures_the_size_is_the_next_larger_one(tmp_path, home, org, want):
+    user_config(home)
+    repo = project(tmp_path, org=org)
+    fail(repo, 2)
+    assert chosen(repo)[0] == want
+
+
+def test_c2_the_ladder_is_the_blocks_and_only_in_code(tmp_path, home):
+    import daw_park
+    user_config(home)
+    repo = project(tmp_path)
+    fail(repo, 2, block=2)                      # another block's failures
+    assert chosen(repo) == ("small", None, 1)
+    fail(repo, 2)
+    assert chosen(repo)[0] == "medium"
+    # An unpark of `review-limit` starts the ladder again with its counter.
+    daw_park._append(str(repo), TICKET, {"record": "answer", "ticket": TICKET,
+                                         "reason": "review-limit", "at": "2026-01-01T00:00:00Z"})
+    assert chosen(repo) == ("small", None, 1)
+    fail(repo, 2)
+    st = json.loads((repo / STATE).read_text())
+    (repo / STATE).write_text(json.dumps(dict(st, phase="PLAN")))
+    assert chosen(repo) == ("small", None, None)
+
+
+def test_c2_the_code_rules_write_the_failed_review_before_the_next_dispatch():
+    """The review's file is what counts the round, so it comes first."""
+    with open(os.path.join(ROOT, "daw", "rules", "code.instructions.md"), encoding="utf-8") as fh:
+        text = " ".join(fh.read().split())
+    assert "write the failing `.daw-work/review-block-N.md` **before** you dispatch the " \
+           "implementer again" in text, "code.instructions.md no longer says the order"
+
+
+# A headless run's own session gets its phase's role, and each attempt says so.
+
+def run(tmp_path, repo, tool="claude", **fake):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the ticket")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main", BRANCH)
+    env = dict(os.environ, FAKE_TOOL_LOG=str(tmp_path / "log"))
+    env["PATH"] = str(fake_tool(tmp_path, tool)) + os.pathsep + env["PATH"]
+    env.update(fake)
+    r = subprocess.run([sys.executable, DAW, "run", TICKET, "--tool", tool, "--repo", str(repo)],
+                       capture_output=True, text=True, cwd=str(repo), env=env, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = json.loads((tmp_path / "log" / "argv.json").read_text())
+    recs = [json.loads(l) for l in (repo / JOURNAL).read_text().splitlines() if l.strip()]
+    return argv, [x for x in recs if x.get("record") == "attempt" and x.get("scope") == "run"][-1]
+
+
+PLANNED = "version: 2\nmodels:\n  roles:\n    plan:\n      size: large\n"
+
+
+def test_c2_a_headless_run_starts_on_its_phases_model_and_its_attempt_says_so(tmp_path, home):
+    # The tool's own flag takes a full model ID, which a subagent's input does not.
+    user_config(home, USER.replace("opus", "claude-opus-5-5[1m]"))
+    repo = project(tmp_path, org=PLANNED, phase="PLAN")
+    argv, attempt = run(tmp_path, repo)
+    assert argv[argv.index("--model") + 1] == "claude-opus-5-5[1m]", argv
+    want = {"role": "plan", "size": "large", "model": "claude-opus-5-5[1m]"}
+    assert {k: attempt.get(k) for k in want} == want and "why" not in attempt, attempt
+
+
+@pytest.mark.parametrize("phase,org,user,why", [
+    # On Claude Code the implementer has its own model: the session that
+    # coordinates CODE keeps the tool's.
+    ("CODE", ORG, USER, "coordinates CODE"),
+    ("CLOSEOUT", ORG, USER, "CLOSEOUT has no role"),
+    ("PLAN", ORG, USER, "no size for `plan`"),
+    ("PLAN", PLANNED, USER.replace("opus", '"--yolo"'), "is not a model name"),
+])
+def test_c2_a_run_with_no_model_of_its_own_starts_as_the_tool_does(
+        tmp_path, home, phase, org, user, why):
+    user_config(home, user)
+    repo = project(tmp_path, org=org, phase=phase)
+    argv, attempt = run(tmp_path, repo)
+    assert "--model" not in argv and "--yolo" not in argv, argv
+    assert attempt["model"] == "inherit" and why in attempt["why"], attempt
+
+
+def test_c2_code_on_a_tool_with_no_model_per_subagent_climbs_with_its_run(tmp_path, home):
+    user_config(home, "version: 2\nmodels:\n  sizes:\n    opencode:\n"
+                      "      small: openai/mini\n      medium: openai/mid\n")
+    repo = project(tmp_path)
+    fail(repo, 2)
+    argv, attempt = run(tmp_path, repo, tool="opencode")
+    assert argv[argv.index("-m") + 1] == "openai/mid", argv
+    want = {"role": "implement", "size": "medium", "model": "openai/mid",
+            "escalated_from": "small", "block": 1}
+    assert {k: attempt.get(k) for k in want} == want, attempt
