@@ -276,6 +276,369 @@
           "x-daw-allowed-in": "tools"
         }
       }
+    },
+    "models": {
+      "description": "Which model each role runs on (#115, docs/INSTALL.md). `roles`, the organization's: the size each role gets and how it climbs. `sizes`, the person's: the model each size is on their tool. A role with no size, or a size with no model, keeps the session's model, and the journal says so.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "own",
+      "properties": {
+        "roles": {
+          "description": "The size of each role: `small`, `medium` or `large`, never a model's name.",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "own",
+          "properties": {
+            "define": {
+              "description": "DEFINE's own session, in a headless run (`daw run`).",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            },
+            "plan": {
+              "description": "PLAN's own session, in a headless run (`daw run`).",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            },
+            "implement": {
+              "description": "The implementer subagent; on a tool that cannot choose a model per subagent, CODE's own session in a headless run.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            },
+            "review": {
+              "description": "The module verifier in CODE: the block's review against its spec.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            },
+            "audit": {
+              "description": "The auditors: architecture, security and the impact scan of PLAN.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            },
+            "verify": {
+              "description": "The module verifier outside CODE, and VERIFY's own session in a headless run.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "size": {
+                  "description": "The size this role gets; unset, the role keeps the session's model.",
+                  "enum": ["small", "medium", "large"],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "escalate": {
+                  "description": "The larger sizes the role climbs to after failed review rounds of a block, in CODE: one step for each `after` failures, from the smallest up. A repository may only drop some.",
+                  "type": "array",
+                  "items": {"enum": ["small", "medium", "large"]},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "subset"
+                },
+                "after": {
+                  "description": "How many failed review rounds of a block move the role one step up `escalate` (2 when unset). A repository may only lower it.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "lower"
+                }
+              }
+            }
+          }
+        },
+        "sizes": {
+          "description": "The model each size is, for each adapter. Only you set it, in `~/.daw/config.yml`: the names you write are recorded in the ticket's journal.",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["user"],
+          "x-daw-merge": "own",
+          "properties": {
+            "claude": {
+              "description": "Claude Code.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            },
+            "codex": {
+              "description": "OpenAI Codex CLI.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            },
+            "copilot": {
+              "description": "GitHub Copilot CLI.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            },
+            "cursor": {
+              "description": "Cursor.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            },
+            "gemini": {
+              "description": "Google Gemini CLI.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            },
+            "opencode": {
+              "description": "OpenCode.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["user"],
+              "x-daw-merge": "own",
+              "properties": {
+                "small": {
+                  "description": "The model a `small` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "medium": {
+                  "description": "The model a `medium` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                },
+                "large": {
+                  "description": "The model a `large` role runs on, as this tool names it.",
+                  "type": "string",
+                  "x-daw-levels": ["user"],
+                  "x-daw-merge": "own"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

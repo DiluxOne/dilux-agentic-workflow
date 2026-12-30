@@ -27,9 +27,20 @@ with `DAW_RUN_TICKET` and `DAW_RUN_PHASE` set:
   only when nothing has parked it: the gates are not what it fakes.
 - `FAKE_TOOL_TOUCH_STOP=1`: it creates `.daw-stop` in the checkout, then
   sleeps (`FAKE_TOOL_SLEEP`, 60 seconds by default) until it is stopped.
+
+For the model per role (#115), in a project with DAW installed for Claude Code:
+
+- `FAKE_TOOL_HOOKED_WRITE=<path>=<text>`: it writes that text to that file as
+  its `Write` tool, and runs the project's `PostToolUse` hooks on it.
+- `FAKE_TOOL_AGENT=<name>`: it starts that subagent as its `Agent` tool: it
+  runs the project's own `PreToolUse` hooks, applies the `updatedInput` they
+  print, appends `{asked, said, input}` to `agents.jsonl` (the call, what the
+  hooks printed and the input the subagent starts with), and then runs the
+  `PostToolUse` hooks, naming `FAKE_TOOL_RESOLVED` as the model that ran.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -81,6 +92,42 @@ DAW = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
                    "daw", "scripts", "daw.py")
 
 
+def project_hooks(event, tool, tool_input, **more):
+    """What the project's hooks on `event` print for this call of `tool`: the
+    commands of `.claude/settings.json` whose matcher takes it, each run with
+    the event on its standard input, as Claude Code runs them."""
+    with open(os.path.join(".claude", "settings.json"), encoding="utf-8") as fh:
+        blocks = json.load(fh)["hooks"].get(event, [])
+    envelope = json.dumps(dict({"hook_event_name": event, "cwd": os.getcwd(),
+                                "tool_name": tool, "tool_input": tool_input}, **more))
+    said = []
+    for block in blocks:
+        if not re.fullmatch(block.get("matcher") or ".*", tool):
+            continue
+        for hook in block["hooks"]:
+            r = subprocess.run(["bash", "-c", hook["command"]], input=envelope, text=True,
+                               capture_output=True,
+                               env=dict(os.environ, CLAUDE_PROJECT_DIR=os.getcwd()))
+            if r.returncode:
+                sys.exit("the fake tool's %s hook refused %s: %s" % (event, tool, r.stderr))
+            said.append(r.stdout)
+    return "".join(said)
+
+
+def start_agent(name):
+    asked = {"description": "the block", "prompt": "line one\nl\u00ednea dos \u2705",
+             "subagent_type": name}
+    said = project_hooks("PreToolUse", "Agent", asked)
+    given = json.loads(said) if said.strip() else {}
+    started = (given.get("hookSpecificOutput") or {}).get("updatedInput", asked)
+    with open(os.path.join(os.environ["FAKE_TOOL_LOG"], "agents.jsonl"), "a",
+              encoding="utf-8") as fh:
+        fh.write(json.dumps({"asked": asked, "said": said, "input": started}) + "\n")
+    project_hooks("PostToolUse", "Agent", started,
+                  tool_response={"status": "completed",
+                                 "resolvedModel": os.environ.get("FAKE_TOOL_RESOLVED")})
+
+
 def run_actions():
     """What `daw run`'s tests ask of it (#112), in the checkout it runs in."""
     ticket = os.environ.get("DAW_RUN_TICKET")
@@ -91,6 +138,15 @@ def run_actions():
         path, _, text = os.environ["FAKE_TOOL_WRITE"].partition("=")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text + "\n")
+    if os.environ.get("FAKE_TOOL_HOOKED_WRITE"):
+        path, _, text = os.environ["FAKE_TOOL_HOOKED_WRITE"].partition("=")
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        project_hooks("PostToolUse", "Write", {"file_path": os.path.abspath(path),
+                                               "content": text + "\n"})
+    if os.environ.get("FAKE_TOOL_AGENT"):
+        start_agent(os.environ["FAKE_TOOL_AGENT"])
     if os.environ.get("FAKE_TOOL_PARK") and ticket:
         subprocess.run([sys.executable, DAW, "park", ticket, "--approval",
                         os.environ["FAKE_TOOL_PARK"], "--repo", "."], check=True,

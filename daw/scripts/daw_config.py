@@ -657,6 +657,17 @@ def user_config():
     return os.path.join(os.path.expanduser("~"), CONFIG)
 
 
+def user_sizes(adapter):
+    """`models.sizes.<adapter>` of the live user file, `{size: model}` (#115).
+
+    Read from `~/.daw/config.yml` itself and never from a ticket's record,
+    which is committed and holds the file of whoever classified it. Raises
+    `Invalid` when the file is there and cannot be read."""
+    path = user_config()
+    data = _level_file(path, path) or {}
+    return ((data.get("models") or {}).get("sizes") or {}).get(adapter) or {}
+
+
 def level_texts(repo, workspace=None, organization=None):
     """`[(level, label, text)]` of every file that applies to `repo`, highest
     first, the text None where a level has no file.

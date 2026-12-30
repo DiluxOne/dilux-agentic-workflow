@@ -64,9 +64,9 @@ def _adapters_dirs(here=HERE):
     return [own, os.path.join(os.path.dirname(method), "adapters")]
 
 
-def load_profile(tool, adapters=None):
-    """The `headless` profile of `tool`'s `adapter.json`, with its `label`
-    added; None when the tool has no adapter or no profile."""
+def load_recipe(tool, adapters=None):
+    """`tool`'s `adapter.json`, from the method's own adapters; None when the
+    tool has none. `load_profile` and `daw_models` (#115) read it from here."""
     if not isinstance(tool, str) or not tool or "/" in tool or "\\" in tool or ".." in tool:
         return None
     for base in ([adapters] if adapters else _adapters_dirs()):
@@ -76,11 +76,16 @@ def load_profile(tool, adapters=None):
                 recipe = json.load(fh)
         except (OSError, ValueError):
             continue
-        prof = recipe.get("headless") if isinstance(recipe, dict) else None
-        if not isinstance(prof, dict):
-            return None
-        return dict(prof, label=recipe.get("label") or tool)
+        return recipe if isinstance(recipe, dict) else None
     return None
+
+
+def load_profile(tool, adapters=None):
+    """The `headless` profile of `tool`'s `adapter.json`, with its `label`
+    added; None when the tool has no adapter or no profile."""
+    recipe = load_recipe(tool, adapters) or {}
+    prof = recipe.get("headless")
+    return dict(prof, label=recipe.get("label") or tool) if isinstance(prof, dict) else None
 
 
 def refuse_reason(tool, profile):

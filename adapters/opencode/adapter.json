@@ -51,6 +51,10 @@
     "model": false
   },
   "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No end-of-turn event is wired, so human wait runs from the last post hook (it overstates the wait by the final reply); tool.execute.before/after on its task tool time subagents; no hook input names the model.",
+  "models": {
+    "subagent": false
+  },
+  "_models_note": "OpenCode resolves a subagent's model through its own config (opencode.json, agents._model_note) and no model argument of its `task` tool has been driven, so the plugin sets none: it journals `inherit` with the reason. A headless run still gets its role's model through `headless.model_arg`.",
   "headless": {
     "argv": [
       "opencode",

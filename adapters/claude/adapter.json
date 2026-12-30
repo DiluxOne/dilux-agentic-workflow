@@ -44,6 +44,19 @@
     "model": true
   },
   "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). Stop ends the turn, UserPromptSubmit starts the next, PreToolUse/PostToolUse on Agent|Task time subagents, SessionStart's input names the model.",
+  "models": {
+    "subagent": {
+      "via": "updatedInput",
+      "field": "model",
+      "values": [
+        "haiku",
+        "sonnet",
+        "opus",
+        "fable"
+      ]
+    }
+  },
+  "_models_note": "The PreToolUse hook on Agent|Task prints `updatedInput`: the call's own input with `model` set, which comes before the agent file's `model: inherit`. That input takes an alias and not a full model ID, so `values` are the aliases. At run time and not at install time: .claude/agents/ is committed, so a model written there would be one person's for the whole team; a plugin install writes no agent file; and a file cannot change between two attempts. https://docs.claude.com/en/docs/claude-code/sub-agents",
   "headless": {
     "argv": [
       "claude",

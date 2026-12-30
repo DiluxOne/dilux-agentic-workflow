@@ -45,6 +45,10 @@
     "model": false
   },
   "_measures_note": "What `daw report` can measure on this tool (docs/MEASURING.md). No user-prompt, end-of-turn or subagent event is wired for this tool yet (its hook documentation was not confirmed for them), so these are reported as not measured, never as zero.",
+  "models": {
+    "subagent": false
+  },
+  "_models_note": "Gemini's agent files take a `model`, but they are files of the repository and no hook this adapter wires sees the call, so DAW cannot set one per call or per attempt. A headless run still gets its role's model through `headless.model_arg`.",
   "headless": {
     "argv": [
       "gemini"

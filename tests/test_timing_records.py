@@ -522,7 +522,7 @@ GUARDED = [
     ("daw/scripts/daw_receipt.py", 'record["at"] = at'),
     ("daw/scripts/transition.py", '"by": _author()}'),
     ("daw/scripts/transition.py", '"by": _author()}'),
-    ("daw/scripts/hook-gate.py", "record_subagent(args.state, args.dialect, args.event, raw)"),
+    ("daw/scripts/hook-gate.py", "record_subagent(args.state, args.dialect, args.event, raw, args.tool)"),
     ("daw/scripts/hook-gate.py", "record_turn(args.repo, args.state)"),
     ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "stop")'),
     ("daw/scripts/hook-gate.py", 'mark_activity(args.repo, "last-tool")'),

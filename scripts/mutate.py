@@ -4620,14 +4620,13 @@ MUTATIONS = [
           last=True)),
     ("the subagent hook refuses the call it was only meant to time",
      edit("daw/scripts/hook-gate.py",
-          "        record_subagent(args.state, args.dialect, args.event, raw)\n"
-          "        allow(args.dialect)",
-          "        record_subagent(args.state, args.dialect, args.event, raw)\n"
-          '        deny(args.dialect, "DAW: subagents are not allowed here")')),
+          "        output = record_subagent(args.state, args.dialect, args.event, raw, args.tool)\n",
+          "        output = record_subagent(args.state, args.dialect, args.event, raw, args.tool)\n"
+          '        deny(args.dialect, "DAW: subagents are not allowed here")\n')),
     ("the subagent hook stops journaling the run",
      edit("daw/scripts/hook-gate.py",
-          "        record_subagent(args.state, args.dialect, args.event, raw)",
-          "        pass")),
+          "        output = record_subagent(args.state, args.dialect, args.event, raw, args.tool)",
+          "        output = None")),
     ("the person's prompt stops writing the turn record, so human wait is never measured",
      edit("daw/scripts/hook-gate.py",
           "        record_turn(args.repo, args.state)",
