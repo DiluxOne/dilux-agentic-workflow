@@ -112,6 +112,11 @@ A ticket's ID comes from `daw new` (`daw/scripts/daw_tickets.py`), which pushes 
 edge out of CLASSIFY is refused for an ID with no record. The record, the branch and its protection
 are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
 
+Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
+`transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read
+and written in `daw_tickets.py`, the forge is asked in `forge.py`, and what counts as a forward edge
+is `forward_edges` in `validate-transition.py`, shared with the refusal of a parked ticket.
+
 ## Hooks
 
 Wired in `.claude/settings.json` with `${CLAUDE_PROJECT_DIR}/.claude/hooks/...` paths.
