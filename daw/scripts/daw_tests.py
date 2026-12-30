@@ -323,10 +323,11 @@ def argv_for(local, ids=None):
     return argv
 
 
-def run(root, local, ids=None):
+def run(root, local, ids=None, should_stop=None):
     """One run: `{argv, exit_code, duration_s, output}` or, when the command
     cannot start, `{argv, skipped: reason}`. A timeout is a failure, and
-    never a red one: `red` refuses it."""
+    never a red one: `red` refuses it. `should_stop` (#118), asked twice a
+    second, ends it as a timeout does, with its reason."""
     argv = argv_for(local, ids)
     limit = int(local.get("timeout-minutes") or 10) * 60
     start = time.monotonic()
@@ -340,12 +341,19 @@ def run(root, local, ids=None):
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         return {"argv": argv, "skipped": "`%s` could not start: %s"
                 % (argv[0], exc.strerror or type(exc).__name__)}
-    try:
-        stdout, stderr = proc.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
+    while True:
+        left = start + limit - time.monotonic()
+        try:
+            stdout, stderr = proc.communicate(timeout=max(0.01, min(left, 0.5) if should_stop
+                                                          else left))
+            break
+        except subprocess.TimeoutExpired:
+            why = should_stop() if should_stop else None
+            if not why and time.monotonic() < start + limit:
+                continue
         _kill(proc)
         return {"argv": argv, "exit_code": None, "duration_s": round(time.monotonic() - start, 3),
-                "output": "timed out after %d minute(s)" % (limit // 60), "timeout": True}
+                "output": why or "timed out after %d minute(s)" % (limit // 60), "timeout": True}
     out = (stdout or b"").decode("utf-8", "replace") + (stderr or b"").decode("utf-8", "replace")
     if proc.returncode in NOT_STARTED:
         return {"argv": argv, "skipped": "`%s` exited %d: the command could not start (%s)"
@@ -520,32 +528,45 @@ def red(root, number):
     return 0
 
 
-def green(root, number):
-    root, local, ticket, block = _context(root, number)
-    paths = local.get("paths") or []
-    selected = selection(root, block, local)
-    stages, started = [], time.time()
-    for label, ids in (("the block's tests", selected), ("the whole suite", None)):
-        started = time.time()
-        got = run(root, local, ids)
-        if "skipped" in got:
-            return _skip(root, ticket, "green", number, local, selected, got["skipped"])
-        if got["exit_code"] != 0:
-            raise Refused("Block %s: %s failed (%s):\n%s" % (
-                number, label, "timed out" if got.get("timeout") else
-                "exit %s" % got["exit_code"], _tail(got["output"])))
-        stages.append({"argv": got["argv"], "exit_code": got["exit_code"],
-                       "duration_s": got["duration_s"]})
-    digests = {}
+class Failed(Refused):
+    """Tests that had to pass and did not. `number` is the block whose own
+    tests they are, None when they are the whole suite's."""
+
+    def __init__(self, who, label, got):
+        super().__init__("%s: %s failed (%s):\n%s" % (
+            who, label, "timed out" if got.get("timeout") else
+            "exit %s" % got["exit_code"], _tail(got["output"])))
+        self.number = None
+
+
+class Skipped(Exception):
+    """The command could not start; the reason."""
+
+
+def passes(root, local, who, label, ids, should_stop=None):
+    """One of green's runs, as the receipt keeps it; raises Failed or Skipped."""
+    got = run(root, local, ids, should_stop)
+    if "skipped" in got:
+        raise Skipped(got["skipped"])
+    if got["exit_code"] != 0:
+        raise Failed(who, label, got)
+    return {"argv": got["argv"], "exit_code": got["exit_code"], "duration_s": got["duration_s"]}
+
+
+def _green_receipts(root, ticket, local, ran, full, started, say=print):
+    """The green receipt of each block of `ran`, `[(number, selection, its own
+    run)]`, all from the one run of the whole suite, `full`, begun at `started`."""
+    paths, digests = local.get("paths") or [], {}
     for b in read_blocks(root, ticket):
         for rel in production_files(b, paths):
             digests[rel] = file_digest(root, rel)
-    body = {"block": number, "command": local["command"], "selection": selected,
-            "block_run": stages[0], "full_run": stages[1], "production": digests,
-            "at": daw_receipt.now_iso(), "result": "green"}
-    where = write_receipt(root, ticket, receipt_name("green", number), body)
-    print("daw test green %s: the block's tests and the whole suite pass. Receipt: %s"
-          % (number, where))
+    for number, selected, own in ran:
+        body = {"block": number, "command": local["command"], "selection": selected,
+                "block_run": own, "full_run": full, "production": digests,
+                "at": daw_receipt.now_iso(), "result": "green"}
+        where = write_receipt(root, ticket, receipt_name("green", number), body)
+        say("daw test green %s: the block's tests and the whole suite pass. Receipt: %s"
+            % (number, where))
     try:
         cov = settings_coverage(root)
     except daw_config.Invalid:
@@ -553,11 +574,45 @@ def green(root, number):
     if cov is not None:
         # #155: the whole suite's run wrote the report; read it now.
         import daw_coverage
-        print("daw test green %s: %s. Receipt: %s" % (
-            number, daw_coverage.record(root, ticket, local, cov, started),
+        say("daw test green %s: %s. Receipt: %s" % (
+            ", ".join(str(number) for number, _, _ in ran),
+            daw_coverage.record(root, ticket, local, cov, started),
             os.path.relpath(os.path.join(daw_receipt.location(root, ticket)[0],
                                          daw_coverage.RECEIPT), root).replace(os.sep, "/")))
+
+
+def green(root, number):
+    root, local, ticket, block = _context(root, number)
+    selected = selection(root, block, local)
+    stages, started = [], time.time()
+    try:
+        for label, ids in (("the block's tests", selected), ("the whole suite", None)):
+            started = time.time()
+            stages.append(passes(root, local, "Block %d" % number, label, ids))
+    except Skipped as why:
+        return _skip(root, ticket, "green", number, local, selected, str(why))
+    _green_receipts(root, ticket, local, [(number, selected, stages[0])], stages[1], started)
     return 0
+
+
+def green_all(root, ticket, local, should_stop=None, say=print):
+    """Every block's own tests, then the whole suite once, and the green
+    receipts of them all from it (#118): the final check of the blocks CODE
+    ran at once. Raises Failed (its `number` is the first block whose own
+    tests fail, None when only the whole suite does) or Skipped."""
+    ran = []
+    for block in read_blocks(root, ticket):
+        number, selected = block["number"], selection(root, block, local)
+        try:
+            ran.append((number, selected,
+                        passes(root, local, "Block %d" % number, "the block's tests", selected,
+                               should_stop)))
+        except Failed as why:
+            why.number = number
+            raise
+    started = time.time()
+    full = passes(root, local, "All the blocks", "the whole suite", None, should_stop)
+    _green_receipts(root, ticket, local, ran, full, started, say)
 
 
 def main_test(kind, number, repo):

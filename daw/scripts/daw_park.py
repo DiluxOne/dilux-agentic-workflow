@@ -679,18 +679,26 @@ def record_reviews(root, ticket, err=None):
         if (key, digest) in seen:
             continue                     # the same content again is not a new round
         line = review_failed(raw.decode("utf-8", "replace"))
-        record_attempt(root, ticket, "review", key, "failed" if line else "complete",
-                       line or "", digest=digest)
+        parked = record_round(root, ticket, number, line, digest=digest, err=err) or parked
         seen.add((key, digest))
-        if not line or parked:
-            continue
-        limit = limits(root)["review-rounds"]
-        if failures(root, ticket, "review", key) >= limit \
-                and not _currently_parked(root, ticket):
-            parked = _park_quietly(root, ticket, "review-limit",
-                                   "block %s failed its review %d rounds: %s"
-                                   % (number, limit, line), err)
     return parked
+
+
+def record_round(root, ticket, number, line, digest=None, err=None):
+    """One round of block `number`: a `review` attempt, failed when `line` says
+    why. At `limits.review-rounds` failures of the block the ticket is parked
+    with `review-limit`. The reason it parked with, or None. `digest` is the
+    review file's sha256, so the post hook does not count that file again."""
+    key = "block %s" % number
+    record_attempt(root, ticket, "review", key, "failed" if line else "complete", line or "",
+                   **({"digest": digest} if digest else {}))
+    if not line:
+        return None
+    limit = limits(root)["review-rounds"]
+    if failures(root, ticket, "review", key) < limit or _currently_parked(root, ticket):
+        return None
+    return _park_quietly(root, ticket, "review-limit", "block %s failed its review %d rounds: %s"
+                         % (number, limit, line), err or sys.stderr)
 
 
 def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=None,
@@ -717,12 +725,9 @@ def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=No
                    phase_before=phase_before, phase_after=phase_after,
                    **{k: v for k, v in (chosen or {}).items() if k in CHOSEN})
     reason, why = RUN_PARKS.get(outcome), "the run ended %s (%s)" % (outcome, detail)
-    minutes = limits(root)["ticket-minutes"]
-    spent = run_seconds(root, ticket)
-    if spent >= minutes * 60:
-        reason = "time-limit"
-        why = ("its runs took %d minutes, at or over the limit of %d (the last ended %s)"
-               % (spent // 60, minutes, outcome))
+    over = _over_time(root, ticket, outcome)
+    if over:
+        reason, why = "time-limit", over
     if reason and not _currently_parked(root, ticket):
         parked = _park_quietly(root, ticket, reason, why, err)
     else:
@@ -733,6 +738,34 @@ def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=No
         except Refused as why_not:
             print("daw: the run's record of %s stays local: %s" % (ticket, why_not), file=err)
     return {"outcome": outcome, "parked": parked}
+
+
+def _over_time(root, ticket, outcome):
+    """Why the ticket's runs are at `limits.ticket-minutes`, or None."""
+    minutes = limits(root)["ticket-minutes"]
+    spent = run_seconds(root, ticket)
+    if spent < minutes * 60:
+        return None
+    return ("its runs took %d minutes, at or over the limit of %d (the last ended %s)"
+            % (spent // 60, minutes, outcome))
+
+
+def record_block_run(root, ticket, block, outcome, seconds, chosen=None, err=None):
+    """The end of one run of a block (#118): a `run` attempt, whose seconds
+    count towards `limits.ticket-minutes` like any other's and may park
+    `time-limit`. A block's run moves no phase, so ending with none moved is
+    `complete`; what a failed one means is the scheduler's to say. The reason
+    it parked with, or None."""
+    outcome = "complete" if outcome == "no_progress" else outcome
+    seconds = max(0, int(seconds))
+    record_attempt(root, ticket, "run", ticket, outcome, "block %d, %s, in %ds"
+                   % (block, (chosen or {}).get("role") or "run", seconds), seconds=seconds,
+                   phase_before="CODE", phase_after="CODE",
+                   **dict({k: v for k, v in (chosen or {}).items() if k in CHOSEN}, block=block))
+    over = _over_time(root, ticket, outcome)
+    if over is None or _currently_parked(root, ticket):
+        return None
+    return _park_quietly(root, ticket, "time-limit", over, err or sys.stderr)
 
 
 # ── The validators' side ─────────────────────────────────────────────────────

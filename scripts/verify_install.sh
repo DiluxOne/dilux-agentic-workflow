@@ -224,7 +224,7 @@ settle_units() {
 
 # ── parts: begin ──
 # The two checks that outgrew a shard run in parts, each part a unit of its own
-# (#173): `tests/` in five (#108), its files assigned by `suite_shards.py` from what
+# (#173): `tests/` in six (#108, #118), its files assigned by `suite_shards.py` from what
 # each one costs (nobody lists them, so a new file is in a part the moment it
 # exists), and the suite's own guards in three. What each part ran goes into
 # the report, and `suite_shards.py --cover` proves every file and every guard
@@ -10863,24 +10863,28 @@ PYEOF
 # is the only thing that catches a state written with sed or jq.
 fi
 if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 5"
-suite_tests 1/5
+section "The fast layer over the enforcement core, part 1 of 6"
+suite_tests 1/6
 fi
 if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 5"
-suite_tests 2/5
+section "The fast layer over the enforcement core, part 2 of 6"
+suite_tests 2/6
 fi
 if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 5"
-suite_tests 3/5
+section "The fast layer over the enforcement core, part 3 of 6"
+suite_tests 3/6
 fi
 if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 5"
-suite_tests 4/5
+section "The fast layer over the enforcement core, part 4 of 6"
+suite_tests 4/6
 fi
 if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 5"
-suite_tests 5/5
+section "The fast layer over the enforcement core, part 5 of 6"
+suite_tests 5/6
+fi
+if unit tests-6; then
+section "The fast layer over the enforcement core, part 6 of 6"
+suite_tests 6/6
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"

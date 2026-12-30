@@ -527,7 +527,7 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
   repeated still refused): the suite runs them in its own order, not the plan's.
 - **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
-  … `tests-5` (a fifth since #108): `suite_shards.py --tests I/5` computes each part's files from every file pytest
+  … `tests-6` (a fifth since #108, a sixth since #118): `suite_shards.py --tests I/6` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
   exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
   `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts

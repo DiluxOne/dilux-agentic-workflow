@@ -75,6 +75,12 @@ PROMPT = (
     "When a step needs a person's approval (the next arrow, a commit, a merge), ask for it "
     "with `daw park {ticket} --approval arrow|commit|merge` and stop: nobody answers you here.\n"
 )
+# Added to CODE's prompt once its blocks ran on their own (`daw_blocks`, #118).
+BLOCKS_DONE = (
+    "The blocks of the spec are implemented, reviewed and integrated on this branch already, one "
+    "commit each. Implement none of them: do the phase's closeout. Each block's report is in "
+    ".daw-work/blocks/{ticket}/block-<N>-report.md: record from them the assumptions the rules "
+    "ask for.\n")
 
 
 class Refused(Exception):
@@ -115,12 +121,17 @@ def resolve_tool(root, tool=None):
 
 # ── The prompt ───────────────────────────────────────────────────────────────
 
-def rules_path(wt, phase):
-    """The rule file of `phase`, relative to the checkout when the method is in
-    it (`.daw/rules/…`), else where the method is."""
-    path = os.path.join(os.path.dirname(_HERE), "rules", "%s.instructions.md" % phase.lower())
+def method_path(wt, *parts):
+    """A file of the method, relative to the checkout when the method is in it
+    (`.daw/…`), else where the method is."""
+    path = os.path.join(os.path.dirname(_HERE), *parts)
     rel = os.path.relpath(path, wt)
     return path if rel.startswith("..") else rel.replace(os.sep, "/")
+
+
+def rules_path(wt, phase):
+    """The rule file of `phase` (`method_path`)."""
+    return method_path(wt, "rules", "%s.instructions.md" % phase.lower())
 
 
 def build_prompt(wt, ticket, phase):
@@ -200,7 +211,8 @@ def _variables(text):
 
 
 def write_log(wt, ticket, n, output, env):
-    """The run's output, redacted, in `.daw-work/runs/<ID>-<n>.log`. The
+    """The run's output, redacted, in `.daw-work/runs/<ID>-<n>.log` (`n` is a
+    number, or a block's attempt and role, #118). The
     streams that held a credential, with the variables named."""
     leaked = []
     parts = []
@@ -209,7 +221,7 @@ def write_log(wt, ticket, n, output, env):
         if replaced:
             leaked.append((stream, _variables(text)))
         parts.append("── %s ──\n%s" % (stream, text))
-    path = os.path.join(wt, ".daw-work", "runs", "%s-%d.log" % (ticket, n))
+    path = os.path.join(wt, ".daw-work", "runs", "%s-%s.log" % (ticket, n))
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -242,6 +254,17 @@ def _must_park(wt, ticket, reason, detail, env, **kw):
                         % (ticket, reason, daw_worker.redact(why, env)[0]))
 
 
+def check_tool(root, tool, env):
+    """The adapter the run starts (`resolve_tool`); raises Refused for one whose
+    hooks do not load headless, or for full access without isolation."""
+    chosen, why = resolve_tool(root, tool)
+    why = why or headless.refuse_reason(chosen, headless.load_profile(chosen))
+    why = why or headless._full_access(root, env)[1]
+    if why:
+        raise Refused(why)
+    return chosen
+
+
 def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
         owner_every=OWNER_EVERY_SECONDS, say=None):
     """`daw run`: returns the sentence that says how it ended; raises Refused
@@ -252,15 +275,7 @@ def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
         raise Refused("%r is not a ticket ID" % (ticket,))
     if until is not None and until not in PHASES:
         raise Refused("--until takes a phase (%s), not %r" % (", ".join(PHASES), until))
-    chosen, why = resolve_tool(root, tool)
-    if why:
-        raise Refused(why)
-    why = headless.refuse_reason(chosen, headless.load_profile(chosen))
-    if why:
-        raise Refused(why)
-    full, why = headless._full_access(root, env)
-    if why:
-        raise Refused(why)
+    chosen = check_tool(root, tool, env)
     if not daw_lease.has_origin(root) or daw_lease.ticket_branch(root, ticket) is None:
         raise Refused("%s has no branch here or on origin: %s" % (ticket, CLASSIFY_FIRST))
     session = new_session()
@@ -346,8 +361,15 @@ def _loop(root, wt, ticket, tool, until, session, env, poll, owner_every, lost, 
                        "(step-by-step)" % (ticket, phase), env,
                        needs=daw_park.needs_for("approval", approver(env)))
             return "%s waits for the approval of its next arrow, from %s." % (ticket, phase)
+        note = ""
+        if phase == "CODE":
+            how, why = _blocks(root, wt, ticket, tool, session, env, poll, owner_every, lost, say)
+            if how == "done":
+                note = BLOCKS_DONE.format(ticket=ticket)
+            elif how is not None:
+                return why
         n += 1
-        said = _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost)
+        said = _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost, note)
         if said:
             say("daw run: " + said)
         if lost.get("owner"):
@@ -368,15 +390,39 @@ def _lose(wt, ticket, owner, lost, env):
     return "%s's reservation is lost: %s." % (ticket, daw_lease.describe_owner(owner))
 
 
-def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost):
-    """One run of the tool on `phase`, journaled. A sentence to say, or None."""
-    prompt = build_prompt(wt, ticket, phase)
+def _blocks(root, wt, ticket, tool, session, env, poll, owner_every, lost, say):
+    """The blocks of the spec, several at once (`daw_blocks`, #118), before
+    CODE's own session: `(None, _)` when that session implements them, as with
+    `parallel.blocks` at 1; `("done", _)` when they are all integrated; else
+    how they ended, with the sentence that ends the run."""
+    import daw_blocks
+    watch = stopper(root, wt, ticket, session, "CODE's blocks", owner_every)
+    try:
+        how, why = daw_blocks.in_code(root, wt, ticket, tool, session, env, watch, poll,
+                                      lambda line: say("daw run: " + line))
+    except daw_blocks.Refused as exc:
+        raise Refused("the blocks of %s do not start: %s" % (ticket, exc))
+    if how is None and why.startswith("the spec was approved"):
+        say("daw run: CODE implements the blocks of %s one by one: %s" % (ticket, why))
+    if how == "lost":
+        return how, _lose(wt, ticket, watch.seen["owner"], lost, env)
+    if how == "approval":
+        try:
+            daw_park.park_approval(wt, ticket, "commit", env=env)
+        except daw_park.Refused as exc:
+            raise NotParked("%s is NOT parked for its commit's approval: %s" % (ticket, exc))
+    return how, why
+
+
+def stopper(root, wt, ticket, session, what, owner_every=OWNER_EVERY_SECONDS):
+    """What a run asks while its tool works: why to stop, or None. Its `seen`
+    keeps `why` (`stopped` or `lost`) and, when lost, the `owner`."""
     seen = {"at": time.monotonic(), "why": None}
 
     def should_stop():
         if stop_file(root, wt):
             seen["why"] = "stopped"
-            return "DAW: %s was created during the run of %s" % (STOP_FILE, phase)
+            return "DAW: %s was created during the run of %s" % (STOP_FILE, what)
         if time.monotonic() - seen["at"] >= owner_every:
             seen["at"] = time.monotonic()
             owner = _lost(wt, ticket, session)
@@ -386,6 +432,15 @@ def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost
                 return "DAW: another session took %s during the run" % ticket
         return None
 
+    should_stop.seen = seen
+    return should_stop
+
+
+def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost, note=""):
+    """One run of the tool on `phase`, journaled. A sentence to say, or None."""
+    prompt = build_prompt(wt, ticket, phase) + note
+    should_stop = stopper(root, wt, ticket, session, phase, owner_every)
+    seen = should_stop.seen
     chosen = daw_models.for_run(wt, _state(wt, ticket), tool, phase)
     model = None if chosen["model"] == daw_models.INHERIT else chosen["model"]
     started = time.monotonic()

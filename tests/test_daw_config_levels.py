@@ -20,7 +20,8 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 # The schema's defaults every effective config carries (#104's and #106's `tickets.*`).
 TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5},
            # #109's limits, where a ticket parks on its own.
-           "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
+           "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180},
+           "parallel": {"blocks": 1}}
 # The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
 RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
                         "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
@@ -31,6 +32,7 @@ SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "limits.gate-attempts": {"value": 3, "level": "default"},
          "limits.review-rounds": {"value": 3, "level": "default"},
          "limits.ticket-minutes": {"value": 180, "level": "default"},
+         "parallel.blocks": {"value": 1, "level": "default"},
          "run.timeout-minutes": {"value": 20, "level": "default"}}
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 

@@ -101,14 +101,16 @@ def _rule(root, role):
     return ((data.get("models") or {}).get("roles") or {}).get(role) or {}
 
 
-def _place(root, state):
-    """`(block, attempt)` of the block in progress in CODE, else `(None, None)`:
-    the attempt is one more than the failed review rounds of the block."""
+def _place(root, state, block=None):
+    """`(block, attempt)` of the block in progress in CODE (or of `block`, when
+    several are, #118), else `(None, None)`: the attempt is one more than the
+    failed review rounds of the block."""
     if not isinstance(state, dict) or state.get("phase") != "CODE" or not state.get("ticket"):
         return None, None
     import daw_park
     import daw_tests
-    block = daw_tests.block_in_progress(root, state)
+    if block is None:
+        block = daw_tests.block_in_progress(root, state)
     if block is None:
         return None, None
     return block, daw_park.failures(root, state["ticket"], "review", "block %d" % block) + 1
@@ -126,12 +128,12 @@ def _step(rule, attempt):
     return sizes[at], (sizes[at - 1] if at else None)
 
 
-def _choose(root, state, tool, role, subagent, out):
+def _choose(root, state, tool, role, subagent, out, block=None):
     """Fill `out`; the reason no model was chosen, or None when one was."""
     import daw_config
     label, how = _recipe(tool)
     cannot = cannot_choose(tool) if subagent else None
-    out["block"], out["attempt"] = _place(root, state)
+    out["block"], out["attempt"] = _place(root, state, block)
     try:
         rule = _rule(root, role)
     except Exception:                                         # noqa: BLE001
@@ -161,12 +163,12 @@ def _choose(root, state, tool, role, subagent, out):
     return None
 
 
-def choose(root, state, tool, role, subagent=True):
+def choose(root, state, tool, role, subagent=True, block=None):
     """The model of `role` on `tool` now, as the module says: the keys that
     apply and no others. Never raises."""
     out = {"role": role, "size": None, "model": INHERIT}
     try:
-        why = _choose(root, state, tool, role, subagent, out)
+        why = _choose(root, state, tool, role, subagent, out, block)
     except Exception as exc:                                  # noqa: BLE001
         out["model"] = INHERIT
         why = "the model could not be chosen (%s)" % type(exc).__name__
@@ -193,6 +195,12 @@ def for_run(root, state, tool, phase):
     if role is None:
         return {"model": INHERIT, "why": why}
     return choose(root, state, tool, role, subagent=False)
+
+
+def for_block(root, state, tool, role, block):
+    """The choice for a headless run of `role` (`implement`, `review` or
+    `audit`) on `block` of the spec (#118): the block's own ladder."""
+    return choose(root, state, tool, role, subagent=False, block=block)
 
 
 # ── A subagent's call, for the hook ──────────────────────────────────────────
