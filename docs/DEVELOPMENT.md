@@ -246,6 +246,18 @@ refused by F-PRD-14 in DEFINE and again by the step.
 `try_change` is F-PRD-13: in DEFINE, the change applied in memory over what the branch rests on, read
 as `apply_again` reads it there, and the scenarios a MODIFIED requirement drops (W-PRD-07).
 
+**What the pull request is asked** (#209) is `verify_findings`, the rule `V7-specs` of `daw verify`. It
+writes nothing and trusts no text on disk: the receipt is recomputed at its own base, the descriptions
+at today's merge base, and `openspec/specs/` is read only to be compared. Two things are worth knowing
+before changing it:
+
+- The receipt has one digest for the whole change. Which archived file was edited is found among the last
+  50 commits that touch the change: the newest whose files seal to that digest is compared with the
+  checkout. `_files_at` reads a commit's files in the order `daw_receipt.change_files` walks them on disk.
+- After a rebase with the pull request open, the receipt keeps its old base and the commit that wrote it
+  sits over tickets that landed later. The recompute is then asked again without the changes today's base
+  has archived: first those whose receipt is younger than the ticket's, then all of them.
+
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
 the open path wherever that is, so archiving drops no approval.

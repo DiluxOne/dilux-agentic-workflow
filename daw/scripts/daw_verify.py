@@ -14,6 +14,8 @@ asked when it was written, with the same code:
   `--check` on the committed artifact (same digest, file, tier, OpenSpec
   seal and, for a Spec, its `facts:` count, #152, its `tests:` count, #210,
   and its `depends:` count, #118); `at:` and `asof:` are not compared, and SAST runs against today.
+  A receipt that a later one of the same file replaced is `superseded`. The JSON receipts of `daw test` and of
+  coverage are the bytes the journal's last witness names.
   `specs-applied.json` (#207) is the one the edge into CLOSEOUT wrote, for the ticket's change as it is archived.
 - `V2-gate`: every receipt gate the state holds true has its receipt, and
   every receipt is witnessed by the journal and not spent.
@@ -31,6 +33,10 @@ asked when it was written, with the same code:
   from the registry branch after a fetch; a repository with no registry
   remote (no `origin`, or a family member with no clone of its workspace
   beside it) is not applicable, and one that cannot be fetched is no verdict.
+- `V7-specs`: for a ticket whose state has `specs: "daw"` (#209, `daw_specs`),
+  its receipt recomputes at its own base, the archived change is the one that
+  was applied, and `openspec/specs/` holds what the changes make of it at
+  today's merge base.
 
 It only reads the ticket: nothing in the working tree is written, the only
 write is V6's `git fetch` of the registry branch into its tracking ref (refs
@@ -173,7 +179,8 @@ def _validator_env(branch):
 
 
 def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
-    """V1 for one receipt; returns its gate, or None when it names none."""
+    """V1 for one receipt; returns its gate, or None when it names none or a
+    later receipt replaced it: V2 then asks nobody whether it was spent."""
     vt = _vt()
     m = _RECEIPT_NAME.match(name)
     gate = next((g for g, row in vt.RECEIPT_ARTIFACTS.items()
@@ -225,6 +232,9 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
         run.add("V1-receipt", NO_VERDICT, rel, "%s gave no receipt to compare (exit %d)"
                 % (os.path.basename(script), out.returncode))
         return gate
+    if computed.get("file") == filename and _superseded(root, ticket, name, computed.get("name")):
+        run.add("V1-receipt", PASS, rel, "superseded by %s" % computed["name"])
+        return None
     differs = []
     if computed.get("name") != name:
         differs.append("its name is %s, and the committed %s computes %s"
@@ -247,8 +257,21 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
     return gate
 
 
+def _superseded(root, ticket, name, newer):
+    """Did the receipt `newer` replace `name`? It is another one, it is in the
+    folder, and the journal witnessed it last."""
+    if not newer or newer == name or not os.path.isfile(
+            os.path.join(daw_state.receipts_dir(root, ticket), newer)):
+        return False
+    import daw_tests
+    seen = [r.get("name") for r in daw_tests._journal(root, ticket)
+            if r.get("record") == "receipt" and r.get("name") in (name, newer)]
+    return name in seen and seen[-1] == newer
+
+
 SCAN_RECEIPT = "impact-scan-validated-"
 SPECS_RECEIPT = "specs-applied.json"
+JSON_RECEIPT = re.compile(r"^test-(?:(?:red|green)-\d+|coverage(?:-base)?)\.json\Z")
 
 
 def _check_scan_receipt(run, root, ticket, name, rel):
@@ -266,6 +289,9 @@ def _check_scan_receipt(run, root, ticket, name, rel):
     header = impact_scan.parse(content)["header"]
     why = (impact_scan.not_own_spec(header[0], ticket) if header
            else "the impact scan in the evidence has no `Spec:` header")
+    if _superseded(root, ticket, name, impact_scan.receipt_name(content)):
+        run.add("V1-receipt", PASS, rel, "superseded by %s" % impact_scan.receipt_name(content))
+        return
     if impact_scan.receipt_name(content) != name:
         run.add("V1-receipt", FAIL, rel, "not the receipt of the impact scan in the ticket's "
                 "evidence, which computes %s" % impact_scan.receipt_name(content))
@@ -273,6 +299,17 @@ def _check_scan_receipt(run, root, ticket, name, rel):
         run.add("V1-receipt", FAIL, rel, why)
     else:
         run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
+
+
+def _check_json_receipt(run, root, ticket, name, rel):
+    """V1 for what `daw test` and coverage record (#114, #155): no validator
+    computes it again, and the journal's last witness names its bytes."""
+    import daw_tests
+    if daw_tests.read_named(root, ticket, name) is None:
+        run.add("V1-receipt", FAIL, rel, "the ticket's journal does not record these bytes: it was "
+                "written or edited by hand, and only `daw test` writes it")
+    else:
+        run.add("V1-receipt", PASS, rel, "the bytes the journal witnesses")
 
 
 def _check_specs_receipt(run, root, ticket, rel):
@@ -339,6 +376,25 @@ def _check_facts(run, root, ticket):
     else:
         run.add("V6-facts", PASS, ticket, "the facts the Spec rests on still hold against the "
                 "default branch")
+
+
+# ── V7: the descriptions are what the changes make of them (#209) ───────────
+
+def _check_specs(run, root, ticket, state):
+    """`daw_specs.verify_findings`, for a ticket the step into CLOSEOUT is for;
+    any other gets no row."""
+    try:
+        import daw_specs
+        state = daw_specs.carried(state)
+        if not daw_specs.applies(state):
+            return
+        rows = daw_specs.verify_findings(root, ticket, state)
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V7-specs", NO_VERDICT, ticket, "the descriptions could not be recomputed (%s)"
+                % type(exc).__name__)
+        return
+    for verdict, subject, reason in rows:
+        run.add("V7-specs", verdict, subject, reason)
 
 
 # ── V3: the journal is the state's history, and replays ──────────────────────
@@ -563,12 +619,17 @@ def verify(root, branch, as_json=False, today=None):
             _check_specs_receipt(run, root, ticket, rel)
             receipts.append((name, rel, None))
             continue
+        if JSON_RECEIPT.match(name):
+            _check_json_receipt(run, root, ticket, name, rel)
+            receipts.append((name, rel, None))
+            continue
         gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)
         receipts.append((name, rel, gate))
     if not receipts:
         run.add("V1-receipt", PASS, ticket, "no receipt to recompute")
     _check_gates(run, root, ticket, state, receipts)
     _check_facts(run, root, ticket)
+    _check_specs(run, root, ticket, state)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
     _check_family(run, root, ticket)

@@ -10,6 +10,7 @@ writes, so nothing here depends on how long anything takes.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -377,7 +378,9 @@ def test_a_stop_file_stops_every_block_and_the_next_run_goes_on(tmp_path, env):
     r = p.run()
     assert r.returncode == 0, r.stdout + r.stderr
     assert p.blocks_started().count(1) == 1, "an integrated block was implemented again"
-    assert p.integrated() == [1, 2, 3] and p.worktrees() == []
+    # Blocks 2 and 3 were at work together: either may be the next integrated.
+    assert p.integrated()[0] == 1 and sorted(p.integrated()) == [1, 2, 3], p.integrated()
+    assert p.worktrees() == []
 
 
 def test_a_block_whose_text_changed_since_is_implemented_again(tmp_path, env):
@@ -437,18 +440,21 @@ def test_a_credential_a_block_wrote_lands_nowhere_and_parks_error(tmp_path, env)
 def test_under_step_by_step_a_reviewed_block_waits_for_its_commits_approval(tmp_path, env):
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none"), b2=(["src/b.py"], "none")),
                 {"1": writes(a="A = 1\n"), "2": writes(b="B = 1\n")}, autonomy="step-by-step")
-    for done in ([], [1]):
+    approved = []       # in the order they were: either block may be reviewed first
+    for _ in (1, 2):
         r = p.run()
         assert r.returncode == 0, r.stdout + r.stderr
         parked = origin_state(p.origin)["parked"]
         message = (p.repo / ".daw-work" / "commit-message.txt").read_text()
         assert parked["reason"] == "approval" and message.strip() in " ".join(
             [parked["detail"], message]), parked
-        assert "block %d, part" % (len(done) + 1) in parked["detail"], parked
-        assert "AI-assisted: yes" in message and p.integrated() == done
+        named = re.search(r"block (\d+), part", parked["detail"])
+        assert named and int(named.group(1)) not in approved, parked
+        assert "AI-assisted: yes" in message and p.integrated() == approved
         assert daw(p.repo, "unpark", TICKET, "--approve").returncode == 0
+        approved.append(int(named.group(1)))
     r = p.run()
-    assert p.integrated() == [1, 2], r.stdout + r.stderr
+    assert p.integrated() == approved and sorted(approved) == [1, 2], r.stdout + r.stderr
     assert sorted(p.blocks_started()) == [1, 2], "a reviewed block was implemented again"
     assert not (p.repo / ".daw-work" / "commit-message.txt").exists()
     assert not (p.repo / ".daw-sessions" / "commit-seen").exists()
