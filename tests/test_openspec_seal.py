@@ -727,6 +727,13 @@ def test_a_fix_classified_before_is_held_to_none_of_it(fix_plan):
     assert out.returncode == 0 and "F-SPEC-OS-03" not in out.stdout, out.stdout[-2500:]
 
 
+def test_a_fix_plan_approved_before_the_fix_had_a_change_owes_its_tests(fix_plan):
+    receipt = "daw/tickets/%s/receipts/spec-validated-0123456789ab" % F.TICKET
+    F.P.write(fix_plan, receipt, "fix-%s.md\ntier: FIX\nfacts: none\n" % F.TICKET)
+    out = plan_of(fix_plan)
+    assert out.returncode == 0 and "✅ F-SPEC-OS-03" in out.stdout, out.stdout[-2500:]
+
+
 def test_a_fix_that_leaves_what_is_described_owes_no_change(fix_plan):
     shutil.rmtree(fix_plan / F.CHANGE)
     out = plan_of(fix_plan, F.fix_plan())

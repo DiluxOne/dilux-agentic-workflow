@@ -1022,7 +1022,10 @@ def main():
             state = None
             fail("F-SPEC-OS-03", "the state does not say whether DAW applies the change: %s" % why)
         if change and daw_specs.applies(state) and (not is_fix or change == fix_change):
-            if daw_receipt.approved_before_tests(repo, filename=os.path.basename(args.spec)):
+            # A fix is never one of those: its change is of #211, and a receipt
+            # with no `tests:` is of its fix-plan before it had one.
+            if not is_fix and daw_receipt.approved_before_tests(
+                    repo, filename=os.path.basename(args.spec)):
                 rows.append("  ·  F-SPEC-OS-03 does not apply: the Spec was approved before #210")
             else:
                 tests_value = _scenario_tests(text, repo, ticket, change, fail, ok, is_fix)

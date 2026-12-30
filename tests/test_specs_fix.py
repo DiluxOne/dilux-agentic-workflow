@@ -509,6 +509,18 @@ def test_a_fix_with_a_change_whose_test_is_missing_is_refused(altered):
     assert r.returncode == 2 and "`%s::test_empty`" % TEST in r.stderr, r.stderr
 
 
+def test_a_fix_plan_approved_before_the_fix_had_a_change_spares_no_test(altered):
+    """Its receipt has no `tests:` line, as one approved before #210 has none."""
+    receipts = P.folder(altered) / "receipts"
+    name, = [n for n in os.listdir(receipts) if n.startswith("spec-validated-")]
+    text = (receipts / name).read_text(encoding="utf-8")
+    os.unlink(receipts / name)
+    P.write(receipts, "spec-validated-0123456789ab", text.replace("tests: 2\n", ""))
+    P.write(altered, TEST, "def test_header():\n    pass\n")
+    with pytest.raises(specs().SpecsRefused, match="%s::test_empty" % TEST):
+        specs().run_step(str(altered), TICKET, V.state(altered))
+
+
 def test_the_approval_of_the_rca_records_what_its_change_was_approved_against(altered):
     line, = [r for r in P.journal(altered) if r.get("record") == "specs-approved"]
     assert line["change"] == CHANGE and list(line["requirements"]) == ["invoices"]

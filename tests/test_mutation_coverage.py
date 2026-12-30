@@ -277,6 +277,8 @@ FIX_RULES_211 = (
     "the fix-plan of a FIX with a change may not name it",
     "a fix-plan of two changes passes as one with none",
     "the tests a fix-plan names are not read",
+    "a fix-plan approved before the FIX had a change spares its tests",
+    "the step does not look up the tests of a FIX whose fix-plan was approved before it had a change",
     "PLAN edits the RCA DEFINE approved with its change",
     "a FIX owes the tests of a change that is not its own",
 )

@@ -7577,7 +7577,7 @@ assert code == 0, "the shipped tree does not lint clean, so nothing below means 
 # One area row overstated by one, exactly the shape the drift took.
 rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 14 | 7 | 21 |", "| PRD | 15 | 7 | 22 |")
 code, out = lint()
-assert code != 0 and "PRD" in out and "12" in out, \
+assert code != 0 and "PRD" in out and "14" in out, \
     "an area row that overcounts its own rules passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 15 | 7 | 22 |", "| PRD | 14 | 7 | 21 |")
 
@@ -7585,7 +7585,7 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 15 | 7 | 22 |", "
 rewrite("daw/rules/validation-rules.instructions.md",
         "| **Total** | **87** | **19** | **106** |", "| **Total** | **88** | **19** | **107** |")
 code, out = lint()
-assert code != 0 and "85" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "87" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
         "| **Total** | **88** | **19** | **107** |", "| **Total** | **87** | **19** | **106** |")
 

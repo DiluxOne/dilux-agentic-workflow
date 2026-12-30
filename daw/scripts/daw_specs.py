@@ -1122,7 +1122,7 @@ def _keep(root, ticket, base, reason):
                                       "base": base, "specs": {}, "unchanged": reason})
     except BaseException as exc:
         left = undo()
-        if isinstance(exc, OSError):
+        if isinstance(exc, (OSError, SpecsUnknown)):
             raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
         raise
     return undo
@@ -1155,7 +1155,9 @@ def run_step(root, ticket, state):
     before, after, known = _compute(root, ticket, parsed, base)
     if not known:
         print("daw-transition: %s." % (_UNKNOWN % ticket), file=sys.stderr)
-    if not daw_receipt.approved_before_tests(root, ticket):
+    # A fix with `specs` is newer than the TEST lines: a receipt of its fix-plan
+    # with none is from before it had a change, not from before the rule.
+    if state.get("tier") in FIXES or not daw_receipt.approved_before_tests(root, ticket):
         _tested(root, parsed)
     rels = {description_path(c): c for c in before}
     raw, done = {}, False

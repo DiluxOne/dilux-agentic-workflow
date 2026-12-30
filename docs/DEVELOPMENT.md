@@ -217,7 +217,8 @@ edge is refused naming the scenario and the test when the file is not there or d
 the same question `daw test red` asks (`daw_tests.holds_test`), and nothing is run. A path that is not
 well formed, goes through a symlink or is no regular file is missing, and is never opened.
 Requirements the ticket does not touch are not asked, and neither is a ticket whose `spec` receipts
-carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`).
+carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`). A FIX with a
+change is always asked: such a receipt is of its fix-plan before it had one.
 
 `daw_change.test_lines` is the one reader of the line. DEFINE's receipt hashes `change_defined`, the
 change without the well-formed ones, so PLAN adds them under a standing approval; the Spec's receipt
