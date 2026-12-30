@@ -145,7 +145,9 @@ which then only closes the phase; in an interactive session, when it runs
 - **After the last block**, on the ticket's branch: every block's tests, then the whole suite once,
   whose run writes every block's green receipt. A block whose own tests fail goes back for another
   attempt. A suite that fails with every block's tests passing parks `error` with the failure, because
-  no block can be named: fix it in the ticket's checkout, commit, and `daw unpark`. With no
+  no block can be named: fix it in the ticket's checkout, commit, and `daw unpark`. A command that
+  cannot start leaves every block a `skipped` receipt with the reason: not proven, and under
+  `tests.local.required: true` it parks `error`. With no
   `tests.local.command` DAW has nothing to run, and CODE's closeout runs the suite.
 - **What it leaves.** In the ticket's checkout, each block's report in `.daw-work/blocks/<ID>/` and each
   run's output in `.daw-work/runs/`. A block's worktree is removed once the block is integrated; one

@@ -522,6 +522,37 @@ def test_a_suite_no_block_can_answer_for_parks_error_with_the_failure(tmp_path, 
     assert state(p.repo)["phase"] == "CODE", "CODE's session closed over a failing suite"
 
 
+# The command runs in each block's worktree and cannot start where both are.
+UNSTARTED = ("import os, sys\n"
+             "if os.path.exists('src/a.py') and os.path.exists('src/b.py'):\n"
+             "    sys.exit(127)\n") + RUNNER
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_a_final_run_that_cannot_start_is_recorded_and_parks_where_tests_are_required(
+        tmp_path, env, required):
+    import daw_tests
+    given = with_tests([GOOD % (1, "a")], GOOD % (2, "b"), {"run_tests.py": UNSTARTED})
+    if required:
+        given["config"] = LOCAL.replace("  local:\n", "  local:\n    required: true\n")
+    p = Project(tmp_path, **given)
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.integrated()) == [1, 2] and len(p.starts()) == 2
+    # As `daw test green N` leaves it: skipped, with the reason, and on origin.
+    for n in (1, 2):
+        got = daw_tests.read_receipt(str(p.repo), TICKET, "green", n)
+        assert got and got["result"] == "skipped" and "127" in got["reason"], got
+        assert "test-green-%d.json" % n in git(p.origin, "ls-tree", "-r", "--name-only", BRANCH)
+    parked = origin_state(p.origin).get("parked")
+    if required:
+        assert parked["reason"] == "error", parked
+        assert "tests.local.required" in parked["detail"] and "127" in parked["detail"], parked
+        assert state(p.repo)["phase"] == "CODE", "CODE's session closed over tests nobody ran"
+    else:
+        assert not parked and state(p.repo)["phase"] == "VERIFY", parked
+
+
 def test_the_red_receipt_a_block_earned_is_kept_with_the_ticket(tmp_path, env):
     import daw_tests
     given = with_tests([GOOD % (1, "a")], GOOD % (2, "b"))

@@ -36,7 +36,8 @@ receipts `daw_tests`', the marker `transition.py`'s, the order `block_graph`'s.
   the ones running finish and are recorded.
 - **At the end**, on the ticket branch, every block's tests and the whole
   suite once. A block whose tests fail goes back; a suite only the whole of
-  which fails parks `error`, because no block can be named.
+  which fails parks `error`, because no block can be named. One that cannot
+  start is recorded as skipped, and parks where `tests.local.required` is true.
 - **Under `step-by-step`** a commit still waits for a person: a reviewed block
   is integrated only once its message has the seal the commit gate reads.
 
@@ -875,7 +876,14 @@ class _Blocks:
         try:
             daw_tests.green_all(self.wt, self.ticket, self.local, self._asked, self.say)
         except daw_tests.Skipped as why:
+            if self.local.get("required") is True:
+                daw_run._must_park(self.wt, self.ticket, "error", "the blocks are integrated and "
+                                   "their final tests could not start, and "
+                                   "`tests.local.required` is true: %s" % why, self.env)
+                self._park_end()
+                return False
             self.say("the final tests could not start (%s): not proven" % why)
+            self._save("the final tests of its blocks were skipped")
             return True
         except daw_tests.Failed as why:
             if self.halt:                 # stopped, not failed

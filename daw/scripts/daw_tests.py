@@ -486,11 +486,11 @@ def _context(root, number):
     return root, local, ticket, block
 
 
-def _skip(root, ticket, kind, number, local, ids, why):
+def _skip(root, ticket, kind, number, local, ids, why, say=print):
     body = {"block": number, "command": local["command"], "selection": ids,
             "result": "skipped", "reason": why, "at": daw_receipt.now_iso()}
     where = write_receipt(root, ticket, receipt_name(kind, number), body)
-    print("daw test %s %s: SKIPPED, %s. Receipt: %s (not proven)" % (kind, number, why, where))
+    say("daw test %s %s: SKIPPED, %s. Receipt: %s (not proven)" % (kind, number, why, where))
     return 3
 
 
@@ -603,19 +603,26 @@ def green_all(root, ticket, local, should_stop=None, say=print):
     """Every block's own tests, then the whole suite once, and the green
     receipts of them all from it (#118): the final check of the blocks CODE
     ran at once. Raises Failed (its `number` is the first block whose own
-    tests fail, None when only the whole suite does) or Skipped."""
-    ran = []
-    for block in read_blocks(root, ticket):
-        number, selected = block["number"], selection(root, block, local)
-        try:
-            ran.append((number, selected,
-                        passes(root, local, "Block %d" % number, "the block's tests", selected,
-                               should_stop)))
-        except Failed as why:
-            why.number = number
-            raise
-    started = time.time()
-    full = passes(root, local, "All the blocks", "the whole suite", None, should_stop)
+    tests fail, None when only the whole suite does) or Skipped, with a
+    `skipped` receipt for every block, as `green` leaves its own."""
+    ran, all_blocks = [], read_blocks(root, ticket)
+    try:
+        for block in all_blocks:
+            number, selected = block["number"], selection(root, block, local)
+            try:
+                ran.append((number, selected,
+                            passes(root, local, "Block %d" % number, "the block's tests",
+                                   selected, should_stop)))
+            except Failed as why:
+                why.number = number
+                raise
+        started = time.time()
+        full = passes(root, local, "All the blocks", "the whole suite", None, should_stop)
+    except Skipped as why:
+        for block in all_blocks:
+            _skip(root, ticket, "green", block["number"], local, selection(root, block, local),
+                  str(why), say)
+        raise
     _green_receipts(root, ticket, local, ran, full, started, say)
 
 

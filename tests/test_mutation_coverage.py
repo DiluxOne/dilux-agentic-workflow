@@ -612,6 +612,10 @@ RULES_118 = {
         "test_when_every_block_is_integrated_one_run_proves_them_all",
     "final: a block whose test fails once they are together does not go back":
         "test_a_block_whose_test_fails_once_they_are_together_goes_back",
+    "final: required tests that could not start are taken as done":
+        "test_a_final_run_that_cannot_start_is_recorded_and_parks_where_tests_are_required",
+    "final: tests that could not start leave no receipt":
+        "test_a_final_run_that_cannot_start_is_recorded_and_parks_where_tests_are_required",
     "landing: a file the block does not list is integrated":
         "test_a_file_the_block_does_not_list_fails_the_attempt_and_never_lands",
     "landing: what a reviewer changed is integrated":
