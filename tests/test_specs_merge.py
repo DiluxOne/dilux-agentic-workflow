@@ -1545,7 +1545,13 @@ def test_212_a_test_missing_at_the_merge_base_already_passes(tested, phase):
     passes(tested)
 
 
-def test_212_a_test_lost_on_the_default_branch_after_the_step_is_not_this_branchs(tested):
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_212_a_test_lost_on_the_default_branch_after_the_step_is_not_this_branchs(tested, ending):
+    git(tested, "checkout", "-q", "main")
+    (tested / SPEC).write_bytes((tested / SPEC).read_bytes().replace(b"\n", ending))
+    if ending != b"\n":
+        commit(tested, "docs: another editor")
+        git(tested, "push", "-q", "origin", "main")
     kept = names_test(delta("MODIFIED", (LIST, "Their list.")).replace("AC-01 It does", OPENS),
                       OPENS, LIST_TEST + "::test_list")
     start(tested, TWO, {CAPABILITY: kept})

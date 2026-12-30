@@ -1877,7 +1877,7 @@ def _descriptions(root, ticket, change, parsed, body, base, fail):
             pass                         # it says nothing of them until it applies
     for capability in _described_at(root, base).difference(own, changed):
         data = _bytes(_full(root, description_path(capability)))     # git says it is the base's
-        want[capability] = (data or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+        want[capability] = _lenient(data or b"")
     return known, want
 
 
@@ -1943,14 +1943,19 @@ def _test_at(root, commit, mark):
     return daw_tests.names_test(_read_at(root, commit, mark["file"]) or "", mark["name"])
 
 
+def _lenient(data):
+    return data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
 def _read_at(root, commit, rel):
     """The text of `rel` at `commit` as `holds_test` reads a file: a byte that is
-    no UTF-8 is replaced, and what is no regular file is not there (None)."""
+    no UTF-8 is replaced, CRLF is one line ending, and what is no regular file is
+    not there (None)."""
     try:
         data = _blob_at(root, commit, rel)
     except SpecsRefused:
         return None
-    return None if data is None else data.decode("utf-8", "replace")
+    return None if data is None else _lenient(data)
 
 
 def _why_not(root, ticket, capability, own, body, base, text):

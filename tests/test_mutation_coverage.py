@@ -341,6 +341,7 @@ SPECS_RULES_212 = (
     "the Spec of the ticket under this one is looked for among this one's receipts",
     "a symlink at the merge base stops V7",
     "a test file at the merge base that is no UTF-8 stops V7",
+    "a description with CRLF at the merge base names no test",
     "a test git cannot read at the merge base was never there",
     "the row names one removed test of several",
     "the row does not say which scenario lost its test",

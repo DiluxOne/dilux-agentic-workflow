@@ -1,3 +1,3 @@
 # #212: `daw verify` fails a described test the branch removed (V7-specs), and the pinned OpenSpec validator reads what DAW writes.
 # One fault for each rule (tests/test_specs_merge.py, tests/test_openspec_validator.py, tests/test_pre_pr.py, tests/test_suite_split.py; listed in tests/test_mutation_coverage.py, SPECS_RULES_212). tests/test_specs_flow.py walks the whole flow.
-mutations +38
+mutations +39
