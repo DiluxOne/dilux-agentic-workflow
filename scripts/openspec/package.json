@@ -1,0 +1,8 @@
+{
+  "name": "daw-openspec-check",
+  "private": true,
+  "description": "The OpenSpec validator scripts/check_openspec.py runs over scripts/openspec/example. Not shipped, and never installed by DAW.",
+  "dependencies": {
+    "@fission-ai/openspec": "2.5.0"
+  }
+}

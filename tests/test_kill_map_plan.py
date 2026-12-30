@@ -221,12 +221,12 @@ def _compare(tmp_path, slow_minutes):
 
 
 def test_c4_a_shard_past_two_thirds_is_named_with_its_time_and_fails_nothing(tmp_path):
-    assert mod().KILL_MAP_LIMIT_MINUTES == 90 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
-    slow = _compare(tmp_path, 61)
+    assert mod().KILL_MAP_LIMIT_MINUTES == 105 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
+    slow = _compare(tmp_path, 71)
     quiet = _compare(tmp_path, 30)
     out = slow.stdout + slow.stderr
-    assert re.search(r"::warning::shard 1 took 61\.0 minutes", out), out
-    assert re.search(r"^shard 1 took 61\.0 minutes", out, re.M), out
+    assert re.search(r"::warning::shard 1 took 71\.0 minutes", out), out
+    assert re.search(r"^shard 1 took 71\.0 minutes", out, re.M), out
     assert "shard 2 took" not in out, out
     assert "shard 2 took" not in quiet.stdout + quiet.stderr
     assert "shard 1 took" not in quiet.stdout + quiet.stderr

@@ -70,8 +70,9 @@ def triggers(name):
     return data.get("on", data.get(True)) or {}
 
 
-def make_commands():
-    out = subprocess.run(["make", "-n", "pre-pr"], cwd=ROOT, capture_output=True,
+def make_commands(npm="npm"):
+    """What `make pre-pr` runs, on a machine with npm or without it (#212)."""
+    out = subprocess.run(["make", "-n", "pre-pr", "NPM=" + npm], cwd=ROOT, capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return [s for line in out.stdout.splitlines() if (s := shape(line))]
@@ -82,6 +83,33 @@ def test_pre_pr_runs_the_pull_requests_suites_in_their_order():
     assert len(want) >= 9, want
     have = [s for s in make_commands() if s in want]
     assert have == want, "make -n pre-pr:\n  %s\nthe workflows:\n  %s" % (have, want)
+
+
+def test_212_the_openspec_validator_runs_where_npm_is_and_is_said_where_it_is_not(tmp_path):
+    validator = ("scripts/check_openspec.py", ())
+    assert validator in workflow_commands("verify.yml"), "verify.yml does not run the validator"
+    with_npm, without = make_commands(), make_commands(npm="")
+    assert validator in with_npm and [c for c in with_npm if c != validator] == without
+    # Found on PATH, and with none there it says so and goes on.
+    shutil.copyfile(os.path.join(ROOT, "Makefile"), tmp_path / "Makefile")
+    (tmp_path / "dx.mk").write_text(".PHONY: pre-pr\n")
+    (tmp_path / "scripts").mkdir()
+    for script, _flags in with_npm:
+        (tmp_path / script).parent.mkdir(exist_ok=True)
+        (tmp_path / script).write_text("" if script != validator[0] else "print('validated')\n")
+    empty, npm = tmp_path / "empty", tmp_path / "npm"
+    for folder in (empty, npm):
+        folder.mkdir()
+        for name in ("bash", "sh", "python3", "sed"):
+            os.symlink(shutil.which(name), folder / name)
+    (npm / "npm").write_text("#!/bin/sh\n")
+    (npm / "npm").chmod(0o755)
+    for folder, said in ((npm, "validated"), (empty, "openspec: skipped, there is no npm here; "
+                                                     "verify.yml runs it")):
+        out = subprocess.run([shutil.which("make"), "verify"], cwd=tmp_path, capture_output=True,
+                             text=True, timeout=60, env=dict(os.environ, PATH=str(folder)))
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert said in out.stdout.splitlines(), out.stdout
 
 
 # The merge queue runs the suites (#65), but not the mutations: a group's pull

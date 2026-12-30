@@ -6777,7 +6777,8 @@ assert any("pull_request" in str(s.get("if", "")) for s in runs), \
 # approvals it merges itself. What protects main has to be the CONTENT of the
 # job, and nothing was checking it.
 LOADBEARING = ("scripts/verify_install.sh", "scripts/lint_method.py",
-               "scripts/check_versions.py", "scripts/lint_kill_map.py")
+               "scripts/check_versions.py", "scripts/lint_kill_map.py",
+               "scripts/check_openspec.py")
 for needle in LOADBEARING:
     owning = [s for s in steps if needle in str(s.get("run", ""))]
     assert owning, f"verify.yml no longer runs {needle} — the job name stays green either way"

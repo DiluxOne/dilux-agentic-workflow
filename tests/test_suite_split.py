@@ -355,6 +355,7 @@ def test_the_gate_runs_always_and_needs_the_shards_and_the_prose():
     shard_jobs = {job for job, _run in suite_steps(jobs)}
     assert shard_jobs and shard_jobs <= set(needs), "the gate does not wait for the shards"
     assert "prose" in needs and "plan" in needs, needs
+    assert "openspec" in needs, "the descriptions DAW writes could be no OpenSpec and merge (#212)"
     for step in gate["steps"]:
         assert not step.get("continue-on-error"), step
         assert "|| true" not in str(step.get("run", "")), step
@@ -368,7 +369,7 @@ def results_step(gate):
     raise AssertionError("the gate never reads the results of the jobs it needs")
 
 
-@pytest.mark.parametrize("failed", [None, "plan", "shard", "prose"])
+@pytest.mark.parametrize("failed", [None, "plan", "shard", "prose", "openspec"])
 @pytest.mark.parametrize("how", ["failure", "cancelled", "skipped"])
 def test_the_gate_is_red_unless_every_needed_job_succeeded(failed, how):
     _jobs, (_key, gate) = gate_jobs()
@@ -549,9 +550,10 @@ def test_194_c2_the_queue_trigger_the_jobs_and_their_matrices_stay():
     on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` as true
     assert "merge_group" in on, "verify.yml no longer runs in the merge queue: %r" % on
     jobs = doc["jobs"]
-    assert sorted(jobs) == ["plan", "prose", "shard", "suite"], sorted(jobs)
+    assert sorted(jobs) == ["openspec", "plan", "prose", "shard", "suite"], sorted(jobs)
     systems = {"os": ["ubuntu-latest", "macos-latest"], "python": ["3.11", "3.12"]}
-    assert "strategy" not in jobs["plan"], jobs["plan"].get("strategy")
+    for name in ("plan", "openspec"):
+        assert "strategy" not in jobs[name], jobs[name].get("strategy")
     for name in ("prose", "suite"):
         assert jobs[name]["strategy"]["matrix"] == systems, (name, jobs[name]["strategy"])
     assert jobs["shard"]["strategy"]["matrix"] == dict(

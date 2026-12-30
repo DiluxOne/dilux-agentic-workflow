@@ -92,6 +92,7 @@ test tests/test_mutations_cancel.py 0.30
 test tests/test_no_legacy_name.py 0.00
 test tests/test_openspec_define.py 0.08
 test tests/test_openspec_seal.py 0.06
+test tests/test_openspec_validator.py 0.30
 test tests/test_owner_write.py 0.38
 test tests/test_parallel_blocks.py 1.80
 test tests/test_park.py 0.78

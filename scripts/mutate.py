@@ -2754,7 +2754,8 @@ MUTATIONS = [
      edit("scripts/suite_shards.py", "            return n\n", "            return max(1, n - 1)\n")),
     ("the required suite check is skipped, not red, when a shard fails",
      edit(".github/workflows/verify.yml",
-          "    needs: [plan, shard, prose]\n    if: always()\n", "    needs: [plan, shard, prose]\n")),
+          "    needs: [plan, shard, prose, openspec]\n    if: always()\n",
+          "    needs: [plan, shard, prose, openspec]\n")),
     # What the first review of #138 found: a tag that can move, a re-run that
     # cannot upload, a plan whose failure the pipe hid.
     ("the plan job runs an action a moved tag can swap under it",
@@ -4447,7 +4448,7 @@ MUTATIONS = [
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
           "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 90",
+          "    timeout-minutes: 105",
           "    # parts and names in its log every shard that took more (#181).\n"
           "    timeout-minutes: 45")),
     # The kill-map plan reads its own measured minutes and aims at two thirds
@@ -7527,8 +7528,8 @@ MUTATIONS = [
      edit("daw/scripts/validate_spec.py",
           " and (not is_fix or change == fix_change):\n",
           ":\n")),
-    # ── #212: a described test the branch removed ───────────────────────────
-    # One fault for each rule, killed by tests/test_specs_merge.py.
+    # ── #212: a described test stays, and CI proves the descriptions ────────
+    # One fault for each rule. The described test: tests/test_specs_merge.py.
     ("#212: a described test the branch removed passes",
      edit("daw/scripts/daw_specs.py",
           "    _removed_tests(root, ticket, state, parsed if body is not None else None, texts, base, fail)\n",
@@ -7601,6 +7602,87 @@ MUTATIONS = [
      edit("daw/scripts/daw_specs.py",
           "\"scenario `%s`: `%s`\" % item for item in gone))",
           "\"`%s`\" % item[1] for item in gone))")),
+    # The pinned OpenSpec validator: tests/test_openspec_validator.py,
+    # tests/test_pre_pr.py or tests/test_suite_split.py.
+    ("#212: the OpenSpec check takes an example without the four operations",
+     edit("scripts/check_openspec.py",
+          "    if has != OPERATIONS:\n",
+          "    if False:\n")),
+    ("#212: a validator that had nothing to validate passes",
+     edit("scripts/check_openspec.py",
+          "    if sorted(i[:2] for i in items) != sorted(want):\n",
+          "    if False:\n")),
+    ("#212: a description the validator refuses passes",
+     edit("scripts/check_openspec.py",
+          "        elif valid is not True:\n",
+          "        elif False:\n")),
+    ("#212: a validator that refuses nothing passes",
+     edit("scripts/check_openspec.py",
+          "            if valid is not False:\n",
+          "            if False:\n")),
+    ("#212: the validator's exit is not read",
+     edit("scripts/check_openspec.py",
+          "    if not found and (code != 0) != bool(refused):\n",
+          "    if False:\n")),
+    ("#212: a validator that gives no result passes",
+     edit("scripts/check_openspec.py",
+          "        return [\"it gave no result",
+          "        return [] and [\"it gave no result")),
+    ("#212: the validator is given the descriptions before the change",
+     edit("scripts/check_openspec.py",
+          "    write(work, after)\n",
+          "")),
+    ("#212: a validator that could not be asked passes",
+     edit("scripts/check_openspec.py",
+          "file=sys.stderr)\n            return 2\n",
+          "file=sys.stderr)\n            return 0\n")),
+    ("#212: the validator is installed with its install scripts",
+     edit("scripts/check_openspec.py",
+          "\"--ignore-scripts\", ",
+          "")),
+    ("#212: the validator sees this process's environment",
+     edit("scripts/check_openspec.py",
+          "dict({k: os.environ[k] for k in KEPT if k in os.environ}, HOME",
+          "dict(os.environ, HOME")),
+    ("#212: the validator reports its use",
+     edit("scripts/check_openspec.py",
+          "QUIET = {\"DO_NOT_TRACK\": \"1\", ",
+          "QUIET = {")),
+    ("#212: a Node too old for the validator is not named",
+     edit("scripts/check_openspec.py",
+          "    if _numbers(has) < _numbers(needs):\n",
+          "    if False:\n")),
+    ("#212: a validator that hangs is waited for",
+     edit("scripts/check_openspec.py",
+          "timeout=seconds)",
+          "timeout=None)")),
+    ("#212: the validator is not pinned to one version",
+     edit("scripts/openspec/package.json",
+          "\"2.5.0\"",
+          "\"^2.5.0\"")),
+    ("#212: the required checks do not wait for the OpenSpec validator",
+     edit(".github/workflows/verify.yml",
+          "    needs: [plan, shard, prose, openspec]\n",
+          "    needs: [plan, shard, prose]\n")),
+    ("#212: the required checks do not read what the OpenSpec validator said",
+     edit(".github/workflows/verify.yml",
+          " && test \"$OPENSPEC\" = success\n",
+          "\n")),
+    ("#212: CI does not run the OpenSpec validator",
+     edit(".github/workflows/verify.yml",
+          "        run: python3 scripts/check_openspec.py\n",
+          "        run: \"true\"\n")),
+    ("#212: make pre-pr does not run the OpenSpec validator where npm is",
+     edit("Makefile",
+          "$(if $(strip $(NPM)),python3",
+          "$(if ,python3")),
+    ("#212: make pre-pr leaves the OpenSpec validator out and does not say so",
+     edit("Makefile",
+          "@echo \"openspec: skipped, there is no npm here; verify.yml runs it\"",
+          "@true")),
+    ("#212: a package under the validator has no hash",
+     edit_re("scripts/openspec/package-lock.json", r"^ +\"integrity\": .*\n", "",
+             "the first package's hash")),
 ]
 
 
@@ -7993,8 +8075,9 @@ KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
 # shard that took more, so the margin is spent in the open before it runs out.
 # 90, not the mutations job's 75: at 7 minutes a fault, 75 left room for six
 # faults a shard and so for 1536 in GitHub's 256 jobs, which the list reached
-# (#207). 90 holds seven, and 1792.
-KILL_MAP_LIMIT_MINUTES = 90
+# (#207). 90 held seven, and 1792, which it reached too (#212). 105 holds nine,
+# and 2304.
+KILL_MAP_LIMIT_MINUTES = 105
 WARN_FRACTION = 2 / 3
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
