@@ -41,6 +41,10 @@ there would be an agent nothing judges.
   proposal and counts no turn, and journals the turn with `"by": "run"`. One arrow per turn, the
   go-back, the commit and the merge stay unapproved until a person gives the approval with
   `daw unpark --approve`, which records who did.
+- **One block, when it has one.** A run that implements or reviews one block of a spec also has
+  `DAW_RUN_BLOCK=<N>` ([below](#several-blocks-at-once-parallelblocks)): the pre hook refuses every
+  write to a file block N does not list, outside the repository too, naming the block and the path,
+  and `transition.py --write` and the `daw` commands that move a ticket refuse.
 - **A time limit.** The run stops after `run.timeout-minutes` (organization, default 20; a
   repository may only lower it), with every process the tool started: `SIGTERM` to its process
   group, then `SIGKILL` (`taskkill /T /F` on Windows).
@@ -94,6 +98,8 @@ asked to stop, or `refused` with the reason.
   proposal, so the person is shown all of it. A park the runner needs that does not land (its
   push refused, for example) ends the run with exit 1, saying the ticket is not parked, never as
   if it were.
+- **CODE's blocks**, several at once when `parallel.blocks` is above 1, before the phase's own
+  session ([below](#several-blocks-at-once-parallelblocks)).
 - **Stops.** A park, a limit, `timed_out`, `failed`, a lost reservation or a stop file end the run
   and release the reservation, with the reason in `parked`. The stop file is `.daw-stop` at the
   repository root: it is checked before each phase and every 2 seconds while the tool runs, and
@@ -105,3 +111,47 @@ asked to stop, or `refused` with the reason.
   [worker.md](worker.md#credentials): the tool's output, every park's detail, every journal record,
   and the files the run changed. When something was replaced, the ticket is parked `error`, naming
   the variable and where it was found (the stream or the file), never the value.
+
+## Several blocks at once: `parallel.blocks`
+
+In CODE, a FEATURE's blocks are implemented one by one in one session. With `parallel.blocks` above 1
+([INSTALL.md](INSTALL.md#several-blocks-at-once-parallelblocks)) and a spec whose blocks carry
+`Depends on:`, `daw/scripts/daw_blocks.py` runs them instead: in `daw run`, before CODE's own session,
+which then only closes the phase; in an interactive session, when it runs
+`python3 .daw/scripts/daw.py blocks <ID> --session <id>`.
+
+- **What it starts from.** The ticket's checkout with nothing uncommitted, the spec committed, and
+  DAW itself in the branch's commits when it is installed in the checkout: a worktree has only what is
+  committed, and a run with no hooks is refused.
+- **One attempt of a block** is up to three runs of the tool, in a detached worktree beside the
+  repository, `<repository>--wt-<id>-block-<N>`: the implementer, the verifier and the architecture
+  auditor. Between the first two, DAW commits the files the block lists and, with `tests.local` set,
+  runs the block's tests and the whole suite. A change to any other file fails the attempt and is put
+  back. A review ends with a line, `verifier: PASS — …` or `arch: FAIL — …`; with no clear `PASS` it
+  failed, and whatever a reviewer changed is discarded.
+- **When a block starts.** When every block it depends on is integrated and fewer than
+  `parallel.blocks` are at work. A block keeps its place until it is integrated or fails.
+- **Integration.** Reviewed blocks land on the ticket's branch one at a time, the lowest number
+  first: a squash merge, one commit (`✨ feat(<ID>): block <N>, <name>`), a `block-integrated` record
+  and a push. The state's `block` follows, one block at a time.
+- **A conflict** undoes the merge and fails the attempt. The next one starts in a new worktree at the
+  new integrated commit, with the conflict and a patch of what the last one did as files it reads.
+- **The counters are the block's.** Every failed attempt (a review, a test, a file it does not list, a
+  conflict) is one of its `limits.review-rounds` and a step of its model's ladder. When the ticket
+  parks, no block starts; the ones at work finish and are recorded, and the next start takes them as
+  they are.
+- **Under `step-by-step`** each block's commit waits for a person: `daw run` parks `approval` with its
+  message, and an interactive session shows it. The reviewed block waits in its worktree meanwhile.
+- **After the last block**, on the ticket's branch: every block's tests, then the whole suite once,
+  whose run writes every block's green receipt. A block whose own tests fail goes back for another
+  attempt. A suite that fails with every block's tests passing parks `error` with the failure, because
+  no block can be named: fix it in the ticket's checkout, commit, and `daw unpark`. With no
+  `tests.local.command` DAW has nothing to run, and CODE's closeout runs the suite.
+- **What it leaves to read**, in the ticket's checkout: each block's report, and what its last failed
+  attempt was told, in `.daw-work/blocks/<ID>/`; each run's output in `.daw-work/runs/`.
+- **What it costs.** Every run's minutes count towards `limits.ticket-minutes`, and several run at
+  once, so the limit arrives sooner on the clock. A project whose tests take a fixed port or one
+  shared database can fail when two blocks test at the same time: leave `parallel.blocks` at 1 there.
+- **What the hook cannot see.** A shell can write past the pre hook, here as everywhere in DAW. So the
+  scheduler compares what changed with the lists it read before the run, and integrates nothing else;
+  the ticket's folder in a block's worktree is never integrated either.

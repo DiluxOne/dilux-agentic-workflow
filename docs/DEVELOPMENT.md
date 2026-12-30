@@ -252,6 +252,15 @@ in `.claude/agents/`.
 The division of labor is deliberate: `daw-implementer` writes; the other four never do. Reviewing is
 worth something only when the reviewer is not the author.
 
+With `parallel.blocks` above 1 the same three roles of CODE run headless, one run each, over several
+blocks at once (#118). `daw/scripts/block_graph.py` is the one reader of the spec's `Depends on:`
+lines, for `validate_spec.py` (F-SPEC-11, 17, 18, 19) and for the scheduler, so what was approved is
+what runs; it is text in, answers out. `daw/scripts/daw_blocks.py` is the loop, and holds no rule of its
+own: `headless.py` starts the runs, `daw_models.py` says on what, `daw_park.py` counts and parks,
+`daw_tests.py` runs the tests, `transition.py` moves the marker. Its threads only wait on processes; the
+main loop alone writes the journal, the state, the ticket's branch and git's list of worktrees. What it
+does, seen from outside, is in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-parallelblocks).
+
 ## Rules
 
 Per-phase instructions in `.daw/rules/`. The orchestrator loads them dynamically based on the

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.10.0
+version: 2.11.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -98,6 +98,32 @@ The reason is twofold. First, **isolation**: the implementer starts clean, with 
 block, dragging in neither the earlier conversation nor the noise of previous blocks — which ties it
 to the written contract instead of to what was said in passing. Second, **honest review**: whoever
 reviews is not whoever wrote, which is the only way a review is worth anything.
+
+**Several at once.** When `parallel.blocks` is above 1 (`daw.py config show` prints it; 1 unless the
+organization or the person raised it) and the spec's blocks carry `Depends on:`, do not dispatch the
+blocks yourself. After the mandatory first action, run
+
+`python3 .daw/scripts/daw.py blocks <ID> --session <id>`
+
+in the background, or with the longest time limit your shell takes: it runs for as long as the blocks
+take, and started again it goes on from what is integrated. It does steps 1 to 5, 7 and 8 below for
+every block, each in a headless run and a worktree of its own, up to `parallel.blocks` at once and in
+the order the spec declares: the implementer, the two reviews by runs of their own, the tests with
+`tests.local` set, one commit per block and the marker. What it exits with says what is left:
+
+- **0**: every block is integrated. Read each `.daw-work/blocks/<ID>/block-<N>-report.md` and do step
+  6 with the assumptions they declare, then the closeout.
+- **1**: it ended before, and says why. Parked: say what the ticket waits for, and wait. Stopped with
+  the command that ran it (a shell's time limit): run it again, it goes on where it was. Under
+  `step-by-step` a reviewed block's commit waits for its approval: show the message in
+  `.daw-work/commit-message.txt`, end your turn, and run the same command once they have answered.
+- **2**: refused, with the reason (work not committed in the checkout, say): settle it and run it
+  again.
+- **3**: `parallel.blocks` is 1, or the spec was approved before its blocks declared an order: go on
+  below.
+
+Never implement, review or commit a block by hand beside it, and never touch its worktrees
+(`<repository>--wt-<id>-block-<N>`).
 
 For each block of the spec (starting from the one indicated in the state's `block`, or 1 at the
 start):
