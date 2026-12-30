@@ -190,6 +190,42 @@ def test_c4_a_forge_that_failed_once_is_not_waited_for_again(shop):
     assert [b["state"] for b in got["blockers"]] == ["unknown", "blocked", "blocked"], got
 
 
+def test_c4_an_error_nobody_expected_is_unknown_never_clear(shop, monkeypatch):
+    clone, _ = shop
+    from blockers_kit import module
+
+    def broke(*args):
+        raise RuntimeError("the disk went away")
+    monkeypatch.setattr(module().Asker, "_load", broke)
+    got = blocked(clone, TICKET)
+    assert got["state"] == "unknown" and "the disk went away" in got["reasons"][0], got
+
+
+def test_c4_what_the_forge_says_is_printed_without_its_control_characters(shop):
+    clone, cli = shop
+    record(clone, TICKET, by=("FEAT-3",))
+    cli.add("gh", {SHOP: {"rc": 1, "err": "bad \x1b[2Jcredentials\x07\n"}})
+    r = transition(clone, "--to", "PLAN", "--action", "defined", "--write", env=RUN)
+    assert r.returncode == 2 and "credentials" in r.stderr, r.stderr
+    assert "\x1b" not in r.stderr and "\x07" not in r.stderr, repr(r.stderr)
+
+
+@pytest.mark.parametrize("source", ["issue", "counter"])
+def test_c4_the_forge_is_asked_in_the_environment_it_is_given(tmp_path, env, monkeypatch, source):
+    """A run hands its own: a credential travels there and nowhere else."""
+    clone = repo(tmp_path, "shop", ISSUES if source == "issue" else None)
+    cli = FakeCLI(tmp_path, monkeypatch)
+    record(clone, "FEAT-3")
+    record(clone, TICKET, **({"issue": WEB % 7} if source == "issue" else {"by": ("FEAT-3",)}))
+    gh = os.path.join(cli.bin, "gh")
+    with open(gh, "w") as fh:
+        fh.write('#!/bin/sh\n[ "$RUNS_OWN" = yes ] || { echo "no login" >&2; exit 1; }\n'
+                 "case \"$1\" in api) echo '[]';; *) echo '%s';; esac\n" % merged("FEAT-3"))
+    os.chmod(gh, 0o755)
+    assert blocked(clone, TICKET)["state"] == "unknown"
+    assert blocked(clone, TICKET, env=dict(os.environ, RUNS_OWN="yes"))["state"] == "clear"
+
+
 # ── C6: a blocked ticket's move forward, from any phase ──────────────────────
 
 @pytest.fixture()

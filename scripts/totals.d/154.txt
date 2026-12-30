@@ -1,2 +1,4 @@
 # #154: a ticket can wait on another ticket. The suite checks that every script compiles, one check each: daw/scripts/daw_blockers.py is one more.
 checks source-integrity +1
+# One fault for each rule of the link, of when a blocker stops blocking, of the forge's relation, of what is refused or unknown, and of the run, the list and the moves that ask (tests/test_ticket_blockers.py, tests/test_ticket_blockers_forge.py, tests/test_ticket_blockers_moves.py, tests/test_daw_list.py; listed in tests/test_mutation_coverage.py, RULES_154).
+mutations +65

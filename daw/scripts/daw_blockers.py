@@ -75,7 +75,8 @@ def _verdict(ticket, blockers=(), notes=()):
     blockers, notes = list(blockers), list(notes)
     said = notes + [b for b in blockers if b["state"] != CLEAR]
     states = {BLOCKED if s["state"] == DROPPED else s["state"] for s in said}
-    return {"ticket": ticket, "blockers": blockers, "notes": notes, "reasons": [s["reason"] for s in said],
+    return {"ticket": ticket, "blockers": blockers, "notes": notes,
+            "reasons": [s["reason"] for s in said],
             "state": next((s for s in _ORDER if s in states), CLEAR)}
 
 
@@ -289,8 +290,7 @@ class Asker:
         """The forge's command that takes `link` out of `ticket`'s issue."""
         import forge
         return forge.link_commands(self._home(), issue_number(ticket), link["number"],
-                                   self.records[ticket].get("issue"),
-                                   link["id"])[1]
+                                   self.records[ticket].get("issue"), link["id"])[1]
 
     def _born_from(self, link):
         """The ticket whose issue `link` is, its record readable or not, or None."""

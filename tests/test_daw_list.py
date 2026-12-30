@@ -747,3 +747,25 @@ def test_154_c5_repos_reads_each_registrys_own_links(waits, tmp_path):
     r = daw_list(ws, "--repos", "ws,solo", "--json")
     assert r.returncode == 0, r.stderr
     assert [row["blocked"] for row in json.loads(r.stdout)] == [None, "blocked", "clear", "clear"]
+
+
+def test_154_c5_repos_asks_each_repositorys_own_issues(waits):
+    ws, api, cli, add = waits
+    import blockers_kit as kit
+    (ws / ".daw").mkdir()
+    (ws / ".daw" / "config.yml").write_text("version: 2\ntickets:\n  id-source: issue\n")
+    git(ws, "add", "-A")
+    git(ws, "commit", "-q", "-m", "config")
+    git(ws, "push", "-q", "origin", "main")
+    # A record in api's own registry, and then api joins ws's family.
+    kit.record(api, "FEAT-5", issue="https://github.com/acme/api/issues/5")
+    (api / "AGENTS.md").write_text("# api\n\n## Repo family\n\n| Field | Value |\n"
+                                   "|---|---|\n| Workspace | acme/ws |\n")
+    git(api, "add", "AGENTS.md")
+    git(api, "commit", "-q", "-m", "agents")
+    cli.add("gh", {"api repos/{owner}/{repo}/issues/5/dependencies/blocked_by?per_page=100":
+                   {"out": "[]"}})
+    r = daw_list(ws, "--repos", "api", "--json")
+    assert [row["blocked"] for row in json.loads(r.stdout)] == ["clear"], r.stdout + r.stderr
+    where = [d for c, d in zip(cli.calls("gh"), cli.cwds("gh")) if "dependencies" in c[-1]]
+    assert where == [os.path.realpath(str(api))], where
