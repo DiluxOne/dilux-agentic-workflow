@@ -540,8 +540,9 @@ def _main_change(args, root, change):
         proposal_path = os.path.join(folder, "proposal.md")
         parsed = daw_change.parse_change(root, change)
         # What the receipt seals, taken BEFORE the report is written: the
-        # report is excluded from the seal, and everything else is the change.
-        sealed = daw_receipt.change_sealed(root, change)
+        # report is excluded from the seal, and everything else is the change
+        # but the TEST lines PLAN writes in it later.
+        sealed = daw_receipt.change_defined(root, change)
     except (OSError, UnicodeDecodeError, daw_change.ChangeError, daw_receipt.SealError) as exc:
         print(f"validate_prd: cannot read the change {change}: {exc}", file=sys.stderr)
         return 3

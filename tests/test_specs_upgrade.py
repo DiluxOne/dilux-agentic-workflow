@@ -139,6 +139,41 @@ def test_c8_a_pause_and_a_resume_keep_what_the_ticket_was_classified_with(
     assert (repo / V.RECEIPT).exists() is (value == "daw")
 
 
+def approved_before_210(repo):
+    """The ticket's Spec as the version before #210 approved it: a change with
+    no TEST line, and a receipt and its record with no `tests`."""
+    path = repo / CHANGE / P._OS.CAPABILITY
+    path.write_text("\n".join(ln for ln in path.read_text(encoding="utf-8").split("\n")
+                              if "**TEST**" not in ln), encoding="utf-8")
+    receipts = P.folder(repo) / "receipts"
+    old, = [n for n in os.listdir(receipts) if n.startswith("spec-validated-")]
+    sealed = V._load("daw_receipt", "daw/scripts/daw_receipt.py")
+    new = "spec-validated-" + sealed.digest_of(sealed.sealed_text(
+        str(repo / P.SPEC), (repo / P.SPEC).read_text(encoding="utf-8"), str(repo)))
+    text = (receipts / old).read_text(encoding="utf-8")
+    assert "tests: 4\n" in text
+    (receipts / new).write_text(text.replace("tests: 4\n", ""), encoding="utf-8")
+    os.unlink(receipts / old)
+    for journal in (P.folder(repo) / "journal.jsonl", repo / ".daw-journal.jsonl"):
+        journal.write_text(journal.read_text(encoding="utf-8").replace(old, new).replace(
+            '"tests": "4", ', ""), encoding="utf-8")
+    V.D.commit_all(repo, "chore: as the version before left it")
+    git(repo, "push", "-q", "origin", V.BRANCH)
+
+
+def test_a_spec_approved_before_its_scenarios_named_tests_closes_as_before(new):
+    approved_before_210(new)
+    os.unlink(new / V.TESTS)
+    git(new, "commit", "-q", "-am", "test: gone")
+    ok(V.to_closeout(new))
+    assert "**TEST**" not in (new / V.DESCRIPTION).read_text(encoding="utf-8")
+    git(new, "commit", "-q", "-m", "feat: the export")
+    ok(transition(new, "--claim", "commit", "--write"))
+    git(new, "checkout", "-q", "--detach")
+    r = V.D.verify(new, today=None)
+    assert r.returncode == 0, r.stdout[-2500:] + r.stderr[-1000:]
+
+
 # ── The field: who gets it, and nobody else writes it ────────────────────────
 
 def test_a_ticket_in_the_legacy_state_file_records_none(tmp_path):

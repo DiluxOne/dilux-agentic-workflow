@@ -34,6 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
+import daw_specs  # noqa: E402 — whose change DAW applies (#207)
+import daw_state  # noqa: E402 — where the ticket's state is
 import check_facts  # noqa: E402 — the one parser of `Facts about the code` (#150)
 
 # A block opens with `## Block N — name`; a fix-plan's unit is a numbered step
@@ -534,6 +536,73 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
     return change
 
 
+def _tests_named(parsed, blocks):
+    """F-SPEC-OS-03's findings on the TEST lines of a change, and how many
+    scenarios have theirs: exactly one for each scenario the change adds or
+    modifies, naming a Required test of the Spec. A removed requirement owes
+    none, and one written there is judged like any other."""
+    whole = {t for b in blocks for t in b["tests"]}
+    bare = {(f, t) for b in blocks for f in b["files"] for t in b["tests"]}
+    bad, count = [], 0
+    for req in parsed["requirements"]:
+        for scn in req["scenarios"]:
+            marks, why = scn["tests"], None
+            if not marks:
+                if req["delta"] in ("REMOVED", "RENAMED"):
+                    continue
+                why = "it has no TEST line"
+            elif len(marks) > 1:
+                why = "it has %d TEST lines, and a scenario names one test" % len(marks)
+            elif not marks[0]["file"]:
+                why = ("`%s` is not `- **TEST** <file>::<name>` with a file of this repository"
+                       % marks[0]["text"][:200])
+            else:
+                file, name = marks[0]["file"], marks[0]["name"]
+                if "%s::%s" % (file, name) not in whole and (file, name) not in bare:
+                    why = ("`%s::%s` is no Required test of the Spec: name it there as "
+                           "`<file>::<name>`, or by its name in a block whose **Files** list "
+                           "the file" % (file, name))
+            if why:
+                bad.append("scenario `%s`: %s" % (scn["header"], why))
+            else:
+                count += 1
+    return bad, count
+
+
+def _scenario_tests(text, repo, ticket, change, fail, ok):
+    """F-SPEC-OS-03 (#210): each scenario names its test, and PLAN edited
+    nothing else of the change DEFINE approved. Returns the receipt's `tests:`
+    value, or None when it failed."""
+    import daw_tests  # same directory; it reads the blocks with this module's parsing
+    try:
+        parsed = daw_change.parse_change(repo, change)
+        now = daw_receipt.DEFINE_RECEIPT + daw_receipt.digest_of(
+            daw_receipt.change_defined(repo, change))
+    except (OSError, UnicodeDecodeError, daw_change.ChangeError, daw_receipt.SealError) as why:
+        fail("F-SPEC-OS-03", "%s cannot be read, so its tests are unknown: %s" % (change, why))
+        return None
+    bad, count = _tests_named(parsed, daw_tests.blocks(text))
+    if bad:
+        fail("F-SPEC-OS-03", "%s. PLAN writes one line, `- **TEST** <file>::<name>`, after the "
+                             "last bullet of each scenario the change adds or modifies"
+             % "; ".join(bad))
+    approved = daw_receipt.define_approved(repo, ticket, change)
+    if approved is None:
+        fail("F-SPEC-OS-03", "the ticket's journal has no receipt of DEFINE for %s, so what was "
+                             "approved is unknown. Go back to DEFINE and validate it there" % change)
+    elif approved != now:
+        fail("F-SPEC-OS-03", "%s is not what DEFINE approved (%s; it is %s now). Beside its TEST "
+                             "lines PLAN changes nothing in it, a blank line included, and "
+                             "validating it again from here does not approve it. Put the rest "
+                             "back as it was, or go back to DEFINE to change it"
+             % (change, approved, now))
+    if bad or approved != now:
+        return None
+    ok("F-SPEC-OS-03", "each scenario the change writes names its test (%d), a Required test of "
+                       "the Spec, and the rest of the change is what DEFINE approved" % count)
+    return count
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("spec")
@@ -853,19 +922,31 @@ def main():
                               "go back when reverting the pull request is not enough"
                  % undo.group(0))
 
-    # ── The OpenSpec bridge (F-SPEC-OS-01/02) ──────────────────────────────────
+    # ── The OpenSpec bridge (F-SPEC-OS-01/02/03) ───────────────────────────────
     # A new FEATURE's spec (`what: openspec`) owes a change. A FIX answers to an
     # RCA, not to a change, and a legacy ticket (no `what`) to its PRD, so each
     # is held to the bridge only when its spec names a change itself.
+    tests_value = None
     if what_version == daw_receipt.WHAT_UNKNOWN:
-        import daw_state  # same directory; names the file the resolver read
         fail("F-SPEC-OS-01", "the ticket's method version cannot be read: its state (%s) is "
                              % daw_state.display(daw_state.state_path(repo)) +
                              "unreadable or its `what` is not one the helper writes. It is not "
                              "read as the legacy path: repair the state, then validate again")
     elif ((what_version == daw_receipt.WHAT_OPENSPEC and not is_fix)
           or daw_receipt.openspec_named(text)):
-        _openspec_rules(text, repo, fail, ok, expected=expected)
+        change = _openspec_rules(text, repo, fail, ok, expected=expected)
+        # A Spec approved before #210 (its receipts carry no `tests:` line) goes
+        # on as it was approved, as with the facts above.
+        try:
+            state = daw_state.load(daw_state.state_path(repo))
+        except daw_state.Corrupt as why:
+            state = None
+            fail("F-SPEC-OS-03", "the state does not say whether DAW applies the change: %s" % why)
+        if change and daw_specs.applies(state):
+            if daw_receipt.approved_before_tests(repo, filename=os.path.basename(args.spec)):
+                rows.append("  ·  F-SPEC-OS-03 does not apply: the Spec was approved before #210")
+            else:
+                tests_value = _scenario_tests(text, repo, ticket, change, fail, ok)
 
     # What the receipt will hash: the spec and the change it names, whatever the
     # config says — the seal goes by the spec. A change that cannot be sealed is
@@ -936,7 +1017,8 @@ def main():
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
         print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
-                                       openspec=change, facts=facts_value))
+                                       openspec=change, facts=facts_value,
+                                       tests=tests_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
         # The facts as approved, and the merge base they were found at (#152):

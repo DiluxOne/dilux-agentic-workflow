@@ -1918,6 +1918,7 @@ def ticket_repo(tmp_path, monkeypatch):
     for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
         subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
     walk.to_plan(repo)
+    walk.name_tests(repo)
     walk.write(repo, walk.SPEC, walk.SPEC_TEXT)
     docs = {
         "docs/daw/security/sast-FEAT-001.md": _worked("daw-security-sast",

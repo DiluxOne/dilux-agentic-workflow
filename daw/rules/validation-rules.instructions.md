@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.25.0
+version: 1.26.0
 ---
 
 # Validation Rules — Central Catalog
@@ -243,10 +243,15 @@ held to them only when its spec names a change itself. A state that cannot be re
 where they are now: the seal hashes them under the open path, so archiving drops no approval, and a
 change both open and archived is refused.
 
+`F-SPEC-OS-03` holds only a FEATURE whose state has `specs: "daw"`. Its receipt then carries
+`tests: <n>`, how many scenarios name their test. A ticket whose `spec` receipts have no such line was
+approved before: neither this rule nor the step into CLOSEOUT asks it for its tests.
+
 | ID | Check | Precise description | Basis |
 |---|---|---|---|
 | F-SPEC-OS-01 | One OpenSpec change, named and present | The spec carries exactly one line `**OpenSpec change:** openspec/changes/<name>`, `<name>` matches `^[a-z0-9][a-z0-9-]*$`, and the folder exists in this repository with its `proposal.md`. None, two, a bad name, a missing folder, a symlink anywhere in the change (inside the repository or out), a non-UTF-8 file or a folder past the seal's caps → FAIL. | The receipt seals the spec AND the change it names (`daw_receipt.sealed_text`), so an approval covers both. A spec that names no change, or two, has nothing definite to seal; a name that is a path (`../../x`) never reaches the filesystem. |
 | F-SPEC-OS-02 | The spec does not copy the what | The spec has no `### Requirement:` or `#### Scenario:` heading, and no line of 40 or more characters (whitespace-normalised) that is a line of the change's `openspec/changes/<name>/proposal.md` or `openspec/changes/<name>/specs/**`. Otherwise → FAIL. | The what lives in the change and the how in the spec. Two copies of a requirement drift, and the one the code follows is whichever the reader opened. |
+| F-SPEC-OS-03 | Each scenario names its test, and nothing else of the change moved | Every `#### Scenario:` of an ADDED or MODIFIED requirement has exactly one line `- **TEST** <file>::<name>`, outside a code fence, with `<file>` relative to the repository (no absolute path, `..`, `.`, backslash or empty segment). It names a Required test of the spec: one written `<file>::<name>`, or one written by its name in a block whose **Files** list `<file>`. A REMOVED requirement owes none. With those lines left out, the change is the one DEFINE approved: the last `prd-validated-*` receipt of the change the ticket's journal has before its last DEFINE → PLAN edge. None, two, another shape, another test, any other edit (a blank line included), or no such receipt → FAIL. | The line goes into `openspec/specs/` with its scenario, so what the product does says which test shows it. Validating the change again from PLAN writes a receipt nobody approved, so it does not count. |
 
 ### 2.7 Spec warnings
 

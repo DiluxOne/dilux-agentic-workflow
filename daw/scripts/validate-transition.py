@@ -2669,12 +2669,13 @@ def _prd_receipt_missing(root, state):
         return _receipt_missing(root, state, "define", *_artifact_row("define", "specs"),
                                 "root cause analysis")
     # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
-    # receipt seals every file of the change (`daw_receipt.change_sealed`, the
+    # receipt seals every file of the change (`daw_receipt.change_defined`, the
     # one definition the validator hashes too), so an edit to any of them —
     # the proposal or a capability's spec — drops the gate until the change is
-    # validated again. For a ticket classified with `what: openspec` the change
-    # is the only what: a PRD beside it opens nothing. A ticket with no `what`
-    # was classified before, and there a PRD on disk wins, as it always did.
+    # validated again; only the TEST lines PLAN adds to a scenario do not.
+    # For a ticket classified with `what: openspec` the change is the only what:
+    # a PRD beside it opens nothing. A ticket with no `what` was classified
+    # before, and there a PRD on disk wins, as it always did.
     ticket = state.get("ticket")
     try:
         what = _daw_module("daw_receipt").what_of_state(state)
@@ -2709,7 +2710,7 @@ def _prd_receipt_missing(root, state):
 
             def _seal(_path, _text, _root, _change=change):
                 try:
-                    return _daw_module("daw_receipt").change_sealed(_root, _change), None
+                    return _daw_module("daw_receipt").change_defined(_root, _change), None
                 except ImportError:
                     return _text, "daw_receipt.py, which seals the change, could not be loaded"
                 except ValueError as exc:   # SealError
