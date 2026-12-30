@@ -287,6 +287,15 @@ in `.claude/agents/`.
 The division of labor is deliberate: `daw-implementer` writes; the other four never do. Reviewing is
 worth something only when the reviewer is not the author.
 
+With `parallel.blocks` above 1 the same three roles of CODE run headless, one run each, over several
+blocks at once (#118). `daw/scripts/block_graph.py` is the one reader of the spec's `Depends on:`
+lines, for `validate_spec.py` (F-SPEC-11, 17, 18, 19) and for the scheduler, so what was approved is
+what runs; it is text in, answers out. `daw/scripts/daw_blocks.py` is the loop, and holds no rule of its
+own: `headless.py` starts the runs, `daw_models.py` says on what, `daw_park.py` counts and parks,
+`daw_tests.py` runs the tests, `transition.py` moves the marker. Its threads only wait on processes; the
+main loop alone writes the journal, the state, the ticket's branch and git's list of worktrees. What it
+does, seen from outside, is in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-parallelblocks).
+
 ## Rules
 
 Per-phase instructions in `.daw/rules/`. The orchestrator loads them dynamically based on the
@@ -562,7 +571,7 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
   repeated still refused): the suite runs them in its own order, not the plan's.
 - **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
-  … `tests-5` (a fifth since #108): `suite_shards.py --tests I/5` computes each part's files from every file pytest
+  … `tests-6` (a fifth since #108, a sixth since #118): `suite_shards.py --tests I/6` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
   exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
   `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts

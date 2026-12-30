@@ -173,6 +173,31 @@ RUN_TICKET = "DAW_RUN_TICKET"
 RUN_PHASE = "DAW_RUN_PHASE"
 
 
+# The block of the spec a run implements or reviews (#118): set by
+# `daw_blocks.py`, and never by a person's session.
+RUN_BLOCK = "DAW_RUN_BLOCK"
+
+
+def run_block(env=None):
+    """`DAW_RUN_BLOCK` as it is set, or None outside a block's run."""
+    return (os.environ if env is None else env).get(RUN_BLOCK) or None
+
+
+def block_number(value):
+    """The number `value` names, or None when it is not one of a block."""
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,5}", value or "") else None
+
+
+def run_block_reason(what, env=None):
+    """Why a block's run may not do `what`, which moves a ticket, or None
+    outside one: the ticket is moved by the run that started it."""
+    block = run_block(env)
+    if block is None:
+        return None
+    return ("this run works on block %s alone (DAW_RUN_BLOCK) and moves no ticket: %s is for "
+            "whoever started it. Do your block, say what you found, and end." % (block, what))
+
+
 def run_scope(env=None):
     """`(ticket, phase)` of the run this process belongs to (`phase` None when
     the run sets none), or None outside a run."""

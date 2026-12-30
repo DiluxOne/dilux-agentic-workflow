@@ -543,7 +543,8 @@ def test_a_change_no_receipt_of_define_names_is_refused(plan, again):
 
 @pytest.mark.parametrize("old", [True, False])
 def test_a_spec_approved_before_is_not_asked_for_its_tests(plan, old):
-    receipt = "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\n" + ("" if old else "tests: 4\n")
+    receipt = ("spec-FEAT-001.md\ntier: FEATURE\nfacts: none\n" + ("" if old else "tests: 4\n")
+               + "depends: 1\n")         # only what #210 added is missing, not #118's line
     P.write(plan, "daw/tickets/FEAT-001/receipts/spec-validated-0123456789ab", receipt)
     out = spec_of(plan)
     assert (out.returncode == 0) is old and bool(os03(out)) is not old, out.stdout[-2500:]

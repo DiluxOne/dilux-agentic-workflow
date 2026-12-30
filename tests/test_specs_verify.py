@@ -321,17 +321,20 @@ def test_verify_fails_the_ticket_on_such_a_receipt(closed):
     assert r.returncode == 1 and len(failed) == 1 and "journal" in failed[0], r.stdout[-2500:]
 
 
-def test_verify_compares_the_tests_the_specs_receipt_counts(closed):
+@pytest.mark.parametrize("key, count", [("tests", 4), ("depends", 1)])
+def test_verify_compares_what_the_specs_receipt_counts(closed, key, count):
     receipts = P.folder(closed) / "receipts"
     name, = [n for n in os.listdir(receipts) if n.startswith("spec-validated-")]
     text = (receipts / name).read_text(encoding="utf-8")
-    assert "\ntests: 4\n" in text, text
-    (receipts / name).write_text(text.replace("tests: 4", "tests: 3"), encoding="utf-8")
+    line = "\n%s: %d\n" % (key, count)
+    assert line in text, text
+    (receipts / name).write_text(text.replace(line, "\n%s: %d\n" % (key, count + 1)),
+                                 encoding="utf-8")
     D.commit_all(closed, "chore: the receipt, edited")
     git(closed, "checkout", "-q", "--detach")
     r = D.verify(closed, today=None)
     failed = [ln for ln in D.lines(r, "FAIL") if "V1-receipt" in ln and name in ln]
-    assert r.returncode == 1 and len(failed) == 1 and "`tests`" in failed[0], r.stdout[-2500:]
+    assert r.returncode == 1 and len(failed) == 1 and "`%s`" % key in failed[0], r.stdout[-2500:]
 
 
 def test_verify_refuses_a_test_line_changed_after_the_spec_was_approved(closed):

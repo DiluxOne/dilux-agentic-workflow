@@ -25,7 +25,8 @@ to the second (`2026-03-02T09:40:00Z`), from the same clock the transitions use
 | `session` | the session-start hook | the tool, the model its hook input names (`unknown` otherwise) and what its hooks can measure (`measures`) |
 | `turn` | the user-prompt hook | the person spoke at `at`; the agent had been idle since `idle_since`, as seen by `idle_from` |
 | `subagent` | the subagent hook | a subagent call named `name` started or ended (`event`); for DAW's own, the start says on what: `tool`, `role`, `size`, `model`, the `block` and `attempt` in CODE, `escalated_from` when the attempt climbed, and `why` when the model is `inherit`; the end, the `resolved_model` the tool says it ran |
-| `attempt` of scope `run` | `daw run` | a headless run: its phases, outcome and seconds, and the `role`, `size`, `model` and `why` of its own session |
+| `attempt` of scope `run` | `daw run` | a headless run: its phases, outcome and seconds, and the `role`, `size`, `model` and `why` of its own session; the `block` when it implemented or reviewed one of several at once |
+| `block-ready`, `block-integrated`, `block-reopened` | `daw_blocks.py` | a block passed its reviews (its `commit`, `base` and `attempt`), is on the ticket's branch (its `commit`), or goes back (`why`); `digest` is the block's text in the spec, so a block whose text changed since is done again |
 
 `by` and the model are **self-declared**: git's identity is whatever the
 session configured, and the model is whatever the tool's hook says. They are

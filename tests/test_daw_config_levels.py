@@ -20,7 +20,8 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 # The schema's defaults every effective config carries (#104's and #106's `tickets.*`).
 TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-minutes": 30, "clock-tolerance-minutes": 5},
            # #109's limits, where a ticket parks on its own.
-           "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}}
+           "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180},
+           "parallel": {"blocks": 1}}
 # The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
 RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
                         "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
@@ -31,6 +32,7 @@ SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "limits.gate-attempts": {"value": 3, "level": "default"},
          "limits.review-rounds": {"value": 3, "level": "default"},
          "limits.ticket-minutes": {"value": 180, "level": "default"},
+         "parallel.blocks": {"value": 1, "level": "default"},
          "run.timeout-minutes": {"value": 20, "level": "default"}}
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 
@@ -711,3 +713,30 @@ def test_every_refusal_has_its_fault_in_mutate():
             "no fault in scripts/mutate.py takes away %r (label with %r)" % (message, label)
     sites = len(re.findall(r"raise Invalid\(|\brefuse\(\"", source))
     assert len(labels) >= len(REFUSALS) >= 45, (len(labels), len(REFUSALS), sites)
+
+
+# ── #118: `parallel.blocks` is the organization's and the person's ───────────
+
+def blocks_of(org=None, project=None, user=None):
+    """`parallel.blocks` as the bundled schema resolves it, from the levels given."""
+    texts = [(level, "%s's file" % level, "version: 2\nparallel:\n  blocks: %d\n" % value)
+             for level, value in (("organization", org), ("repository", project), ("user", user))
+             if value is not None]
+    effective, origin = daw_config.resolve(
+        [(level, label, daw_config.parse(text)) for level, label, text in texts])
+    return effective["parallel"]["blocks"], origin["parallel.blocks"]
+
+
+def test_118_a_person_raises_their_own_and_never_past_the_organization():
+    got = blocks_of
+    assert got(org=1)[0] == 1 and got(user=4) == (4, "user")
+    assert got(org=3, user=2) == (2, "user") and got(org=3) == (3, "organization")
+    with pytest.raises(daw_config.Invalid) as why:
+        got(org=2, user=3)
+    assert "parallel.blocks" in str(why.value) and "lower" in str(why.value), why.value
+
+
+def test_118_a_repository_cannot_set_how_many_blocks_run_at_once():
+    with pytest.raises(daw_config.Invalid) as why:
+        blocks_of(org=3, project=1)
+    assert "parallel" in str(why.value) and "repository" in str(why.value), why.value

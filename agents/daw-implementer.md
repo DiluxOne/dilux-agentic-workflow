@@ -65,6 +65,19 @@ assertion that broke is a fact.
   reviewing needs to know you decided it — that is the difference between a documented decision and
   a silent one.
 
+## When the run is your block's alone
+
+With `parallel.blocks` above 1, DAW starts you in a headless run and a worktree of your own, with
+`DAW_RUN_BLOCK` set to your block's number. The rules are the same, and three things are held for you:
+
+- The hook refuses a write to any file your block does not list, and an attempt that changed one by
+  another way fails and is put back.
+- No command moves the ticket from there. DAW commits your block and integrates it.
+- Nobody reads you while you work. If the block cannot be done as the spec says, change nothing more
+  and end your report with one line, `BLOCKED: <why>`: the ticket then waits for a person.
+
+A second attempt starts with a file that says why the last one was not integrated: read it first.
+
 ## Report format
 
 Return **only** this. No narration, no file dumps, no walking through your reasoning.

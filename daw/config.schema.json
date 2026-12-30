@@ -277,6 +277,23 @@
         }
       }
     },
+    "parallel": {
+      "description": "How much of one ticket's CODE runs at once (#118, docs/HEADLESS.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "user"],
+      "x-daw-merge": "own",
+      "properties": {
+        "blocks": {
+          "description": "How many blocks of a FEATURE's spec CODE implements at once, each in a headless run and a worktree of its own, in the order their `Depends on:` lines give. 1, the default, is CODE's one session, block by block. The organization sets the most; a person may only lower it, and may raise their own only when the organization sets none. A repository cannot set it.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "x-daw-levels": ["organization", "user"],
+          "x-daw-merge": "lower"
+        }
+      }
+    },
     "models": {
       "description": "Which model each role runs on (#115, docs/INSTALL.md). `roles`, the organization's: the size each role gets and how it climbs. `sizes`, the person's: the model each size is on their tool. A role with no size, or a size with no model, keeps the session's model, and the journal says so.",
       "type": "object",

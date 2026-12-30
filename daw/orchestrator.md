@@ -520,6 +520,8 @@ refusing to ship.
 - **FIRST action:** `/daw-validate-arch` BEFORE writing code.
 - **Per block:** dispatch `daw-implementer`, then review in two stages (`daw-module-verifier` for
   spec compliance, `daw-arch-auditor` for quality). Details in `.daw/rules/code.instructions.md`.
+  With `parallel.blocks` above 1, `python3 .daw/scripts/daw.py blocks <ID> --session <id>` does it
+  instead, several blocks at once; exit 3 means one by one, as here.
   With `tests.local` set, the block's tests are written first and
   `python3 .daw/scripts/daw.py test red <N>` runs them before any production file of the block is
   written (the pre hook refuses that write until the red receipt exists), and

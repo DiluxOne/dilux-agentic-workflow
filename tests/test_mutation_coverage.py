@@ -587,3 +587,127 @@ def test_160_the_explore_tests_reach_no_forge_and_no_model():
     assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex)["']""", src)
     assert '"init", "-q", "--bare"' in src, "every test pushes to a bare origin of its own"
     assert not re.search("|".join(("ANTHROPIC" + "_API_KEY", "OPENAI" + "_API_KEY")), src)
+
+
+# ── #118: blocks declare their order, and CODE runs them several at once (C6) ─
+#
+# Each rule, with its fault in scripts/mutate.py and the test that fails when
+# the fault is in: the validator's four rules, the setting's two directions, the
+# block's scope, the place and the order a block starts in, the conflict's
+# restart, the counters, the final check, what may land and what a new start
+# takes as done. Their tests run on temporary repositories with a fake tool.
+RULES_118 = {
+    "F-SPEC-11: a block that does not say what it waits for passes":
+        "test_c1_a_block_with_no_readable_line_fails_f_spec_11_naming_it",
+    "F-SPEC-11: a block with two `Depends on:` lines is read by its first":
+        "test_c1_two_lines_in_one_block_are_no_order",
+    "F-SPEC-11: a spec approved before is asked for the line":
+        "test_c1_a_spec_approved_before_keeps_the_prose_rule_and_its_receipt",
+    "F-SPEC-11: the receipt does not say the blocks declare an order":
+        "test_c1_a_sound_order_passes_and_the_receipt_counts_the_blocks",
+    "F-SPEC-11: daw verify does not compare the blocks a Spec's receipt counts":
+        "test_verify_compares_what_the_specs_receipt_counts",
+    "F-SPEC-17: a dependency on a block the spec does not have passes":
+        "test_c1_a_dependency_on_a_block_that_does_not_exist_fails_f_spec_17_naming_it",
+    "F-SPEC-17: a block number declared twice passes":
+        "test_c1_a_block_number_declared_twice_fails_f_spec_17",
+    "F-SPEC-18: a cycle passes": "test_c1_a_cycle_fails_f_spec_18_and_prints_it",
+    "F-SPEC-19: two blocks that may run at once list the same file":
+        "test_c2_two_independent_blocks_with_one_file_fail_naming_both_and_the_file",
+    "F-SPEC-19: an order through another block is not one":
+        "test_c2_a_file_shared_in_order_passes_also_through_another_block",
+    "F-SPEC-19: another spelling of a path is another file":
+        "test_c2_another_spelling_of_the_path_is_the_same_file",
+    "setting: a repository says how many blocks run at once":
+        "test_118_a_repository_cannot_set_how_many_blocks_run_at_once",
+    "setting: a person runs more blocks at once than the organization allows":
+        "test_118_a_person_raises_their_own_and_never_past_the_organization",
+    "scope: a block's run writes any file of the ticket":
+        "test_c4_any_other_file_is_refused_naming_the_block_and_the_path",
+    "scope: a block's run writes outside the repository, another block's worktree say":
+        "test_c4_a_path_outside_the_repository_is_refused_too",
+    "scope: a link leads a block's write into another block's file":
+        "test_c4_a_link_is_judged_by_where_it_leads_and_by_its_name",
+    "scope: a value that names no block is no scope at all":
+        "test_c4_a_value_that_names_no_block_refuses_every_write",
+    "scope: a block's run moves its ticket": "test_a_blocks_run_moves_no_ticket",
+    "slots: more blocks run at once than `parallel.blocks`":
+        "test_c3_two_blocks_run_at_once_and_the_third_starts_when_one_is_integrated",
+    "order: a block starts before the ones it depends on are integrated":
+        "test_c3_a_block_waits_for_every_block_it_depends_on",
+    "conflict: the next attempt starts from the old commit":
+        "test_c5_a_conflict_fails_the_second_block_which_starts_again_from_the_new_commit",
+    "conflict: the merge that failed is left in the ticket's checkout":
+        "test_c5_conflicts_count_towards_the_review_limit",
+    "conflict: what the last attempt did is lost with its worktree":
+        "test_c5_work_left_by_a_run_that_was_stopped_is_handed_on_as_a_patch",
+    "counters: a failed attempt is no round of its block":
+        "test_the_review_limit_parks_and_the_blocks_at_work_finish_and_are_recorded",
+    "counters: every block climbs the first one's ladder":
+        "test_the_ladder_climbs_for_the_block_that_failed_and_no_other",
+    "counters: the minutes of a block's runs are not the ticket's":
+        "test_the_runs_minutes_count_towards_the_tickets",
+    "counters: a block starts after the ticket is parked":
+        "test_the_review_limit_parks_and_the_blocks_at_work_finish_and_are_recorded",
+    "final: the blocks are never tested together":
+        "test_when_every_block_is_integrated_one_run_proves_them_all",
+    "final: a block whose test fails once they are together does not go back":
+        "test_a_block_whose_test_fails_once_they_are_together_goes_back",
+    "final: required tests that could not start are taken as done":
+        "test_a_final_run_that_cannot_start_is_recorded_and_parks_where_tests_are_required",
+    "final: tests that could not start leave no receipt":
+        "test_a_final_run_that_cannot_start_is_recorded_and_parks_where_tests_are_required",
+    "landing: a file the block does not list is integrated":
+        "test_a_file_the_block_does_not_list_fails_the_attempt_and_never_lands",
+    "landing: what a reviewer changed is integrated":
+        "test_a_failed_review_corrects_in_the_same_worktree_with_what_it_said",
+    "landing: a review with no verdict passes":
+        "test_a_review_without_a_clear_pass_is_a_failure",
+    "landing: a block is integrated under step-by-step with nobody's approval":
+        "test_under_step_by_step_a_reviewed_block_waits_for_its_commits_approval",
+    "start: an integrated block is implemented again":
+        "test_a_stop_file_stops_every_block_and_the_next_run_goes_on",
+    "start: a block whose text changed since is taken as done":
+        "test_a_block_whose_text_changed_since_is_implemented_again",
+    "start: a closeout left uncommitted refuses blocks that are all integrated":
+        "test_a_closeout_left_uncommitted_goes_on_when_every_block_is_integrated",
+    "start: a block that goes back starts over work that is not committed":
+        "test_a_block_that_goes_back_does_not_start_over_an_uncommitted_closeout",
+    "start: the blocks run in worktrees that have no hooks":
+        "test_the_blocks_do_not_start_where_nothing_would_judge_them",
+    "start: the hooks of a block's run judge the ticket's checkout":
+        "test_c3_each_run_is_the_blocks_own_and_its_reviews_are_other_runs",
+}
+TESTS_118 = ("test_spec_blocks.py", "test_block_scope.py", "test_parallel_blocks.py")
+
+
+def test_118_c6_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    mine = {name[len("#118 "):] for name in listed if name.startswith("#118 ")}
+    assert mine == set(RULES_118), "only in one of the two lists: %s" % (mine ^ set(RULES_118))
+    for rule in ("F-SPEC-11", "F-SPEC-17", "F-SPEC-18", "F-SPEC-19", "scope", "slots", "order",
+                 "conflict", "counters", "final"):
+        assert any(name.startswith(rule + ":") for name in mine), "%s has no fault" % rule
+    source = "\n".join(_source(name) for name in TESTS_118 + ("test_daw_config_levels.py",
+                                                              "test_specs_verify.py"))
+    for name, test in RULES_118.items():
+        assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
+
+
+def test_118_c6_every_criterion_runs_on_temporary_repositories_with_a_fake_tool():
+    text = {name: _source(name) for name in TESTS_118}
+    for n in range(1, 6):
+        assert any("\ndef test_c%d_" % n in src for src in text.values()), "no test for C%d" % n
+    for name, src in text.items():
+        assert "tmp_path" in src, name
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""",
+                             src), "%s starts a real tool" % name
+        assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC")), src), name
+    # The one place that starts `daw run` or `daw blocks` with a tool to start
+    # puts the fake one first on PATH.
+    src = text["test_parallel_blocks.py"]
+    assert 'out["PATH"] = str(fake_tool(self.top)) + os.pathsep' in src
+    assert src.count("subprocess.Popen(") == 1 and "env=self.environ(**fake)" in src
+    assert "subprocess.run(" not in src

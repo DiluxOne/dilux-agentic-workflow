@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.21.0
+version: 1.22.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -112,7 +112,11 @@ because:
    - New files to create
    - Existing files to modify
    - New dependencies
-4. Split it into numbered implementation blocks. Each block must be independently verifiable.
+4. Split it into numbered implementation blocks. Each block must be independently verifiable, and
+   says what it waits for in one line, `**Depends on:** none` or `**Depends on:** 1, 3` (F-SPEC-11):
+   the numbers of blocks this spec has (F-SPEC-17), with no cycle (F-SPEC-18). Declare only what the
+   block really needs to be there first: CODE may run at once the blocks that do not wait for each
+   other (`parallel.blocks`), so two blocks that list the same file declare an order (F-SPEC-19).
    **Then ask what step 3 decided that a reader six months from now could not reconstruct**, and
    write an ADR for each one through the `daw-create-adr` skill (`docs/adr/adr-NNN-title.md`,
    outside `docs/daw/`, because the decision belongs to the project and not to the tool that helped

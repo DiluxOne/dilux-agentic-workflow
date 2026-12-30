@@ -42,6 +42,7 @@ FIELDS = ("argv", "prompt", "prompt_args", "permission_args", "full_access_args"
           "model_arg", "hooks_headless", "hooks_needs", "source")
 RUN_TICKET = "DAW_RUN_TICKET"
 RUN_PHASE = "DAW_RUN_PHASE"
+RUN_BLOCK = "DAW_RUN_BLOCK"
 TIMEOUT_KEY = "run.timeout-minutes"
 TIMEOUT_DEFAULT = 20
 # How long the group has between SIGTERM and SIGKILL.
@@ -238,7 +239,8 @@ def _drain(proc, grace):
 
 
 def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, argv0=None,
-        grace=GRACE_SECONDS, should_stop=None, capture=False, poll=2):
+        grace=GRACE_SECONDS, should_stop=None, capture=False, poll=2, block=None,
+        settings=None):
     """Start `tool` headless on `ticket` in `phase` with `prompt`, in `root`,
     and wait for it. `timeout` is in seconds (default `run.timeout-minutes`);
     `env` is the environment to start from (the process's by default).
@@ -249,7 +251,13 @@ def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, a
     stopped and the outcome is `stopped`, with that reason. `capture` sends
     the tool's standard output and error to pipes instead of this process's,
     and the result then carries them as `output: {stdout, stderr}`. Without
-    either, the tool is started and waited for exactly as before."""
+    either, the tool is started and waited for exactly as before.
+
+    `block` (#118) is the number of the spec's block this run implements or
+    reviews: it goes in the environment as `DAW_RUN_BLOCK`, and the hooks hold
+    the run to that block's files. `settings` is the checkout the timeout and
+    `run.full-access` are read from (`root` when not given): a block runs in a
+    detached worktree, and its settings are the ones its ticket recorded."""
     for name, value in (("ticket", ticket), ("phase", phase)):
         if not isinstance(value, str) or not value:
             return _result("refused", reason="DAW: a run needs its %s, and got %r, so it "
@@ -259,14 +267,17 @@ def run(root, tool, ticket, phase, prompt, model=None, timeout=None, env=None, a
     if why:
         return _result("refused", reason=why)
     base = dict(os.environ if env is None else env)
-    full, why = _full_access(root, base)
+    settings = settings or root
+    full, why = _full_access(settings, base)
     if why:
         return _result("refused", reason="DAW: %s" % why)
     argv, stdin = build_command(profile, prompt, model, full, argv0)
     base[RUN_TICKET] = ticket
     base[RUN_PHASE] = phase
+    if block is not None:
+        base[RUN_BLOCK] = str(block)
     if timeout is None:
-        timeout = timeout_minutes(root) * 60
+        timeout = timeout_minutes(settings) * 60
     before = history_length(root, ticket)
     kwargs = {}
     if os.name == "nt":                                       # pragma: no cover
