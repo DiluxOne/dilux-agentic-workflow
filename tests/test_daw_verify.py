@@ -594,6 +594,137 @@ def test_c10_an_open_legacy_state_does_not_excuse_the_ticket_the_branch_names(re
         r.stdout[-2000:]
 
 
+# ── #209: a receipt a later one replaced, and the receipts no validator writes ─
+
+def receipt_rel(name):
+    return "daw/tickets/%s/receipts/%s" % (TICKET, name)
+
+
+def _reword(repo):
+    with open(repo / P.SPEC, "a", encoding="utf-8") as fh:
+        fh.write("\nOne more sentence.\n")
+
+
+def _validated_again(repo):
+    """The Spec, edited and validated again on its branch: `(the first receipt, the new one)`."""
+    first = receipt(repo, "spec-validated").name
+    P.git(repo, "checkout", "-q", BRANCH)
+    _reword(repo)
+    P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_spec.py"), P.SPEC, "--tier", "FEATURE"))
+    new, = [n for n in os.listdir(folder(repo) / "receipts")
+            if n.startswith("spec-validated-") and n != first]
+    return first, new
+
+
+def _rows(r, name):
+    return [ln for ln in r.stdout.splitlines() if receipt_rel(name) + ":" in ln
+            and re.match("(PASS|FAIL|NO VERDICT) V", ln)]
+
+
+@pytest.mark.parametrize("spent", [False, True], ids=["replaced", "by-a-loop"])
+def test_209_a_replaced_receipt_is_superseded_and_passes(repo, spent):
+    if spent:
+        # The corrective loop that is why the Spec was validated again.
+        with open(folder(repo) / "journal.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"record": "spent", "gates": ["spec"], "ticket": TICKET}) + "\n")
+    first, new = _validated_again(repo)
+    commit_all(repo, "docs: the spec, validated again")
+    r = verify(repo)
+    assert _rows(r, first) == ["PASS V1-receipt %s: superseded by %s" % (receipt_rel(first), new)], \
+        r.stdout[-3000:]
+    assert all(ln.startswith("PASS") for ln in _rows(r, new)) and _rows(r, new), r.stdout[-3000:]
+    assert r.returncode == 0, r.stdout[-3000:]
+
+
+def test_209_a_superseded_receipt_is_still_one_a_validator_wrote(repo):
+    first, _ = _validated_again(repo)
+    forged = "spec-validated-0123456789ab"
+    shutil.copy(folder(repo) / "receipts" / first, folder(repo) / "receipts" / forged)
+    commit_all(repo, "docs: the spec, and a receipt by hand")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert [ln.split(" ")[:2] for ln in _rows(r, forged)] == [["FAIL", "V1-receipt"],
+                                                              ["FAIL", "V2-gate"]], r.stdout[-3000:]
+
+
+@pytest.mark.parametrize("how", ["edited-again", "gone", "older"])
+def test_209_a_receipt_no_newer_one_replaced_still_fails(repo, how):
+    first, new = _validated_again(repo)
+    if how == "edited-again":
+        _reword(repo)                                   # neither is of this text
+    elif how == "gone":
+        os.unlink(folder(repo) / "receipts" / new)
+    else:                                               # the journal says the first came last
+        path = folder(repo) / "journal.jsonl"
+        kept = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        old = next(ln for ln in kept if json.loads(ln).get("name") == first)
+        path.write_text("".join(kept) + old, encoding="utf-8")
+    commit_all(repo, "docs: the spec")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    assert any(ln.startswith("FAIL V1-receipt") for ln in _rows(r, first)), r.stdout[-3000:]
+
+
+SCAN = "Spec: %s sha256:%s\nUndeclared:\n- none\nWriters:\n- %s\n"
+
+
+def _scan_receipt(repo, writer):
+    """The scan in the ticket's evidence, and the receipt of it, witnessed."""
+    import impact_scan
+    text = SCAN % (P.SPEC, "0" * 64, writer)
+    P.write(repo, "daw/tickets/%s/evidence/%s" % (TICKET, impact_scan.scan_name(TICKET)), text)
+    name = impact_scan.receipt_name(text)
+    P.write(repo, receipt_rel(name), "x\n")
+    with open(folder(repo) / "journal.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"record": "receipt", "name": name, "ticket": TICKET}) + "\n")
+    return name
+
+
+def test_209_a_replaced_impact_scan_receipt_is_superseded(repo, monkeypatch):
+    monkeypatch.syspath_prepend(SCRIPTS)
+    first, new = _scan_receipt(repo, "none"), _scan_receipt(repo, "app/export.py")
+    commit_all(repo, "chore: a scan, made again")
+    r = verify(repo)
+    assert _rows(r, first) == ["PASS V1-receipt %s: superseded by %s" % (receipt_rel(first), new)], \
+        r.stdout[-3000:]
+    assert [ln.split(" ")[0] for ln in _rows(r, new)] == ["PASS"], r.stdout[-3000:]
+
+
+JSON_RECEIPTS = ["test-red-1.json", "test-green-12.json", "test-coverage.json",
+                 "test-coverage-base.json"]
+
+
+def _json_receipts(repo, monkeypatch, names):
+    monkeypatch.syspath_prepend(SCRIPTS)
+    import daw_tests
+    P.git(repo, "checkout", "-q", BRANCH)
+    for name in names:
+        daw_tests.write_receipt(str(repo), TICKET, name, {"exit_code": 0, "ticket": TICKET})
+
+
+def test_209_the_receipts_of_daw_test_and_of_coverage_pass(repo, monkeypatch):
+    _json_receipts(repo, monkeypatch, JSON_RECEIPTS)
+    commit_all(repo, "chore: the project's tests ran")
+    r = verify(repo)
+    assert r.returncode == 0, r.stdout[-3000:]
+    for name in JSON_RECEIPTS:
+        assert [ln.split(" ")[:2] for ln in _rows(r, name)] == [["PASS", "V1-receipt"]], name
+
+
+def test_209_one_of_those_edited_or_of_another_name_fails_naming_it(repo, monkeypatch):
+    others = ["test-blue-1.json", "test-red-1.json.bak"]
+    _json_receipts(repo, monkeypatch, JSON_RECEIPTS + others)
+    for name in JSON_RECEIPTS:
+        path = folder(repo) / "receipts" / name
+        path.write_text(path.read_text(encoding="utf-8").replace("0", "1"), encoding="utf-8")
+    commit_all(repo, "chore: the receipts, edited")
+    r = verify(repo)
+    assert r.returncode == 1, r.stdout[-3000:]
+    for name in JSON_RECEIPTS + others:
+        failed, = [ln for ln in _rows(r, name) if ln.startswith("FAIL")]
+        assert ("journal" if name in JSON_RECEIPTS else "not a receipt any gate reads") in failed
+
+
 # ── #107: V6-family, each `done` part of a split has its merge at the forge ──
 
 GH_API_SEARCH = "pr list --repo owner/api --state merged --search head:%s --limit 100" % TICKET
