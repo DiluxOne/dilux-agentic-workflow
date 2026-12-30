@@ -20,9 +20,11 @@ exist and adds the loop between them.
    rule file to follow and how to ask for an approval. Nothing in it comes
    from the model or from the ticket's text. `headless.run` starts the tool
    with its output captured, and asks every `poll` seconds whether to stop.
+   The session starts on the model of its phase's role (`daw_models.for_run`,
+   #115), or on the tool's own when none is chosen.
 4. **Each run** is journaled by `daw_park.record_run` (an `attempt` with its
-   outcome and duration), which parks `no-progress`, `stopped`, `error` or
-   `time-limit`. Under `step-by-step`, an arrow taken parks `approval` before
+   outcome, duration and model), which parks `no-progress`, `stopped`,
+   `error` or `time-limit`. Under `step-by-step`, an arrow taken parks `approval` before
    the next phase; under `autopilot`, only the gates that need a seal (the
    go-back, the merge) stop it, as in a session.
 5. **Stops**: a park, a limit, `timed_out`, `failed`, a lost reservation or
@@ -48,6 +50,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import daw_lease  # noqa: E402
+import daw_models  # noqa: E402
 import daw_park  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
@@ -383,9 +386,11 @@ def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost
                 return "DAW: another session took %s during the run" % ticket
         return None
 
+    chosen = daw_models.for_run(wt, _state(wt, ticket), tool, phase)
+    model = None if chosen["model"] == daw_models.INHERIT else chosen["model"]
     started = time.monotonic()
-    got = headless.run(wt, tool, ticket, phase, prompt, env=env, should_stop=should_stop,
-                       capture=True, poll=poll)
+    got = headless.run(wt, tool, ticket, phase, prompt, model=model, env=env,
+                       should_stop=should_stop, capture=True, poll=poll)
     seconds = time.monotonic() - started
     if got["outcome"] == "refused":
         raise Refused(got.get("reason") or "the tool was refused")
@@ -410,7 +415,7 @@ def _one(root, wt, ticket, tool, phase, n, session, env, poll, owner_every, lost
               "%d (%s)" % (n, phase), env)
     outcome = got["outcome"]
     record = daw_park.record_run(wt, ticket, outcome, seconds, phase,
-                                 _phase(wt, ticket) or phase)
+                                 _phase(wt, ticket) or phase, chosen=chosen)
     if unparked:
         # The attempt is journaled; the park is tried once more, and when it
         # still does not land the run ends saying so, never as `complete`.

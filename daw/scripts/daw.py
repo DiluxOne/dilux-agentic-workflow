@@ -97,7 +97,8 @@ needed (an approval, a credential found, a time-out) did not land, and the
 ticket is not parked · 2 = refused before any tool started.
 
 `report` is the first: where a ticket's time went, read from what the hooks
-recorded (docs/MEASURING.md), and each headless run under "Runs". The later
+recorded (docs/MEASURING.md), each headless run under "Runs", the model of each
+role under "Models", and what kept the tool's model under "Not chosen". The later
 roadmap command (`worker`) is a subparser of this same entry point, on the
 shape `ticket_worktree.py` uses.
 
@@ -325,16 +326,20 @@ def build(repo, ticket):
 
     open_runs = {}
     runs = []
+    calls = []                          # [start record, end record or None]
     for rec in sorted((r for r in timed if r.get("record") == "subagent"),
                       key=lambda r: _secs(r["at"])):
         name = str(rec.get("name") or "unknown")
         if rec.get("event") == "start":
-            open_runs.setdefault(name, []).append(_secs(rec["at"]))
+            calls.append([rec, None])
+            open_runs.setdefault(name, []).append(calls[-1])
         elif rec.get("event") == "end" and open_runs.get(name):
-            s0 = open_runs[name].pop(0)
+            call = open_runs[name].pop(0)
+            call[1] = rec
+            s0 = _secs(call[0]["at"])
             runs.append((name, s0, _secs(rec["at"]) - s0))
     for name, starts in open_runs.items():
-        runs += [(name, s0, None) for s0 in starts]
+        runs += [(name, _secs(call[0]["at"]), None) for call in starts]
     for name, s0, dur in sorted(runs, key=lambda r: r[1]):
         phase = phase_at(s0)
         if phase is None:
@@ -378,26 +383,83 @@ def build(repo, ticket):
     for k in ("human_wait", "agent"):
         totals[k] = (NOT_MEASURED if "human_wait" in not_measured
                      else sum(p[k] for p in out_phases))
+    roles, not_chosen = models_of(calls, _run_attempts(journal, ticket), in_effect)
     return {"ticket": ticket, "tier": tier, "closed": closed, "phases": out_phases,
             "totals": totals, "retries": {"backward_edges": backward, "spent": spent,
                                           "total": backward + spent},
             "models": NOT_MEASURED if "model" in not_measured else models,
             "not_measured": not_measured, "untimed": untimed,
-            "runs": runs_of(journal, ticket)}
+            "runs": runs_of(journal, ticket), "roles": roles, "not_chosen": not_chosen}
+
+
+def _run_attempts(journal, ticket):
+    """The `attempt` records of scope `run` of the ticket, oldest first."""
+    return [r for r in journal if r.get("record") == "attempt" and r.get("scope") == "run"
+            and r.get("ticket") in (None, ticket)]
+
+
+def models_of(calls, attempts, sessions):
+    """`(roles, not chosen)` (#115): on which model each role ran, and what ran
+    on `inherit` with the reason. From the subagents' records (`calls`, each
+    its start and its end) and the headless runs' attempts; a record written
+    before they named a model says neither. A tool whose hooks never see a
+    subagent (`sessions`, the session records in effect) leaves no record of
+    one, so it is named once, with no count."""
+    roles, left = OrderedDict(), OrderedDict()
+
+    def took(rec, ran=None, phase=None):
+        # A journal is a committed file: a value that is not text says nothing.
+        rec = {k: v for k, v in rec.items() if isinstance(v, str)}
+        asked, role, size = rec.get("model"), rec.get("role"), rec.get("size")
+        if asked is None:
+            return
+        if role is not None:
+            row = roles.setdefault((role, size, asked, ran or asked), {
+                "role": role, "size": size, "asked": asked, "model": ran or asked, "runs": 0,
+                "escalated": 0})
+            row["runs"] += 1
+            row["escalated"] += 1 if rec.get("escalated_from") else 0
+        if asked == "inherit":
+            phase = None if role is not None else phase
+            row = left.setdefault((role, phase, rec.get("tool"), size, rec.get("why")), {
+                "role": role, "phase": phase, "tool": rec.get("tool"), "size": size, "runs": 0,
+                "why": rec.get("why")})
+            row["runs"] += 1
+
+    for rec in attempts:
+        took(rec, phase=rec.get("phase_before"))
+    for start, end in calls:
+        if start.get("role") is not None:
+            took(start, ran=(end or {}).get("resolved_model"))
+    rows = list(left.values())
+    for tool in OrderedDict((s.get("tool"), None) for s in sessions
+                            if s.get("tool") and not (s.get("measures") or {}).get("subagents")):
+        why = _cannot_choose(tool)
+        if why:
+            rows.append({"role": None, "phase": None, "tool": tool, "size": None, "runs": None,
+                         "why": why})
+    return list(roles.values()), rows
+
+
+def _cannot_choose(tool):
+    """Why `tool` gives no subagent a model of its own, or None."""
+    sys.path.insert(0, _HERE)
+    import daw_models
+    try:
+        return daw_models.cannot_choose(tool)
+    except Exception:                                         # noqa: BLE001
+        return None
 
 
 def runs_of(journal, ticket):
     """Each headless run of the ticket (`daw run`, #112), oldest first: the
-    `attempt` records of scope `run`, with the phases, outcome and duration."""
+    `attempt` records of scope `run`, with the phases, outcome, duration and
+    model (None when the record names none)."""
     out = []
-    for r in journal:
-        if r.get("record") != "attempt" or r.get("scope") != "run":
-            continue
-        if r.get("ticket") not in (None, ticket):
-            continue
+    for r in _run_attempts(journal, ticket):
         secs = r.get("seconds")
         out.append({"phase_before": r.get("phase_before"), "phase_after": r.get("phase_after"),
-                    "outcome": r.get("outcome"),
+                    "outcome": r.get("outcome"), "model": r.get("model"),
                     "seconds": secs if isinstance(secs, int) and not isinstance(secs, bool)
                     else None, "at": r.get("at")})
     return out
@@ -416,6 +478,10 @@ def dur(v):
     if m:
         return "%dm%02ds" % (m, s)
     return "%ds" % s
+
+
+def times(n):
+    return "%d run%s" % (n, "" if n == 1 else "s")
 
 
 def render(rep):
@@ -446,14 +512,28 @@ def render(rep):
     if rep.get("runs"):
         lines += ["", "Runs"]
         for n, r in enumerate(rep["runs"], 1):
-            lines.append("  %d. %s → %s  %s  %s" % (
+            lines.append("  %d. %s → %s  %s  %s%s" % (
                 n, r.get("phase_before") or "?", r.get("phase_after") or "?",
                 r.get("outcome") or "?", dur(r["seconds"]) if r.get("seconds") is not None
-                else "untimed"))
+                else "untimed", ("  model %s" % r["model"]) if r.get("model") else ""))
     if rep.get("parked"):
         detail = rep["parked"].get("detail")
         lines.append("parked: %s%s" % (rep["parked"].get("reason"),
                                        (" — " + str(detail)[:300]) if detail else ""))
+    if rep.get("roles"):
+        lines += ["", "Models"]
+        for r in rep["roles"]:
+            lines.append("  %s: %s → %s%s, %s%s" % (
+                r["role"], r["size"] or "no size", r["model"],
+                "" if r["model"] == r["asked"] else " (asked: %s)" % r["asked"], times(r["runs"]),
+                (", %d escalated" % r["escalated"]) if r["escalated"] else ""))
+    if rep.get("not_chosen"):
+        lines += ["", "Not chosen"]
+        for r in rep["not_chosen"]:
+            who = r["role"] or ("the run of %s" % r["phase"] if r["phase"]
+                                else "subagents on %s" % r["tool"])
+            lines.append("  - %s: %s%s" % (who, r["why"] or "no reason recorded",
+                                           "" if r["runs"] is None else ", %s" % times(r["runs"])))
     if rep["not_measured"]:
         lines += ["", "Not measured on this tool"]
         lines += ["  - " + WHY[m] for m in rep["not_measured"]]

@@ -68,8 +68,16 @@ asked to stop, or `refused` with the reason.
   file (`daw/rules/<phase>.instructions.md`) and how to ask for an approval. Nothing in it comes from
   the model or from the ticket's text. The tool's output is captured and written, redacted, to
   `.daw-work/runs/<ID>-<n>.log`.
+- **The model** is the one of the phase's role, when the organization gives the role a size and the
+  person who runs it maps the size to a model for this tool
+  ([INSTALL.md](INSTALL.md#a-model-for-each-role-models)): it is passed with the profile's
+  `model_arg`, as one argument of the command. DEFINE is `define`, PLAN `plan` and VERIFY `verify`.
+  CODE is `implement`, and climbs its ladder, only on a tool that cannot choose a model per subagent:
+  on Claude Code the implementer has its own, and the session that coordinates the blocks keeps the
+  tool's. CLOSEOUT has no role. With none chosen, the tool starts on its own default.
 - **Each run is journaled**: an `attempt` record of scope `run`, with the phases before and after,
-  the outcome and the seconds. `daw report <ID>` lists them under "Runs" (and `--json` under
+  the outcome, the seconds, and the role, size and model it started on (`inherit` and `why` when none
+  was chosen). `daw report <ID>` lists them under "Runs" (and `--json` under
   `runs`). A run that moved nothing parks `no-progress`, a failed one `error`, a stopped one
   `stopped`, and the runs' minutes park `time-limit` at `limits.ticket-minutes`.
 - **Approvals.** Under `step-by-step`, every arrow, every commit and the merge wait for a person:

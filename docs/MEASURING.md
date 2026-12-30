@@ -24,7 +24,8 @@ to the second (`2026-03-02T09:40:00Z`), from the same clock the transitions use
 | `notice` | the post hook | a shell write to product source in a phase that forbids it |
 | `session` | the session-start hook | the tool, the model its hook input names (`unknown` otherwise) and what its hooks can measure (`measures`) |
 | `turn` | the user-prompt hook | the person spoke at `at`; the agent had been idle since `idle_since`, as seen by `idle_from` |
-| `subagent` | the subagent hook | a subagent call named `name` started or ended (`event`) |
+| `subagent` | the subagent hook | a subagent call named `name` started or ended (`event`); for DAW's own, the start says on what: `tool`, `role`, `size`, `model`, the `block` and `attempt` in CODE, `escalated_from` when the attempt climbed, and `why` when the model is `inherit`; the end, the `resolved_model` the tool says it ran |
+| `attempt` of scope `run` | `daw run` | a headless run: its phases, outcome and seconds, and the `role`, `size`, `model` and `why` of its own session |
 
 `by` and the model are **self-declared**: git's identity is whatever the
 session configured, and the model is whatever the tool's hook says. They are
@@ -55,7 +56,10 @@ nothing.
 `hook-gate.py --mode subagent --event start|end` runs before and after the
 tool's subagent call. It names the run by `subagent_type` (else the call's
 description, else `unknown`), and it **never refuses**: it has no deny path,
-and it allows on any error.
+and it allows on any error. With `--tool <adapter>`, the call of one of DAW's
+own agents starts on its role's model where the tool lets a hook set it
+([INSTALL.md](INSTALL.md#a-model-for-each-role-models)); it changes nothing else
+in the call and approves nothing.
 
 ## What each tool measures
 
@@ -101,6 +105,14 @@ total      3h15m00s     2h47m00s     28m00s       2
 retries: 2 (1 backward edge, 1 spent)
 0 records untimed, left out
 model: claude-opus-5-5
+
+Models
+  implement: small → claude-haiku-5-5 (asked: haiku), 2 runs
+  implement: medium → claude-sonnet-5-5 (asked: sonnet), 1 run, 1 escalated
+  audit: no size → claude-opus-5-5 (asked: inherit), 3 runs
+
+Not chosen
+  - audit: the config sets no size for `audit`, 3 runs
 ```
 
 - **The ticket's records** are its transitions (from the state's history and
@@ -117,13 +129,23 @@ model: claude-opus-5-5
 - **Retries** are the backward edges taken (the graph's edges that carry
   `clears`) plus the `spent` records: the gates a corrective loop took back.
 - **"N records untimed, left out"** counts the ticket's records with no `at`.
+- **Models** lists each role on each model it ran on: the size, the model the
+  tool says it ran (else the one asked for), how many times, and how many of
+  those were a step up after failed review rounds. The `model:` line is the
+  session's, as the tool names it.
+- **Not chosen** lists what ran on `inherit`, with why: no size for the role, no
+  model for the size, a value the tool does not take, a tool that cannot choose
+  a model per subagent, or a config that cannot be read. A tool whose hooks never
+  see a subagent is named there once, from its session record, with no count.
 - **Not measured on this tool** lists each figure the session records say the
   tool cannot measure (or all three, when there is no session record), and
   those figures read "not measured" in the table, never 0.
 
 `--json` prints the same: `phases` (each with `wall`, `agent`, `human_wait`,
 `retries` and `subagents`, durations in seconds or `"not measured"`),
-`totals`, `retries`, `models`, `not_measured` and `untimed`.
+`totals`, `retries`, `models` (the sessions'), `roles` (each with `role`,
+`size`, `asked`, `model`, `runs` and `escalated`), `not_chosen`, `runs` (each
+with its `model`), `not_measured` and `untimed`.
 
 ## The reference ticket
 

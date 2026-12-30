@@ -304,6 +304,38 @@ def test_a_key_whose_daw_keywords_do_not_fit_fails_to_load(dotted, change, why):
     assert "`%s`" % dotted in str(exc.value) and why in str(exc.value), str(exc.value)
 
 
+def _narrowed(levels, how="subset"):
+    """The test schema with `size`'s list one that other levels may set too."""
+    rules = _with("sizes", x_daw_levels=levels, x_daw_merge=how)
+    assert rules["properties"]["size"]["x-daw-allowed-in"] == "sizes"
+    return rules
+
+
+def test_an_allowed_list_may_be_one_a_repository_only_narrows():
+    assert daw_config.check_schema(_narrowed(["organization", "repository"]))
+    for rules in (_narrowed(["organization", "repository", "user"]),
+                  _narrowed(["repository"]),
+                  _narrowed(["organization", "repository"], "superset"),
+                  _narrowed(["organization", "repository"], "own")):
+        with pytest.raises(daw_config.Invalid) as exc:
+            daw_config.check_schema(rules)
+        assert "`size`" in str(exc.value) and "x-daw-allowed-in" in str(exc.value)
+
+
+def test_a_subset_list_may_be_held_to_an_allowed_list():
+    rules = _with("tools", x_daw_allowed_in="sizes")
+    top = {"version": 2, "sizes": ["small", "medium"]}
+    got, _ = daw_config.resolve([("organization", ORG, dict(top, tools=["small"]))], rules)
+    assert got["tools"] == ["small"]
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.resolve([("organization", ORG, dict(top, tools=["small", "large"]))], rules)
+    said = str(exc.value)
+    assert "`tools`" in said and '"large"' in said and "`allowed-in`" in said, said
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(_with("tools", x_daw_allowed_in="size"))
+    assert "`tools`" in str(exc.value) and "x-daw-allowed-in" in str(exc.value)
+
+
 def test_a_leaf_may_not_be_set_where_its_parent_may_not():
     rules = _with("models", x_daw_levels=["organization", "repository"])
     with pytest.raises(daw_config.Invalid) as exc:

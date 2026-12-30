@@ -4,11 +4,14 @@
 #   subagent.sh start   before the call
 #   subagent.sh end     after it
 #
-# Journals a `subagent` record (name, start or end, moment) so `daw report` can
-# say how many times each subagent ran and for how long (docs/MEASURING.md).
+# Journals a `subagent` record (name, start or end, moment, and the model of its
+# role) so `daw report` can say how many times each subagent ran, for how long
+# and on which model (docs/MEASURING.md).
 #
-# Separate from the write gate, and never a refusal: it prints nothing, exits 0
-# whatever happens, and a run that went unrecorded costs one figure in a report.
+# Before the call it prints the call's own input with the role's model set (#115,
+# `updatedInput`), and nothing when DAW chose none. Separate from the write gate,
+# and never a refusal or an approval: it exits 0 whatever happens, and a run that
+# went unrecorded costs one figure in a report.
 set -uo pipefail
 
 EVENT="${1:-start}"
@@ -23,7 +26,10 @@ DAW="$(daw_method)" || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$DAW/scripts/hook-gate.py" ] || exit 0
 
-python3 "$DAW/scripts/hook-gate.py" --mode subagent --event "$EVENT" \
+OUT="$(python3 "$DAW/scripts/hook-gate.py" --mode subagent --event "$EVENT" --tool claude \
   --graph "$DAW/rules/transition-graph.json" \
-  --repo "${CLAUDE_PROJECT_DIR}" <<<"$STDIN_JSON" >/dev/null 2>&1 || true
+  --repo "${CLAUDE_PROJECT_DIR}" <<<"$STDIN_JSON" 2>/dev/null)" || exit 0
+if [ "$EVENT" = "start" ] && [ -n "$OUT" ]; then
+  printf '%s\n' "$OUT"
+fi
 exit 0

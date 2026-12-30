@@ -76,6 +76,7 @@ test tests/test_issue_flow.py 0.02
 test tests/test_local_tests.py 0.16
 test tests/test_manifests_agree.py 0.00
 test tests/test_migrate_legacy.py 0.10
+test tests/test_models.py 0.34
 test tests/test_mutate_baseline.py 0.06
 test tests/test_mutation_coverage.py 0.34
 test tests/test_no_legacy_name.py 0.00

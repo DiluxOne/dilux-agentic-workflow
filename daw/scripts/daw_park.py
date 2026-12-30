@@ -51,6 +51,8 @@ RESETS = {"gate": "gate-limit", "review": "review-limit", "run": "time-limit"}
 RUN_PARKS = {"no_progress": "no-progress", "stopped": "stopped", "failed": "error"}
 LIMIT_DEFAULTS = {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180}
 DETAIL_MAX = 500
+# What a run's attempt keeps of its model's choice (`daw_models`, #115).
+CHOSEN = ("role", "size", "model", "why", "block", "escalated_from")
 GOBACK = os.path.join(".daw-work", "goback-proposal.txt")
 # A review line that is a failure: `verifier:` or `arch:` followed by one of these.
 _REVIEW_LINE = re.compile(r"^[ \t]*[-*]?[ \t]*(verifier|arch)[ \t]*:(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -691,9 +693,11 @@ def record_reviews(root, ticket, err=None):
     return parked
 
 
-def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=None):
+def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=None,
+               chosen=None):
     """The end of one headless run (`daw run`, #112): one `run` attempt with
-    its duration. A clean exit that moved nothing is `no_progress`. The run's
+    its duration and what `daw_models` chose for it (`chosen`, #115; the keys
+    are CHOSEN's). A clean exit that moved nothing is `no_progress`. The run's
     outcome parks (`no-progress`, `stopped`, `error`); the sum of the runs'
     minutes since the last `time-limit` unpark parks `time-limit` at
     `limits.ticket-minutes`, and that reason wins. Returns `{"outcome",
@@ -710,7 +714,8 @@ def record_run(root, ticket, outcome, seconds, phase_before, phase_after, err=No
         seconds = 0
     detail = "%s → %s in %ds" % (phase_before, phase_after, seconds)
     record_attempt(root, ticket, "run", ticket, outcome, detail, seconds=seconds,
-                   phase_before=phase_before, phase_after=phase_after)
+                   phase_before=phase_before, phase_after=phase_after,
+                   **{k: v for k, v in (chosen or {}).items() if k in CHOSEN})
     reason, why = RUN_PARKS.get(outcome), "the run ended %s (%s)" % (outcome, detail)
     minutes = limits(root)["ticket-minutes"]
     spent = run_seconds(root, ticket)

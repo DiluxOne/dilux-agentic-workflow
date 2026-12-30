@@ -1,0 +1,4 @@
+# #115: a model per role. The faults of daw/scripts/daw_models.py, of the config's `models` and the schema check behind it, of the subagent hook and of what `daw report` says (tests/test_models.py, RULES_115).
+mutations +24
+# The suite checks that every script compiles, one check each: daw/scripts/daw_models.py is one more.
+checks source-integrity +1

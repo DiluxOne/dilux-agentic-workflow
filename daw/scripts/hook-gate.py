@@ -895,15 +895,19 @@ def record_run_turn(repo, state):
         pass
 
 
-def record_subagent(state, dialect, event_name, raw):
+def record_subagent(state, dialect, event_name, raw, tool=None):
     """A subagent call started or ended: journal it, by name.
 
     The name is what the orchestrator dispatched (`subagent_type`), else the
-    call's description, else `unknown`. This never decides anything and has no
-    refusal path: whatever goes wrong, the call goes ahead untimed.
+    call's description, else `unknown`. With `tool`, the adapter's id, a
+    subagent of DAW's starts on its role's model (#115, `daw_models`): the
+    record says which, and what is returned is the hook's output that sets it.
+    None otherwise. This has no refusal path: whatever goes wrong, the call
+    goes ahead as it came, untimed.
     """
     if not _pipeline_started(None, state):
-        return
+        return None
+    output = None
     try:
         try:
             event = json.loads(raw) if raw.strip() else {}
@@ -914,10 +918,39 @@ def record_subagent(state, dialect, event_name, raw):
         _, tool_input, _, _, _ = normalize(event, dialect)
         name = tool_input.get("subagent_type") or tool_input.get("description")
         name = name.strip() if isinstance(name, str) and name.strip() else "unknown"
-        _journal_record(state, {"record": "subagent", "name": name[:200],
-                                "event": event_name, "at": daw_receipt.now_iso()})
+        record = {"record": "subagent", "name": name[:200],
+                  "event": event_name, "at": daw_receipt.now_iso()}
+        if tool:
+            more, output = _subagent_model(state, tool, event_name, event,
+                                           tool_input.get("subagent_type"))
+            record.update(more)
+        _journal_record(state, record)
     except Exception:                                         # noqa: BLE001
         pass
+    return output
+
+
+def _subagent_model(state, tool, event_name, event, agent):
+    """`(what the record gains, the hook's output or None)`: the model of the
+    agent's role at its start, the model the tool says it ran at its end, and
+    nothing for a subagent that is not DAW's."""
+    try:
+        import daw_models
+        try:
+            with open(state, encoding="utf-8") as fh:
+                ticket = json.load(fh)
+        except (OSError, ValueError):
+            ticket = None
+        ticket = ticket if isinstance(ticket, dict) else {}
+        if daw_models.role_of_agent(agent, ticket.get("phase")) is None:
+            return {}, None
+        if event_name == "end":
+            ran = daw_models.resolved(event)
+            return ({"resolved_model": ran} if ran else {}), None
+        chosen = daw_models.for_subagent(daw_state.root_of(state), ticket, tool, agent)
+        return dict(chosen, tool=tool), daw_models.start_output(tool, event, chosen)
+    except Exception:                                         # noqa: BLE001
+        return {}, None
 
 
 def allow(dialect):
@@ -945,6 +978,9 @@ def main():
                     default="pre")
     ap.add_argument("--event", choices=("start", "end"), default="start",
                     help="--mode subagent: the call is starting or has ended")
+    ap.add_argument("--tool", default=None,
+                    help="--mode subagent: the adapter's id, so the call starts on its role's "
+                         "model (daw_models.py)")
     ap.add_argument("--state", default=None,
                     help="the state file; omitted, daw_state.resolve finds it from --repo (#102)")
     ap.add_argument("--graph", required=True)
@@ -967,7 +1003,8 @@ def main():
         args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
 
     if args.mode == "subagent":
-        # Timing, separate from the write gate: it records and always allows.
+        # Timing and the role's model, separate from the write gate: it
+        # records, may set the model the call starts with, and always allows.
         # There is no deny on this path, so it cannot be used to block a
         # subagent, and it fails open on anything (see the guard at the bottom).
         try:
@@ -978,7 +1015,10 @@ def main():
             raw = sys.stdin.read()
         except Exception:                                     # noqa: BLE001
             raw = ""
-        record_subagent(args.state, args.dialect, args.event, raw)
+        output = record_subagent(args.state, args.dialect, args.event, raw, args.tool)
+        if output:
+            print(json.dumps(output))
+            sys.exit(0)
         allow(args.dialect)
 
     if args.mode == "stop":

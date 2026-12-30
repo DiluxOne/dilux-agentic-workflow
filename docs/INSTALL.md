@@ -318,7 +318,7 @@ And every key says how a lower level may move what a higher one set (`x-daw-merg
 | `higher` | only raise a number | a coverage floor of 80 may become 90, never 70 |
 | `subset` | only drop items from a list | of the tools `[a, b, c]` a person may keep `[a, c]`, not add `d` |
 | `superset` | only add items to a list | the checks that must pass, `[lint]`, may become `[lint, test]` but never lose `lint` |
-| `allowed-in` | pick one of a list the organization declares beside it | a role's model size must be one of the organization's `[small, medium]` |
+| `allowed-in` | pick one of a list the organization declares beside it, which a repository may at most narrow | a role's model size must be one of the organization's `[small, medium]` |
 | `stricter-enum` | move an ordered value only towards its strict end | a review level `normal` may become `strict`, not `loose` |
 | `fixed` | nothing: only the organization sets it | a policy no repository may override |
 | `own` | set its own value, which wins | a repository's test command, a person's model names |
@@ -614,6 +614,76 @@ someone. That refusal reads the command's text (`daw unpark`, `daw.py unpark`, `
 import of it), so it is a guard, not a sandbox: a script file written first and then run, or a
 spelling split across variables, is not matched. A `parked` cleared or set by hand, with no
 `daw unpark` or `daw park` in the journal, is still reported by the post hook.
+
+## A model for each role: `models`
+
+By default DAW names no model: a subagent runs on what the tool gives it, the session's on most
+tools. Two settings change that (#115), each at its own level of `.daw/config.yml` (a `version: 2`
+file). The organization says how large a model each role gets, never which one:
+
+```yaml
+version: 2
+models:
+  roles:
+    implement:
+      size: small                  # what the role starts on
+      allowed: [small, medium]     # what a repository may pick for `size` and `escalate`
+      escalate: [medium]           # in CODE, the larger sizes a failing block climbs to
+      after: 2                     # failed review rounds of a block for each step (2 when unset)
+    audit:
+      size: large
+```
+
+And you say which model each size is on the tool you use, in **your** file, `~/.daw/config.yml`:
+
+```yaml
+version: 2
+models:
+  sizes:
+    claude:
+      small: haiku
+      medium: sonnet
+      large: opus
+```
+
+| Role | Who runs on it |
+|---|---|
+| `define`, `plan` | the phase's own session, in a headless run (`daw run`) |
+| `implement` | the implementer subagent; in a headless run of CODE on a tool that cannot choose a model per subagent, the run's own session |
+| `review` | the module verifier in CODE |
+| `audit` | the architecture and security auditors, and PLAN's impact scan |
+| `verify` | the module verifier outside CODE; VERIFY's own session in a headless run |
+
+- **Who may move what.** A repository may pick another `size` among `allowed`, drop items from
+  `allowed` and `escalate`, and lower `after`. Anything else is refused, never moved to the nearest
+  value. With no `allowed`, nothing narrows `size`: declare it when the limit matters.
+  `models.roles` in your own file is refused, and so is `models.sizes` in a repository's.
+- **The ladder.** After `after` failed review rounds of a block, its next attempt gets the next
+  larger size of `escalate`, from the smallest up, and stays at the last. With the example, attempts
+  one and two run on `small` and the third on `medium`. The rounds are the ones
+  `limits.review-rounds` counts, so with its default of 3 the ticket parks after that third attempt
+  fails too, and `daw unpark` starts both counts again. Only CODE climbs: `escalate` does nothing
+  for a role outside it.
+- **When nothing is chosen** (no size for the role, no model for the size, a value the tool does not
+  take, a tool that cannot choose, a config that cannot be read), the call goes on as it came, on
+  the session's model, and the journal records `inherit` with the reason. `daw report` lists it
+  ([MEASURING.md](MEASURING.md)).
+- **An interactive session keeps its own model**: it is yours to set in the tool.
+- **What is recorded.** The model names you write go into the ticket's journal, which is committed;
+  nothing else of your file does through this. Past CLASSIFY the roles are the ones the ticket
+  recorded, and the names always come from your file as it is now, so a ticket you take over runs
+  on your models.
+
+| Tool | A model per subagent | A headless run's own model |
+|---|---|---|
+| Claude Code | yes: `haiku`, `sonnet`, `opus` or `fable`. Its subagent call takes an alias, not a full model ID, so a size mapped to a full ID stays on `inherit` there | yes, an alias or a full ID |
+| OpenCode | no: `inherit`, journaled for each subagent | yes (`provider/model`) |
+| Codex CLI, Copilot CLI, Cursor, Gemini CLI | no: and their hooks do not see the subagent, so the report names the tool once | yes, wherever `daw run` starts the tool ([HEADLESS.md](HEADLESS.md)) |
+
+On Claude Code the model is set when the subagent starts, by the hook on its call, and not in
+`.claude/agents/`: those files are committed, so one person's models would become everybody's, a
+plugin install writes none, and a file cannot change between two attempts. The agent files keep
+`model: inherit`. A project installed before this version gets the hook when you reinstall it.
 
 ## Working in parallel
 
