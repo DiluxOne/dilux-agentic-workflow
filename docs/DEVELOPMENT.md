@@ -650,8 +650,9 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   the job took since its first step (`job seconds:`).
 - **The required checks keep their names.** In `verify.yml`, `plan` feeds the `shard` matrix
   (os × python × `fromJSON(needs.plan.outputs.suite-shards)`), the steps that are not the suite
-  run in a `prose` job of their own, and the four `suite (<os>, python <version>)` jobs are gates:
-  `if: always()`, red unless the plan, every shard and the prose job succeeded, and then
+  run in a `prose` job of their own, the OpenSpec validator in the `openspec` job (#212), and the
+  four `suite (<os>, python <version>)` jobs are gates: `if: always()`, red unless the plan, every
+  shard, the prose job and the `openspec` job succeeded, and then
   `suite_shards.py --cover` over that system's reports, which fails, naming the unit, when a unit
   ran in no shard, in two, or with a count other than its pin, or when a test file of `tests/` or
   a guard ran in no part or in two. A shard that took more than two thirds of the job's 15

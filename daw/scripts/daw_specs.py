@@ -1883,7 +1883,7 @@ def _descriptions(root, ticket, change, parsed, body, base, fail):
 
 def _described_at(root, commit):
     """The capabilities the tree of `commit` describes, in a regular file."""
-    code, out, why = _git(root, "ls-tree", "-r", "-z", commit, "--", SPECS + "/")
+    code, out, why = _git(root, _LITERAL, "ls-tree", "-r", "-z", commit, "--", SPECS + "/")
     if code != 0:
         raise SpecsUnknown("git cannot list %s at %s (%s)" % (SPECS, commit, why))
     entries = (line.split(b"\t", 1) for line in out.split(b"\0") if line)

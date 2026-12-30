@@ -600,3 +600,15 @@ def test_194_c5_the_docs_say_how_many_suite_shards_run_at_once_and_why():
     assert "merge queue" in section[section.index(words):], (
         "docs/DEVELOPMENT.md, section 5, does not say why: the merge queue counts them")
     assert workflow()["jobs"]["shard"]["strategy"]["max-parallel"] == SHARD_LIMIT
+
+
+# The same section says which jobs the required checks wait for: every one the
+# gate needs, so a job added to the gate is added there too (#212).
+def test_212_the_docs_name_every_job_the_gate_needs():
+    with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
+        text = " ".join(fh.read().split())
+    said = re.search(r"are gates: `if: always\(\)`, red unless (.+?) succeeded", text)
+    assert said, "docs/DEVELOPMENT.md does not say what the required checks need"
+    _jobs, (_key, gate) = gate_jobs()
+    missing = [job for job in needs_of(gate) if not re.search(r"\b%s\b" % job, said.group(1))]
+    assert not missing, "docs/DEVELOPMENT.md leaves out what the gate needs: %s" % missing
