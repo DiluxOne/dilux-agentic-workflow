@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.4.0
+version: 2.5.0
 ---
 
 # Branch Conventions
@@ -154,6 +154,30 @@ base that moved 40 commits ago merges code that was never tested against what is
 precisely the condition GitHub's branch protection enforces, applied one step earlier — where it is
 still cheap to act on.
 
+### After taking another branch: `daw specs apply`
+
+A FEATURE with `specs: "daw"` in its state shares `openspec/specs/` with every other ticket, and
+git's text merge does not know what a requirement is. So right after the branch takes the default
+branch, or the branch under this one, by merge or by rebase and in any phase:
+
+```bash
+python3 .daw/scripts/daw.py specs apply
+```
+
+It writes the descriptions this ticket touches again over what is there now and stages them; commit
+them as part of the update. When it says they are already right, there is nothing to commit.
+
+- **A merge that stops on a conflict:** run it before `git merge --continue`. It settles
+  `openspec/specs/<capability>/spec.md`; any other file in conflict is settled as always.
+- **A rebase that stops on a description:** take either side, `git add` it, go on, and run it when
+  the rebase ends.
+- **Exit 2 with two versions of a requirement:** another ticket changed what this one was approved
+  over, and nothing was written. Show both to the user. `git merge --abort` if a merge is open, go
+  back to DEFINE through the return edges, take the default branch there, write the requirement over
+  the text that is there now, and have it approved again.
+
+**Never settle a description by hand**, nor edit one to make the command pass.
+
 ### Sub-tickets with dependencies
 
 When a sub-ticket depends on other sub-tickets (e.g. `FEAT-002c` depends on `FEAT-002a` and
@@ -234,6 +258,8 @@ it.
   freshen the base.
 - If the branch already exists (resuming a session), check it out instead of creating a new one —
   **and measure the drift**, checkpoint 2 above.
+- After a merge or a rebase from another branch, `daw specs apply`: see "After taking another branch"
+  above.
 - In the CLOSEOUT phase, the `daw-create-pr` skill derives the branch name from the ticket.
 - **Parallel tickets, parallel worktrees** (`ticket_worktree.py open`): each ticket's branch is
   born in its own working tree, from the same fetched `origin/{base}` as any other. Consolidation

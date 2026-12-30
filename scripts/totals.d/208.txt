@@ -1,0 +1,3 @@
+# #208: a branch that takes the default branch applies its change again, and a requirement two tickets changed stops.
+# One fault for each rule of the approval, of the conflict, of the changes under a ticket, of the command and of going back (tests/test_specs_merge.py; listed in tests/test_mutation_coverage.py, SPECS_RULES_208).
+mutations +32
