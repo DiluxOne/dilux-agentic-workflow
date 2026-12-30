@@ -1,0 +1,3 @@
+# #214: the steadiness check of tests/ in CI. The fault that puts the split of before back (5 runs in each of the first 10 shards, whose sum does not fit the shard's 75 minutes) takes the place of the one that ran the 50 in every shard, whose anchor this change moves: the list keeps its length (tests/test_mutate_baseline.py, C5).
+mutations +1
+mutations -1 "the fast layer's 50 runs in CI go back to 50 in every shard": replaced by the fault above, on the same step; a test now runs the same assertions on a step with no shard condition and sees them refuse it

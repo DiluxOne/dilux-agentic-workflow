@@ -20,6 +20,13 @@
                                                | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
     python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
+    python3 .daw/scripts/daw.py specs apply [--repo .]
+
+`specs apply` (#208) writes the descriptions of `openspec/specs/` that the
+branch's ticket touches again, over what is there after the branch took the
+default branch, also in a merge git left in conflict. It stages what it writes
+and commits nothing. The rules are `daw_specs.py`'s. Exit: 0 = written, or
+already so · 2 = refused, with the reason on stderr and nothing written.
 
 `explore` holds the rules of `/daw-explore` (#160), `daw_explore.py`'s: it
 keeps the proposed tickets in `.daw-work/explore/` (gitignored) and creates
@@ -683,6 +690,39 @@ def parking(args):
     return 0
 
 
+def specs(args):
+    """`daw specs apply`: the rules are `daw_specs`'s (#208). It holds the lock a
+    transition holds, so the two cannot write the same ticket at once."""
+    sys.path.insert(0, _HERE)
+    import daw_specs
+    import daw_state
+    import transition
+    root = os.path.abspath(args.repo) if args.repo != "." else (
+        daw_state.find_root() or os.path.abspath("."))
+    try:
+        ticket = daw_state.branch_ticket(root)
+        if ticket:
+            transition._take_state_lock(daw_state.ticket_path(root, ticket),
+                                        transition._load_validator())
+        done = daw_specs.apply_again(root)
+    except (daw_specs.SpecsRefused, daw_specs.SpecsUnknown) as why:
+        print("daw specs apply: nothing was written: %s" % daw_specs.shown(str(why)),
+              file=sys.stderr)
+        return 2
+    except Exception as exc:                  # noqa: BLE001 — a sentence, never a stack
+        print("daw specs apply: could not finish (%s: %s); look at `git status` before going on."
+              % (type(exc).__name__, daw_specs.shown(str(exc))), file=sys.stderr)
+        return 2
+    for said in done["said"]:
+        print("daw specs apply: %s." % daw_specs.shown(said), file=sys.stderr)
+    for rel in done["written"]:
+        print("staged %s" % rel)
+    if done["base"] and not done["written"]:
+        print("The descriptions of %s are already what they should be over %s."
+              % (done["ticket"], done["base"][:12]))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="daw")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -811,6 +851,10 @@ def main(argv=None):
     step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
     step = steps.add_parser("end", help="clear the proposal and create nothing")
     step.add_argument("--repo", default=argparse.SUPPRESS, help="the repository (default: .)")
+    specsp = sub.add_parser("specs", help="the descriptions of openspec/specs/ (#208)")
+    again = specsp.add_subparsers(dest="action", required=True).add_parser(
+        "apply", help="write the ticket's descriptions again, over what the default branch has")
+    again.add_argument("--repo", default=".", help="the repository (default: .)")
     args = ap.parse_args(argv)
     if args.cmd in ("take", "release", "park", "unpark", "run", "blocks"):
         sys.path.insert(0, _HERE)
@@ -819,6 +863,8 @@ def main(argv=None):
         if refusal:
             print("daw %s: %s" % (args.cmd, refusal), file=sys.stderr)
             return 2
+    if args.cmd == "specs":
+        return specs(args)
     if args.cmd == "list":
         sys.path.insert(0, _HERE)
         import daw_list  # same directory

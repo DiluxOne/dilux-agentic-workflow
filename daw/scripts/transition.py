@@ -673,6 +673,23 @@ def _specs_step(root, ticket, old_state, new_state):
         sys.exit(2)
 
 
+def _specs_approval(root, ticket, old_state, new_state):
+    """The journal line that says what the ticket's change was approved against
+    (`daw_specs`, #208), on the edge that approves it; None on any other. Exits
+    2 with the reason, with nothing written, when it cannot be made."""
+    if (old_state.get("phase"), new_state.get("phase")) != ("DEFINE", "PLAN"):
+        return None
+    if new_state.get("specs") is None:
+        return None
+    import daw_specs
+    try:
+        return daw_specs.approval_line(root, ticket, new_state)
+    except (daw_specs.SpecsRefused, daw_specs.SpecsUnknown) as why:
+        print("daw-transition: nothing was written: what the ticket's OpenSpec change is approved "
+              "against could not be recorded: %s." % why, file=sys.stderr)
+        sys.exit(2)
+
+
 def _undo_all(held):
     """Every undo of a transition that did not land, the newest first."""
     while held:
@@ -735,7 +752,9 @@ def _land(args, state, seen, vt, graph, old_state, held):
                 previous = fh.read()
         except OSError:
             previous = None
+        approval = None
         if daw_state.kind_of(dest)[0] == "ticket":
+            approval = _specs_approval(root, daw_state.kind_of(dest)[1], old_state or {}, state)
             step = _specs_step(root, daw_state.kind_of(dest)[1], old_state or {}, state)
             if step is not None:
                 held += [step, lambda: _restore(dest, previous)]
@@ -762,7 +781,7 @@ def _land(args, state, seen, vt, graph, old_state, held):
         # the state when the commit is refused.
         undo = None
         if vt is not None and daw_state.kind_of(dest)[0] == "ticket":
-            undo = _record_proof(root, dest, vt, old_state or {}, state)
+            undo = _record_proof(root, dest, vt, old_state or {}, state, approval)
             if held:
                 held.append(undo)
         if after is not None:
@@ -898,9 +917,10 @@ def _digest_of_file(path):
         return "unreadable"
 
 
-def _record_proof(root, dest, vt, old_state, new_state):
-    """Journal the step, render `history.md` and copy the edge's evidence into
-    the ticket's folder. Returns the undo for a refused commit."""
+def _record_proof(root, dest, vt, old_state, new_state, approval=None):
+    """Journal the step (with its `approval` line, when it has one), render
+    `history.md` and copy the edge's evidence into the ticket's folder. Returns
+    the undo for a refused commit."""
     ticket = daw_state.kind_of(dest)[1]
     evidence = daw_state.evidence_dir(root, ticket)
     names = _evidence_for_edge(root, vt, old_state, new_state)
@@ -931,8 +951,8 @@ def _record_proof(root, dest, vt, old_state, new_state):
             if os.path.isfile(held):
                 shutil.copyfile(held, os.path.join(evidence, receipt))
     vt.record_journal(dest)
-    if copied:
-        vt._journal_append(dest, copied)
+    if copied or approval:
+        vt._journal_append(dest, copied + ([approval] if approval else []))
     return lambda: _put_back(saved)
 
 
