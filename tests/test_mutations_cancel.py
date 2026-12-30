@@ -194,3 +194,23 @@ def test_c3_closing_needs_no_permission():
             # Fixed text only: nothing of the pull request reaches a shell.
             for step in body.get("steps") or []:
                 assert "${{" not in str(step.get("run", "")), (name, job, step)
+
+
+# ── C4: what worked before stays ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+def test_c4_on_main_a_run_still_waits_for_the_one_in_progress(event):
+    mutations = workflows()[MUTATIONS]
+    assert runs_on(mutations, on_main(event)), "%s no longer starts the mutations" % event
+    group, cancel = concurrency(mutations, on_main(event))
+    assert cancel is False, "%s cancels the run in progress on main" % event
+    assert group == concurrency(mutations, on_main("push"))[0], "%s does not wait for main's run" % event
+
+
+@pytest.mark.parametrize("action", ["synchronize", "reopened"])
+def test_c4_a_new_push_or_a_reopen_runs_and_cancels_the_old_run(action):
+    mutations = workflows()[MUTATIONS]
+    assert runs_on(mutations, pull_request(action)), "%s no longer starts the mutations" % action
+    group, cancel = concurrency(mutations, pull_request(action))
+    assert cancel is True, "%s leaves the old run going" % action
+    assert group == concurrency(mutations, pull_request("opened"))[0], group
