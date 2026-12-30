@@ -88,6 +88,20 @@ def test_c1_it_holds_for_any_figure_from_one_to_six_minutes():
             assert max(estimates(small, minutes)) <= ceiling + 1e-9, (small, minutes)
 
 
+def test_227_c1_a_limit_of_180_holds_twelve_faults_a_shard_and_the_list_fits(monkeypatch):
+    """#227: the measured 9.0 minutes a fault, and the floor's 15 a whole run after a baseline of 25."""
+    m = mod()
+    assert (kill_map_limit(), m.KILL_MAP_LIMIT_MINUTES) == (180, 180)
+    monkeypatch.setattr(m, "WHOLE_SUITE_MINUTES", 15)
+    monkeypatch.setattr(m, "KILL_MAP_BASELINE_MINUTES", 25)
+    count = len(m.MUTATIONS)
+    n = m.shard_plan(count, 9.0)["kill-map"]
+    most = max(len(m.slice_of("%d/%d" % (i, n), count)) for i in range(1, n + 1))
+    assert n <= 256, n
+    assert most <= 12, most
+    assert m.shard_minutes("kill-map", most, 9.0) <= 120, (most, m.shard_minutes("kill-map", most, 9.0))
+
+
 # ── C2: the ledger job compares as it was built to ──────────────────────────
 
 def test_c2_the_ledger_job_gates_on_every_shard_and_compares_the_ledger():
@@ -221,12 +235,12 @@ def _compare(tmp_path, slow_minutes):
 
 
 def test_c4_a_shard_past_two_thirds_is_named_with_its_time_and_fails_nothing(tmp_path):
-    assert mod().KILL_MAP_LIMIT_MINUTES == 90 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
-    slow = _compare(tmp_path, 61)
-    quiet = _compare(tmp_path, 30)
+    assert mod().KILL_MAP_LIMIT_MINUTES == 180 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
+    slow = _compare(tmp_path, 121)
+    quiet = _compare(tmp_path, 119)
     out = slow.stdout + slow.stderr
-    assert re.search(r"::warning::shard 1 took 61\.0 minutes", out), out
-    assert re.search(r"^shard 1 took 61\.0 minutes", out, re.M), out
+    assert re.search(r"::warning::shard 1 took 121\.0 minutes", out), out
+    assert re.search(r"^shard 1 took 121\.0 minutes", out, re.M), out
     assert "shard 2 took" not in out, out
     assert "shard 2 took" not in quiet.stdout + quiet.stderr
     assert "shard 1 took" not in quiet.stdout + quiet.stderr

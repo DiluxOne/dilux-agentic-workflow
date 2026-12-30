@@ -2968,11 +2968,12 @@ MUTATIONS = [
     # suite priced at the fast layer's two minutes.
     ("a whole run of the suite is priced at the fast layer's two minutes again",
      edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 9", "WHOLE_SUITE_MINUTES = 2", last=True)),
-    # …and 13 of its 116 shards still ran past 75 at a target of 66: an
-    # estimate with no margin under the timeout is cancelled by the spread.
+    # …and 13 of its 116 shards still ran past their limit at a target of 88%
+    # of it: an estimate with no margin under the timeout is cancelled by the
+    # spread. 158 is that share of 180.
     ("the kill map's shard target leaves no margin under its timeout again",
      edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
-          '"kill-map": 66}', last=True)),
+          '"kill-map": 158}', last=True)),
     ("the kill map's shards are sized by the mutations job's arithmetic",
      edit("scripts/mutate.py",
           '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
@@ -4287,10 +4288,9 @@ MUTATIONS = [
           "        if False:\n            # The plugin root:")),
     ("a tier can be added to the graph and explained nowhere",
      edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
-    # The kill map's timeout, the last 75 in the file: a mutations shard is
-    # planned at about twenty-four minutes, which 30 holds, so lowering ITS
-    # timeout is no longer a fault (#78); a kill-map shard is planned at two
-    # thirds of 75 from its measured minutes (#181), which still needs 75.
+    # The mutations job's timeout, the only 75 in the file: a shard of it is
+    # planned at twenty-four minutes, which is over two thirds of 30. The kill
+    # map's own limit has its faults beside its plan's, below.
     ("the shard timeout goes back under what a shard actually takes",
      edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
@@ -4447,9 +4447,9 @@ MUTATIONS = [
     ("the kill map's shard goes back to a ceiling it does not fit under",
      edit(".github/workflows/mutations.yml",
           "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 90",
+          "    timeout-minutes: 180",
           "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 45")),
+          "    timeout-minutes: 90")),
     # The kill-map plan reads its own measured minutes and aims at two thirds
     # of the job's limit, a baseline included (#181); the ledger names a shard
     # past two thirds without failing for it. tests/test_kill_map_plan.py.
@@ -6609,7 +6609,8 @@ MUTATIONS = [
     # config's `models` and the two shapes its schema check took for them, of
     # the subagent hook on each side and of what `daw report` says, killed by
     # tests/test_models.py (C6) or tests/test_daw_config_levels.py. One fault for
-    # each rule and no second one: the kill map's matrix ends at 1536 faults.
+    # each rule and no second one: the list ends at 2816 faults, where the
+    # mutations job's matrix does.
     ("the subagent hook drops the rest of the call when it sets the model",
      edit("daw/scripts/daw_models.py", 'dict(given, **{how["field"]: chosen["model"]})',
           '{how["field"]: chosen["model"]}')),
@@ -7917,10 +7918,11 @@ KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
 # The kill-map job's `timeout-minutes` in mutations.yml; a test keeps the two
 # equal. The plan aims a shard at two thirds of it, and the ledger names every
 # shard that took more, so the margin is spent in the open before it runs out.
-# 90, not the mutations job's 75: at 7 minutes a fault, 75 left room for six
-# faults a shard and so for 1536 in GitHub's 256 jobs, which the list reached
-# (#207). 90 holds seven, and 1792.
-KILL_MAP_LIMIT_MINUTES = 90
+# 180, not the mutations job's 75: a shard holds twelve faults, and GitHub's 256
+# jobs hold 3072. The `mutations` job, at eleven a shard, refuses the list first,
+# past 2816. A lower limit was reached by the list, and by shards that broke
+# nothing (#207, #227).
+KILL_MAP_LIMIT_MINUTES = 180
 WARN_FRACTION = 2 / 3
 # What a shard of each job should take. `mutations` asks tests/ first and stops
 # at the first failure; `kill-map` pays the whole suite for every fault
