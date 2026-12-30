@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blockers_kit import (NONE_MERGED, blocked, branch, daw, env, git, merged, module,  # noqa: E402,F401
-                          raw, record, registry_text, registry_tip, repo)
+                          on_forge, raw, record, registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
 
 SHOP = "pr list --repo acme/shop"
@@ -27,8 +27,7 @@ def shop(tmp_path, env, monkeypatch):
     record(clone, "FEAT-002")
     cli = FakeCLI(tmp_path, monkeypatch)
     cli.add("gh", {SHOP: {"out": NONE_MERGED}})
-    clone_cli = (clone, cli)
-    return clone_cli
+    return clone, cli
 
 
 # ── C1: the link in the record, and blocked until closed and merged ──────────
@@ -111,8 +110,7 @@ def test_c1_every_part_has_to_merge_and_a_dropped_part_does_not_count(shop, tmp_
     assert blocked(clone, "FEAT-008")["state"] == "clear"
 
 
-def test_c1_an_unsplit_ticket_is_asked_in_the_repository_its_clone_comes_from(
-        shop, tmp_path, monkeypatch):
+def test_c1_an_unsplit_ticket_is_asked_in_the_repository_its_clone_comes_from(shop):
     clone, cli = shop
     record(clone, "FEAT-003", parts=(("shop", "active"),))
     record(clone, "FEAT-004", by=("FEAT-003",))
@@ -120,11 +118,7 @@ def test_c1_an_unsplit_ticket_is_asked_in_the_repository_its_clone_comes_from(
     got = blocked(clone, "FEAT-004")
     assert got["state"] == "unknown" and "shop" in " ".join(got["reasons"]), got
     # …and a `git` that says what origin's URL is on GitHub names it.
-    wrapper = os.path.join(cli.bin, "git")
-    with open(wrapper, "w") as fh:
-        fh.write('#!/bin/sh\ncase "$*" in *"remote get-url origin") '
-                 'echo https://github.com/acme/shop.git;; *) exec %s "$@";; esac\n' % cli.real_git)
-    os.chmod(wrapper, 0o755)
+    on_forge(cli, "https://github.com/acme/", ".git")
     assert blocked(clone, "FEAT-004")["state"] == "blocked"
     cli.add("gh", {SHOP: {"out": merged("FEAT-003")}})
     assert blocked(clone, "FEAT-004")["state"] == "clear"

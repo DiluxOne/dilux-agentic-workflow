@@ -122,6 +122,18 @@ def merged(*tickets):
                        for n, t in enumerate(tickets)])
 
 
+def on_forge(cli, prefix, suffix=""):
+    """A `git` that says each clone's origin is `<prefix><its name><suffix>`,
+    and is the real git for everything else: these origins are local paths,
+    which no forge knows."""
+    wrapper = os.path.join(cli.bin, "git")
+    with open(wrapper, "w") as fh:
+        fh.write('#!/bin/sh\ncase "$*" in *"remote get-url origin") '
+                 'echo "%s$(basename "$2")%s";; *) exec %s "$@";; esac\n'
+                 % (prefix, suffix, cli.real_git))
+    os.chmod(wrapper, 0o755)
+
+
 def module():
     """`daw_blockers`, once it exists: without it a failed assertion that says
     so, never an ImportError."""

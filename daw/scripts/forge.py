@@ -23,7 +23,8 @@ Every question has three answers, never two: the PRs, or `NO_VERDICT` when the
 CLI is missing, unauthenticated, slow, failing or answers a shape it should not.
 An error is never read as "no pull request". Read-only commands only, but for
 the one write `daw new` asks for under `tickets.id-source: issue` (#106):
-`create_issue` opens the ticket's issue or work item.
+`create_issue` opens the ticket's issue or work item. What blocks an issue
+(#154, `issue_blockers`) is only read.
 """
 import contextlib
 import contextvars
@@ -1318,3 +1319,138 @@ def issue_view(root, number, timeout=TIMEOUT, env=None):
                 or not re.match(r"^https?://\S+$", issue["url"]):
             return None, "gh answered with something that is not issue %s." % number
         return {"number": int(number), "url": issue["url"]}, None
+
+
+# ── what blocks an issue, as the forge's own relation (#154) ─────────────────
+#
+# "Blocked by" on GitHub, predecessor on Azure DevOps. Two answers, as
+# `issue_view` gives: `([issue], None)`, or `(None, why)`. An answer that is
+# not the whole relation (another shape, a full page) is a reason, never a
+# shorter list: "no blockers" lets a ticket start. Read only: DAW never writes
+# a relation, and `link_commands` names the command a person runs.
+
+# The page GitHub is asked for; a full one may have more behind it.
+RELATION_PAGE = 100
+_AZ_PREDECESSOR = "System.LinkTypes.Dependency-Reverse"
+_AZ_ITEM_URL = re.compile(r"^https?://\S+/_apis/wit/workItems/([0-9]+)$", re.I)
+_GH_ISSUE = re.compile(r"^https?://([A-Za-z0-9.-]+)/([^/\s]+)/([^/\s]+)/issues/[0-9]+$")
+# An Azure DevOps process may name its states as it likes: these are the ones
+# that say the work is done, or will not be; any other one is still open.
+_AZ_CLOSED = ("closed", "done")
+_AZ_REMOVED = "removed"
+
+
+def _gh_blocker(raw, own):
+    """One issue of GitHub's answer, normalized, or None for another shape."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("number"), int) \
+            or not isinstance(raw.get("id"), int) or raw["number"] <= 0 or raw["id"] <= 0 \
+            or raw.get("state") not in ("open", "closed") \
+            or not isinstance(raw.get("html_url"), str) \
+            or not re.match(r"^https?://\S+$", raw["html_url"]):
+        return None
+    dropped = raw["state"] == "closed" and raw.get("state_reason") == "not_planned"
+    return {"number": raw["number"], "id": raw["id"], "url": raw["html_url"],
+            "state": "dropped" if dropped else raw["state"], "said": raw["state"],
+            # Issue numbers are per repository: another one's #5 is not this one's.
+            "elsewhere": raw["html_url"].rsplit("/", 1)[0].lower() != own.rsplit("/", 1)[0].lower()}
+
+
+def _gh_blockers(root, number, own, timeout):
+    out, why = _gh_call(["gh", "api", "repos/{owner}/{repo}/issues/%s/dependencies/blocked_by"
+                         "?per_page=%d" % (number, RELATION_PAGE)], root, timeout)
+    if why:
+        return None, why
+    try:
+        got = json.loads(out or "")
+    except ValueError:
+        got = None
+    issues = [_gh_blocker(raw, own) for raw in got] if isinstance(got, list) else [None]
+    if any(i is None for i in issues):
+        return None, "gh answered with something that is not what blocks issue %s." % number
+    if len(issues) >= RELATION_PAGE:
+        return None, ("gh answered with a full page of what blocks issue %s: there may be more."
+                      % number)
+    return issues, None
+
+
+def _az_related(root, remote, number, timeout, seen):
+    """Work item `number` with its predecessors, `({..., "before": [n]}, None)`
+    or `(None, why)`. `seen` keeps each answer: a work item is asked once."""
+    if number not in seen:
+        out, why = _az_call(["az", "boards", "work-item", "show", "--id", number, "--expand",
+                             "relations", "--org", _az_org(remote), "--detect", "false",
+                             "-o", "json"], root, timeout)
+        seen[number] = (None, why) if why else _az_relations(out, remote, number)
+    return seen[number]
+
+
+def _az_relations(out, remote, number):
+    item, before = _az_item(out, remote), []
+    raw = json.loads(out) if item else {}
+    fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
+    state, links = fields.get("System.State"), raw.get("relations")
+    ok = bool(item) and str(item["number"]) == number and isinstance(state, str) and state \
+        and (links is None or isinstance(links, list))
+    for link in (links or []) if ok else []:
+        if not isinstance(link, dict) or link.get("rel") != _AZ_PREDECESSOR:
+            ok = ok and isinstance(link, dict)
+            continue
+        m = _AZ_ITEM_URL.match(str(link.get("url") or ""))
+        ok = ok and bool(m)
+        before.append(m.group(1) if m else "")
+    if not ok:
+        return None, "az answered with something that is not work item %s." % number
+    low = state.strip().lower()
+    return dict(item, id=item["number"], said=state, before=before, elsewhere=False,
+                state="closed" if low in _AZ_CLOSED else
+                "dropped" if low == _AZ_REMOVED else "open"), None
+
+
+def issue_blockers(root, number, own, timeout=TIMEOUT, env=None, seen=None):
+    """The issues or work items that block `number`, as `([{"number", "id",
+    "url", "state": open|closed|dropped, "said", "elsewhere"}], None)`, or
+    `(None, why)` when the forge cannot say. `own` is the asked issue's URL:
+    a GitHub issue under another one is `elsewhere` (a work item's number is
+    the organisation's, so it never is). `said` is the state as the forge
+    names it. `seen`, a dict, keeps what az answered between calls."""
+    with _using(env):
+        number = str(number)
+        if not _number_ok(number):
+            return None, "%r is not an issue's number" % number
+        remote, why = _az_remote(root)
+        if why:
+            return None, why
+        if remote is None:
+            return _gh_blockers(root, number, own or "", timeout)
+        seen = {} if seen is None else seen
+        asked, why = _az_related(root, remote, number, timeout, seen)
+        if why:
+            return None, why
+        issues = []
+        for before in asked["before"]:
+            one, why = _az_related(root, remote, before, timeout, seen)
+            if why:
+                return None, why
+            issues.append(one)
+        return issues, None
+
+
+def link_commands(root, number, by, own, by_id=None):
+    """`(add, remove)`: the commands a person runs to write that issue `number`
+    is blocked by `by`, and to take that out. Built from numbers and the
+    repository `own` (the issue's URL) names, checked, and never run here."""
+    import shlex
+    remote, _ = _az_remote(root)
+    if remote is not None:
+        ends = "--id %s --relation-type predecessor --target-id %s --org %s" % (
+            number, by, shlex.quote(_az_org(remote)))
+        return ("az boards work-item relation add " + ends,
+                "az boards work-item relation remove " + ends)
+    m = _GH_ISSUE.match(own or "")
+    known = m and _gh_slug_ok("%s/%s" % m.group(2, 3))
+    host = " --hostname %s" % m.group(1) if known and m.group(1).lower() != "github.com" else ""
+    base = "repos/%s/%s/issues" % m.group(2, 3) if known else "'repos/{owner}/{repo}/issues'"
+    asked = '"$(gh api%s %s/%s --jq .id)"' % (host, base, by)
+    path = "%s/%s/dependencies/blocked_by" % (base, number)
+    return ("gh api%s -X POST %s -F issue_id=%s" % (host, path, asked),
+            "gh api%s -X DELETE %s/%s" % (host, path, by_id or asked))

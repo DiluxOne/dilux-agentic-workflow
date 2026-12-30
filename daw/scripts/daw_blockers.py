@@ -16,14 +16,18 @@ Nothing is stored, so an `unknown` is asked again at the next call.
 
 **Where the links are.** Under `tickets.id-source: counter`, in the header of
 the ticket's record, `- Blocked by: FEAT-001, FEAT-003`, written by `daw block`
-and taken out by `daw unblock`.
+and taken out by `daw unblock`. Under `issue`, in the forge's own relation:
+"blocked by" on GitHub, predecessor on Azure DevOps (`forge.issue_blockers`).
+The other source is never read nor merged with it: a record that carries the
+field under `issue` is refused, and DAW never writes a relation on the forge.
 
 **When a blocker stops blocking.** Two things hold: every part of it is
 `dropped` or merged, as the forge says (`forge.merged_pr_for`), whatever the
-row says; and it is closed: origin has no branch of it, or its state there is
-in CLOSEOUT with nobody owning it (what the closeout's release pushes) or in
-IDLE by an edge that is not a pause. A blocker whose parts are all `dropped`
-keeps blocking, and a person removes the link.
+row says; and it is closed. Under `issue`, its issue is closed on the forge.
+Under `counter`, origin has no branch of it, or its state there is in CLOSEOUT
+with nobody owning it (what the closeout's release pushes) or in IDLE by an
+edge that is not a pause. A blocker whose parts are all `dropped`, or whose
+issue was closed as not planned, keeps blocking, and a person removes the link.
 
 What cannot be read (the registry, a clone, origin, the forge) is `unknown`
 with the reason, never `clear`.
@@ -84,6 +88,11 @@ def waiting(verdict):
     return [b for b in verdict["blockers"] if b["state"] != CLEAR]
 
 
+def issue_number(ticket):
+    """The number of a ticket's issue under `issue`: the one of its ID."""
+    return int(ticket.rsplit("-", 1)[-1])
+
+
 def unblock_command(ticket, by):
     return "daw unblock %s --by %s" % (ticket, by)
 
@@ -98,7 +107,7 @@ class Asker:
         self.env = env
         self.records = self.broken = None
         self._repos = None
-        self._verdicts, self._merged = {}, {}
+        self._verdicts, self._merged, self._items = {}, {}, {}
 
     def blocked(self, ticket):
         if ticket not in self._verdicts:
@@ -154,15 +163,78 @@ class Asker:
                 REFUSED, "its record breaks its schema, so what blocks it cannot be read: %s"
                 % _o(self.broken[ticket]))])
         rec = self.records.get(ticket)
-        if rec is None or not rec.get("blocked-by"):
-            return _verdict(ticket)
+        if rec is None or not (rec.get("blocked-by") or rec.get("issue")):
+            return _verdict(ticket)           # no field and no issue: no source has a link
+        try:
+            source = daw_tickets.id_source(self.root)
+        except daw_tickets.Failed as why:
+            return _verdict(ticket, notes=[_said(
+                UNKNOWN, "`tickets.id-source` could not be read, so where its links are is not "
+                "known: %s" % _o(why))])
+        if source == "issue":
+            return self._by_issue(ticket, rec)
         return self._by_record(ticket, rec)
 
     def _by_record(self, ticket, rec):
         """`counter`: the links are the record's own."""
         return _verdict(ticket, [dict(self._linked(ticket, by), id=by,
                                       remove=unblock_command(ticket, by))
-                                 for by in rec["blocked-by"]])
+                                 for by in rec.get("blocked-by") or []])
+
+    def _by_issue(self, ticket, rec):
+        """`issue`: the links are the forge's relation of the ticket's issue,
+        and nothing the record says."""
+        stray = rec.get("blocked-by")
+        if stray:
+            return _verdict(ticket, [dict(_said(
+                REFUSED, "the record of %s carries `Blocked by: %s`, and under "
+                "`tickets.id-source: issue` the links are the forge's: the field has to come out"
+                % (ticket, by)), id=by, remove=unblock_command(ticket, by)) for by in stray])
+        links, why = self._relation(ticket, rec)
+        if links is None:
+            return _verdict(ticket, notes=[_said(
+                UNKNOWN, "the forge could not say what blocks its issue: %s" % _o(why))])
+        return _verdict(ticket, [self._by_link(ticket, rec, link) for link in links])
+
+    def _relation(self, ticket, rec):
+        """(the issues that block `ticket`'s, None) or (None, why)."""
+        import forge
+        try:
+            home = daw_tickets.issue_home(self.root)
+        except daw_tickets.Failed as why:
+            return None, str(why)
+        return forge.issue_blockers(home, issue_number(ticket), rec.get("issue"), env=self.env,
+                                    seen=self._items)
+
+    def _by_link(self, ticket, rec, link):
+        """The blocker one issue of the relation is."""
+        by = None if link["elsewhere"] else self._born_from(link["number"])
+        got = dict(self._issue_state(link, by), id=by or _o(link["url"]))
+        import forge
+        got["remove"] = forge.link_commands(
+            daw_tickets.issue_home(self.root), issue_number(ticket), link["number"],
+            rec.get("issue"), link["id"])[1]
+        return got
+
+    def _born_from(self, number):
+        """The ticket whose issue is `number`, or None."""
+        return next((t for t in sorted(self.records) if issue_number(t) == number), None)
+
+    def _issue_state(self, link, by):
+        url = _o(link["url"])
+        if link["elsewhere"]:
+            return _said(REFUSED, "its issue is blocked by %s, of another repository: a ticket "
+                         "waits only on tickets of its own registry" % url)
+        if by is None:
+            return _said(REFUSED, "its issue is blocked by %s, which has no ticket record here"
+                         % url)
+        parts = self._live_parts(by)
+        if link["state"] == "dropped" or not parts:
+            return self._dropped(by)
+        if link["state"] == "open":
+            return _said(BLOCKED, "%s is not closed: its issue %s is in state `%s`"
+                         % (by, url, _o(link["said"])))
+        return self._landed(by, parts, [])
 
     def _linked(self, ticket, by):
         """The state of the blocker `by`, named by `ticket`'s record."""
@@ -313,10 +385,22 @@ def _may_write(ticket, by, env=None):
                       "what you found, and end")
 
 
+def _forge_commands(root, ticket, by):
+    """`forge.link_commands` of the two tickets' issues."""
+    import forge
+    rec = daw_tickets.load(root, ticket) or {}
+    return forge.link_commands(daw_tickets.issue_home(root), issue_number(ticket),
+                               issue_number(by), rec.get("issue"))
+
+
 def block(root, ticket, by):
     """Write the link in `ticket`'s record. True when it was written, False
-    when it was there. Raises `Refused`, or `daw_tickets`' own errors."""
+    when it was there. Raises `Refused`, or `daw_tickets`' own errors. Under
+    `issue` nothing is written: the refusal names the forge's command."""
     _may_write(ticket, by)
+    if daw_tickets.id_source(root) == "issue":
+        raise Refused("under `tickets.id-source: issue` the links are the forge's, so nothing "
+                      "was written here. Write it there: %s" % _forge_commands(root, ticket, by)[0])
     wrote = {}
 
     def change(rec):
@@ -336,8 +420,12 @@ def unblock(root, ticket, by):
     def change(rec):
         links = list(rec.get("blocked-by") or [])
         if by not in links:
+            there = ""
+            if daw_tickets.id_source(root) == "issue":
+                there = (". Under `tickets.id-source: issue` the links are the forge's; take it "
+                         "out there: %s" % _forge_commands(root, ticket, by)[1])
             raise Refused("the record of %s has no link to %s, so there is nothing to take out "
-                          "(blocked by: %s)" % (ticket, by, ", ".join(links) or "nothing"))
+                          "(blocked by: %s)%s" % (ticket, by, ", ".join(links) or "nothing", there))
         links.remove(by)
         return dict(rec, **{"blocked-by": links})
 
