@@ -1,0 +1,139 @@
+"""A closed pull request ends its own run of the mutations (#205).
+
+A merge is not a push, so the run of `mutations.yml` a merged pull request
+left behind kept up to 150 of the organisation's shared runners for hours,
+for a result nobody reads. `mutations-cancel.yml` runs when a pull request
+closes and joins that run's `concurrency` group, which cancels it.
+
+GitHub does the cancelling, so what a test can hold is the configuration: each
+group is worked out here from the workflow's own text, over the events GitHub
+sends, with `github.ref` as GitHub sets it on each.
+"""
+import os
+import re
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
+MUTATIONS = "mutations.yml"
+
+
+def workflows():
+    """Every workflow of the repository, parsed, by its file's name."""
+    out = {}
+    for name in sorted(os.listdir(WORKFLOWS)):
+        if name.endswith((".yml", ".yaml")):
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+                out[name] = yaml.safe_load(fh)
+    return out
+
+
+def triggers(workflow):
+    on = workflow.get("on", workflow.get(True)) or {}  # PyYAML reads a bare `on:` as True
+    if isinstance(on, str):
+        on = [on]
+    return on if isinstance(on, dict) else dict.fromkeys(on)
+
+
+# ── The events, as GitHub sends them ─────────────────────────────────────────
+
+def pull_request(action, number=205, ref=None, merged=False):
+    return {"event_name": "pull_request", "ref": ref or "refs/pull/%d/merge" % number,
+            "event": {"action": action, "pull_request": {"number": number, "merged": merged}}}
+
+
+def on_main(event_name):
+    return {"event_name": event_name, "ref": "refs/heads/main", "event": {}}
+
+
+MERGED = pull_request("closed", ref="refs/heads/main", merged=True)
+CLOSED_UNMERGED = pull_request("closed")
+# What `pull_request` means with no `types:`.
+DEFAULT_TYPES = ["opened", "synchronize", "reopened"]
+
+
+def runs_on(workflow, github):
+    """Whether the event starts the workflow, by its name and its action."""
+    on = triggers(workflow)
+    if github["event_name"] not in on:
+        return False
+    if github["event_name"] != "pull_request":
+        return True
+    types = (on["pull_request"] or {}).get("types", DEFAULT_TYPES)
+    return github["event"]["action"] in ([types] if isinstance(types, str) else types)
+
+
+# ── The expressions a `concurrency` uses, and nothing else ───────────────────
+
+def _operand(text, github):
+    text = text.strip()
+    if re.fullmatch(r"'[^']*'", text):
+        return text[1:-1]
+    assert re.fullmatch(r"github(\.\w+)+", text), "an expression this test cannot read: %r" % text
+    value = {"github": github}
+    for key in text.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def evaluate(expression, github):
+    """`a || b == 'c'` as GitHub reads it: a missing value is empty, `==` binds first."""
+    value = None
+    for part in expression.split("||"):
+        sides = [_operand(side, github) for side in part.split("==")]
+        assert len(sides) <= 2, "an expression this test cannot read: %r" % expression
+        value = sides[0] if len(sides) == 1 else sides[0] == sides[1]
+        if value:
+            break
+    return value
+
+
+def concurrency(workflow, github):
+    """(the group's text, whether it cancels what runs in it) for one event."""
+    github = dict(github, workflow=workflow["name"])
+    block = workflow["concurrency"]
+
+    def text(match):
+        value = evaluate(match.group(1), github)
+        return "" if value is None else str(value)
+    group = re.sub(r"\$\{\{(.*?)\}\}", text, block["group"])
+    cancel = block.get("cancel-in-progress", False)
+    if isinstance(cancel, str):
+        inner = re.fullmatch(r"\$\{\{(.*?)\}\}", cancel.strip())
+        assert inner, "cancel-in-progress is text: %r" % cancel
+        cancel = evaluate(inner.group(1), github)
+    assert isinstance(cancel, bool), "cancel-in-progress is not a yes or a no: %r" % (cancel,)
+    return group, cancel
+
+
+def that_run_on_a_close():
+    return {name: w for name, w in workflows().items() if runs_on(w, CLOSED_UNMERGED)}
+
+
+def that_cancel_on_a_close():
+    """The workflows a close starts that take a group: what ends the run."""
+    found = {name: w for name, w in that_run_on_a_close().items() if "concurrency" in w}
+    assert found, "no workflow joins a `concurrency` group when a pull request closes"
+    return found
+
+
+# ── C1: closing joins the group of the pull request's own run ────────────────
+
+def test_c1_a_close_cancels_the_group_of_the_pull_requests_own_run():
+    mutations = workflows()[MUTATIONS]
+    for number in (1, 205):
+        running, _ = concurrency(mutations, pull_request("synchronize", number))
+        for closed in (pull_request("closed", number),
+                       pull_request("closed", number, "refs/heads/main", merged=True)):
+            joined = [name for name, w in that_cancel_on_a_close().items()
+                      if concurrency(w, closed) == (running, True)]
+            assert len(joined) == 1, "no single workflow cancels %r on a close: %s" % (running, joined)
+
+
+def test_c1_every_close_ends_the_run_whatever_the_pull_request_changes():
+    # A `paths:` or `branches:` filter would leave some closed pull requests' runs alive.
+    for name, w in that_cancel_on_a_close().items():
+        assert set(triggers(w)["pull_request"]) == {"types"}, (name, triggers(w))
