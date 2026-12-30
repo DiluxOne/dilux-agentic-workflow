@@ -418,3 +418,90 @@ def test_c2_code_on_a_tool_with_no_model_per_subagent_climbs_with_its_run(tmp_pa
     want = {"role": "implement", "size": "medium", "model": "openai/mid",
             "escalated_from": "small", "block": 1}
     assert {k: attempt.get(k) for k in want} == want, attempt
+
+
+# ── C3: a repository moves a role only among the sizes the organization allows
+
+ALLOWED = ("version: 2\nmodels:\n  roles:\n    plan:\n      size: small\n"
+           "      allowed: [small, medium]\n      escalate: [medium]\n      after: 2\n")
+ROLES = ("define", "plan", "implement", "review", "audit", "verify")
+
+
+def member(tmp_path, repository, organization=ALLOWED):
+    """A member repository and its workspace, each with its own config."""
+    ws, repo = tmp_path / "workspace", tmp_path / "member"
+    for base, text in ((ws, organization), (repo, repository)):
+        base.mkdir()
+        config(base, text)
+    return ws, repo
+
+
+def plan(body, role="plan"):
+    return "version: 2\nmodels:\n  roles:\n    %s:\n%s" % (
+        role, "".join("      %s\n" % line for line in body))
+
+
+def resolved(ws, repo):
+    import daw_config
+    effective, _ = daw_config.resolve(daw_config.levels_for(str(repo), workspace=str(ws)))
+    return effective["models"]["roles"]
+
+
+def test_c3_a_size_the_organization_does_not_allow_is_refused(tmp_path, home):
+    import daw_config
+    ws, repo = member(tmp_path, plan(["size: large"]))
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolved(ws, repo)
+    said = str(exc.value)
+    for part in ("`models.roles.plan.size`", "`models.roles.plan.allowed`", "`allowed-in`",
+                 '"large"', '["small", "medium"]', str(ws)):
+        assert part in said, said
+    # As a person sees it, and with nothing printed as if it held.
+    r = subprocess.run([sys.executable, DAW, "config", "show", "--workspace", str(ws),
+                        "--repo", str(repo)], capture_output=True, text=True)
+    assert r.returncode == 2 and "`allowed-in`" in r.stderr and not r.stdout, r.stdout + r.stderr
+
+
+def test_c3_a_repository_picks_another_allowed_size_and_narrows_the_rest(tmp_path, home):
+    ws, repo = member(tmp_path, plan(["size: medium", "allowed: [medium]", "escalate: []",
+                                      "after: 1"]))
+    assert resolved(ws, repo) == {"plan": {"size": "medium", "allowed": ["medium"],
+                                           "escalate": [], "after": 1}}
+
+
+@pytest.mark.parametrize("body,key,why", [
+    (["allowed: [small, medium, large]"], "allowed", "`subset`"),
+    (["escalate: [medium, large]"], "escalate", "`subset`"),
+    (["after: 3"], "after", "`lower`"),
+    # A narrower list the organization's own value is no longer in: refused,
+    # never moved to the nearest size.
+    (["allowed: [medium]"], "size", "`allowed-in`"),
+    (["allowed: [small]"], "escalate", "`allowed-in`"),
+])
+def test_c3_every_other_move_against_the_organization_is_refused(tmp_path, home, body, key, why):
+    import daw_config
+    ws, repo = member(tmp_path, plan(body))
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolved(ws, repo)
+    assert "`models.roles.plan.%s`" % key in str(exc.value) and why in str(exc.value), \
+        str(exc.value)
+
+
+def test_c3_the_organizations_own_escalation_stays_among_its_allowed_sizes(tmp_path, home):
+    import daw_config
+    ws, repo = member(tmp_path, "version: 2\n", plan(["size: small", "allowed: [small, medium]",
+                                                      "escalate: [medium, large]"]))
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolved(ws, repo)
+    assert "`models.roles.plan.escalate`" in str(exc.value) and '"large"' in str(exc.value)
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_c3_each_role_is_held_to_its_own_list(tmp_path, home, role):
+    import daw_config
+    ws, repo = member(tmp_path, plan(["size: large"], role),
+                      plan(["size: small", "allowed: [small]"], role))
+    with pytest.raises(daw_config.Invalid) as exc:
+        resolved(ws, repo)
+    said = str(exc.value)
+    assert "`models.roles.%s.size`" % role in said and "`allowed-in`" in said, said

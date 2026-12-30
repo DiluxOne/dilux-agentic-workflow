@@ -332,17 +332,29 @@ def _check_keys(props, parent, prefix):
         if how == "stricter-enum" and not (isinstance(rule.get("enum"), list) and rule["enum"]):
             raise Invalid("the schema's `%s` uses `stricter-enum`, and `stricter-enum` needs an "
                           "enum, written from the loosest value to the strictest" % dotted)
-        if how == "allowed-in":
+        if how == "allowed-in" or (how == "subset" and "x-daw-allowed-in" in rule):
             sibling = rule.get("x-daw-allowed-in")
-            other = props.get(sibling) if isinstance(sibling, str) else None
-            if (other is None or other.get("type") != "array"
-                    or other.get("x-daw-levels") != ["organization"]):
-                raise Invalid("the schema's `%s` uses `allowed-in`, so its x-daw-allowed-in "
-                              "names the sibling array only the organization sets, which holds "
-                              "the allowed values (it names %s)" % (dotted, json.dumps(sibling)))
+            if not _holds_allowed(props.get(sibling) if isinstance(sibling, str) else None):
+                raise Invalid("the schema's `%s` uses `%s`, so its x-daw-allowed-in names the "
+                              "sibling array that holds the allowed values, which only the "
+                              "organization sets, or a repository narrows as a `subset` (it "
+                              "names %s)" % (dotted, how, json.dumps(sibling)))
         elif "x-daw-allowed-in" in rule:
             raise Invalid("the schema's `%s` has x-daw-allowed-in, which only an `allowed-in` "
-                          "key reads" % dotted)
+                          "or a `subset` key reads" % dotted)
+
+
+def _holds_allowed(rule):
+    """May `rule`'s key hold the values another key is held to? An array the
+    organization sets: alone, or with the repository only dropping items
+    (`subset`). Never one the user level may set, whose list would then let a
+    person's file decide what the organization allows."""
+    if not isinstance(rule, dict) or rule.get("type") != "array":
+        return False
+    levels = rule.get("x-daw-levels")
+    return levels == ["organization"] or (
+        rule.get("x-daw-merge") == "subset" and isinstance(levels, list)
+        and "organization" in levels and "user" not in levels)
 
 
 def _same(a, b):
@@ -569,7 +581,8 @@ def _merge(dotted, rule, value, mine, theirs):
 
 
 def _allowed(dotted, rule, setter, schema_defaults):
-    """An `allowed-in` value has to be one of the list its sibling holds."""
+    """A value whose key names an `x-daw-allowed-in` has to be one of the list
+    that sibling holds, and a list has to hold nothing else."""
     level, path, value = setter[dotted]
     prefix = dotted.rpartition(".")[0]
     sibling = (prefix + "." if prefix else "") + rule["x-daw-allowed-in"]
@@ -579,11 +592,13 @@ def _allowed(dotted, rule, setter, schema_defaults):
         where, allowed = "the schema's default", schema_defaults[sibling]
     else:
         return  # nobody declared the list, so nothing narrows it
-    if not any(_same(value, a) for a in allowed):
-        raise Invalid("`%s` in %s (%s) is %s, which is not in `%s` as %s sets it (%s): it must "
+    outside = [v for v in (value if isinstance(value, list) else [value])
+               if not any(_same(v, a) for a in allowed)]
+    if outside:
+        raise Invalid("`%s` in %s (%s) %s %s, which is not in `%s` as %s sets it (%s): it must "
                       "be one of those (`allowed-in`)"
-                      % (dotted, path, level, json.dumps(value), sibling, where,
-                         json.dumps(allowed)))
+                      % (dotted, path, level, "holds" if isinstance(value, list) else "is",
+                         json.dumps(outside[0]), sibling, where, json.dumps(allowed)))
 
 
 def resolve(levels, schema=None):
@@ -626,7 +641,7 @@ def resolve(levels, schema=None):
     defaults = _defaults(schema, "", {})
     for dotted in sorted(setter):
         rule = _rule(schema, dotted)
-        if rule.get("x-daw-merge") == "allowed-in":
+        if "x-daw-allowed-in" in rule:
             _allowed(dotted, rule, setter, defaults)
     for dotted, value in defaults.items():
         if dotted not in origin:
