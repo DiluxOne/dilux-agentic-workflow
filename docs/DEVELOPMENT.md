@@ -201,7 +201,8 @@ transition holds. Two things decide what it writes over:
   witnessed receipts. A receipt of one of those that cannot be used stops it, naming its ticket. For
   a base older than today's, only what the branch had when it wrote its own receipt counts.
 - The approval. The edge `DEFINE → PLAN` writes `{"record": "specs-approved", …}` in the ticket's
-  journal, with HEAD and the sha256 of each requirement the change touches. `compute` compares them
+  journal, with HEAD, the digest of the change (`change_defined`, so the TEST lines PLAN adds later
+  leave it standing) and the sha256 of each requirement the change touches. `compute` compares these
   with the new base by name, numbers left out. One that changed, or a name that both tickets added,
   is a `SpecsConflict`: it stops the command and the edge into CLOSEOUT, with both versions and
   nothing written. A ticket approved before this has no line: the commit its define receipt came

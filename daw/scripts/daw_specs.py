@@ -524,6 +524,12 @@ def _texts_at(root, change, commit):
     return {c: _at_commit(root, commit, description_path(c)) for c in change["capabilities"]}
 
 
+def _approval_digest(root, change):
+    """The sha256 of the change as DEFINE approves it: without the TEST lines
+    PLAN writes in it later (#210), which are no other text of the change."""
+    return _digest(daw_receipt.change_defined(root, change))
+
+
 def approval_line(root, ticket, state):
     """The record the edge DEFINE -> PLAN leaves in the ticket's journal: the
     change approved, and each requirement it touches as HEAD describes it. The
@@ -538,7 +544,7 @@ def approval_line(root, ticket, state):
     commit = out.decode("ascii").strip()
     name, change = _parsed(root, ticket)
     return {"record": APPROVED, "ticket": ticket, "change": name,
-            "change_sha256": _digest(daw_receipt.change_sealed(root, name)), "commit": commit,
+            "change_sha256": _approval_digest(root, name), "commit": commit,
             "requirements": _digests(_texts_at(root, change, commit), change)}
 
 
@@ -547,7 +553,7 @@ def _approved(root, ticket, change):
     when nothing says it: the last approval of the change as it is now, or, for
     a ticket approved before there was one, the commit its define receipt came
     with."""
-    sealed = _digest(daw_receipt.change_sealed(root, change["change"]))
+    sealed = _approval_digest(root, change["change"])
     lines = [r for r in daw_tests._journal(root, ticket)
              if r.get("record") == APPROVED and r.get("change") == change["change"]
              and r.get("change_sha256") == sealed]

@@ -1,3 +1,3 @@
 # #210: each scenario a ticket writes names its test, and the step into CLOSEOUT refuses one whose test does not exist.
-# One fault for each rule of the TEST line, of the define seal that leaves it out, of F-SPEC-OS-03, of the step and of the Spec's `tests:` line (tests/test_specs_apply.py, tests/test_openspec_seal.py, tests/test_specs_verify.py, tests/test_specs_upgrade.py; listed in tests/test_mutation_coverage.py, SCENARIO_TESTS_210).
-mutations +32
+# One fault for each rule of the TEST line, of the define seal that leaves it out, of F-SPEC-OS-03, of the step and of the Spec's `tests:` line (tests/test_specs_apply.py, tests/test_openspec_seal.py, tests/test_specs_verify.py, tests/test_specs_upgrade.py, tests/test_specs_merge.py; listed in tests/test_mutation_coverage.py, SCENARIO_TESTS_210).
+mutations +33

@@ -6920,8 +6920,8 @@ MUTATIONS = [
           "        if False:\n            transition._take_state_lock(")),
     # ── #210: each scenario a ticket writes names its test ──────────────────
     # One fault for each rule, killed by tests/test_specs_apply.py,
-    # tests/test_openspec_seal.py, tests/test_specs_verify.py or
-    # tests/test_specs_upgrade.py.
+    # tests/test_openspec_seal.py, tests/test_specs_verify.py,
+    # tests/test_specs_upgrade.py or tests/test_specs_merge.py.
     ("#210: the step does not look a scenario's test up",
      edit("daw/scripts/daw_specs.py",
           "    if missing:\n        raise SpecsRefused(\"%s. Write",
@@ -6990,6 +6990,10 @@ MUTATIONS = [
      edit("daw/scripts/validate_prd.py",
           "daw_receipt.change_defined(root, change)",
           "daw_receipt.change_sealed(root, change)")),
+    ("#210: the TEST lines PLAN writes drop what the change was approved against",
+     edit("daw/scripts/daw_specs.py",
+          "    return _digest(daw_receipt.change_defined(root, change))\n",
+          "    return _digest(daw_receipt.change_sealed(root, change))\n")),
     ("#210: the define seal leaves TEST lines out of files nobody parses",
      edit("daw/scripts/daw_receipt.py",
           "        if (parts[0] == \"specs\" and parts[-1] == \"spec.md\"\n                and not any(p.startswith(\".\") for p in parts)):\n",

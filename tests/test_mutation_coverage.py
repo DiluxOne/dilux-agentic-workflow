@@ -204,6 +204,7 @@ SCENARIO_TESTS_210 = (
     "a TEST line that is not well formed is left out of the define seal",
     "the TEST lines PLAN writes drop the approval of DEFINE",
     "DEFINE's receipt seals the TEST lines PLAN writes later",
+    "the TEST lines PLAN writes drop what the change was approved against",
     "the define seal leaves TEST lines out of files nobody parses",
     "a scenario with no TEST line passes",
     "a scenario with two TEST lines passes",
