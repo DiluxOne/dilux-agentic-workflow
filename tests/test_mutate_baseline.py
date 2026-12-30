@@ -9,6 +9,7 @@ import importlib.util
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import types
@@ -252,3 +253,27 @@ def test_214_c4_only_on_pull_requests_in_shards_the_plan_has_inside_75_minutes()
                           ("limit moved", (step, longer, planned))):
         with pytest.raises(AssertionError, match=refused):
             _check_condition(*args)
+
+
+OLD_SPLIT_FAULT = "the fast layer's 50 runs in CI go back to 5 in each of the first 10 shards"
+
+
+def test_214_c5_the_fault_that_puts_the_old_split_back_applies_and_is_caught(tmp_path):
+    step, _ = _flake_step()
+    if _split(step) == (10, 5):
+        # This is the mutated copy: its anchors are gone because the fault is
+        # in, and a red here would be the fault catching itself. C2 catches it.
+        pytest.skip("this tree already carries the old split")
+    mutate = _mutate()
+    faults = [fault for label, fault in mutate.MUTATIONS if label == OLD_SPLIT_FAULT]
+    assert len(faults) == 1, "%d faults put the old split back, not one" % len(faults)
+    problems = [mutate._probe_problem(probe, {}) for probe in faults[0].probes]
+    assert problems == [None, None]
+    copy = tmp_path / ".github" / "workflows" / "mutations.yml"
+    copy.parent.mkdir(parents=True)
+    shutil.copy(WORKFLOW, str(copy))
+    assert faults[0](str(tmp_path)) is None
+    mutated, _ = _flake_step(str(copy))
+    assert _split(mutated) == (10, 5)
+    with pytest.raises(AssertionError, match="takes 81 minutes"):
+        _check_fits_the_limit(mutated)
