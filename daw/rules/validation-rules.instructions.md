@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.25.0
+version: 1.26.0
 ---
 
 # Validation Rules — Central Catalog
@@ -188,7 +188,9 @@ completeness principle (every design decision must be documented).
 | F-SPEC-08 | Data model with no constraints | Every block that creates or modifies a model/schema must specify: entity name, fields with types, constraints (nullable, unique, FK, default), and indexes where applicable. If any is missing → FAIL. | A schema without constraints = data corruption. A field that "should" be unique but has no constraint will end up with duplicates. |
 | F-SPEC-09 | Input with no validation | Every block that receives user input must specify validation rules: type, maximum length, format, allowed values. If the block accepts input and does not document validation → FAIL. | OWASP Top 10 A03 (Injection). Input with no documented validation = input with no implemented validation = a vulnerability. |
 | F-SPEC-10 | No error handling | Every block must document which errors can occur and how they are handled (error code, message, action). If a block has no error-handling section → FAIL. **A block with no error conditions of its own says so, in one bullet** ("Sin condiciones de error propias: …", "None — …"), and that declaration satisfies this rule and counts as zero errors for F-SPEC-16. It is refused where it cannot be true: a block that takes input or touches a schema has at least one way to receive that data wrong. Round 6 measured the cost of not accepting it — the truth fit nowhere (prose fails this rule, a bullet fails F-SPEC-16), so a static-render block grew a 404 belonging to another block, with its test, to please the gate. | Undocumented error handling gets implemented ad hoc: every developer invents their own format, errors get swallowed, and the user sees inconsistent messages or stack traces. |
-| F-SPEC-11 | Undocumented dependencies between blocks/steps | The spec (or fix-plan) must have a dependencies section stating which blocks (FEATURE) or steps (FIX) depend on which. If blocks or steps reference other blocks' entities/services with no declared ordering → FAIL. | Without a dependency order, parallel implementation causes merge conflicts and integration errors. |
+| F-SPEC-11 | Undocumented dependencies between blocks/steps | **FEATURE:** every `## Block N` carries one line, `**Depends on:** none` or `**Depends on:** 1, 3` (block numbers). A block with none, with two, or with anything else in it → FAIL naming the block and the line to add. **FIX, and a spec approved before #118** (its ticket's `spec` receipts carry no `depends:` line): a dependencies section in prose, for the whole document. Absent → FAIL. | Without a dependency order, parallel implementation causes merge conflicts and integration errors; an order written in prose is one no code can follow. |
+| F-SPEC-17 | Dependency on a missing block | FEATURE: every number a `Depends on:` line names is a block of this spec, declared once. A dependency on a block the spec does not have, or a block number declared twice → FAIL naming both. | A block that waits for one nobody will implement never starts, and one number with two blocks says nothing about which to wait for. |
+| F-SPEC-18 | Dependency cycle | FEATURE: the `Depends on:` lines have no cycle. One, of any length (a block that depends on itself is one) → FAIL printing it, `1 → 2 → 1`. | In a cycle no block can be first, so none can start. |
 | F-SPEC-LOOP | Corrective loop at its ceiling | The spec header's `Loops since last human decision` reached `limits.gate-attempts` (3 by default). Same rule and same reason as `F-PRD-LOOP`. | Same. |
 | F-SPEC-16 | Documented error with no test | **Every error a block documents under F-SPEC-10 must appear in that block's test list (F-SPEC-06).** Count them: fewer tests naming an error condition than errors documented → FAIL, naming which ones are unaccounted for. | This is the same standard F-VER-04 already applies — every input path needs a sad-path test — moved to the phase where it can still be met. F-SPEC-10 makes the errors *written down*; without this rule nothing makes them *tested*, so a spec passes PLAN with a full error section and a happy-path-only test list. VERIFY then catches it two phases later, when the code exists and the test can no longer be written first: a test added to cover an error path that already works documents the status quo, which is exactly what Rule #-1 in `testing.instructions.md` says proves nothing. The gap is not in CODE. It is here. |
 
@@ -211,7 +213,7 @@ completeness principle (every design decision must be documented).
 They hold every new Spec and fix-plan: one whose ticket holds no `spec` receipt approved before
 #152 (a receipt with no `facts:` line). For a ticket approved before, the seven print one `·` row
 and do not apply, and neither do the PLAN-exit impact scan and the re-check below. The section is
-parsed by `check_facts.py` (#150), never by a second reader; F-SPEC-17 to F-SPEC-19 belong to #118.
+parsed by `check_facts.py` (#150), never by a second reader; F-SPEC-17 to F-SPEC-19 (#118) are in §2.3.
 
 | ID | Check | Precise description | Basis |
 |---|---|---|---|
@@ -502,13 +504,13 @@ orders instead — a document no gate reads, competing with the spec for authori
 | Area | FAIL rules | WARNING rules | Total |
 |---|---|---|---|
 | PRD | 12 | 6 | 18 |
-| Spec / Fix-Plan | 23 | 3 | 26 |
+| Spec / Fix-Plan | 25 | 3 | 28 |
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
 | Module Verify | 8 | 3 | 11 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **82** | **18** | **100** |
+| **Total** | **84** | **18** | **102** |
 
 ---
 

@@ -102,10 +102,11 @@ an OpenSpec change.
 | FR-02 | Block 2, Block 3 |
 | NFR-01 | Strategy: [how it is met] |
 
-## Dependencies between blocks
-[Which block depends on which, and the execution order. "None" if they are independent.]
-
 ## Block 1 — [name]
+
+**Depends on:** none
+[The blocks this one waits for, by number: `none`, or `1, 3`. The line is read by code
+(F-SPEC-11, 17 and 18): CODE starts a block when every block it names is integrated.]
 
 **Files**
 - `path/to/file.ts` (new) — [what it does]
@@ -196,10 +197,9 @@ formulario y su ruta.
 | FR-01 | Block 1 |
 | NFR-01 | Strategy: render server-side sin bundle JS, p95 medido bajo 3 s |
 
-## Dependencies between blocks
-None — Block 1 stands alone.
-
 ## Block 1 — Formulario público de alta
+
+**Depends on:** none
 
 **Files**
 - `app/routes/public.py` (new) — las rutas del formulario

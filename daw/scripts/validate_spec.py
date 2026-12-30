@@ -7,7 +7,7 @@ PASSED verdict, and two lines of chat with the rule names squeezed out. Nothing
 lied; the reader simply never saw what was checked.
 
 `validate_prd.py` answered that for the PRD and left the spec where it started:
-the largest rule family in the catalog (F-SPEC-01…16, W-SPEC-01…03) judged
+the largest rule family in the catalog (F-SPEC-01…19, W-SPEC-01…03) judged
 entirely by the model, with no artifact on disk and nothing binding the verdict
 to the bytes that earned it. This file closes that gap the same way, so the two
 read alike and the `spec` gate can rest on a receipt instead of a boolean.
@@ -35,6 +35,7 @@ import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
 import check_facts  # noqa: E402 — the one parser of `Facts about the code` (#150)
+import block_graph  # noqa: E402 — the one reader of `Depends on:` (#118)
 
 # A block opens with `## Block N — name`; a fix-plan's unit is a numbered step
 # under `## Solution — steps`. Both are what the create-spec templates emit.
@@ -534,6 +535,40 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
     return change
 
 
+def _order_rules(text, fail, ok, rows):
+    """F-SPEC-11, 17 and 18 for a spec whose blocks declare `Depends on:`
+    (#118). Returns the receipt's `depends:` value, how many blocks it has."""
+    blocks = block_graph.read(text)
+    if not blocks:
+        rows.append("  ·  F-SPEC-11, 17…19: the spec declares no block to put in an order")
+        return 0
+    unread = block_graph.unreadable(blocks)
+    if unread:
+        fail("F-SPEC-11", "a block does not say what it waits for: %s. Under its heading, each "
+                          "block carries one line, `%s none` or `%s 1, 3` (block numbers)"
+             % ("; ".join("Block %d (%s)" % u for u in unread), block_graph.LABEL,
+                block_graph.LABEL))
+    else:
+        ok("F-SPEC-11", "every block declares what it depends on")
+
+    lost = ["Block %d depends on Block %d, which the spec does not have" % m
+            for m in block_graph.missing(blocks)]
+    lost += ["Block %d is declared more than once, so what depends on it is ambiguous" % n
+             for n in block_graph.repeated(blocks)]
+    if lost:
+        fail("F-SPEC-17", "; ".join(lost))
+    else:
+        ok("F-SPEC-17", "every dependency names a block of the spec")
+
+    loop = block_graph.cycle(blocks)
+    if loop:
+        fail("F-SPEC-18", "the dependencies are a cycle, %s: none of those blocks could start"
+             % " → ".join(map(str, loop)))
+    else:
+        ok("F-SPEC-18", "the dependencies have no cycle")
+    return len(blocks)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("spec")
@@ -803,12 +838,21 @@ def main():
     verdict("F-SPEC-16", untested_errors, "every documented error is named by a test",
             "documented error that appears in no test")
 
-    # F-SPEC-11: the ordering, once, for the whole document.
-    deps = _section_body(text, ("dependencies", "dependencias"))
-    if deps:
+    # F-SPEC-11: the ordering. A new FEATURE spec says it block by block, in a
+    # line code reads (#118); a fix-plan, whose unit is a step, and a spec
+    # approved before #118 say it once, in prose, for the whole document.
+    depends_value = None
+    if not is_fix and not daw_receipt.approved_before_depends(
+            repo, os.path.basename(args.spec)):
+        depends_value = _order_rules(text, fail, ok, rows)
+    elif _section_body(text, ("dependencies", "dependencias")):
         ok("F-SPEC-11", "dependencies between blocks are declared")
     else:
         fail("F-SPEC-11", "no dependencies section: the execution order is undeclared")
+    if depends_value is None:
+        rows.append("  ·  F-SPEC-17…19 do not apply: %s" % (
+            "a fix-plan's unit is the step" if is_fix else
+            "the Spec was approved before its blocks declared `Depends on:` (#118)"))
 
     if is_fix:
         pool = " ".join(_part(b, "Required tests") + " " + b for _, b in units)
@@ -936,7 +980,8 @@ def main():
         # and so that writing one is RECORDED in the journal the gate reads.
         change = daw_receipt.openspec_change(text)
         print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
-                                       openspec=change, facts=facts_value))
+                                       openspec=change, facts=facts_value,
+                                       depends=depends_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
         # The facts as approved, and the merge base they were found at (#152):

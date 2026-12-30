@@ -69,6 +69,8 @@ Block 1 no depende de nadie.
 BLOCK = """
 ## Block 1 — Entry
 
+**Depends on:** none
+
 **Files**
 - `app/main.py` — the entry it changes
 
@@ -325,6 +327,8 @@ def test_c2_a_declared_fact_no_block_cites_fails_naming_it(tmp_path, gitenv):
 
 NEW_BLOCK = """
 ## Block 1 — Entry
+
+**Depends on:** none
 
 **Files**
 - `app/cli.py` (new) — the command line entry

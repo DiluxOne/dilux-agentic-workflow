@@ -888,13 +888,12 @@ Formulario publico con persistencia.
 | FR-01 | Block 1 |
 | NFR-01 | Strategy: render server-side sin bundle JS, medido p95 bajo 3 s |
 
-## Dependencies between blocks
-Block 1 no depende de nadie.
-
 ## Facts about the code
 Ninguno — el bloque crea una ruta nueva y no se apoya en codigo existente.
 
 ## Block 1 — Formulario publico
+
+**Depends on:** none
 
 **Files**
 - `app/routes/public.py` (new) — rutas del formulario
@@ -7584,11 +7583,11 @@ rewrite("daw/rules/validation-rules.instructions.md", "| PRD | 13 | 6 | 19 |", "
 
 # The total alone, with every row correct — the arithmetic nobody redid.
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **82** | **18** | **100** |", "| **Total** | **86** | **18** | **104** |")
+        "| **Total** | **84** | **18** | **102** |", "| **Total** | **86** | **18** | **104** |")
 code, out = lint()
-assert code != 0 and "82" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
+assert code != 0 and "84" in out, "a summary whose total contradicts its own rows passed: " + out[-300:]
 rewrite("daw/rules/validation-rules.instructions.md",
-        "| **Total** | **86** | **18** | **104** |", "| **Total** | **82** | **18** | **100** |")
+        "| **Total** | **86** | **18** | **104** |", "| **Total** | **84** | **18** | **102** |")
 
 # Two more of the linter's checks, driven the same way. Both were added with a
 # mutation and no check: deleting the CALL left the repository linting clean,
@@ -7676,10 +7675,10 @@ assert code == 0, "the tree was not put back the way it was found: " + out[-300:
 
 # And the restatement outside the catalog, which is the line a reader of
 # `daw/rules/` meets first.
-rewrite("daw/rules/README.md", "The 100 validation rules", "The 102 validation rules")
+rewrite("daw/rules/README.md", "The 102 validation rules", "The 109 validation rules")
 code, out = lint()
-assert code != 0 and "100" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
-rewrite("daw/rules/README.md", "The 102 validation rules", "The 100 validation rules")
+assert code != 0 and "102" in out, "the README's rule count drifted from the catalog unchecked: " + out[-300:]
+rewrite("daw/rules/README.md", "The 109 validation rules", "The 102 validation rules")
 
 code, out = lint()
 assert code == 0, "the probe was not restored: " + out[-300:]

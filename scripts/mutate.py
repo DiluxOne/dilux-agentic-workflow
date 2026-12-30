@@ -1080,7 +1080,7 @@ MUTATIONS = [
     ("the rule catalog grows a rule that no range asks for",
      edit("daw/rules/validation-rules.instructions.md",
           "| F-SPEC-16 | Documented error with no test |",
-          "| F-SPEC-17 | Documented error with no test |")),
+          "| F-SPEC-27 | Documented error with no test |")),
 
     # ── The reasoning behind the method ──────────────────────────────────────
     ("a decision is documented with only its upside",
@@ -2013,9 +2013,9 @@ MUTATIONS = [
           "            return None")),
     ("the spec skill teaches a schema-reuse phrasing its own validator rejects",
      edit("skills/daw-create-spec/SKILL.md",
-          '- Reuses `ticket` from Block 2 — no schema change; constraints as declared there: NOT NULL,\n'
+          '- Reuses `ticket` from Block 1 — no schema change; constraints as declared there: NOT NULL,\n'
           '  default "Pendiente", index on estado.',
-          "- Same table as Block 2.")),
+          "- Same table as Block 1.")),
     ("the commit skill's autopilot carve-out disappears and every commit waits again",
      edit("skills/daw-commit/SKILL.md",
           "   Under `step-by-step`, **end your turn**: the file is the message, it is what will be committed, so\n"
@@ -3408,7 +3408,8 @@ MUTATIONS = [
           "        elif not errors:\n            no_errors.append(label)",
           "        elif False:\n            no_errors.append(label)")),
     ("a spec stops owing the order its blocks run in",
-     edit("daw/scripts/validate_spec.py", "    if deps:", "    if True:")),
+     edit("daw/scripts/validate_spec.py",
+          '    elif _section_body(text, ("dependencies", "dependencias")):', "    elif True:")),
     ("the PRD template earns its own gate with one field filled in",
      edit("daw/scripts/validate_prd.py",
           "        unwritten = [pretty for pretty, names in SECTIONS\n"
@@ -3892,7 +3893,7 @@ MUTATIONS = [
      edit("daw/rules/validation-rules.instructions.md",
           "| SAST | 19 | 1 | 20 |", "| Static Analysis | 19 | 1 | 20 |")),
     ("the rules README restates a total the catalog does not define",
-     edit("daw/rules/README.md", "The 100 validation rules", "The 101 validation rules")),
+     edit("daw/rules/README.md", "The 102 validation rules", "The 109 validation rules")),
     ("F-PRD-02 teaches Given/When/Then again, beside F-PRD-09's EARS (#85)",
      edit("daw/rules/validation-rules.instructions.md",
           "its response names an observable, measurable result. Its shape is EARS (F-PRD-09); this rule judges what the shape holds.",
@@ -6298,7 +6299,7 @@ MUTATIONS = [
           '    if False:')),
     ('#152 C6: a new Spec validated again is read as approved before',
      edit('daw/scripts/daw_receipt.py',
-          '        if any(ln.startswith("facts:") for ln in lines[1:]):\n            return False\n        found = True',
+          '        if any(ln.startswith(line) for ln in lines[1:]):\n            return False\n        found = True',
           '        found = True')),
     ("#152 C6: another ticket's old receipt makes this Spec old",
      edit('daw/scripts/daw_receipt.py',

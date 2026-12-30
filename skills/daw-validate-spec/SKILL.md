@@ -41,7 +41,9 @@ Summary of what each ID covers:
 | F-SPEC-08 | A schema has no constraints | any |
 | F-SPEC-09 | Input with no documented validation | any |
 | F-SPEC-10 | No error handling documented | all tiers |
-| F-SPEC-11 | Dependencies between blocks/steps not declared | all tiers |
+| F-SPEC-11 | A block has no readable `Depends on:` line (FEATURE), or a fix-plan has no dependencies section | all tiers |
+| F-SPEC-17 | A block depends on a block the spec does not have, or a block number is declared twice | FEATURE |
+| F-SPEC-18 | The dependencies between blocks are a cycle | FEATURE |
 | F-SPEC-16 | A block documents an error that appears in no test of that block | all tiers |
 | F-SPEC-12 | The spec contradicts the PRD | FEATURE |
 | F-SPEC-13 | Terminology diverges from the PRD | FEATURE |
@@ -60,6 +62,11 @@ before #152 (a receipt with no `facts:` line); for one approved before, they pri
 do not apply. The receipt of a new spec carries `facts: <n>|none`, and the validator records the
 facts and the merge base as the ticket's evidence `facts-{ticket}.json`, which the gates out of CODE
 and VERIFY read to check the facts again once the branch takes the default branch.
+
+**Specs approved before #118.** F-SPEC-11 as a line per block, and F-SPEC-17 and up to F-SPEC-19, hold
+a FEATURE spec whose ticket has no `spec` receipt from before #118 (one with no `depends:` line). For
+one approved before, F-SPEC-11 asks for the prose section, the others print one `·` row, and the
+receipt is the one it always had. The receipt of a new spec carries `depends: <number of blocks>`.
 
 **F-SPEC-01 has no exceptions:** an approved FR with no coverage is a FAIL, never a WARNING. If the
 requirement was deliberately deferred, it has to come out of the PRD first (with the user's
