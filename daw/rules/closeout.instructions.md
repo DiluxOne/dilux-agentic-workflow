@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.8.0
+version: 2.9.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -13,6 +13,15 @@ and the ticket itself.
 > whole trail; CLOSEOUT commits what is left.
 
 Read the state's `tier` to determine your behavior.
+
+> **The change is applied already (`specs: "daw"` in the state).** The edge into this phase applied
+> the ticket's OpenSpec change to `openspec/specs/`, moved it to
+> `openspec/changes/archive/<date>-<name>/`, wrote `receipts/specs-applied.json` and staged those
+> paths. Never run `openspec archive`, and never edit those files by hand: they go in this phase's
+> commit as they are, with the code and the CHANGELOG. If the edge refused, nothing was written and
+> its message names the file or the requirement: a change that does not apply is corrected in DEFINE,
+> through the return edges. Going back to VERIFY takes the step back. A ticket with no `specs` was
+> classified before: its change stays open, and the user archives it after the merge.
 
 ---
 
@@ -59,6 +68,9 @@ the step in silence.
    - If tier == FIX → the fix prefix.
    - If tier == FEATURE → `feat:`, `refactor:` or whichever applies.
    - Include the CHANGELOG changes in the same commit.
+   - Include everything DAW staged under `openspec/` (`specs: "daw"`): the descriptions and the
+     archived change go in this same commit, and nobody is asked which of them. The `commit` gate
+     refuses while anything under `openspec/` is uncommitted, new files included.
    - **If the working tree is clean** — everything was already committed by the earlier phases —
      the `commit` gate is satisfied by the commits already on the branch. Verify them with
      `git log main..HEAD --oneline` and show them to the user. **Never create an empty commit just

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.24.0
+version: 1.25.0
 ---
 
 # Validation Rules — Central Catalog
@@ -238,7 +238,10 @@ Like `F-SPEC-LOOP`, these sit outside the numbered rules and the summary below. 
 FEATURE spec of a ticket whose state records `what: openspec`. A FIX fix-plan answers to
 an RCA, not to a change, and a ticket with no `what` (classified before 0.58.0) to its PRD: each is
 held to them only when its spec names a change itself. A state that cannot be read fails
-`F-SPEC-OS-01`; it is never read as the legacy path.
+`F-SPEC-OS-01`; it is never read as the legacy path. A change that was archived
+(`openspec/changes/archive/<date>-<name>/`) is still named by its open path, and its files are read
+where they are now: the seal hashes them under the open path, so archiving drops no approval, and a
+change both open and archived is refused.
 
 | ID | Check | Precise description | Basis |
 |---|---|---|---|

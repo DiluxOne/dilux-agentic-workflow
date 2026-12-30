@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""The step that keeps `openspec/specs/` true: a FEATURE's change, applied (#207).
+
+A ticket's OpenSpec change says what it alters; `openspec/specs/<capability>/
+spec.md` says what the product does today. The ticket's own commit has to carry
+both, so `transition.py --write` runs this on the edge into CLOSEOUT of a FEATURE
+whose state has `specs: "daw"`: it applies the change to the descriptions,
+archives it and leaves a receipt, and nobody runs `openspec archive`.
+
+- `apply_change(before, change)` is pure: the descriptions after the change.
+- `compute(root, ticket, base)` reads the descriptions at a commit and applies
+  the ticket's change to them. It never reads `openspec/specs/` from disk.
+- `run_step` and `revert_step` are the only writers. Every check comes before
+  the first write, a run cut halfway is finished by the next one, and both
+  return the undo of what they did.
+
+The numbers of a ticket (`FR-01`, `AC-02`) start again in the next one, so
+nothing here is matched by them or written with them: a requirement is its name.
+
+No CLI: this module is imported, the way `daw_change` and `daw_receipt` are.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import daw_change  # noqa: E402 — the one parser, and the one answer to "where is it"
+import daw_coverage  # noqa: E402 — the one merge base with the default branch
+import daw_receipt  # noqa: E402 — what a change's seal covers, and the one clock
+import daw_state  # noqa: E402 — where the ticket's folder is
+import daw_tests  # noqa: E402 — a JSON receipt witnessed by its sha256
+
+DAW = "daw"                            # the one value of the state's `specs`
+SPECS = "openspec/specs"
+RECEIPT = "specs-applied.json"
+_DESCRIPTION = re.compile(r"^openspec/specs/(.+)/spec\.md$")
+_ARCHIVED = re.compile(r"^openspec/changes/archive/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+_LITERAL = "--literal-pathspecs"       # a folder named `a*` is that folder
+
+
+class SpecsRefused(ValueError):
+    """The change does not apply, or applying it would lose something."""
+
+
+class SpecsUnknown(ValueError):
+    """No verdict: git or the disk could not answer, and this says why."""
+
+
+def applies(state):
+    """Is the step this ticket's? A FEATURE classified with `specs: "daw"`."""
+    return (isinstance(state, dict) and state.get("specs") == DAW
+            and state.get("tier") == "FEATURE")
+
+
+# ── Applying a change to the descriptions ────────────────────────────────────
+
+def description_path(capability):
+    return "%s/%s/spec.md" % (SPECS, capability)
+
+
+def _trimmed(lines):
+    """The lines without the blank ones at the end."""
+    end = len(lines)
+    while end and not lines[end - 1].strip():
+        end -= 1
+    return lines[:end]
+
+
+def _scenarios_named(lines):
+    """A requirement's lines with every scenario heading written without its
+    number. One that was only a number is named by its place."""
+    out, count = [], 0
+    for line, (kind, head) in zip(lines, daw_change.headings(lines)):
+        if kind == "scenario":
+            count += 1
+            line = "#### Scenario: %s" % (daw_change.bare(head) or "Scenario %d" % count)
+        out.append(line)
+    return out
+
+
+class _Description:
+    """A capability's text as blocks: requirements by name, and what is not one."""
+
+    def __init__(self, capability, text):
+        self.capability = capability
+        self.blocks = [[None, []]]          # [requirement's name or None, its lines]
+        lines = text.split("\n")
+        for line, (kind, head) in zip(lines, daw_change.headings(lines)):
+            if kind == "requirement":
+                name = daw_change.bare(head)
+                if not name:
+                    raise _refused(capability, head, "it has only a number for a name in "
+                                   + description_path(capability))
+                if self.find(name) is not None:
+                    raise _refused(capability, name, "%s has two requirements with that name"
+                                   % description_path(capability))
+                self.blocks.append([name, ["### Requirement: " + name]])
+            elif kind == "heading":
+                self.blocks.append([None, [line]])
+            else:
+                self.blocks[-1][1].append(line)
+        for block in self.blocks:
+            if block[0] is not None:
+                block[1] = _scenarios_named(block[1])
+
+    def find(self, name):
+        return next((i for i, b in enumerate(self.blocks) if b[0] == name), None)
+
+    def rename(self, old, new):
+        block = self.blocks[self.find(old)]
+        block[0], block[1][0] = new, "### Requirement: " + new
+
+    def remove(self, name):
+        del self.blocks[self.find(name)]
+
+    def modify(self, name, body):
+        block = self.blocks[self.find(name)]
+        after = block[1][len(_trimmed(block[1])):]
+        block[1] = _requirement(name, body) + after
+
+    def add(self, name, body):
+        """After the last requirement; with none, under `## Requirements`."""
+        at = next((i for i in reversed(range(len(self.blocks)))
+                   if self.blocks[i][0] is not None), None)
+        if at is None:
+            at = next((i for i, b in enumerate(self.blocks)
+                       if b[1] and re.match(r"##[ \t]+Requirements\b", b[1][0], re.I)), None)
+        if at is None:
+            self.blocks.append([None, ["## Requirements"]])
+            at = len(self.blocks) - 1
+            self._spaced(at - 1)
+        self._spaced(at)
+        self.blocks.insert(at + 1, [name, _requirement(name, body) + [""]])
+
+    def _spaced(self, i):
+        lines = _trimmed(self.blocks[i][1])
+        self.blocks[i][1] = lines + [""] if lines else []
+
+    def text(self):
+        """The description, or None when no requirement is left in it."""
+        if not any(name is not None for name, _ in self.blocks):
+            return None
+        return "\n".join(ln for _, lines in self.blocks for ln in lines).rstrip("\n") + "\n"
+
+
+def _requirement(name, body):
+    return ["### Requirement: " + name] + _scenarios_named(_trimmed(body))
+
+
+def _refused(capability, requirement, why):
+    return SpecsRefused("capability `%s`, requirement `%s`: %s" % (capability, requirement, why))
+
+
+def _new_description(capability, change, purpose):
+    purpose = purpose or ("What the capability `%s` does today, as first described by the "
+                          "OpenSpec change `%s`." % (capability, change.rsplit("/", 1)[-1]))
+    return "# %s Specification\n\n## Purpose\n%s\n\n## Requirements\n" % (capability, purpose)
+
+
+def _name_of(capability, header):
+    name = daw_change.bare(header)
+    if not name:
+        raise _refused(capability, header, "it has only a number for a name, and the number is "
+                       "this ticket's alone: give it a name")
+    return name
+
+
+def _apply_one(capability, text, change):
+    """One capability's description after its delta, or None when it has none."""
+    if not capability:
+        raise SpecsRefused("%s has a `specs/spec.md` under no capability: put it in "
+                           "`specs/<capability>/spec.md`" % change["change"])
+    renames = [r for r in change["renames"] if r["capability"] == capability]
+    ops = {}
+    for req in change["requirements"]:
+        if req["capability"] == capability:
+            ops.setdefault(req["delta"], []).append(
+                (_name_of(capability, req["header"]), req["body"]))
+    if not renames and not ops:
+        raise SpecsRefused("capability `%s`: its spec.md in %s holds no requirement, so there is "
+                           "nothing to apply" % (capability, change["change"]))
+    if ops.get("RENAMED"):
+        raise _refused(capability, ops["RENAMED"][0][0], "a RENAMED section takes `- FROM:` and "
+                       "`- TO:` pairs, not a requirement: a new text goes under MODIFIED")
+    if text is None or not text.strip():
+        if renames or set(ops) != {"ADDED"}:
+            name = (ops.get("REMOVED") or ops.get("MODIFIED") or [(None, None)])[0][0] or next(
+                (r["from"] or r["to"] for r in renames), None) or ""
+            raise _refused(capability, name, "the capability has no description yet (%s), so "
+                           "there is nothing to rename, remove or modify"
+                           % description_path(capability))
+        text = _new_description(capability, change["change"], change["purposes"].get(capability))
+    doc = _Description(capability, text)
+
+    def known(name, what):
+        if doc.find(name) is None:
+            raise _refused(capability, name, "%s names a requirement %s does not have. Name it "
+                           "exactly as it is there" % (what, description_path(capability)))
+
+    def free(name, what):
+        if doc.find(name) is not None:
+            raise _refused(capability, name, "%s names a requirement %s already has"
+                           % (what, description_path(capability)))
+
+    for pair in renames:
+        if not pair["from"] or not pair["to"]:
+            raise _refused(capability, pair["from"] or pair["to"] or "RENAMED",
+                           "a RENAMED section needs a `- FROM:` and a `- TO:` for each one")
+        old, new = _name_of(capability, pair["from"]), _name_of(capability, pair["to"])
+        known(old, "RENAMED")
+        free(new, "RENAMED")
+        doc.rename(old, new)
+    for name, _ in ops.get("REMOVED", ()):
+        known(name, "REMOVED")
+        doc.remove(name)
+    modified = set()
+    for name, body in ops.get("MODIFIED", ()):
+        known(name, "MODIFIED")
+        if name in modified:
+            raise _refused(capability, name, "the change modifies it twice")
+        modified.add(name)
+        doc.modify(name, body)
+    for name, body in ops.get("ADDED", ()):
+        free(name, "ADDED")
+        doc.add(name, body)
+    return doc.text()
+
+
+def apply_change(before, change):
+    """The descriptions after a change, `{capability: text or None}`. Pure.
+
+    `before` has the same shape, None for a capability with no description;
+    `change` is what `daw_change.parse_change` returns. RENAMED first, then
+    REMOVED, MODIFIED and ADDED, each matched by its exact name with the
+    number off on both sides. Every requirement and scenario heading of a
+    capability the change touches is written without its number, and the rest
+    is kept as it was. Raises SpecsRefused, naming the capability and the
+    requirement, when any of it does not apply.
+    """
+    after = dict(before)
+    for capability in change["capabilities"]:
+        if capability not in before:
+            raise SpecsRefused("capability `%s`: its description was not read, so the change "
+                               "cannot be applied to it" % capability)
+        after[capability] = _apply_one(capability, before[capability], change)
+    return after
+
+
+# ── The descriptions at a commit ─────────────────────────────────────────────
+
+def _git(root, *args, data=None, timeout=60):
+    """(code, stdout as bytes, why) of git in `root`; never a prompt, never a shell."""
+    try:
+        r = subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=timeout,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                           **({"input": data} if data is not None
+                              else {"stdin": subprocess.DEVNULL}))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, b"", type(exc).__name__
+    err = r.stderr.decode("utf-8", "replace").strip()
+    return r.returncode, r.stdout, err.splitlines()[-1] if err else "exit %d" % r.returncode
+
+
+def _text(data, rel):
+    """The bytes as the text every reader here compares: UTF-8, `\\n` endings."""
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise SpecsRefused("%s is not UTF-8 text" % rel)
+
+
+def _digest(text):
+    return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _at_commit(root, base, rel):
+    """The text of `rel` at the commit `base`, None when it is not there.
+
+    What git cannot read raises SpecsUnknown: a shallow clone or a commit that
+    is not here must never read as a capability with no description."""
+    if not isinstance(base, str) or not base or base.startswith("-"):
+        raise SpecsUnknown("%r names no commit to read the descriptions at" % (base,))
+    code, _, why = _git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    if code != 0:
+        raise SpecsUnknown("git cannot read the commit %s, where the descriptions are read (%s)"
+                           % (base, why))
+    code, out, why = _git(root, "ls-tree", "-z", base, "--", rel)
+    if code != 0:
+        raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
+    if not out:
+        return None
+    mode, kind, sha = out.split(b"\t", 1)[0].decode("ascii").split(" ")
+    if kind != "blob" or mode == "120000":
+        raise SpecsRefused("%s is not a file at %s" % (rel, base))
+    code, out, why = _git(root, "cat-file", "blob", sha)
+    if code != 0:
+        raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
+    return _text(out, "%s at %s" % (rel, base))
+
+
+def _parsed(root, ticket):
+    """(`openspec/changes/<name>`, its parsed deltas) of the ticket."""
+    try:
+        change = daw_change.find_change(root, ticket)
+        if change is None:
+            raise SpecsRefused("ticket %s has no OpenSpec change to apply" % ticket)
+        daw_receipt.change_files(root, change)      # its caps, and no symlink in it
+        return change, daw_change.parse_change(root, change)
+    except (daw_change.ChangeError, daw_receipt.SealError) as why:
+        raise SpecsRefused(str(why))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SpecsUnknown("the change of ticket %s cannot be read (%s: %s)"
+                           % (ticket, type(exc).__name__, exc))
+
+
+def _compute(root, parsed, base):
+    before = {c: _at_commit(root, base, description_path(c)) for c in parsed["capabilities"]}
+    return before, apply_change(before, parsed)
+
+
+def compute(root, ticket, base):
+    """`(before, after)`, both `{capability: text or None}`: the descriptions the
+    ticket's change touches as the commit `base` has them, and the same with the
+    change applied, wherever its folder is now. Reads nothing under
+    `openspec/specs/` from disk and writes nothing. Raises SpecsRefused, or
+    SpecsUnknown with its reason when `base` cannot be read."""
+    return _compute(root, _parsed(root, ticket)[1], base)
+
+
+# ── The working tree ─────────────────────────────────────────────────────────
+
+def _full(root, rel):
+    return os.path.join(root, *rel.split("/"))
+
+
+def _no_symlink(root, rel):
+    """Refuse a path that goes through a symlink or out of the repository."""
+    parts = rel.split("/")
+    for n in range(1, len(parts) + 1):
+        if os.path.islink(os.path.join(root, *parts[:n])):
+            raise SpecsRefused("%s is a symlink, and DAW writes through none"
+                               % "/".join(parts[:n]))
+    if not daw_receipt._inside(_full(root, rel), root):
+        raise SpecsRefused("%s is outside the repository" % rel)
+
+
+def _on_disk(root, rel):
+    """The bytes of a description in the working tree, None when it is absent."""
+    _no_symlink(root, rel)
+    path = _full(root, rel)
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isfile(path):
+        raise SpecsRefused("%s is not a file" % rel)
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _put(root, rel, data):
+    """Write `rel` with one rename, or remove it (None) and its empty folder."""
+    path = _full(root, rel)
+    if data is None:
+        if os.path.lexists(path):
+            os.unlink(path)
+        _prune(root, os.path.dirname(path))
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # In DAW's own ignored folder, under one name: a run killed between the two
+    # leaves nothing in the tree, and the next one writes over it.
+    tmp = os.path.join(root, daw_state.SESSIONS, "specs.tmp")
+    os.makedirs(os.path.dirname(tmp), exist_ok=True)
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+def _prune(root, folder):
+    """Remove the folders left empty, up to `openspec/specs` or `openspec/changes`."""
+    stops = (_full(root, SPECS), _full(root, "/".join(daw_change.CHANGES)))
+    while folder not in stops and folder.startswith(stops):
+        try:
+            os.rmdir(folder)
+        except OSError:
+            return
+        folder = os.path.dirname(folder)
+
+
+def _encoded(text, like):
+    """The text's bytes, with the line endings of the file it replaces."""
+    if text is None:
+        return None
+    if like is not None and b"\r\n" in like:
+        text = text.replace("\n", "\r\n")
+    return text.encode("utf-8")
+
+
+def _move(root, src, dst):
+    """One rename of the change's folder, when it is not done already."""
+    if os.path.isdir(_full(root, src)) and not os.path.lexists(_full(root, dst)):
+        os.makedirs(os.path.dirname(_full(root, dst)), exist_ok=True)
+        os.rename(_full(root, src), _full(root, dst))
+        _prune(root, os.path.dirname(_full(root, src)))
+
+
+def _index_entries(root, rels):
+    """What the index holds under `rels`: [(mode, sha, stage, path from the top)]."""
+    code, out, why = _git(root, _LITERAL, "ls-files", "-s", "-z", "--full-name", "--", *rels)
+    if code != 0:
+        raise SpecsUnknown("git cannot read its index (%s)" % why)
+    entries = []
+    for line in out.split(b"\0"):
+        if line:
+            meta, path = line.split(b"\t", 1)
+            entries.append(tuple(meta.split(b" ")) + (path,))
+    return entries
+
+
+def _stage(root, rels):
+    """`git add` of exactly these paths, removals included. Only what is staged
+    already or is on disk is named: git refuses a path that is neither."""
+    rels = [r for r in rels if os.path.lexists(_full(root, r)) or _index_entries(root, [r])]
+    if rels:
+        code, _, why = _git(root, _LITERAL, "add", "-A", "--", *rels)
+        if code != 0:
+            raise SpecsUnknown("git could not stage %s (%s)" % (", ".join(rels), why))
+
+
+def _index_as(root, rels, entries):
+    """The index under `rels`, back to exactly `entries`."""
+    lines = [b"0 " + sha + b"\t" + path for _, sha, _, path in _index_entries(root, rels)]
+    lines += [mode + b" " + sha + b" " + stage + b"\t" + path
+              for mode, sha, stage, path in entries]
+    if lines:
+        code, _, why = _git(root, "update-index", "-z", "--index-info",
+                            data=b"\0".join(lines) + b"\0")
+        if code != 0:
+            raise SpecsUnknown("git could not put its index back (%s)" % why)
+
+
+def _bytes(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def _write_bytes(path, data):
+    if data is None:
+        if os.path.lexists(path):
+            os.unlink(path)
+            try:
+                os.rmdir(os.path.dirname(path))      # only when nothing else is in it
+            except OSError:
+                pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
+class _Back:
+    """How to put the tree back: the undo of a step, called with nothing.
+
+    Returns None, or what could not be put back. Each part is tried whatever
+    happened to the one before it."""
+
+    def __init__(self, root, ticket, files, move, paths, receipt, journal, entries):
+        self.root, self.ticket, self.files, self.move = root, ticket, files, move
+        self.paths, self.receipt, self.journal, self.entries = paths, receipt, journal, entries
+
+    def _index(self):
+        if self.entries is None:
+            _stage(self.root, self.paths)
+        else:
+            _index_as(self.root, self.paths, self.entries)
+
+    def __call__(self):
+        parts = [(rel, lambda rel=rel, data=data: _put(self.root, rel, data))
+                 for rel, data in self.files.items()]
+        parts += [(self.move[1], lambda: _move(self.root, *self.move)),
+                  ("the index", self._index),
+                  (RECEIPT, lambda: _write_bytes(_receipt_path(self.root, self.ticket),
+                                                 self.receipt)),
+                  (daw_state.TICKET_JOURNAL, lambda: _write_bytes(
+                      daw_state.ticket_journal_path(self.root, self.ticket), self.journal))]
+        failed = []
+        for name, put in parts:
+            try:
+                put()
+            except (OSError, ValueError) as exc:
+                failed.append("%s (%s)" % (name, exc))
+        return ("could not put back " + ", ".join(failed)) if failed else None
+
+
+def _nothing():
+    """The undo of a step that did nothing."""
+    return None
+
+
+# ── The receipt ──────────────────────────────────────────────────────────────
+
+def _receipt_path(root, ticket):
+    return os.path.join(daw_state.receipts_dir(root, ticket), RECEIPT)
+
+
+def _malformed(body):
+    """How `body` breaks the receipt's contract, or None."""
+    def or_null(value, ok):
+        return value is None or (isinstance(value, str) and bool(ok(value)))
+    keys = {"change", "change_sha256", "archived", "base", "specs", "unchanged"}
+    if not isinstance(body, dict) or set(body) != keys:
+        return "its keys are not %s" % ", ".join(sorted(keys))
+    if not (or_null(body["change"], daw_receipt.CHANGE_PATH.match)
+            and or_null(body["change_sha256"], _SHA256.match)
+            and or_null(body["archived"], _ARCHIVED.match)
+            and or_null(body["unchanged"], str.strip)):
+        return "`change`, `change_sha256`, `archived` or `unchanged` is not what it says it is"
+    if not isinstance(body["base"], str) or not _COMMIT.match(body["base"]):
+        return "`base` is not a commit"
+    specs = body["specs"]
+    if not isinstance(specs, dict):
+        return "`specs` is not an object"
+    for rel, row in specs.items():
+        if (not _DESCRIPTION.match(rel) or ".." in rel.split("/") or not isinstance(row, dict)
+                or set(row) != {"before", "after"}
+                or not all(or_null(row[k], _SHA256.match) for k in row)):
+            return "`specs` has a row that is not a description with its two digests: %s" % rel
+    return None
+
+
+def receipt_problem(root, ticket):
+    """Why `receipts/specs-applied.json` is not the one the step wrote for this
+    ticket, or None. `daw verify` asks (V1). It does not apply the change again."""
+    try:
+        with open(_receipt_path(root, ticket), encoding="utf-8") as fh:
+            body = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return "it cannot be read (%s)" % type(exc).__name__
+    why = _malformed(body)
+    if why:
+        return why
+    try:
+        change = daw_change.find_change(root, ticket)
+        if change is None or body["change"] != change:
+            return "it is of %s, and ticket %s's change is %s" % (body["change"], ticket, change)
+        place = daw_change.change_folder(root, change)
+        if body["archived"] != place:
+            return "it says the change was archived at %s, and it is at %s" % (
+                body["archived"], place)
+        if body["change_sha256"] != _digest(daw_receipt.change_sealed(root, change)):
+            return "the archived change is not the one that was applied: %s was edited" % place
+    except (daw_change.ChangeError, daw_receipt.SealError, OSError) as exc:
+        return str(exc)
+    if daw_tests.read_named(root, ticket, RECEIPT) != body:
+        return ("the ticket's journal does not record these bytes: it was written or edited by "
+                "hand, and only the step on the edge into CLOSEOUT writes it")
+    return None
+
+
+def _without_last_witness(data):
+    """The journal's bytes without the witness a run cut before its state was
+    written left at the end: nothing else is ever written after it."""
+    lines = (data or b"").splitlines(keepends=True)
+    while lines:
+        try:
+            rec = json.loads(lines[-1].decode("utf-8"))
+        except ValueError:
+            break
+        if not (isinstance(rec, dict) and rec.get("record") == "receipt"
+                and rec.get("name") == RECEIPT):
+            break
+        lines.pop()
+    return b"".join(lines) if data is not None else None
+
+
+# ── The step, and going back over it ─────────────────────────────────────────
+
+def _not_ignored(root, rels):
+    code, out, why = _git(root, "check-ignore", "-z", "--stdin",
+                          data=b"\0".join(os.fsencode(r) for r in rels) + b"\0")
+    if code not in (0, 1):
+        raise SpecsUnknown("git cannot say whether openspec/ is ignored (%s)" % why)
+    if code == 0:
+        raise SpecsRefused("git ignores %s, so the ticket's commit could not carry it. Take it "
+                           "out of .gitignore" % os.fsdecode(out.split(b"\0")[0]))
+
+
+def run_step(root, ticket, state):
+    """Apply the ticket's change, archive it and write its receipt. Returns the
+    undo: a callable that puts everything back.
+
+    Every check runs before the first write. Nothing records how far a run got:
+    each action is skipped when its result is there, an archived folder keeps
+    its first date and the receipt holds no moment, so a run after a cut one
+    ends with the same tree. A ticket the step is not for gets a no-op.
+    Raises SpecsRefused or SpecsUnknown, with nothing changed.
+    """
+    if not applies(state):
+        return _nothing
+    base, against = daw_coverage.merge_base(root)
+    if base is None:
+        raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
+                           "there is %s" % against)
+    change, parsed = _parsed(root, ticket)
+    before, after = _compute(root, parsed, base)
+    rels = {description_path(c): c for c in before}
+    raw, done = {}, False
+    for rel, cap in rels.items():
+        raw[rel] = _on_disk(root, rel)
+        text = None if raw[rel] is None else _text(raw[rel], rel)
+        if text not in (before[cap], after[cap]):
+            raise SpecsRefused(
+                "%s holds neither what %s (%s) describes nor what %s makes of it, so writing it "
+                "would lose an edit. If it was edited by hand, put it back (`git checkout %s -- "
+                "%s`, or remove it if it is not there) and say it in the change; if it comes from "
+                "another ticket's branch under this one, merge that ticket first and take the "
+                "default branch" % (rel, against, base[:12], change, base[:12], rel))
+        done = done or (text == after[cap] and text != before[cap])
+    place = daw_change.change_folder(root, change)
+    name = change.rsplit("/", 1)[-1]
+    target = place if place != change else "/".join(
+        daw_change.CHANGES + (daw_change.ARCHIVE, "%s-%s" % (daw_receipt.now_iso()[:10], name)))
+    _no_symlink(root, target)
+    _not_ignored(root, [target + "/proposal.md"]
+                 + ["%s/specs/%s/spec.md" % (target, c) for c in before]
+                 + [rel for rel, cap in rels.items() if after[cap] is not None])
+    digest = _digest(daw_receipt.change_sealed(root, change))
+    body = {"change": change, "change_sha256": digest, "archived": target, "base": base,
+            "specs": {rel: {"before": _digest(before[cap]), "after": _digest(after[cap])}
+                      for rel, cap in rels.items()},
+            "unchanged": None}
+    paths = list(rels) + [change, target]
+    journal = _bytes(daw_state.ticket_journal_path(root, ticket))
+    # A run that finishes a cut one is undone to before the step, not to the
+    # half-done tree it found.
+    resumed = done or place != change or os.path.lexists(_receipt_path(root, ticket))
+    undo = _Back(root, ticket,
+                 {rel: _encoded(before[cap], raw[rel]) for rel, cap in rels.items()}
+                 if resumed else raw,
+                 (target, change), paths, None,
+                 _without_last_witness(journal) if resumed else journal,
+                 None if resumed else _index_entries(root, paths))
+    try:
+        for rel, cap in rels.items():
+            if raw[rel] is None or _text(raw[rel], rel) != after[cap]:
+                _put(root, rel, _encoded(after[cap], raw[rel]))
+        _move(root, change, target)
+        if daw_tests.read_named(root, ticket, RECEIPT) != body:
+            daw_tests.write_receipt(root, ticket, RECEIPT, body)
+        why = receipt_problem(root, ticket)
+        if why:
+            raise SpecsUnknown("the receipt %s did not land: %s" % (RECEIPT, why))
+        _stage(root, paths)
+    except BaseException as exc:
+        left = undo()
+        if isinstance(exc, (OSError, SpecsUnknown)):
+            raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
+        raise
+    return undo
+
+
+def revert_step(root, ticket, state):
+    """Going back from CLOSEOUT: the descriptions as the receipt's `base` has
+    them, the change open again and the receipt gone. Returns its own undo.
+
+    Refuses, naming the file, when a description no longer holds what the step
+    wrote: somebody edited it since, and that edit is not DAW's to drop.
+    """
+    if not applies(state):
+        return _nothing
+    receipt = _bytes(_receipt_path(root, ticket))
+    try:
+        change = daw_change.find_change(root, ticket)
+        place = daw_change.change_folder(root, change) if change else None
+    except daw_change.ChangeError as why:
+        raise SpecsRefused(str(why))
+    if receipt is None and place == change:
+        return _nothing                  # the step never ran here, or was taken back
+    body = daw_tests.read_named(root, ticket, RECEIPT)
+    if (body is None or _malformed(body) or not body["archived"] or body["change"] != change
+            or place not in (change, body["archived"])):
+        raise SpecsRefused("the receipt %s is missing, or it is not the one the step wrote, so "
+                           "what it did cannot be taken back. Restore it from the ticket's last "
+                           "commit" % RECEIPT)
+    texts, raw = {}, {}
+    for rel, row in body["specs"].items():
+        texts[rel] = _at_commit(root, body["base"], rel)
+        if _digest(texts[rel]) != row["before"]:
+            raise SpecsRefused("%s at %s is not what the receipt %s says the step found"
+                               % (rel, body["base"][:12], RECEIPT))
+        raw[rel] = _on_disk(root, rel)
+        now = _digest(None if raw[rel] is None else _text(raw[rel], rel))
+        if now not in (row["after"], row["before"]):
+            raise SpecsRefused("%s was edited after the step wrote it, and going back would lose "
+                               "that edit. Put it back as it was, and say the edit in the change"
+                               % rel)
+    archived = body["archived"]
+    paths = list(texts) + [change, archived]
+    _no_symlink(root, archived)
+    undo = _Back(root, ticket, raw, (change, archived), paths, receipt,
+                 _bytes(daw_state.ticket_journal_path(root, ticket)),
+                 _index_entries(root, paths))
+    try:
+        for rel, text in texts.items():
+            _put(root, rel, _encoded(text, raw[rel]))
+        _move(root, archived, change)
+        _stage(root, paths)
+        _write_bytes(_receipt_path(root, ticket), None)
+    except BaseException as exc:
+        left = undo()
+        if isinstance(exc, (OSError, SpecsUnknown)):
+            raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
+        raise
+    return undo

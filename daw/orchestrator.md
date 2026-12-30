@@ -29,8 +29,9 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    `title`, `tracker`, `autonomy`, `block`, `discovery`. **`autonomy` absent or null means
    `step-by-step`.**
    Extract `config` too: it names the config the ticket recorded when it left CLASSIFY, and it is
-   the helper's, never yours to write.
-   It was missing from this list for one release, which meant the mode was remembered only for as
+   the helper's, never yours to write. And `specs`: with `"daw"`, the edge into CLOSEOUT applies the
+   ticket's change to `openspec/specs/` and archives it, so never run `openspec archive`.
+   `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones
    are the ones that compact.

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.19.0
+version: 1.20.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -280,8 +280,10 @@ one anyway (`**OpenSpec change:**`), both rules apply to it and its receipt seal
 
 The spec's receipt seals the change with it. **Editing the change after the spec is approved drops
 the approval**: the spec gate refuses until `daw-validate-spec` passes again and the user approves
-again. Archive the change (`openspec archive`) only after the merge: archiving moves the folder the
-sealed spec names, and the gate refuses before CLOSEOUT.
+again. Never archive the change in this phase: with `specs: "daw"` in the state, DAW applies it to
+`openspec/specs/` and archives it on the way into CLOSEOUT, and the seals hold, because a change is
+sealed by its open path wherever its folder is. For a ticket with no `specs` (classified before),
+the user runs `openspec archive` after the merge.
 
 ### Canonical template
 The spec's template is defined by the `daw-create-spec` skill. **It is not duplicated here**, to

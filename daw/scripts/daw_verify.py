@@ -13,6 +13,7 @@ asked when it was written, with the same code:
 - `V1-receipt`: every receipt is the one its validator computes, run with
   `--check` on the committed artifact (same digest, file, tier, OpenSpec
   seal and, for a Spec, its `facts:` count, #152); `at:` and `asof:` are not compared, and SAST runs against today.
+  `specs-applied.json` (#207) is the one the edge into CLOSEOUT wrote, for the ticket's change as it is archived.
 - `V2-gate`: every receipt gate the state holds true has its receipt, and
   every receipt is witnessed by the journal and not spent.
 - `V3-journal`: the journal's transitions are the state's history, the run
@@ -154,7 +155,8 @@ def _artifact_of(root, ticket, gate, filename):
     if gate == "define" and filename == "proposal.md":
         found = vt._define_change(root, ticket)
         if found and not found[1]:
-            return found[0]
+            import daw_change
+            return daw_change.change_folder(root, found[0])
         return None
     for subdir, stem in vt.RECEIPT_ARTIFACTS[gate]["places"]:
         if filename == "%s-%s.md" % (stem, ticket):
@@ -244,6 +246,7 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
 
 
 SCAN_RECEIPT = "impact-scan-validated-"
+SPECS_RECEIPT = "specs-applied.json"
 
 
 def _check_scan_receipt(run, root, ticket, name, rel):
@@ -268,6 +271,16 @@ def _check_scan_receipt(run, root, ticket, name, rel):
         run.add("V1-receipt", FAIL, rel, why)
     else:
         run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
+
+
+def _check_specs_receipt(run, root, ticket, rel):
+    """V1 for the receipt of the change applied on the way into CLOSEOUT (#207)."""
+    import daw_specs
+    why = daw_specs.receipt_problem(root, ticket)
+    if why:
+        run.add("V1-receipt", FAIL, rel, why)
+    else:
+        run.add("V1-receipt", PASS, rel, "the ticket's change, archived and as it was applied")
 
 
 # ── V2: the gates the state claims have their receipts ───────────────────────
@@ -542,6 +555,10 @@ def verify(root, branch, as_json=False, today=None):
         rel = "%s/%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.RECEIPTS, name)
         if name.startswith(SCAN_RECEIPT):
             _check_scan_receipt(run, root, ticket, name, rel)
+            receipts.append((name, rel, None))
+            continue
+        if name == SPECS_RECEIPT:
+            _check_specs_receipt(run, root, ticket, rel)
             receipts.append((name, rel, None))
             continue
         gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)
