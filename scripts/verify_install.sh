@@ -10864,28 +10864,32 @@ PYEOF
 # is the only thing that catches a state written with sed or jq.
 fi
 if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 6"
-suite_tests 1/6
+section "The fast layer over the enforcement core, part 1 of 7"
+suite_tests 1/7
 fi
 if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 6"
-suite_tests 2/6
+section "The fast layer over the enforcement core, part 2 of 7"
+suite_tests 2/7
 fi
 if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 6"
-suite_tests 3/6
+section "The fast layer over the enforcement core, part 3 of 7"
+suite_tests 3/7
 fi
 if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 6"
-suite_tests 4/6
+section "The fast layer over the enforcement core, part 4 of 7"
+suite_tests 4/7
 fi
 if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 6"
-suite_tests 5/6
+section "The fast layer over the enforcement core, part 5 of 7"
+suite_tests 5/7
 fi
 if unit tests-6; then
-section "The fast layer over the enforcement core, part 6 of 6"
-suite_tests 6/6
+section "The fast layer over the enforcement core, part 6 of 7"
+suite_tests 6/7
+fi
+if unit tests-7; then
+section "The fast layer over the enforcement core, part 7 of 7"
+suite_tests 7/7
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"
