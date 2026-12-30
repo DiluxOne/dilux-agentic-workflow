@@ -899,6 +899,8 @@ RULES_154 = {
         "test_c3_a_missing_blocker_and_itself_are_not_written",
     "refused: a blocker whose record is broken is one with no record":
         "test_c3_what_is_read_wrong_is_refused_naming_the_tickets_and_unblock_repairs_it",
+    "refused: the walk asks what blocks a ticket whose record is broken":
+        "test_c3_an_open_blocker_whose_record_is_broken_is_refused_naming_it",
     "refused: a cycle is written":
         "test_c3_a_cycle_is_not_written_and_is_named",
     "refused: a cycle in the records is read as a wait":

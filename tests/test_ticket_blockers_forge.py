@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blockers_kit import (DAW, NONE_MERGED, blocked, branch, daw, env, git, merged, on_forge,  # noqa: E402,F401
-                          record, registry_text, registry_tip, repo)
+                          raw, record, registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
 
 CONFIG = "version: 2\ntickets:\n  id-source: issue\n"
@@ -276,6 +276,15 @@ def test_c3_the_walk_stops_at_a_closed_blocker(shop):
     answers(cli, {5: [issue(3, "closed", "completed")]}, merged("FEAT-3"))
     assert blocked(clone, "FEAT-5")["state"] == "clear"
     assert [c for c in cli.calls("gh") if "dependencies" in c[-1]] == [relation(5).split()]
+
+
+def test_c3_an_open_blocker_whose_record_is_broken_is_refused_naming_it(shop):
+    clone, cli = shop
+    raw(clone, "FEAT-3", "# FEAT-3\n\nnot a record\n")
+    answers(cli, {5: [issue(3)]})
+    got = blocked(clone, "FEAT-5")
+    assert got["state"] == "refused", got
+    assert "FEAT-3, whose record breaks its schema" in " ".join(got["reasons"]), got
 
 
 def test_c3_an_issue_that_blocks_itself_is_refused(shop):

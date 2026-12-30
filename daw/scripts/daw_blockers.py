@@ -278,13 +278,14 @@ class Asker:
 
     def _open_blockers(self, ticket, notes):
         """The tickets `ticket`'s issue waits on that are still open: the walk
-        that finds a cycle goes on through these, and a closed one ends it."""
+        that finds a cycle goes on through these. A closed one ends it, and so
+        does one whose record cannot be read, which `wrong` refuses."""
         links, why = self._relation(ticket)
         if links is None:
             notes.append(_said(UNKNOWN, "whether the links are a cycle is not known: the forge "
                                "could not say what blocks %s: %s" % (ticket, _o(why))))
         found = [self._born_from(link) for link in links or [] if link["state"] == "open"]
-        return [by for by in found if by and by != ticket]
+        return [by for by in found if by in self.records and by != ticket]
 
     def _remove(self, ticket, link):
         """The forge's command that takes `link` out of `ticket`'s issue."""
