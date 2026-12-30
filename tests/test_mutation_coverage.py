@@ -413,6 +413,31 @@ def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():
         "test_family_parts.py wires a remote it could reach"
 
 
+def test_212_the_tests_of_the_descriptions_reach_no_network_and_no_model():
+    """C9 of #212: every test of `openspec/specs/` runs on temporary
+    repositories. None runs a forge's CLI, a model's or npm itself, and none
+    wires a remote it could reach. The two whose code would ask one of them put
+    a stand-in first on PATH: the whole flow, which also proves that nothing
+    asked it, and the check that installs the OpenSpec validator."""
+    names = sorted(n for n in os.listdir(os.path.join(ROOT, "tests"))
+                   if re.match(r"test_specs_\w+\.py$", n)) + ["test_openspec_validator.py"]
+    assert {"test_specs_apply.py", "test_specs_fix.py", "test_specs_flow.py", "test_specs_merge.py",
+            "test_specs_upgrade.py", "test_specs_verify.py"} <= set(names), names
+    for name in names:
+        src = _source(name)
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|npm|npx|node)["']""", src), name
+        assert not re.search(r"""(clone|fetch|pull|push|remote\W+(add|set-url))[^\n]*(https?|ssh)://""",
+                             src), "%s wires a remote it could reach" % name
+    flow = _source("test_specs_flow.py")
+    for said in ("FakeCLI(tmp_path, monkeypatch)", 'monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")',
+                 "dict.fromkeys(NEVER_ASKED, [])"):
+        assert said in flow, "test_specs_flow.py no longer proves that it asks nobody: " + said
+    never = re.search(r"^NEVER_ASKED = \((.*)\)$", flow, re.M).group(1)
+    assert re.findall(r'"(\w+)"', never) == ["npm", "npx", "node", "claude", "opencode", "az"]
+    validator = _source("test_openspec_validator.py")
+    assert 'monkeypatch.setenv("PATH", "%s%s%s" % (here, os.pathsep, os.environ["PATH"]))' in validator
+
+
 # #103: every check that moved into a ticket's folder has its fault (C9).
 REFUSALS_103 = (
     "a validator writes its receipt to .daw-sessions/ on a ticket's branch",

@@ -224,7 +224,7 @@ def test_an_install_that_fails_or_a_validator_that_hangs_is_no_pass(tool, monkey
     assert "npm could not install" in err and "ENOTFOUND" in err and "\x1b" not in err, err
 
 
-@pytest.mark.parametrize("name", ["npm", "node"])
+@pytest.mark.parametrize("name", ("npm", "node"))
 def test_with_no_npm_or_node_it_says_so_and_does_not_pass(tool, monkeypatch, capsys, name):
     which = tool.shutil.which
     monkeypatch.setattr(tool.shutil, "which", lambda n: None if n == name else which(n))

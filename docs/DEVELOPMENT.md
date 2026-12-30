@@ -266,6 +266,10 @@ on this branch brought its line: the ticket's own once the step ran, or one unde
 was approved before #210. One the merge base had lost already is not this branch's. The step into
 CLOSEOUT asks what the ticket writes, once; this asks what is described, on each pull request.
 
+`tests/test_specs_flow.py` walks all of this in order: two FEATUREs on one description, their merges with
+git's conflict between them, and a FIX, from CLASSIFY to `daw verify` on the default branch, with a
+stand-in for every program that could reach the network or a model.
+
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
 the open path wherever that is, so archiving drops no approval.

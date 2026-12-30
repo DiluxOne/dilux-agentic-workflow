@@ -172,7 +172,7 @@ def earn_spec(repo):
     name_tests(repo)
     write(repo, SPEC, SPEC_TEXT)
     r = ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
-    assert "Receipt: daw/tickets/FEAT-001/receipts/spec-validated-" in r.stdout, r.stdout[-500:]
+    assert "Receipt: daw/tickets/%s/receipts/spec-validated-" % TICKET in r.stdout, r.stdout[-500:]
     commit_docs(repo, "docs: the spec")
     ok(transition(repo, "--claim", "spec", "--write"))
 
