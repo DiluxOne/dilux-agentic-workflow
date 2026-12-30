@@ -587,7 +587,7 @@ def _plan_tests(text):
     not: it has no block, so nothing else says which file a test is in."""
     out = []
     for item in _bullets(_section_body(text, ("tests", "pruebas"))):
-        out += re.findall(r"`([^`]+)`", item) + [t.strip(",;:.()") for t in item.split()]
+        out += re.findall(r"`([^`]+)`", item) + [t.strip(",;:.()*") for t in item.split()]
     return [t for t in out if "::" in t]
 
 

@@ -14,6 +14,7 @@ that the installed enforcement is no longer what was installed, and the expiry
 of the security report that opens a gate.
 """
 import datetime
+import hashlib
 import importlib.util
 import re
 import json
@@ -2012,3 +2013,339 @@ def test_c6_without_check_the_same_run_writes_what_check_does_not(ticket_repo):
     body = after[receipt].decode("utf-8").splitlines()
     assert body[0] == computed["file"] and "tier: %s" % computed["tier"] in body
     assert "openspec: %s" % computed["openspec"] in body
+
+
+# ── #211: what a ticket does to what is described (F-PRD-13, F-PRD-14, W-PRD-07) ──
+
+change_module = _load("described_line", "daw/scripts/daw_change.py")
+SAID = "**Described behaviour:** unchanged — the export had lost its header"
+
+
+@pytest.mark.parametrize("text, reason", [
+    (SAID, "the export had lost its header"),
+    ("# RCA\n\n- " + SAID + "  \r\nMore.\n", "the export had lost its header"),
+    ("  * " + SAID, "the export had lost its header"),
+    ("**Described behaviour:** unchanged — [CSV] {x} <y> z", "[CSV] {x} <y> z"),
+    ("", None), ("The described behaviour is unchanged — it was lost.\n", None),
+    ("```\n%s\n```\n" % SAID, None),
+], ids=["plain", "bullet", "star", "more-than-a-placeholder", "empty", "prose", "fence"])
+def test_the_described_behaviour_line_is_read_whole(text, reason):
+    assert change_module.unchanged_reason(text) == reason
+
+
+@pytest.mark.parametrize("text, said", [
+    (SAID + "\n" + SAID, "2 `"),
+    ("**Described behaviour:** changed — it exports more", "its line is not"),
+    ("**Described behaviour:** unchanged", "its line is not"),
+    ("**Described behaviour**: unchanged — why", "its line is not"),
+    ("**Described behavior:** unchanged — why", "its line is not"),
+    ("**Described behaviour:** unchanged - why", "its line is not"),
+    ("**Described behaviour:** unchanged —", "gives no reason"),
+    ("**Described behaviour:** unchanged — <why>", "gives no reason"),
+    ("**Described behaviour:** unchanged — {why}.", "gives no reason"),
+    ("**Described behaviour:** unchanged — [why]", "gives no reason"),
+])
+def test_a_line_that_does_not_say_it_is_refused_and_never_read_as_absent(text, said):
+    with pytest.raises(change_module.ChangeError) as why:
+        change_module.unchanged_reason(text)
+    assert said in str(why.value), why.value
+
+
+@pytest.fixture(scope="module")
+def fix_walk():
+    """The FIX the criterion's own tests walk, its texts and its repository.
+    Loaded here and not at import: that module loads this one."""
+    return _load("validators_specs_fix", "tests/test_specs_fix.py")
+
+
+@pytest.fixture(scope="module")
+def built_define(fix_walk, tmp_path_factory):
+    return fix_walk.built(tmp_path_factory, "validators-define",
+                          lambda repo: fix_walk.to_define(repo, "FIX"))
+
+
+class _Define:
+    """A ticket in DEFINE over a default branch that describes `invoices`."""
+
+    def __init__(self, walk, repo):
+        self.walk, self.repo = walk, repo
+
+    def state(self, **more):
+        path = self.repo / "daw" / "tickets" / self.walk.TICKET / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(dict(state, **more)), encoding="utf-8")
+
+    def write(self, rel, text):
+        self.walk.P.write(self.repo, rel, text)
+
+    def run(self, rel, tier="FIX", *more):
+        return self.walk.validate(self.repo, "validate_prd.py", rel, tier, *more)
+
+    def rca(self, text=None):
+        self.write(self.walk.RCA, text or self.walk.RCA_TEXT)
+        return self.run(self.walk.RCA)
+
+    def receipts(self):
+        return [n for n in self.walk.P.receipt_names(self.repo) if n.startswith("prd-validated-")]
+
+
+@pytest.fixture()
+def define(fix_walk, built_define, tmp_path, monkeypatch):
+    return _Define(fix_walk, fix_walk.V.copy_of(built_define, tmp_path, monkeypatch))
+
+
+def _digest_of(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _marked(r, rule, mark="❌"):
+    return [ln for ln in r.stdout.splitlines() if "%s %s:" % (mark, rule) in ln]
+
+
+def test_f_prd_14_an_rca_with_the_line_passes_and_hashes_as_it_did(define):
+    text = define.walk.with_line(define.walk.RCA_TEXT)
+    r = define.rca(text)
+    assert r.returncode == 0 and _marked(r, "F-PRD-14", "✅"), r.stdout[-2500:]
+    assert define.walk.WHY in _marked(r, "F-PRD-14", "✅")[0]
+    name, = define.receipts()
+    assert name == "prd-validated-" + _digest_of(text)
+    assert "F-PRD-13" not in r.stdout, "there is no change to try"
+
+
+def test_f_prd_14_a_fix_that_says_neither_is_told_the_exact_line(define):
+    r = define.rca()
+    row, = _marked(r, "F-PRD-14")
+    assert r.returncode == 2 and "`**Described behaviour:** unchanged — <why>`" in row, row
+    assert "openspec/changes/fix-001-<name>/" in row and define.receipts() == []
+
+
+@pytest.mark.parametrize("where", ["rca", "proposal"])
+def test_f_prd_14_a_fix_that_says_both_is_refused(define, where):
+    walk = define.walk
+    walk.write_change(define.repo, proposal=walk.with_line(walk.PROPOSAL)
+                      if where == "proposal" else walk.PROPOSAL)
+    r = define.rca(walk.with_line(walk.RCA_TEXT) if where == "rca" else None)
+    row, = _marked(r, "F-PRD-14")
+    assert r.returncode == 2 and "Keep one of the two" in row and walk.CHANGE in row, row
+    assert (walk.CHANGE + "/proposal.md says" in row) is (where == "proposal"), row
+
+
+def test_f_prd_14_a_fix_with_a_change_is_judged_and_sealed_with_it(define):
+    walk = define.walk
+    walk.write_change(define.repo)
+    r = define.rca()
+    assert r.returncode == 0, r.stdout[-3000:]
+    assert _marked(r, "F-PRD-14", "✅") and _marked(r, "F-PRD-13", "✅"), r.stdout[-3000:]
+    # Its rules are judged on the RCA and on the change, which owes no NFR.
+    assert len(_marked(r, "F-PRD-05", "✅")) == 2
+    assert "the change: 1 FR, 0 NFR, 2 AC" in _marked(r, "F-PRD-05", "✅")[1]
+    name, = define.receipts()
+    held = (define.repo / "daw/tickets" / walk.TICKET / "receipts" / name).read_text(
+        encoding="utf-8")
+    assert held.startswith("rca-FIX-001.md\n") and "openspec: %s\n" % walk.CHANGE in held, held
+    assert "Seals: " + walk.CHANGE in r.stdout
+    # An edit to the change is another receipt.
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT + "\nMore.\n"})
+    define.rca()
+    assert len(define.receipts()) == 2
+
+
+@pytest.mark.parametrize("old, new, rule", [
+    ("SHALL export the list with a header, also", "should export the list with a header, also",
+     "F-PRD-06"),
+    ("- **THEN** THE system SHALL return the header alone\n", "", "F-PRD-02"),
+    ("FR-01 Export", "Export", "F-PRD-05")])
+def test_a_fixs_change_is_held_to_the_rules_of_a_change(define, old, new, rule):
+    walk = define.walk
+    assert old in walk.DELTA_TEXT
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT.replace(old, new)})
+    r = define.rca()
+    assert r.returncode == 2 and any("the change: " in ln for ln in _marked(r, rule)), r.stdout[-3000:]
+
+
+def test_a_feature_is_still_asked_for_an_nfr(define):
+    walk = define.walk
+    walk.write_change(define.repo, proposal=walk.PROPOSAL.replace(
+        "## Dependencies", "## Out of Scope\n- The rest.\n\n## Dependencies"))
+    define.state(tier="FEATURE")
+    r = define.run(walk.CHANGE, "FEATURE")
+    assert "no NFR in the change" in "".join(_marked(r, "F-PRD-05")), r.stdout[-2500:]
+
+
+@pytest.mark.parametrize("tier", ["FIX", "QUICK-FIX"])
+def test_the_change_of_a_fix_is_validated_through_its_document(define, tier):
+    """One receipt and one approval, whichever path the change is named by."""
+    walk = define.walk
+    walk.write_change(define.repo)
+    define.state(tier=tier)
+    doc = walk.RCA if tier == "FIX" else walk.BRIEF
+    for rel in (walk.CHANGE, walk.CHANGE + "/proposal.md", "docs/daw/prd/prd-FIX-001.md"):
+        r = define.run(rel, tier)
+        assert r.returncode == 3 and doc in r.stderr and "--tier " + tier in r.stderr, r.stderr
+    assert define.receipts() == []
+    # A ticket classified before validates its change as it did.
+    define.state(specs=None)
+    assert define.run(walk.CHANGE, tier).returncode in (0, 2)
+
+
+def test_f_prd_14_a_quick_fix_has_the_line_and_no_change(define):
+    walk = define.walk
+    define.state(tier="QUICK-FIX")
+    define.write(walk.BRIEF, walk.BRIEF_TEXT)
+    r = define.run(walk.BRIEF, "QUICK-FIX")
+    row, = _marked(r, "F-PRD-14")
+    assert r.returncode == 2 and "unchanged — <why>" in row and "OpenSpec change" not in row, row
+    define.write(walk.BRIEF, walk.BRIEF_TEXT + "- " + walk.LINE + "\n")
+    r = define.run(walk.BRIEF, "QUICK-FIX")
+    assert r.returncode == 0 and _marked(r, "F-PRD-14", "✅"), r.stdout
+    walk.write_change(define.repo)
+    r = define.run(walk.BRIEF, "QUICK-FIX")
+    row, = _marked(r, "F-PRD-14")
+    assert r.returncode == 2 and "is a FIX" in row, row
+
+
+@pytest.mark.parametrize("line", [SAID, "**Described behaviour:** changed"])
+def test_f_prd_14_a_feature_owes_no_line_and_may_not_have_it(define, line):
+    walk = define.walk
+    define.state(tier="FEATURE")
+    walk.write_change(define.repo)
+    r = define.run(walk.CHANGE, "FEATURE")
+    assert _marked(r, "F-PRD-14", "✅") and not _marked(r, "F-PRD-14"), r.stdout[-2500:]
+    walk.write_change(define.repo, proposal=walk.with_line(walk.PROPOSAL, line))
+    assert len(_marked(define.run(walk.CHANGE, "FEATURE"), "F-PRD-14")) == 1
+
+
+def test_a_ticket_classified_before_owes_no_line(define):
+    walk = define.walk
+    define.state(specs=None)
+    r = define.rca()
+    assert r.returncode == 0 and "F-PRD-14" not in r.stdout, r.stdout[-2500:]
+    walk.write_change(define.repo)
+    r = define.rca()
+    assert r.returncode == 0 and "F-PRD-1" not in r.stdout, r.stdout[-2500:]
+    assert define.receipts() == ["prd-validated-" + _digest_of(walk.RCA_TEXT)]
+
+
+@pytest.mark.parametrize("how", ["not-json", "empty", "specs"])
+def test_f_prd_14_a_state_nobody_can_read_fails_and_never_owes_nothing(define, how):
+    path = define.repo / "daw/tickets/FIX-001/state.json"
+    path.write_text({"not-json": "{", "empty": "", "specs": json.dumps(dict(json.loads(
+        path.read_text(encoding="utf-8")), specs="mine"))}[how], encoding="utf-8")
+    walk = define.walk
+    r = define.rca(walk.with_line(walk.RCA_TEXT))
+    assert r.returncode == 2 and _marked(r, "F-PRD-14"), r.stdout[-2500:]
+    walk.write_change(define.repo)
+    r = define.run(walk.CHANGE)
+    assert r.returncode == 2 and _marked(r, "F-PRD-14"), r.stdout[-2500:]
+
+
+@pytest.mark.parametrize("row", ["| Status | Split |", "| Status | Multirepo split |"])
+def test_f_prd_14_an_rca_that_looks_like_an_index_is_still_an_rca(define, row):
+    """An index is judged by its own rules alone, so naming one would skip it."""
+    r = define.rca(define.walk.RCA_TEXT + "\n%s\n" % row)
+    assert r.returncode == 2 and _marked(r, "F-PRD-14"), r.stdout[-2500:]
+
+
+# F-PRD-13 and W-PRD-07: the change tried over what is described.
+
+TWO = """
+#### Scenario: A second one
+- **WHEN** the owner exports twice
+- **THEN** THE system SHALL return two files
+"""
+
+
+def _described(define, more):
+    """The default branch describes more, and the ticket's branch has it."""
+    walk = define.walk
+    define.write(walk.SPEC, walk.DESCRIBED + more)
+    walk.git(define.repo, "add", "--", walk.SPEC)
+    walk.git(define.repo, "commit", "-q", "-m", "docs: more", "--", walk.SPEC)
+    walk.git(define.repo, "push", "-q", "origin", "HEAD:main")
+
+
+@pytest.mark.parametrize("old, new, named", [
+    ("FR-01 Export the list", "FR-01 Export the lists", "Export the lists"),
+    ("## MODIFIED", "## ADDED", "Export the list"),
+    ("## MODIFIED", "## REMOVED", None),
+])
+def test_f_prd_13_a_name_that_does_not_apply_shows_in_define(define, old, new, named):
+    walk = define.walk
+    delta = walk.DELTA_TEXT.replace(old, new)
+    walk.write_change(define.repo, {"invoices": delta})
+    was = walk.files(define.repo, "openspec")
+    r = define.rca()
+    if named is None:
+        assert not _marked(r, "F-PRD-13") and _marked(r, "F-PRD-13", "✅"), r.stdout[-2500:]
+    else:
+        row, = _marked(r, "F-PRD-13")
+        assert r.returncode == 2 and "`invoices`" in row and "`%s`" % named in row, row
+    assert walk.files(define.repo, "openspec/specs") == {
+        k: v for k, v in was.items() if k.startswith("openspec/specs")}, "the trial wrote something"
+
+
+def test_f_prd_13_a_features_change_is_tried_too(define):
+    walk = define.walk
+    define.state(tier="FEATURE")
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT.replace("the list\n", "a list\n", 1)})
+    row, = _marked(define.run(walk.CHANGE, "FEATURE"), "F-PRD-13")
+    assert "`Export a list`" in row, row
+
+
+def test_f_prd_13_reads_the_default_branch_and_not_the_disk(define):
+    walk = define.walk
+    walk.write_change(define.repo)
+    define.write(walk.SPEC, "# by hand\n")
+    assert _marked(define.rca(), "F-PRD-13", "✅")
+
+
+def test_f_prd_13_with_no_base_is_a_warning_with_its_reason(define):
+    walk = define.walk
+    walk.write_change(define.repo)
+    walk.git(define.repo, "update-ref", "-d", "refs/remotes/origin/main")
+    walk.git(define.repo, "branch", "-q", "-D", "main")
+    r = define.rca()
+    row, = _marked(r, "F-PRD-13", "⚠️")
+    assert r.returncode == 0 and "no merge base" in row, r.stdout[-2500:]
+
+
+@pytest.mark.parametrize("phase", ["PLAN", "CLOSEOUT"])
+def test_f_prd_13_is_not_run_once_the_ticket_left_define(define, phase):
+    walk = define.walk
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT.replace("the list\n", "a list\n", 1)})
+    define.state(phase=phase)
+    r = define.rca()
+    assert r.returncode == 0 and "·  F-PRD-13 not run" in r.stdout, r.stdout[-2500:]
+
+
+def test_w_prd_07_a_scenario_a_modified_requirement_drops_is_named(define):
+    _described(define, TWO)
+    walk = define.walk
+    walk.write_change(define.repo)
+    r = define.rca()
+    row, = _marked(r, "W-PRD-07", "⚠️")
+    assert r.returncode == 0 and "`Export the list`" in row and "`A second one`" in row, row
+    assert "The owner exports" not in row, "a scenario the change keeps is named"
+    # Written again, under this ticket's number, it is not lost.
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT + TWO.replace(
+        "Scenario: A", "Scenario: AC-03 A")})
+    assert not _marked(define.rca(), "W-PRD-07", "⚠️")
+
+
+def test_w_prd_07_follows_a_requirement_renamed_in_the_same_change(define):
+    _described(define, TWO)
+    walk = define.walk
+    renamed = ("## RENAMED Requirements\n\n- FROM: `### Requirement: Export the list`\n"
+               "- TO: `### Requirement: FR-01 Export it`\n\n"
+               + walk.DELTA_TEXT.replace("Export the list", "Export it"))
+    walk.write_change(define.repo, {"invoices": renamed})
+    r = define.rca()
+    row, = _marked(r, "W-PRD-07", "⚠️")
+    assert "`Export it`" in row and "`A second one`" in row, row
+
+
+def test_w_prd_07_a_removed_requirement_loses_nothing(define):
+    _described(define, TWO)
+    walk = define.walk
+    walk.write_change(define.repo, {"invoices": walk.DELTA_TEXT.replace("## MODIFIED", "## REMOVED")})
+    assert not _marked(define.rca(), "W-PRD-07", "⚠️")
