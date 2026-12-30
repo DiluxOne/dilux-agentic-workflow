@@ -1633,8 +1633,10 @@ def _judge(root, ticket, state, fail):
     body = _receipt_body(root, ticket)
     at = state["phase"] if state["phase"] != daw_state.IDLE else _last_entry(state).get("from")
     if body is None and at == "CLOSEOUT":
-        fail(receipt, "missing: the change of ticket %s is applied on the way into CLOSEOUT, which "
-             "writes it, and nothing says that ran. Restore it from the ticket's commits" % ticket)
+        fail(receipt, "missing: %s on the way into CLOSEOUT, which writes it, and nothing says that "
+             "ran. Restore it from the ticket's commits" % (
+                 "the change of ticket %s is applied" % ticket if change else
+                 "ticket %s says why it leaves the descriptions as they are" % ticket))
         return None
     if body is not None:
         if body["change"] != change:
@@ -1658,6 +1660,9 @@ def _judge(root, ticket, state, fail):
                  "%s: %s" % (body["base"][:12], why))
     known = _descriptions(root, ticket, change, parsed, body, base, fail)
     said = "%s holds what %s (%s) describes" % (SPECS, against, base[:12])
+    if change is None:
+        return "%s, %s" % (said, "and ticket %s has no change" % ticket if body is None else
+                           "which ticket %s leaves as they are, and its receipt says why" % ticket)
     if body is None:
         return said + ": the ticket's change is applied on the way into CLOSEOUT"
     return "%s with the ticket's change in it, and the receipt recomputes%s" % (

@@ -241,7 +241,7 @@ refused by F-PRD-14 in DEFINE and again by the step.
   merge base, on disk or in the index, new ones too, has to hold what the tickets under this one left
   there. What the ticket's own change touches keeps the check above. It compares content, so a shell or
   a commit passes it no more than a tool does. A FEATURE is not asked: that would refuse tickets under
-  way, and a description edited after the edge into CLOSEOUT is not seen by this step either.
+  way. A FEATURE's, and one edited after the edge into CLOSEOUT, are for `V7-specs` to name.
 
 `try_change` is F-PRD-13: in DEFINE, the change applied in memory over what the branch rests on, read
 as `apply_again` reads it there, and the scenarios a MODIFIED requirement drops (W-PRD-07).

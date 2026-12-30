@@ -7405,7 +7405,7 @@ MUTATIONS = [
           "    if False:\n")),
     ("#211: the approval of a fix with no change asks for one",
      edit("daw/scripts/daw_specs.py",
-          " or (state.get(\"tier\") in FIXES and not _has_change(root, ticket)):\n",
+          " or (state.get(\"tier\") in FIXES and _change_named(root, ticket) is None):\n",
           ":\n")),
     ("#211: daw specs apply asks a fix with no change for one",
      edit("daw/scripts/daw_specs.py",

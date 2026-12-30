@@ -680,6 +680,37 @@ def test_verify_takes_the_receipts_of_the_ticket(which, request):
         assert "·  F-PRD-13 not run" in r.stdout, r.stdout[-3000:]
 
 
+def _descriptions_rows(repo):
+    """V7's rows (#209) of the ticket, asked as `daw verify` asks them."""
+    state = specs().carried(V.state(repo))
+    assert specs().applies(state)
+    return specs().verify_findings(str(repo), TICKET, state)
+
+
+@pytest.mark.parametrize("which", ["fix", "quick"])
+def test_the_pull_request_of_a_fix_with_the_line_is_asked_for_its_descriptions(which, request):
+    repo = request.getfixturevalue(which)
+    [(verdict, subject, reason)] = _descriptions_rows(repo)
+    assert (verdict, subject) == ("PASS", TICKET) and "has no change" in reason, reason
+    ok(to_closeout(repo))
+    close(repo)
+    [(verdict, subject, reason)] = _descriptions_rows(repo)
+    assert (verdict, subject) == ("PASS", TICKET), reason
+    assert "leaves as they are" in reason and "change in it" not in reason, reason
+    _by_hand(repo)
+    git(repo, "commit", "-q", "-am", "docs: after the step")
+    [(verdict, subject, reason)] = _descriptions_rows(repo)
+    assert (verdict, subject) == ("FAIL", SPEC) and "no change behind it" in reason, reason
+
+
+def test_the_pull_request_of_a_fix_whose_receipt_is_gone_is_told_which(fix):
+    ok(to_closeout(fix))
+    (fix / RECEIPT).unlink()
+    [(verdict, subject, reason)] = _descriptions_rows(fix)
+    assert (verdict, subject) == ("FAIL", RECEIPT), reason
+    assert "missing" in reason and "the change of ticket" not in reason, reason
+
+
 def _rewrite(repo, **change):
     """The receipt changed and witnessed again, as a shell could."""
     body = dict(body_of(repo), **change)
