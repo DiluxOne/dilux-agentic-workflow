@@ -250,3 +250,91 @@ def test_c1_the_agents_shell_cannot_unblock_its_ticket(shop, command):
     assert "daw unblock" in r.stdout + r.stderr and "person" in r.stdout + r.stderr, r
     allowed = hook("python3 .daw/scripts/daw.py block FEAT-002 --by FEAT-001")
     assert "daw unblock" not in allowed.stdout + allowed.stderr, allowed
+
+
+# ── C3: no ticket, itself, and a cycle are refused, written or read ──────────
+
+def refused(clone, ticket, by, *names):
+    """`daw block` refuses the link, names the tickets and writes nothing."""
+    tip = registry_tip(clone)
+    r = daw(clone, "block", ticket, "--by", by)
+    assert r.returncode == 2, r.stdout + r.stderr
+    for name in names:
+        assert name in r.stderr, r.stderr
+    assert registry_tip(clone) == tip
+
+
+def test_c3_a_missing_blocker_and_itself_are_not_written(shop):
+    clone, _ = shop
+    refused(clone, "FEAT-002", "FEAT-077", "FEAT-002", "FEAT-077", "no record")
+    refused(clone, "FEAT-002", "FEAT-002", "FEAT-002", "itself")
+    refused(clone, "FEAT-078", "FEAT-001", "FEAT-078")
+
+
+def test_c3_a_cycle_is_not_written_and_is_named(shop):
+    clone, _ = shop
+    record(clone, "FEAT-003")
+    assert daw(clone, "block", "FEAT-001", "--by", "FEAT-002").returncode == 0
+    refused(clone, "FEAT-002", "FEAT-001", "FEAT-002 -> FEAT-001 -> FEAT-002")
+    assert daw(clone, "block", "FEAT-002", "--by", "FEAT-003").returncode == 0
+    refused(clone, "FEAT-003", "FEAT-001", "FEAT-003 -> FEAT-001 -> FEAT-002 -> FEAT-003")
+
+
+def test_c3_two_clones_cannot_write_the_two_halves_of_a_cycle(shop, monkeypatch):
+    """The other half lands while this one is being pushed: the check runs
+    again on the new tip."""
+    import daw_tickets as dt
+    clone, _ = shop
+    push, raced = dt._push, []
+
+    def racing(root, remote, sha):
+        if not raced:
+            raced.append(True)
+            record(clone, "FEAT-001", by=("FEAT-002",))
+        return push(root, remote, sha)
+
+    monkeypatch.setattr(dt, "_push", racing)
+    with pytest.raises(module().Refused) as why:
+        module().block(str(clone), "FEAT-002", "FEAT-001")
+    assert raced and "FEAT-002 -> FEAT-001 -> FEAT-002" in str(why.value), why.value
+    assert "Blocked by" not in registry_text(clone, "FEAT-002")
+
+
+def test_c3_what_is_read_wrong_is_refused_naming_the_tickets_and_unblock_repairs_it(shop):
+    clone, cli = shop
+    cli.add("gh", {SHOP: {"out": merged("FEAT-001", "FEAT-002", "FEAT-003")}})
+    record(clone, "FEAT-003", by=("FEAT-077",))
+    record(clone, "FEAT-004", by=("FEAT-004",))
+    record(clone, "FEAT-005", by=("FEAT-006",))
+    record(clone, "FEAT-006", by=("FEAT-005",))
+    record(clone, "FEAT-007", by=("FEAT-005",))         # it waits on a cycle it is not in
+    raw(clone, "FEAT-008", "# FEAT-008: broken\n\nnot a header\n")
+    record(clone, "FEAT-009", by=("FEAT-008", "FEAT-001"))
+    for ticket, names in (("FEAT-003", ("FEAT-003", "FEAT-077")),
+                          ("FEAT-004", ("FEAT-004", "itself")),
+                          ("FEAT-005", ("FEAT-005 -> FEAT-006 -> FEAT-005",)),
+                          ("FEAT-007", ("FEAT-005 -> FEAT-006 -> FEAT-005",)),
+                          ("FEAT-008", ("FEAT-008.md:3",)),
+                          ("FEAT-009", ("FEAT-008.md:3",))):
+        got = blocked(clone, ticket)
+        assert got["state"] == "refused", (ticket, got)
+        said = "\n".join(module().lines(got))
+        for name in names:
+            assert name in said, (ticket, said)
+    for ticket, by in (("FEAT-003", "FEAT-077"), ("FEAT-004", "FEAT-004"),
+                       ("FEAT-005", "FEAT-006")):
+        assert daw(clone, "unblock", ticket, "--by", by).returncode == 0
+        assert blocked(clone, ticket)["state"] == "clear", ticket
+
+
+def test_c3_every_reason_is_listed_and_refused_comes_first(shop):
+    clone, _ = shop
+    record(clone, "FEAT-003", parts=(("acme/gone", "active"),))
+    record(clone, "FEAT-004", by=("FEAT-003", "FEAT-001", "FEAT-077"))
+    got = blocked(clone, "FEAT-004")
+    assert [b["state"] for b in got["blockers"]] == ["unknown", "blocked", "refused"], got
+    assert got["state"] == "refused" and len(got["reasons"]) == 3, got
+    assert daw(clone, "unblock", "FEAT-004", "--by", "FEAT-077").returncode == 0
+    assert blocked(clone, "FEAT-004")["state"] == "blocked"
+    assert daw(clone, "unblock", "FEAT-004", "--by", "FEAT-001").returncode == 0
+    assert blocked(clone, "FEAT-004")["state"] == "unknown"

@@ -270,31 +270,33 @@ def _check_parts(parts, rows_at, where, split=False):
                       % (where, line, " -> ".join(cycle)))
 
 
-def _cycle(parts):
-    """A dependency cycle among `parts`, as the names along it with the first
-    repeated at the end, or None. Every dependency names a row by now."""
-    deps = {p["repo"]: p["depends"] for p in parts}
-    done, path = set(), []
-
-    def walk(name):
-        if name in path:
-            return path[path.index(name):] + [name]
-        if name in done:
-            return None
-        path.append(name)
-        for dep in deps.get(name, []):
-            found = walk(dep)
-            if found:
-                return found
-        path.pop()
-        done.add(name)
-        return None
-
-    for p in parts:
-        found = walk(p["repo"])
-        if found:
-            return found
+def cycle_in(waits_on, starts):
+    """A cycle reached from `starts`, as the names along it with the first
+    repeated at the end, or None. `waits_on(name)` is what `name` waits on,
+    asked once of each name: the parts of one ticket here, the tickets of a
+    registry in `daw_blockers`."""
+    done = set()
+    for start in starts:
+        path = [] if start in done else [start]
+        left = [iter(waits_on(name)) for name in path]
+        while path:
+            dep = next(left[-1], None)
+            if dep is None:
+                done.add(path.pop())
+                left.pop()
+            elif dep in path:
+                return path[path.index(dep):] + [dep]
+            elif dep not in done:
+                path.append(dep)
+                left.append(iter(waits_on(dep)))
     return None
+
+
+def _cycle(parts):
+    """A dependency cycle among `parts` (`cycle_in`), or None. Every
+    dependency names a row by now."""
+    deps = {p["repo"]: p["depends"] for p in parts}
+    return cycle_in(lambda name: deps.get(name, []), [p["repo"] for p in parts])
 
 
 def blocked_ids(text, where):

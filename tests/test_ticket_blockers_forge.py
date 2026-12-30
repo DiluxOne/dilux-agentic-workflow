@@ -241,3 +241,48 @@ def test_c2_a_work_item_of_another_shape_is_unknown(azure, broken):
     clone, cli = azure
     cli.add("az", {"boards work-item show --id 5": {"out": json.dumps(broken)}})
     assert blocked(clone, "FEAT-5")["state"] == "unknown"
+
+
+# ── C3: the forge's relation is held to the same rules ───────────────────────
+
+def test_c3_a_cycle_on_the_forge_is_named_and_each_issue_is_asked_once(shop):
+    clone, cli = shop
+    record(clone, "FEAT-7", issue=WEB % 7)
+    answers(cli, {5: [issue(3)], 3: [issue(7)], 7: [issue(5)]})
+    got = blocked(clone, "FEAT-5")
+    assert got["state"] == "refused", got
+    said = " ".join(got["reasons"])
+    assert "FEAT-5 -> FEAT-3 -> FEAT-7 -> FEAT-5" in said, said
+    assert "issues/5/dependencies/blocked_by/9003" in said, said
+    asked = [c for c in cli.calls("gh") if "dependencies" in c[-1]]
+    assert len(asked) == 3, asked
+
+
+def test_c3_the_walk_stops_at_a_closed_blocker(shop):
+    clone, cli = shop
+    answers(cli, {5: [issue(3, "closed", "completed")]}, merged("FEAT-3"))
+    assert blocked(clone, "FEAT-5")["state"] == "clear"
+    assert [c for c in cli.calls("gh") if "dependencies" in c[-1]] == [relation(5).split()]
+
+
+def test_c3_an_issue_that_blocks_itself_is_refused(shop):
+    clone, cli = shop
+    answers(cli, {5: [issue(5)]})
+    got = blocked(clone, "FEAT-5")
+    assert got["state"] == "refused" and "itself" in got["reasons"][0], got
+
+
+def test_c3_daw_block_names_no_command_for_a_link_it_would_refuse(shop):
+    clone, cli = shop
+    answers(cli, {})
+    for by, said in (("FEAT-77", "FEAT-77"), ("FEAT-5", "itself")):
+        r = daw(clone, "block", "FEAT-5", "--by", by)
+        assert r.returncode == 2 and said in r.stderr and "gh api" not in r.stderr, r.stderr
+
+
+def test_c3_azures_cycle_is_named(azure):
+    clone, cli = azure
+    boards(cli, item(5, before=(3,)), item(3, before=(5,)))
+    got = blocked(clone, "FEAT-5")
+    assert got["state"] == "refused" and "FEAT-5 -> FEAT-3 -> FEAT-5" in " ".join(got["reasons"])
+    assert len([c for c in cli.calls("az") if "work-item" in c]) == 2, "an item was asked twice"

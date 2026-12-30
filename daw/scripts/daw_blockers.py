@@ -29,6 +29,11 @@ with nobody owning it (what the closeout's release pushes) or in IDLE by an
 edge that is not a pause. A blocker whose parts are all `dropped`, or whose
 issue was closed as not planned, keeps blocking, and a person removes the link.
 
+**Refused**: a blocker with no record, a ticket that waits on itself, and a
+cycle, which is named. The same rules hold when `daw block` writes a link,
+judged on the registry's tip that the write lands on, and when the function
+reads one, wherever it is.
+
 What cannot be read (the registry, a clone, origin, the forge) is `unknown`
 with the reason, never `clear`.
 
@@ -93,6 +98,10 @@ def issue_number(ticket):
     return int(ticket.rsplit("-", 1)[-1])
 
 
+def cycle_reason(cycle):
+    return "the links are a cycle, `%s`: none of these tickets could start" % " -> ".join(cycle)
+
+
 def unblock_command(ticket, by):
     return "daw unblock %s --by %s" % (ticket, by)
 
@@ -107,7 +116,7 @@ class Asker:
         self.env = env
         self.records = self.broken = None
         self._repos = None
-        self._verdicts, self._merged, self._items = {}, {}, {}
+        self._verdicts, self._merged, self._items, self._links = {}, {}, {}, {}
 
     def blocked(self, ticket):
         if ticket not in self._verdicts:
@@ -177,9 +186,31 @@ class Asker:
 
     def _by_record(self, ticket, rec):
         """`counter`: the links are the record's own."""
-        return _verdict(ticket, [dict(self._linked(ticket, by), id=by,
-                                      remove=unblock_command(ticket, by))
-                                 for by in rec.get("blocked-by") or []])
+        blockers = [dict(self._linked(ticket, by), id=by, remove=unblock_command(ticket, by))
+                    for by in rec.get("blocked-by") or []]
+        cycle = self.cycle(ticket)
+        return _verdict(ticket, blockers, [_said(REFUSED, "%s. Take one of its links out: %s" % (
+            cycle_reason(cycle), unblock_command(*cycle[:2])))] if cycle else [])
+
+    def wrong(self, ticket, by):
+        """Why no link may say that `ticket` waits on `by`, or None: `by` is
+        the ticket itself, or has no record that can be read."""
+        if by == ticket:
+            return "%s is blocked by itself, so it could never start" % ticket
+        if by in self.broken:
+            return ("%s is blocked by %s, whose record breaks its schema: %s"
+                    % (ticket, by, _o(self.broken[by])))
+        if by not in self.records:
+            return ("%s is blocked by %s, which has no record on `%s`"
+                    % (ticket, by, daw_tickets.BRANCH))
+        return None
+
+    def cycle(self, ticket):
+        """The cycle `ticket`'s links lead to in the registry, or None. A link
+        to itself is `wrong`'s to say."""
+        return daw_tickets.cycle_in(
+            lambda t: [by for by in (self.records.get(t) or {}).get("blocked-by") or []
+                       if by != t], [ticket])
 
     def _by_issue(self, ticket, rec):
         """`issue`: the links are the forge's relation of the ticket's issue,
@@ -190,44 +221,69 @@ class Asker:
                 REFUSED, "the record of %s carries `Blocked by: %s`, and under "
                 "`tickets.id-source: issue` the links are the forge's: the field has to come out"
                 % (ticket, by)), id=by, remove=unblock_command(ticket, by)) for by in stray])
-        links, why = self._relation(ticket, rec)
+        links, why = self._relation(ticket)
         if links is None:
             return _verdict(ticket, notes=[_said(
                 UNKNOWN, "the forge could not say what blocks its issue: %s" % _o(why))])
-        return _verdict(ticket, [self._by_link(ticket, rec, link) for link in links])
+        blockers = [dict(self._issue_state(ticket, link), remove=self._remove(ticket, link),
+                         id=self._born_from(link) or _o(link["url"])) for link in links]
+        notes = []
+        cycle = daw_tickets.cycle_in(lambda t: self._open_blockers(t, notes), [ticket])
+        if cycle:
+            first = next(l for l in self._relation(cycle[0])[0]
+                         if self._born_from(l) == cycle[1])
+            notes.append(_said(REFUSED, "%s. Take one of its links out: %s"
+                               % (cycle_reason(cycle), self._remove(cycle[0], first))))
+        return _verdict(ticket, blockers, notes)
 
-    def _relation(self, ticket, rec):
-        """(the issues that block `ticket`'s, None) or (None, why)."""
+    def _relation(self, ticket):
+        """(the issues that block `ticket`'s, None) or (None, why), asked once."""
         import forge
-        try:
-            home = daw_tickets.issue_home(self.root)
-        except daw_tickets.Failed as why:
-            return None, str(why)
-        return forge.issue_blockers(home, issue_number(ticket), rec.get("issue"), env=self.env,
-                                    seen=self._items)
+        if ticket not in self._links:
+            try:
+                self._links[ticket] = forge.issue_blockers(
+                    daw_tickets.issue_home(self.root), issue_number(ticket),
+                    self.records[ticket].get("issue"), env=self.env, seen=self._items)
+            except daw_tickets.Failed as why:
+                self._links[ticket] = None, str(why)
+        return self._links[ticket]
 
-    def _by_link(self, ticket, rec, link):
-        """The blocker one issue of the relation is."""
-        by = None if link["elsewhere"] else self._born_from(link["number"])
-        got = dict(self._issue_state(link, by), id=by or _o(link["url"]))
+    def _open_blockers(self, ticket, notes):
+        """The tickets `ticket`'s issue waits on that are still open: the walk
+        that finds a cycle goes on through these, and a closed one ends it."""
+        links, why = self._relation(ticket)
+        if links is None:
+            notes.append(_said(UNKNOWN, "whether the links are a cycle is not known: the forge "
+                               "could not say what blocks %s: %s" % (ticket, _o(why))))
+        found = [self._born_from(link) for link in links or [] if link["state"] == "open"]
+        return [by for by in found if by and by != ticket]
+
+    def _remove(self, ticket, link):
+        """The forge's command that takes `link` out of `ticket`'s issue."""
         import forge
-        got["remove"] = forge.link_commands(
-            daw_tickets.issue_home(self.root), issue_number(ticket), link["number"],
-            rec.get("issue"), link["id"])[1]
-        return got
+        return forge.link_commands(daw_tickets.issue_home(self.root), issue_number(ticket),
+                                   link["number"], self.records[ticket].get("issue"),
+                                   link["id"])[1]
 
-    def _born_from(self, number):
-        """The ticket whose issue is `number`, or None."""
-        return next((t for t in sorted(self.records) if issue_number(t) == number), None)
+    def _born_from(self, link):
+        """The ticket whose issue `link` is, its record readable or not, or None."""
+        known = sorted(set(self.records) | set(self.broken))
+        return None if link["elsewhere"] else next(
+            (t for t in known if daw_tickets._ID.match(t) and issue_number(t) == link["number"]),
+            None)
 
-    def _issue_state(self, link, by):
-        url = _o(link["url"])
+    def _issue_state(self, ticket, link):
+        """The state of the blocker one issue of the relation is."""
+        url, by = _o(link["url"]), self._born_from(link)
         if link["elsewhere"]:
             return _said(REFUSED, "its issue is blocked by %s, of another repository: a ticket "
                          "waits only on tickets of its own registry" % url)
         if by is None:
             return _said(REFUSED, "its issue is blocked by %s, which has no ticket record here"
                          % url)
+        wrong = self.wrong(ticket, by)
+        if wrong:
+            return _said(REFUSED, wrong)
         parts = self._live_parts(by)
         if link["state"] == "dropped" or not parts:
             return self._dropped(by)
@@ -238,6 +294,9 @@ class Asker:
 
     def _linked(self, ticket, by):
         """The state of the blocker `by`, named by `ticket`'s record."""
+        wrong = self.wrong(ticket, by)
+        if wrong:
+            return _said(REFUSED, wrong)
         parts = self._live_parts(by)
         if not parts:
             return self._dropped(by)
@@ -393,12 +452,33 @@ def _forge_commands(root, ticket, by):
                                issue_number(by), rec.get("issue"))
 
 
+def _judge_link(root, ticket, by, new=None):
+    """Raises `Refused` for a link from `ticket` to `by` that the registry, as
+    last fetched, does not allow: a ticket with no record, the ticket itself,
+    or, with `new` (the record that would be written), a cycle."""
+    broken = []
+    asker = Asker(root)
+    records = daw_tickets.load_all(root, daw_tickets.tracking_ref(root), broken)
+    asker.take(dict(records, **({ticket: new} if new else {})), broken)
+    if ticket not in asker.records:
+        raise Refused("%s has no record on `%s`: a ticket is born with `daw new`"
+                      % (ticket, daw_tickets.BRANCH))
+    wrong = asker.wrong(ticket, by)
+    if wrong:
+        raise Refused("nothing was written: with this link, " + wrong)
+    cycle = asker.cycle(ticket)
+    if cycle:
+        raise Refused("nothing was written: with this link, " + cycle_reason(cycle))
+
+
 def block(root, ticket, by):
     """Write the link in `ticket`'s record. True when it was written, False
     when it was there. Raises `Refused`, or `daw_tickets`' own errors. Under
     `issue` nothing is written: the refusal names the forge's command."""
     _may_write(ticket, by)
     if daw_tickets.id_source(root) == "issue":
+        daw_tickets.fetch(root)
+        _judge_link(root, ticket, by)
         raise Refused("under `tickets.id-source: issue` the links are the forge's, so nothing "
                       "was written here. Write it there: %s" % _forge_commands(root, ticket, by)[0])
     wrote = {}
@@ -406,7 +486,13 @@ def block(root, ticket, by):
     def change(rec):
         links = list(rec.get("blocked-by") or [])
         wrote["now"] = by not in links
-        return dict(rec, **{"blocked-by": links + [by]}) if wrote["now"] else rec
+        if not wrote["now"]:
+            return rec
+        # On the tip this write lands on, again after a push that lost its
+        # race: two clones cannot write the two halves of a cycle.
+        new = dict(rec, **{"blocked-by": links + [by]})
+        _judge_link(root, ticket, by, new)
+        return new
 
     daw_tickets._rewrite(root, ticket, change, "daw: %s blocked by %s" % (ticket, by))
     return wrote["now"]
