@@ -6698,6 +6698,10 @@ MUTATIONS = [
           "            repo, os.path.basename(args.spec)):\n", "    if not is_fix:\n")),
     ("#118 F-SPEC-11: the receipt does not say the blocks declare an order",
      edit("daw/scripts/validate_spec.py", "depends=depends_value))", "depends=None))")),
+    ("#118 F-SPEC-11: daw verify does not compare the blocks a Spec's receipt counts",
+     edit("daw/scripts/daw_verify.py",
+          '    for key in ("tier", "openspec", "facts", "tests", "depends"):\n',
+          '    for key in ("tier", "openspec", "facts", "tests"):\n')),
     ("#118 F-SPEC-17: a dependency on a block the spec does not have passes",
      edit("daw/scripts/validate_spec.py", "    if lost:\n", "    if False:\n")),
     ("#118 F-SPEC-17: a block number declared twice passes",
@@ -7172,8 +7176,8 @@ MUTATIONS = [
           "")),
     ("#210: daw verify does not compare the tests a Spec's receipt counts",
      edit("daw/scripts/daw_verify.py",
-          "    for key in (\"tier\", \"openspec\", \"facts\", \"tests\"):\n",
-          "    for key in (\"tier\", \"openspec\", \"facts\"):\n")),
+          "    for key in (\"tier\", \"openspec\", \"facts\", \"tests\", \"depends\"):\n",
+          "    for key in (\"tier\", \"openspec\", \"facts\", \"depends\"):\n")),
 ]
 
 

@@ -605,6 +605,8 @@ RULES_118 = {
         "test_c1_a_spec_approved_before_keeps_the_prose_rule_and_its_receipt",
     "F-SPEC-11: the receipt does not say the blocks declare an order":
         "test_c1_a_sound_order_passes_and_the_receipt_counts_the_blocks",
+    "F-SPEC-11: daw verify does not compare the blocks a Spec's receipt counts":
+        "test_verify_compares_what_the_specs_receipt_counts",
     "F-SPEC-17: a dependency on a block the spec does not have passes":
         "test_c1_a_dependency_on_a_block_that_does_not_exist_fails_f_spec_17_naming_it",
     "F-SPEC-17: a block number declared twice passes":
@@ -688,7 +690,8 @@ def test_118_c6_every_rule_has_a_mutation_and_the_test_that_kills_it():
     for rule in ("F-SPEC-11", "F-SPEC-17", "F-SPEC-18", "F-SPEC-19", "scope", "slots", "order",
                  "conflict", "counters", "final"):
         assert any(name.startswith(rule + ":") for name in mine), "%s has no fault" % rule
-    source = "\n".join(_source(name) for name in TESTS_118 + ("test_daw_config_levels.py",))
+    source = "\n".join(_source(name) for name in TESTS_118 + ("test_daw_config_levels.py",
+                                                              "test_specs_verify.py"))
     for name, test in RULES_118.items():
         assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
 
