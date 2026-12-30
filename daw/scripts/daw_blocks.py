@@ -80,6 +80,7 @@ SEAL = daw_park.PROPOSALS["commit"]
 ROLES = (("implementer", "implement"), ("verifier", "review"), ("arch", "audit"))
 _VERDICT = r"^[ \t]*(?:[-*][ \t]+)?[*`]*%s[*`]*[ \t]*:[*`]*[ \t]*(.*?)[ \t]*$"
 _PASS = re.compile(r"[*_`]*(?:✅|pass(?:ed)?\b)", re.IGNORECASE)
+_COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _BLOCKED = re.compile(r"^[ \t]*[*`]*BLOCKED[*`]*:[*`]*[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 
 HEAD = ("You are DAW's %s of block {block} of ticket {ticket}, headless, in a worktree of the "
@@ -260,9 +261,9 @@ class _Blocks:
                 continue
             if r["record"] == INTEGRATED:
                 self.done.add(n)
-            elif r["record"] == READY and isinstance(r.get("commit"), str) and _git(
+            elif r["record"] == READY and _COMMIT.fullmatch(str(r.get("commit"))) and _git(
                     self.wt, "cat-file", "-e", r["commit"] + "^{commit}")[0] == 0:
-                self.ready[n] = r
+                self.ready[n] = r         # the journal is a committed file: only a commit's name
 
     def _record(self, kind, n, **more):
         rec = dict(more, record=kind, ticket=self.ticket, block=n,
@@ -345,7 +346,8 @@ class _Blocks:
         got = headless.run(job["tree"], self.tool, self.ticket, "CODE", prompt, model=model,
                            env=self._run_env(job["tree"]), should_stop=lambda: self.halt,
                            capture=True, poll=self.poll, block=n, settings=self.wt)
-        self.events.put(("run", job, got["outcome"], time.monotonic() - started, chosen))
+        if got["outcome"] != "refused":   # refused, nothing ran
+            self.events.put(("run", job, got["outcome"], time.monotonic() - started, chosen))
         leaked = daw_run.write_log(self.wt, self.ticket, "block-%d-%d-%s" % (n, job["attempt"], who),
                                    got.get("output"), self.env)
         files = daw_run.scrub_changes(job["tree"], self.env)
@@ -692,7 +694,7 @@ class _Blocks:
         told = "# The last attempt at block %d was stopped\n" % n
         if os.path.isfile(self._file(n, "feedback.md")):
             with open(self._file(n, "feedback.md"), encoding="utf-8") as fh:
-                told = fh.read()
+                told = fh.read().split("\nThis worktree is new,")[0]
         self._keep(n, "feedback.md", told + "\nThis worktree is new, and holds what is integrated "
                    "by now. What the last attempt had changed is not in it: it is in "
                    "`%s/block-%d-previous.patch`, to take from what still fits.\n"
@@ -751,8 +753,9 @@ class _Blocks:
         self._check_clean()
         self._save("the runs of its blocks")
         before = _must(self.wt, "rev-parse", "HEAD")
-        wrong = [p for p in _names(self.wt, "diff", "--name-only", "--no-renames",
-                                   ready["base"], ready["commit"])
+        base = _must(self.wt, "merge-base", "HEAD", ready["commit"])
+        wrong = [p for p in _names(self.wt, "diff", "--name-only", "--no-renames", base,
+                                   ready["commit"])
                  if p not in self.blocks[n]["files"]]
         if wrong:
             raise Refused("the commit of block %d holds files it does not list (%s)"

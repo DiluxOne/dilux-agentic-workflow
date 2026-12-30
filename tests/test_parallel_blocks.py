@@ -393,6 +393,32 @@ def test_a_block_whose_text_changed_since_is_implemented_again(tmp_path, env):
     assert p.integrated() == [1, 1] and p.on_branch("src/b.py") == "B = 1"
 
 
+def test_a_reviewed_commit_the_journal_names_is_checked_against_the_blocks_files(tmp_path, env):
+    """The journal is a committed file, and another clone's: a commit it calls
+    reviewed lands only what the block lists, and what names no commit is none."""
+    import daw_blocks
+    p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": writes(a="A = 1\n")})
+    head = git(p.repo, "rev-parse", "HEAD")
+    (p.repo / "src").mkdir()
+    (p.repo / "src" / "a.py").write_text("A = 9\n")
+    (p.repo / "extra.py").write_text("x\n")
+    git(p.repo, "add", "-A")
+    git(p.repo, "commit", "-q", "-m", "not what a review saw")
+    forged = git(p.repo, "rev-parse", "HEAD")
+    git(p.repo, "reset", "-q", "--hard", head)
+    digest = daw_blocks.plan(str(p.repo), TICKET)[0][0]["digest"]
+    for commit, said in ((forged, "extra.py"), ("--output=/tmp/x", None)):
+        with open(p.repo / "daw" / "tickets" / TICKET / "journal.jsonl", "a") as fh:
+            fh.write(json.dumps({"record": "block-ready", "ticket": TICKET, "block": 1,
+                                 "commit": commit, "base": forged, "digest": digest}) + "\n")
+        r = p.run()
+        assert r.returncode == 0, r.stdout + r.stderr
+        if said:
+            assert said in origin_state(p.origin)["parked"]["detail"] and p.integrated() == []
+            assert daw(p.repo, "unpark", TICKET, "--answer", "no").returncode == 0
+    assert p.integrated() == [1] and p.on_branch("src/a.py") == "A = 1"
+
+
 def test_a_credential_a_block_wrote_lands_nowhere_and_parks_error(tmp_path, env):
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {
         "1": {"attempts": [{"write": {"src/a.py": "KEY = '%s'\n" % TOKEN},
