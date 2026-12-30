@@ -31,8 +31,15 @@ permissions:
 # read. On a pull request the opposite: a new push makes the old head's run a
 # result no check reads any more, and queuing behind it held each new push for
 # the old run's whole kill map, an hour (#78), so the old run is cancelled.
+#
+# Closing or merging a pull request cancels its run too: nothing reads that
+# result any more, `main` runs this workflow on the merged code, and the
+# runners are shared by the whole organisation. A merge is not a push, so
+# mutations-cancel.yml joins this group when the pull request closes (#205).
+# That is why the prefix is written out, `github.workflow` being another name
+# there, and why a pull request's group is its number, never its ref.
 concurrency:
-  group: "${{ github.workflow }}-${{ github.ref }}"
+  group: "mutations-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
