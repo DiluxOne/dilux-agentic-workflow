@@ -147,8 +147,10 @@ which then only closes the phase; in an interactive session, when it runs
   attempt. A suite that fails with every block's tests passing parks `error` with the failure, because
   no block can be named: fix it in the ticket's checkout, commit, and `daw unpark`. With no
   `tests.local.command` DAW has nothing to run, and CODE's closeout runs the suite.
-- **What it leaves to read**, in the ticket's checkout: each block's report, and what its last failed
-  attempt was told, in `.daw-work/blocks/<ID>/`; each run's output in `.daw-work/runs/`.
+- **What it leaves.** In the ticket's checkout, each block's report in `.daw-work/blocks/<ID>/` and each
+  run's output in `.daw-work/runs/`. A block's worktree is removed once the block is integrated; one
+  that waits (a park, a stop, an approval) keeps its own for the next start, and a ticket nobody goes
+  on with leaves it to `git worktree remove`.
 - **What it costs.** Every run's minutes count towards `limits.ticket-minutes`, and several run at
   once, so the limit arrives sooner on the clock. A project whose tests take a fixed port or one
   shared database can fail when two blocks test at the same time: leave `parallel.blocks` at 1 there.

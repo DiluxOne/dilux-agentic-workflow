@@ -549,6 +549,44 @@ def test_the_blocks_do_not_start_over_work_that_is_not_committed(tmp_path, env):
     assert (p.repo / "notes.txt").read_text() == "mine\n"
 
 
+def test_work_left_in_the_checkout_meanwhile_parks_once_the_others_finish(tmp_path, env):
+    p = Project(tmp_path, spec(**THREE), {"1": held(a="A = 1\n"), "2": held(b="B = 1\n")})
+    proc = p.start()
+    p.wait(proc, lambda: len(p.starts()) == 2, "two blocks at work")
+    (p.repo / "notes.txt").write_text("a person's\n")
+    p.go(1)
+    p.wait(proc, lambda: state(p.repo).get("parked"), "the park")
+    p.go(2)
+    out, err = proc.communicate(timeout=180)
+    assert proc.returncode == 0, out + err
+    parked = origin_state(p.origin)["parked"]
+    assert parked["reason"] == "error" and "`notes.txt`" in parked["detail"], parked
+    # Nothing was integrated over it, it is as it was, and block 2 is on record.
+    assert (p.repo / "notes.txt").read_text() == "a person's\n" and p.integrated() == []
+    assert sorted(r["block"] for r in p.records("block-ready")) == [1, 2]
+    assert sorted(p.blocks_started()) == [1, 2]
+
+
+def test_a_block_origin_refuses_is_not_integrated_here_either(tmp_path, env):
+    p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": writes(a="A = 1\n")})
+    hook = p.origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nwhile read old new ref; do\n  if git cat-file -e \"$new:src/a.py\" "
+                    "2>/dev/null; then echo 'no code here' >&2; exit 1; fi\ndone\nexit 0\n")
+    hook.chmod(0o755)
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    parked = origin_state(p.origin)["parked"]
+    assert parked["reason"] == "error" and "not integrated" in parked["detail"], parked
+    assert p.integrated() == [] and not (p.repo / "src" / "a.py").exists()
+    assert git(p.repo, "status", "--porcelain") == "" and p.subjects() == []
+    # Reviewed work is not lost: the next run integrates it as it is.
+    hook.unlink()
+    assert daw(p.repo, "unpark", TICKET, "--answer", "origin takes it now").returncode == 0
+    r = p.run()
+    assert r.returncode == 0 and p.integrated() == [1], r.stdout + r.stderr
+    assert p.blocks_started() == [1] and p.on_branch("src/a.py") == "A = 1"
+
+
 def test_the_blocks_do_not_start_where_nothing_would_judge_them(tmp_path, env):
     p = Project(tmp_path, spec(**THREE), {})
     with open(p.repo / ".gitignore", "a", encoding="utf-8") as fh:

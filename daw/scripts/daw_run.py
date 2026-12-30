@@ -21,7 +21,9 @@ exist and adds the loop between them.
    from the model or from the ticket's text. `headless.run` starts the tool
    with its output captured, and asks every `poll` seconds whether to stop.
    The session starts on the model of its phase's role (`daw_models.for_run`,
-   #115), or on the tool's own when none is chosen.
+   #115), or on the tool's own when none is chosen. In CODE, with
+   `parallel.blocks` above 1, the spec's blocks run first, several at once
+   (`daw_blocks`, #118), and the session only closes the phase.
 4. **Each run** is journaled by `daw_park.record_run` (an `attempt` with its
    outcome, duration and model), which parks `no-progress`, `stopped`,
    `error` or `time-limit`. Under `step-by-step`, an arrow taken parks `approval` before

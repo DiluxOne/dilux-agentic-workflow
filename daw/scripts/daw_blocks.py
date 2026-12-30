@@ -275,11 +275,15 @@ class _Blocks:
                        if r.get("block") == n and r.get("role") == "implement")
 
     def _save(self, what):
-        """Commit and push the ticket's folder, when it holds something new."""
+        """Commit and push the ticket's folder, when it holds something new.
+        Raises Refused, with nothing committed, when it does not land."""
         rel = daw_lease._rel(self.ticket)
         if _must(self.wt, "status", "--porcelain", "--", rel.rstrip("/")):
-            daw_park._save(self.wt, self.ticket, lambda _: [],
-                           "\U0001f527 chore(daw): %s (%s)" % (what, self.ticket))
+            try:
+                daw_park._save(self.wt, self.ticket, lambda _: [],
+                               "\U0001f527 chore(daw): %s (%s)" % (what, self.ticket))
+            except daw_park.Refused as why:
+                raise Refused(str(why))
 
     # ── Texts: each in a file of the ticket's checkout, redacted ─────────────
 
@@ -465,19 +469,22 @@ class _Blocks:
             self._advance()
             return self._loop()
         except Refused as why:
-            # Under way, what stops the blocks parks the ticket: nobody may be
-            # here to read it, and the next start would meet it again.
             self._finish()
-            daw_run._must_park(self.wt, self.ticket, "error", str(why), self.env)
-            self._park_end()
+            self._broke(why)
             return self.end
         finally:
             self._finish()
             if not self._lost():
                 try:
                     self._save("the runs of its blocks")
-                except daw_park.Refused as why:
+                except Refused as why:
                     self.say("the runs' records stay local: %s" % why)
+
+    def _broke(self, why):
+        """Under way, what stops the blocks parks the ticket: nobody may be
+        here to read it, and the next start would meet it again."""
+        daw_run._must_park(self.wt, self.ticket, "error", str(why), self.env)
+        self._park_end()
 
     def _finish(self):
         """Stop what still runs, and take in what it said."""
@@ -526,17 +533,17 @@ class _Blocks:
                 self.halt = self.should_stop() or None
             if self.halt:
                 return self._stopped()
-            if self.end is None:
-                self._integrate_ready()
-            if self.end is None and len(self.done) == len(self.order) and self._final():
-                return "done", ("the %d blocks of %s are implemented, reviewed and integrated."
-                                % (len(self.order), self.ticket))
-            if self.end is None:
-                self._start()
-            if not self.running:
+            try:
                 if self.end is None:
-                    raise Refused("no block of %s can start: %s" % (self.ticket, ", ".join(
-                        str(n) for n in self.order if n not in self.done)))
+                    self._integrate_ready()
+                if self.end is None and len(self.done) == len(self.order) and self._final():
+                    return "done", ("the %d blocks of %s are implemented, reviewed and "
+                                    "integrated." % (len(self.order), self.ticket))
+                if self.end is None:
+                    self._start()
+            except Refused as why:
+                self._broke(why)          # the blocks at work finish first
+            if not self.running and self.end is not None:
                 return self.end
             try:
                 self._event(self.events.get(timeout=self.poll))
@@ -772,7 +779,7 @@ class _Blocks:
                      verifier=ready.get("verifier"), arch=ready.get("arch"))
         try:
             self._save("block %d integrated" % n)
-        except daw_park.Refused as why:
+        except Refused as why:
             self._undo(before)
             raise Refused("block %d was not integrated: %s" % (n, why))
         self.ready.pop(n)
