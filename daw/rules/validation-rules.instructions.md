@@ -191,6 +191,7 @@ completeness principle (every design decision must be documented).
 | F-SPEC-11 | Undocumented dependencies between blocks/steps | **FEATURE:** every `## Block N` carries one line, `**Depends on:** none` or `**Depends on:** 1, 3` (block numbers). A block with none, with two, or with anything else in it → FAIL naming the block and the line to add. **FIX, and a spec approved before #118** (its ticket's `spec` receipts carry no `depends:` line): a dependencies section in prose, for the whole document. Absent → FAIL. | Without a dependency order, parallel implementation causes merge conflicts and integration errors; an order written in prose is one no code can follow. |
 | F-SPEC-17 | Dependency on a missing block | FEATURE: every number a `Depends on:` line names is a block of this spec, declared once. A dependency on a block the spec does not have, or a block number declared twice → FAIL naming both. | A block that waits for one nobody will implement never starts, and one number with two blocks says nothing about which to wait for. |
 | F-SPEC-18 | Dependency cycle | FEATURE: the `Depends on:` lines have no cycle. One, of any length (a block that depends on itself is one) → FAIL printing it, `1 → 2 → 1`. | In a cycle no block can be first, so none can start. |
+| F-SPEC-19 | One file in two blocks that may run at once | FEATURE: two blocks where neither depends on the other, directly or through others, list no path in common (`./a.py` and `a.py` are one path). Otherwise → FAIL naming both blocks and the file. It holds whatever `parallel.blocks` is, and prints a `·` row while the order is not sound (F-SPEC-11, 17 or 18 failed). | Two implementers writing one file at once lose one of the two versions, or meet in a merge nobody planned. |
 | F-SPEC-LOOP | Corrective loop at its ceiling | The spec header's `Loops since last human decision` reached `limits.gate-attempts` (3 by default). Same rule and same reason as `F-PRD-LOOP`. | Same. |
 | F-SPEC-16 | Documented error with no test | **Every error a block documents under F-SPEC-10 must appear in that block's test list (F-SPEC-06).** Count them: fewer tests naming an error condition than errors documented → FAIL, naming which ones are unaccounted for. | This is the same standard F-VER-04 already applies — every input path needs a sad-path test — moved to the phase where it can still be met. F-SPEC-10 makes the errors *written down*; without this rule nothing makes them *tested*, so a spec passes PLAN with a full error section and a happy-path-only test list. VERIFY then catches it two phases later, when the code exists and the test can no longer be written first: a test added to cover an error path that already works documents the status quo, which is exactly what Rule #-1 in `testing.instructions.md` says proves nothing. The gap is not in CODE. It is here. |
 
@@ -504,13 +505,13 @@ orders instead — a document no gate reads, competing with the spec for authori
 | Area | FAIL rules | WARNING rules | Total |
 |---|---|---|---|
 | PRD | 12 | 6 | 18 |
-| Spec / Fix-Plan | 25 | 3 | 28 |
+| Spec / Fix-Plan | 26 | 3 | 29 |
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
 | Module Verify | 8 | 3 | 11 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **84** | **18** | **102** |
+| **Total** | **85** | **18** | **103** |
 
 ---
 

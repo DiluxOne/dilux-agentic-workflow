@@ -44,6 +44,7 @@ Summary of what each ID covers:
 | F-SPEC-11 | A block has no readable `Depends on:` line (FEATURE), or a fix-plan has no dependencies section | all tiers |
 | F-SPEC-17 | A block depends on a block the spec does not have, or a block number is declared twice | FEATURE |
 | F-SPEC-18 | The dependencies between blocks are a cycle | FEATURE |
+| F-SPEC-19 | Two blocks that may run at once (neither depends on the other) list the same file | FEATURE |
 | F-SPEC-16 | A block documents an error that appears in no test of that block | all tiers |
 | F-SPEC-12 | The spec contradicts the PRD | FEATURE |
 | F-SPEC-13 | Terminology diverges from the PRD | FEATURE |

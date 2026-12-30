@@ -138,6 +138,20 @@ def cycle(blocks):
     return None
 
 
+def shared_files(blocks):
+    """`[(number, number, path)]`: a path two blocks list when neither waits
+    for the other, directly or through others, so they may run at once. Asks
+    for a sound order."""
+    reached, out = reach(blocks), []
+    for i, a in enumerate(blocks):
+        for b in blocks[i + 1:]:
+            one, two = sorted((a["number"], b["number"]))
+            if one in reached[two] or two in reached[one]:
+                continue
+            out += [(one, two, path) for path in a["files"] if path in b["files"]]
+    return sorted(out)
+
+
 def sound(blocks):
     """Can the blocks be put in an order? (every line read, every target
     there, each number once, no cycle)."""

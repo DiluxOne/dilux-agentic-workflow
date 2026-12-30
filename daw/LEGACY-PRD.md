@@ -106,7 +106,8 @@ an OpenSpec change.
 
 **Depends on:** none
 [The blocks this one waits for, by number: `none`, or `1, 3`. The line is read by code
-(F-SPEC-11, 17 and 18): CODE starts a block when every block it names is integrated.]
+(F-SPEC-11, 17, 18): CODE starts a block when every block it names is integrated. Two blocks that
+list the same file declare an order between them (F-SPEC-19).]
 
 **Files**
 - `path/to/file.ts` (new) — [what it does]

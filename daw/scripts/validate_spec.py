@@ -536,7 +536,7 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
 
 
 def _order_rules(text, fail, ok, rows):
-    """F-SPEC-11, 17 and 18 for a spec whose blocks declare `Depends on:`
+    """F-SPEC-11, 17, 18 and 19 for a spec whose blocks declare `Depends on:`
     (#118). Returns the receipt's `depends:` value, how many blocks it has."""
     blocks = block_graph.read(text)
     if not blocks:
@@ -566,6 +566,17 @@ def _order_rules(text, fail, ok, rows):
              % " → ".join(map(str, loop)))
     else:
         ok("F-SPEC-18", "the dependencies have no cycle")
+
+    if not block_graph.sound(blocks):
+        rows.append("  ·  F-SPEC-19: not run, the blocks have no sound order yet")
+    else:
+        shared = block_graph.shared_files(blocks)
+        if shared:
+            fail("F-SPEC-19", "%s. Neither block waits for the other, so both may be writing it "
+                              "at once: make one depend on the other, or give the file to one"
+                 % "; ".join("Block %d and Block %d both list `%s`" % s for s in shared))
+        else:
+            ok("F-SPEC-19", "no two blocks that may run at once list the same file")
     return len(blocks)
 
 

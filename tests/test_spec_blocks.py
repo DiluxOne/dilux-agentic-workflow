@@ -255,3 +255,42 @@ def test_c1_a_new_spec_validated_again_stays_new(repo):
     assert validate(repo, spec(block(1))).returncode == 0
     r = validate(repo, spec(block(1, None), tail=PROSE))
     assert r.returncode == 2 and row(r, "F-SPEC-11"), r.stdout[-1500:]
+
+
+# ── C2: two blocks that may run at once never list the same file ─────────────
+
+def test_c2_two_independent_blocks_with_one_file_fail_naming_both_and_the_file(repo):
+    r = validate(repo, spec(block(1, files=["src/a.py", "src/b.py"]), block(2, files=["src/a.py"])))
+    said = row(r, "F-SPEC-19")
+    assert r.returncode == 2 and said, r.stdout[-1500:] + r.stderr[-500:]
+    assert "Block 1" in said and "Block 2" in said and "`src/a.py`" in said, said
+    assert "src/b.py" not in said, said
+    assert receipts(repo) == []
+
+
+@pytest.mark.parametrize("other", ["./src/a.py", "src//a.py", "src/x/../a.py", "src\\a.py"])
+def test_c2_another_spelling_of_the_path_is_the_same_file(repo, other):
+    r = validate(repo, spec(block(1, files=["src/a.py"]), block(2, files=[other])))
+    assert row(r, "F-SPEC-19") and "`src/a.py`" in row(r, "F-SPEC-19"), r.stdout[-1500:]
+
+
+@pytest.mark.parametrize("second, third", [("1", "1"), ("1", "2")])
+def test_c2_a_file_shared_in_order_passes_also_through_another_block(repo, second, third):
+    files = (["src/a.py"], ["src/b.py"], ["src/a.py"])
+    r = validate(repo, spec(block(1, files=files[0]), block(2, second, files=files[1]),
+                            block(3, third, files=files[2])))
+    assert r.returncode == 0 and row(r, "F-SPEC-19", "✅"), r.stdout[-1500:]
+
+
+def test_c2_two_blocks_that_only_share_a_dependency_still_run_at_once(repo):
+    r = validate(repo, spec(block(1), block(2, "1", files=["src/a.py"]),
+                            block(3, "1", files=["src/a.py"])))
+    said = row(r, "F-SPEC-19")
+    assert said and "Block 2" in said and "Block 3" in said, r.stdout[-1500:]
+
+
+@pytest.mark.parametrize("depends", [("none", "9"), ("2", "1"), ("none", None)])
+def test_c2_with_no_sound_order_the_rule_says_it_was_not_run(repo, depends):
+    r = validate(repo, spec(*(block(n, d, files=["src/a.py"]) for n, d in enumerate(depends, 1))))
+    rows = [ln for ln in r.stdout.splitlines() if "F-SPEC-19" in ln]
+    assert len(rows) == 1 and rows[0].strip().startswith("·") and "not run" in rows[0], rows
