@@ -265,9 +265,9 @@ def test_c4_a_part_without_its_time_is_noted_and_never_crashes_the_comparison(tm
 
 # ── C5: the mutations job keeps its shard count ─────────────────────────────
 
-# 2048: the longest list the kill-map plan still takes at main's floor of 8
-# faults a shard (#178), so the mutations count is asked of every list it plans.
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 1366, 2000, 2048)
+# 2816: the longest list the mutations job's 256 shards hold, so its count is
+# asked of every list the plan takes.
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 1366, 2000, 2200, 2816)
 
 
 def test_c5_the_mutations_count_is_the_old_formulas():

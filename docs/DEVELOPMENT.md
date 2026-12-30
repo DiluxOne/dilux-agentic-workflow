@@ -509,9 +509,9 @@ would start a second run of about 370 shards per merge. The queue still runs `ve
 `plugin-checks-ai.yml`. The organisation's runners are shared by every repository, and one run
 once held 363 shards at once while other repositories' jobs waited, so at most 50 `mutations`
 shards and 100 `kill-map` shards run at once (`strategy.max-parallel`; GitHub has no limit across
-the jobs of a run). No shard is dropped, so a run takes longer: about 2 h 20 min, against one to
-one and a half hours with no limit; 50 for the kill map too would take about four hours, for
-about 240 shards of 44 minutes. `tests/test_pre_pr.py` holds both numbers and the trigger, and
+the jobs of a run). No shard is dropped, so a run takes longer: about four hours for the kill map's
+150 or so shards of up to two hours, against about two with no limit; 50 for the kill map too would
+take about six. `tests/test_pre_pr.py` holds both numbers and the trigger, and
 `mutate.py` has a fault for each.
 
 **Closing or merging a pull request cancels its run of `mutations.yml`** (#205), queued or in
@@ -529,12 +529,17 @@ for the group.
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (60 of 90 for the kill map, whose limit went from 75 to 90 when the list reached the 1536 faults that 256 shards of six could hold, #207), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (120 of 180 for the kill map), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
 no re-sharding any more: add faults, and the count follows. A plan past GitHub's 256-job matrix is
-refused with the reason; raise the target time or split the job.
+refused with the reason; raise the target time or split the job. The kill map's 256 shards of twelve
+faults hold 3072; the `mutations` job's, of eleven, refuse the list first, past 2816. The kill map's
+limit was 75 minutes and then 90, and each time the list reached what 256 shards could hold (#207,
+#227). At 90, shards of seven faults, estimated at 56 minutes, took 73 to 87 in
+[run 52726883953](https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953), so
+the floor's two figures, 15 and 25 minutes, come from that run.
 
 **Each job has its own minutes a run** (#181). `mutations` asks tests/ first and stops at the
 first failing check: two minutes a run (`SUITE_RUN_MINUTES`). `kill-map` pays the whole suite for

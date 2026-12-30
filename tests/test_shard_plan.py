@@ -117,9 +117,9 @@ def mutate_module():
 
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-# 2048: the longest list the plan still takes, 256 kill-map shards of 8 faults
-# at the figure below.
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2048)
+# 2816: the longest list the plan takes, 256 mutations shards of 11 faults. The
+# kill map's own 256 shards, of 12, would hold 3072.
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2200, 2816)
 # The kill-map's minutes a run are measured (#181); the growth list asks the
 # plan with a fixed figure, so it tests the arithmetic and not the file's day.
 KILL_MAP_MINUTES = 4.0
@@ -227,6 +227,17 @@ def test_a_plan_past_the_matrix_limit_is_refused():
     with pytest.raises(SystemExit) as exc:
         mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
     assert "256" in str(exc.value)
+
+
+def test_227_c3_a_list_of_2200_faults_is_planned():
+    """#227: at 7 faults a shard the plan ended at 1792."""
+    mod = mutate_module()
+    try:
+        plan, refusal = mod.shard_plan(2200), ""
+    except SystemExit as exc:
+        plan, refusal = None, str(exc)
+    assert plan, "the plan refuses a list of 2200 faults: %s" % refusal
+    assert 1 <= plan["kill-map"] <= 256, plan
 
 
 def test_plan_shards_prints_what_github_output_reads():
