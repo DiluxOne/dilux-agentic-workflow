@@ -212,23 +212,24 @@ jobs:
     name: which checks can never fail? (shard ${{ matrix.shard }})
     needs: [anchors, plan]
     runs-on: ubuntu-latest
-    # 105. At 75, the mutations job's limit, a shard held six faults and the 256
-    # jobs GitHub starts held 1536, which the list reached (#207); at 90, seven
-    # and 1792, which it reached too (#212); now nine and 2304. It once sat
-    # at 45 and nobody did the
-    # arithmetic, because the suite asked the question of the mutations job and
-    # of no other. The plan sized a shard with the mutations job's two minutes a
-    # run until every shard reached 75 (#181): a kill-map fault pays the whole
-    # suite. `plan` now reads the measured minutes a fault, with the run they
-    # came from, in `scripts/kill_map_minutes.txt`, keeps a shard at or under
-    # two thirds of this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal
-    # to it by a test), and the ledger job measures the figure again from the
+    # 180. A shard's estimate, at most two thirds of it, holds twelve faults, so
+    # the 256 jobs GitHub starts hold 3072; the mutations job, eleven a shard,
+    # refuses the list first, past 2816. A lower limit cut shards that broke
+    # nothing and left the list almost no room to grow (#207, #227). It once sat
+    # at 45 and nobody did the arithmetic, because the suite asked the question
+    # of the mutations job and of no other. The plan sized a shard with the
+    # mutations job's two minutes a run until every shard reached its limit
+    # (#181): a kill-map fault pays the whole suite. `plan` now reads the
+    # measured minutes a fault, with the run they came from, in
+    # `scripts/kill_map_minutes.txt`, keeps a shard at or under two thirds of
+    # this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal to it by a
+    # test), and the ledger job measures the figure again from the
     # parts and names in its log every shard that took more (#181).
-    timeout-minutes: 105
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      # Shared runners, as in the mutations job (#192). 100, not 50: about 200
-      # shards of 55 minutes each would take about four hours at 50.
+      # Shared runners, as in the mutations job (#192). 100, not 50: about 150
+      # shards of up to two hours each would take about six hours at 50.
       max-parallel: 100
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.kill-map-shards) }}
