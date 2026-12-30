@@ -205,6 +205,13 @@ def test_c1_a_block_with_no_readable_line_fails_f_spec_11_naming_it(repo, value)
     assert receipts(repo) == [], "the prose section still stands for the line"
 
 
+def test_c1_two_lines_in_one_block_are_no_order(repo):
+    r = validate(repo, spec(block(1), block(2, line="Depends on: none\n**Depends on:** %s",
+                                            depends="1")))
+    said = row(r, "F-SPEC-11")
+    assert said and "Block 2" in said and "2 `Depends on:` lines" in said, r.stdout[-1500:]
+
+
 def test_c1_a_line_after_the_block_is_not_the_blocks(repo):
     r = validate(repo, spec(block(1, None), tail="\n## Notes\n\nDepends on: none\n"))
     assert row(r, "F-SPEC-11"), r.stdout[-1500:]

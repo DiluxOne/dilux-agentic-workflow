@@ -102,8 +102,9 @@ IMPLEMENT = HEAD % "implementer (daw-implementer)" + (
 CORRECT = ("This is a new attempt: the last one was not integrated. Read why in {file} first, and "
            "start from that.\n")
 REVIEW = (
-    "`git diff {base} HEAD` is the block as it was implemented, and {report} is its implementer's "
-    "report. Change no file: whatever you change is discarded.\n"
+    "`git diff {base} HEAD` is what this attempt at the block changed (what an earlier one had "
+    "integrated is in the tree), and {report} is its implementer's report. Change no file: "
+    "whatever you change is discarded.\n"
     "%s"
     "End your answer with one line, your verdict, exactly in this form:\n"
     "%s: PASS — <why, in one line>\n"
@@ -111,7 +112,7 @@ REVIEW = (
     "%s: FAIL — <what has to change, in one line>\n")
 VERIFY = HEAD % "module verifier (daw-module-verifier)" + REVIEW % (
     "Does the block meet its spec, no more and no less, with every Required test there and "
-    "testing what it says? The report must name each test's failure before the code: with no "
+    "testing what it says? Run those tests: one that fails is a FAIL. The report must name each test's failure before the code: with no "
     "such evidence, or evidence that does not match the tests, it is a FAIL.\n",
     "verifier", "verifier")
 ARCH = HEAD % "architecture auditor (daw-arch-auditor)" + REVIEW % (
@@ -217,7 +218,8 @@ class _Blocks:
     def __init__(self, root, wt, ticket, tool, session, env, blocks, should_stop, poll, say):
         self.root, self.wt, self.ticket = root, wt, ticket
         self.tool, self.session, self.env = tool, session, env
-        self.should_stop, self.poll, self.say = should_stop, poll, say
+        self.should_stop, self.poll = should_stop, poll
+        self.say = lambda line: say(daw_worker.redact(line, env)[0])
         self.blocks = {b["number"]: b for b in blocks}
         self.order = sorted(self.blocks)
         self.most = limit(wt)
@@ -303,8 +305,12 @@ class _Blocks:
         if not os.path.isfile(path):
             return None
         rel = "%s/%s" % (daw_state.WORK, os.path.basename(path))
-        os.makedirs(os.path.join(self.trees[n], daw_state.WORK), exist_ok=True)
-        shutil.copyfile(path, os.path.join(self.trees[n], rel))
+        folder, there = (os.path.join(self.trees[n], p) for p in (daw_state.WORK, rel))
+        for place in (folder, there):     # never through a link a run left there
+            if os.path.islink(place):
+                os.unlink(place)
+        os.makedirs(folder, exist_ok=True)
+        shutil.copyfile(path, there)
         return rel
 
     def _prompt(self, job, text, **more):
@@ -538,14 +544,15 @@ class _Blocks:
                 pass
 
     def _lost(self):
-        return bool(getattr(self.should_stop, "seen", {}).get("why") == "lost")
+        return self.should_stop.seen.get("why") == "lost"
 
     def _stopped(self):
         self._finish()
         if self._lost():
             return "lost", self.halt
-        daw_run._park(self.wt, self.ticket, "stopped", self.halt, self.env)
-        return "stopped", self.halt
+        if self.should_stop.seen.get("why") == "stopped":     # the stop file, not a signal
+            daw_run._park(self.wt, self.ticket, "stopped", self.halt, self.env)
+        return "stopped", self.halt + "; started again, it goes on from what is integrated."
 
     def _drain(self):
         while True:
@@ -951,7 +958,10 @@ def for_session(root, ticket, session, tool=None, env=None, poll=2, say=None):
     except daw_run.Refused as why:
         raise Refused(str(why))
     env.setdefault(daw_run.RUN_BY, daw_receipt.author(root))
-    watch = daw_run.stopper(root, root, ticket, session, "the blocks")
+    # A ticket nobody took (a repository with no origin, say) cannot be lost.
+    nobody = daw_lease.owner_on_origin(root, ticket) is None
+    watch = daw_run.stopper(root, root, ticket, session, "the blocks", float("inf") if nobody
+                            else daw_run.OWNER_EVERY_SECONDS)
     asked = {}
 
     def should_stop():

@@ -257,14 +257,16 @@ def test_c3_code_works_as_today_with_one_at_once_or_a_spec_with_no_order(tmp_pat
 def test_a_failed_review_corrects_in_the_same_worktree_with_what_it_said(tmp_path, env):
     p = Project(tmp_path, spec(b1=(["src/a.py", "src/b.py"], "none")), {"1": {
         "attempts": [{"write": {"src/a.py": "A = 1\n"}}, {"write": {"src/b.py": "B = 2\n"}}],
-        "verifier": ["reading it\nverifier: FAIL — src/b.py is missing", "verifier: PASS — both"]}})
+        "verifier": ["reading it\nverifier: FAIL — src/b.py is missing", "verifier: PASS — both"],
+        "write": {"src/a.py": "A = 'the reviewer wrote this'\n"}}})
     r = p.run()
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(p.starts()) == 2 and len(p.starts("arch")) == 1
     assert p.starts()[0]["feedback"] is None
     assert "src/b.py is missing" in p.starts()[1]["feedback"]
     assert len(p.rounds(1)) == 1 and "verifier: FAIL" in p.rounds(1)[0]["detail"]
-    # What the first attempt wrote is still there, and both are one commit.
+    # What the first attempt wrote is still there, and what its reviewer wrote
+    # is not; both attempts are one commit.
     assert (p.on_branch("src/a.py"), p.on_branch("src/b.py")) == ("A = 1", "B = 2")
     assert len(p.subjects()) == 1
 
@@ -294,7 +296,7 @@ def test_a_file_the_block_does_not_list_fails_the_attempt_and_never_lands(tmp_pa
 
 def test_the_review_limit_parks_and_the_blocks_at_work_finish_and_are_recorded(tmp_path, env):
     p = Project(tmp_path, spec(**THREE), {
-        "1": dict(writes(a="A = 1\n"), verifier=["verifier: FAIL — no"]),
+        "1": dict(writes(a="A = 1\n"), verifier=["verifier: FAIL — no"] * 2 + ["verifier: PASS"]),
         "2": held(b="B = 1\n"), "3": writes(c="C = 1\n")}, config="limits:\n  review-rounds: 2\n")
     proc = p.start()
     p.wait(proc, lambda: state(p.repo).get("parked"), "the park")
@@ -322,13 +324,13 @@ def test_the_ladder_climbs_for_the_block_that_failed_and_no_other(tmp_path, env)
     (env / ".daw" / "config.yml").write_text(
         "version: 2\nmodels:\n  sizes:\n    claude:\n      small: haiku\n      medium: sonnet\n")
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none"), b2=(["src/b.py"], "none")), {
-        "1": dict(writes(a="A = 1\n"), arch=["arch: FAIL — a layer is skipped", "arch: PASS — ok"]),
-        "2": writes(b="B = 1\n")}, config="models:\n  roles:\n    implement:\n      size: small\n"
+        "2": dict(writes(b="B = 1\n"), arch=["arch: FAIL — a layer is skipped", "arch: PASS — ok"]),
+        "1": writes(a="A = 1\n")}, config="models:\n  roles:\n    implement:\n      size: small\n"
                 "      escalate: [medium]\n      after: 1\n")
     r = p.run()
     assert r.returncode == 0, r.stdout + r.stderr
     models = [(s["block"], s["argv"][s["argv"].index("--model") + 1]) for s in p.starts()]
-    assert sorted(models) == [("1", "haiku"), ("1", "sonnet"), ("2", "haiku")], models
+    assert sorted(models) == [("1", "haiku"), ("2", "haiku"), ("2", "sonnet")], models
     # The reviews have no size here, so they keep the tool's own model.
     assert all("--model" not in s["argv"] for s in p.starts("verifier") + p.starts("arch"))
 
@@ -570,6 +572,18 @@ def test_a_session_whose_command_is_ended_stops_its_blocks(tmp_path, env):
     assert proc.returncode == 1, out + err
     pids = [int(l.split()[1]) for l in (tmp_path / "log" / "pids").read_text().splitlines()]
     assert pids and not any(alive(pid) for pid in pids), "the block's run is still there"
+    assert state(p.repo).get("parked") is None, "a command's time limit parked the ticket"
+    p.go(1)
+    r = p.run("blocks", TICKET, "--session", "s-1")
+    assert r.returncode == 0 and p.integrated() == [1], r.stdout + r.stderr
+
+
+def test_a_repository_with_no_origin_runs_its_blocks_too(tmp_path, env):
+    p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": writes(a="A = 1\n")})
+    git(p.repo, "remote", "remove", "origin")
+    r = p.run("blocks", TICKET, "--session", "s-1")
+    assert r.returncode == 0 and p.integrated() == [1], r.stdout + r.stderr
+    assert git(p.repo, "show", "HEAD:src/a.py") == "A = 1"
 
 
 def test_the_prompts_are_fixed_and_name_only_numbers_and_paths(tmp_path, env):

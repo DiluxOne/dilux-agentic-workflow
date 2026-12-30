@@ -3,3 +3,5 @@
 checks source-integrity +2
 # tests/test_parallel_blocks.py took a part of tests/ past a shard's six minutes: tests/ runs in six parts, tests-6 is one more.
 checks tests-6 +1
+# One fault for each rule of the spec's order, of the setting, of a block's scope and of the scheduler (tests/test_spec_blocks.py, tests/test_block_scope.py, tests/test_parallel_blocks.py, tests/test_daw_config_levels.py; listed in tests/test_mutation_coverage.py, RULES_118).
+mutations +36

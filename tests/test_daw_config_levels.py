@@ -713,3 +713,30 @@ def test_every_refusal_has_its_fault_in_mutate():
             "no fault in scripts/mutate.py takes away %r (label with %r)" % (message, label)
     sites = len(re.findall(r"raise Invalid\(|\brefuse\(\"", source))
     assert len(labels) >= len(REFUSALS) >= 45, (len(labels), len(REFUSALS), sites)
+
+
+# ── #118: `parallel.blocks` is the organization's and the person's ───────────
+
+def blocks_of(org=None, project=None, user=None):
+    """`parallel.blocks` as the bundled schema resolves it, from the levels given."""
+    texts = [(level, "%s's file" % level, "version: 2\nparallel:\n  blocks: %d\n" % value)
+             for level, value in (("organization", org), ("repository", project), ("user", user))
+             if value is not None]
+    effective, origin = daw_config.resolve(
+        [(level, label, daw_config.parse(text)) for level, label, text in texts])
+    return effective["parallel"]["blocks"], origin["parallel.blocks"]
+
+
+def test_118_a_person_raises_their_own_and_never_past_the_organization():
+    got = blocks_of
+    assert got(org=1)[0] == 1 and got(user=4) == (4, "user")
+    assert got(org=3, user=2) == (2, "user") and got(org=3) == (3, "organization")
+    with pytest.raises(daw_config.Invalid) as why:
+        got(org=2, user=3)
+    assert "parallel.blocks" in str(why.value) and "lower" in str(why.value), why.value
+
+
+def test_118_a_repository_cannot_set_how_many_blocks_run_at_once():
+    with pytest.raises(daw_config.Invalid) as why:
+        blocks_of(org=3, project=1)
+    assert "parallel" in str(why.value) and "repository" in str(why.value), why.value
