@@ -418,6 +418,8 @@ def test_v7_that_cannot_run_is_no_verdict_and_never_a_pass(closed, monkeypatch):
     import daw_specs
     import daw_verify
 
+    assert hasattr(daw_specs, "verify_findings"), "daw_specs.verify_findings is missing"
+
     def broken(*_):
         raise RuntimeError("anything")
     monkeypatch.setattr(daw_specs, "verify_findings", broken)

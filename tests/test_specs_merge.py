@@ -1009,6 +1009,7 @@ LEDGER = "openspec/specs/ledger/spec.md"
 def v7(repo, ticket=TWO):
     """V7's rows, and that asking wrote nothing, git's index included."""
     mod = specs()
+    assert hasattr(mod, "verify_findings"), "daw_specs.verify_findings is missing"
     state = mod.carried(json.loads((repo / (folder(ticket) + "state.json")).read_text("utf-8")))
     was, index = everything(repo), (repo / ".git" / "index").read_bytes()
     rows = mod.verify_findings(str(repo), ticket, state)
