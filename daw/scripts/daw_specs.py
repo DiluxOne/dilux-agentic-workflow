@@ -1314,7 +1314,9 @@ def verify_findings(root, ticket, state):
             rows.append((PASS, ticket, "left open by older tickets, and in no description: %s. "
                          "`openspec archive` is still their step" % ", ".join(left)))
     except SpecsRefused as why:
-        fail(_place_at_fault(root, ticket), _said(why))
+        subject = _place_at_fault(root, ticket)
+        if subject not in [row[1] for row in rows]:      # said already, of the same receipt
+            fail(subject, _said(why))
     except (SpecsUnknown, OSError) as why:
         rows.append((NO_VERDICT, ticket, str(why)))
     return [(verdict, _one_line(subject), _one_line(reason)) for verdict, subject, reason in rows]
@@ -1339,8 +1341,8 @@ def _judge(root, ticket, state, fail):
     receipt = _rel(root, _receipt_path(root, ticket))
     change = _change_named(root, ticket)
     body = _receipt_body(root, ticket)
-    if body is None and (state["phase"] == "CLOSEOUT" or (
-            _last_entry(state).get("from") == "CLOSEOUT" and daw_state.closed_in_state(root, ticket))):
+    at = state["phase"] if state["phase"] != daw_state.IDLE else _last_entry(state).get("from")
+    if body is None and at == "CLOSEOUT":
         fail(receipt, "missing: the change of ticket %s is applied on the way into CLOSEOUT, which "
              "writes it, and nothing says that ran. Restore it from the ticket's commits" % ticket)
         return None
@@ -1487,7 +1489,7 @@ def _not_recomputed(root, ticket, parsed, body, base):
         seen = _witnessed(root, other) if other else []
         return bool(own and seen) and seen[0] > own[-1]
     first = None
-    for without in ((), set(filter(younger, landed)), landed):
+    for without in [set()] + [names for names in (set(filter(younger, landed)), landed) if names]:
         try:
             rows = _rows(*_compute(root, ticket, parsed, body["base"], without)[:2])
             if rows == body["specs"]:

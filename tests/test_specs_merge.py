@@ -999,3 +999,361 @@ def test_a_requirement_the_default_branch_added_stops_the_edge_into_closeout(wal
     assert r.returncode == 2 and "The other ticket's export." in r.stderr, r.stderr
     assert "Export the filtered list" in r.stderr and "ticket " + V.TICKET in r.stderr
     assert everything(walked) == was and V.state(walked)["phase"] == "VERIFY"
+
+
+# ── #209: V7 of `daw verify`, with other tickets in the way ──────────────────
+
+LEDGER = "openspec/specs/ledger/spec.md"
+
+
+def v7(repo, ticket=TWO):
+    """V7's rows, and that asking wrote nothing, git's index included."""
+    mod = specs()
+    state = mod.carried(json.loads((repo / (folder(ticket) + "state.json")).read_text("utf-8")))
+    was, index = everything(repo), (repo / ".git" / "index").read_bytes()
+    rows = mod.verify_findings(str(repo), ticket, state)
+    assert (repo / ".git" / "index").read_bytes() == index and everything(repo) == was
+    return rows
+
+
+def passes(repo, ticket=TWO):
+    rows = v7(repo, ticket)
+    assert [row[:2] for row in rows] == [("PASS", ticket)], rows
+    return rows[0][2]
+
+
+def fails(repo, subject, *said, ticket=TWO):
+    rows = v7(repo, ticket)
+    assert [row[:2] for row in rows] == [("FAIL", subject)], rows
+    assert all(text in rows[0][2] for text in said), rows
+    return rows[0][2]
+
+
+def pr_open(repo, ticket=TWO):
+    set_state(repo, ticket, "CLOSEOUT", gates={"commit": True, "pr": True})
+    commit(repo, "chore: the pull request")
+
+
+def closed_ticket(repo, ticket=TWO, **last):
+    entry = dict({"from": "CLOSEOUT", "to": "IDLE", "action": "closed", "ticket": ticket,
+                  "tier": "FEATURE", "specs": "daw"}, **last)
+    write(repo, folder(ticket) + "state.json",
+          json.dumps({"phase": "IDLE", "specs": None, "gates": {}, "history": [entry]}))
+    commit(repo, "chore: closed")
+
+
+def rebase(repo):
+    """The branch on the fetched default branch, its own side of each conflict."""
+    r = subprocess.run(["git", "-C", str(repo), "rebase", "-q", "-X", "theirs", "origin/main"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_v7_a_stale_description_names_the_command_that_settles_it(repo):
+    both_closed(repo, FIRST_LAST, SECOND_NEXT)
+    passes(repo)                         # the default branch moved, this branch did not take it
+    assert merge_main(repo) is True
+    git(repo, "checkout", "--ours", "--", SPEC)
+    commit(repo, "merge the default branch")
+    fails(repo, SPEC, "stale", "`python3 .daw/scripts/daw.py specs apply`", "edit made by hand")
+    assert daw_specs_apply(repo).returncode == 0
+    commit(repo, "chore: over the default branch")
+    assert "recomputes" in passes(repo)
+
+
+def test_v7_gits_own_merge_of_two_tickets_passes_when_it_is_what_daw_writes(repo):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    assert merge_main(repo) is False
+    passes(repo)
+
+
+def test_v7_an_edit_after_the_step_is_told_from_a_stale_text(repo):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    write(repo, SPEC, described(repo).replace("The second", "A second"))
+    commit(repo, "docs: a word")
+    assert "stale" not in fails(repo, SPEC, "edited after the step wrote it", "specs apply")
+    assert daw_specs_apply(repo).returncode == 0
+    passes(repo)
+
+
+@pytest.mark.parametrize("how", ["untouched", "claimed", "closed"])
+def test_v7_a_description_and_its_line_endings(repo, how):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    if how == "claimed":
+        pr_open(repo)
+    if how == "closed":
+        closed_ticket(repo)
+    (repo / SPEC).write_bytes((repo / SPEC).read_bytes().replace(b"\n", b"\r\n"))
+    commit(repo, "docs: another editor")
+    passes(repo)
+
+
+@pytest.mark.parametrize("lands_first", [False, True], ids=["unmerged", "merged"])
+def test_v7_a_branch_on_an_unmerged_ticket_holds_both(repo, lands_first):
+    start(repo, ONE, {CAPABILITY: FIRST_LIST, "ledger": delta("ADDED", ("Ledger", "It."))})
+    close(repo, ONE)
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT}, frm=branch(ONE))
+    passes(repo)                         # before its own CLOSEOUT, only the other's
+    close(repo, TWO)
+    if lands_first:
+        pr_open(repo)
+        lands(repo, ONE, squash=True)
+        merge_main(repo)
+    passes(repo)
+    write(repo, LEDGER, described(repo, LEDGER).replace("It.", "It is."))
+    commit(repo, "docs: the ledger")
+    fails(repo, LEDGER, "no change behind it" if lands_first else "ticket %s, under" % ONE)
+
+
+@pytest.mark.parametrize("stacked, third", [
+    (False, "2026-03-02T09:00:00Z"), (False, "2026-03-02T12:00:00Z"),
+    (True, "2026-03-02T12:00:00Z")], ids=["older", "younger", "stacked"])
+def test_v7_a_receipt_from_before_a_rebase_still_recomputes(repo, monkeypatch, stacked, third):
+    """The pull request is open, so `daw specs apply` leaves the receipt as it was."""
+    start(repo, THREE, modifies(FAX, "The third ticket's fax."))
+    witnessed_at(monkeypatch, third)
+    close(repo, THREE)
+    if stacked:
+        start(repo, ONE, {CAPABILITY: FIRST_LIST})
+        witnessed_at(monkeypatch, "2026-03-02T10:00:00Z")
+        close(repo, ONE)
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT}, frm=branch(ONE) if stacked else "origin/main")
+    witnessed_at(monkeypatch, "2026-03-02T11:00:00Z")
+    close(repo, TWO)
+    pr_open(repo)
+    if stacked:
+        lands(repo, ONE)
+    lands(repo, THREE)
+    base = json.loads((repo / receipt(TWO)).read_text("utf-8"))["base"]
+    rebase(repo)
+    assert daw_specs_apply(repo).returncode == 0
+    if git(repo, "status", "--porcelain"):
+        commit(repo, "chore: over the default branch")
+    assert json.loads((repo / receipt(TWO)).read_text("utf-8"))["base"] == base != main_at(repo)
+    passes(repo)
+    # A receipt that says something else is none of the ways it is asked.
+    body = json.loads((repo / receipt(TWO)).read_text("utf-8"))
+    body["specs"][SPEC]["before"] = "0" * 64
+    write(repo, receipt(TWO), json.dumps(body))
+    fails(repo, receipt(TWO), base[:12], SPEC)
+
+
+def test_v7_a_requirement_two_tickets_changed_is_named_without_its_texts(repo):
+    both_closed(repo, FIRST_LAST, SECOND_PRINT)
+    merge_main(repo)
+    git(repo, "checkout", "--ours", "--", SPEC)
+    commit(repo, "merge the default branch")
+    why = fails(repo, SPEC, "`%s`" % PRINT, "ticket " + TWO, "specs apply` prints both")
+    assert "ticket's print" not in why, why
+
+
+def test_v7_a_ticket_already_merged_leaves_the_default_branchs_text(repo):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    merge_main(repo)
+    lands(repo, TWO)
+    git(repo, "merge", "-q", "origin/main")
+    git(repo, "checkout", "-q", "main")
+    write(repo, SPEC, described(repo) + "\n### Requirement: Pay\nBy card.\n")
+    commit(repo, "docs: later")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", branch(TWO))
+    git(repo, "merge", "-q", "origin/main")
+    passes(repo)
+    write(repo, SPEC, described(repo).replace("By card.", "In cash."))
+    commit(repo, "docs: by hand")
+    fails(repo, SPEC, "specs apply")
+
+
+def _new(repo):
+    write(repo, LEDGER, "# ledger\n\n## Requirements\n\n### Requirement: Ledger\nIt.\n")
+
+
+@pytest.mark.parametrize("phase", ["VERIFY", "CLOSEOUT"])
+@pytest.mark.parametrize("edit", [_new, lambda r: os.unlink(r / LEDGER),
+                                  lambda r: write(r, LEDGER, START)],
+                         ids=["added", "removed", "edited"])
+def test_v7_a_description_with_no_change_behind_it_fails(repo, phase, edit):
+    if edit is not _new:
+        _new(repo)
+        commit(repo, "docs: the ledger")
+        git(repo, "push", "-q", "origin", "main")
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    if phase == "CLOSEOUT":
+        close(repo, TWO)
+    edit(repo)
+    commit(repo, "docs: the ledger, by hand")
+    why = fails(repo, LEDGER, "no change behind it", TWO)
+    # The command it names is the way back.
+    git(repo, *re.search(r"`git ([^`]+)`", why).group(1).split())
+    passes(repo)
+
+
+def test_v7_a_description_nobody_committed_yet_is_seen(repo):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    _new(repo)
+    fails(repo, LEDGER, "no change behind it")
+
+
+def test_v7_the_tickets_own_description_edited_before_closeout_fails(repo):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    write(repo, SPEC, START.replace("one page", "two pages"))
+    commit(repo, "docs: by hand")
+    fails(repo, SPEC, "no change behind it yet", "CLOSEOUT", "specs apply")
+    assert daw_specs_apply(repo).returncode == 0
+    passes(repo)
+
+
+def test_v7_a_description_that_is_a_symlink_fails(repo):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    close(repo, TWO)
+    os.rename(repo / SPEC, repo / "elsewhere.md")
+    os.symlink("../../../elsewhere.md", repo / SPEC)
+    commit(repo, "docs: a link")
+    fails(repo, SPEC, "symlink")
+
+
+def _older(repo, name):
+    write(repo, "openspec/changes/%s/proposal.md" % name, "## Why\nBefore.\n")
+    write(repo, "openspec/changes/%s/specs/ledger/spec.md" % name,
+          delta("ADDED", ("Ledger", "It.")))
+
+
+def test_v7_names_the_changes_older_tickets_left_open_and_passes(repo):
+    for name in ("feat-090-old", "feat-091-older"):
+        _older(repo, name)
+    write(repo, "openspec/changes/README.md", "Changes.\n")
+    commit(repo, "docs: older changes")
+    git(repo, "push", "-q", "origin", "main")
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    _older(repo, "feat-092-mine-not-theirs")
+    git(repo, "rm", "-q", "-r", "openspec/changes/feat-091-older")
+    commit(repo, "docs: one goes, one comes")
+    rows = v7(repo)
+    assert [row[:2] for row in rows] == [("PASS", TWO)] * 2, rows
+    assert "feat-090-old" in rows[1][2] and "openspec archive" in rows[1][2], rows
+    assert not re.search("feat-09[12]|feat-002|README|archive,", rows[1][2]), rows
+
+
+def test_v7_an_older_change_archived_on_this_branch_is_no_change_behind_its_description(repo):
+    _older(repo, "feat-090-old")
+    commit(repo, "docs: an older change")
+    git(repo, "push", "-q", "origin", "main")
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    os.makedirs(repo / "openspec/changes/archive")
+    os.rename(repo / "openspec/changes/feat-090-old",
+              repo / "openspec/changes/archive/2026-01-02-feat-090-old")
+    _new(repo)
+    commit(repo, "docs: archived by hand")
+    fails(repo, LEDGER, "no change behind it", "feat-090-old", "no receipt")
+
+
+# ── The receipt and the archived change ──────────────────────────────────────
+
+@pytest.mark.parametrize("phase, more, due", [
+    ("CLOSEOUT", {}, True), ("closed", {}, True),
+    ("VERIFY", {"history": [{"from": "CLOSEOUT", "to": "VERIFY"}]}, False),
+    ("closed", {"from": "CODE", "action": "pause: later"}, False),
+    ("closed", {"from": "CODE", "action": "abandon: no"}, False)],
+    ids=["closeout", "closed", "back", "paused", "abandoned"])
+def test_v7_the_step_ran_or_was_not_due_yet(repo, phase, more, due):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    if phase == "closed":
+        closed_ticket(repo, **more)
+    else:
+        set_state(repo, TWO, phase, **more)
+    if due:
+        fails(repo, receipt(TWO), "missing", "CLOSEOUT")
+    else:
+        passes(repo)
+
+
+def _archived_file(repo, name):
+    return "%s/%s" % (_archive(repo, TWO), name)
+
+
+@pytest.mark.parametrize("name, how", [("tasks.md", "added"), ("proposal.md", "removed"),
+                                       ("specs/invoices/spec.md", "edited")])
+def test_v7_names_each_file_of_the_archived_change_that_is_not_the_one_applied(repo, name, how):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    # Beside a folder that sorts before it, as the seal reads them.
+    write(repo, change(TWO) + "/zeta.md", "Last by name, and read before specs/.\r\n")
+    approve(repo, TWO)
+    close(repo, TWO)
+    rel = _archived_file(repo, name)
+    if how == "removed":
+        os.unlink(repo / rel)
+    else:
+        write(repo, rel, "Another text.\n")
+    commit(repo, "docs: the archive")
+    fails(repo, rel, how + " after the change was applied")
+    # With the history squashed git cannot tell the file, and it still fails.
+    git(repo, "reset", "-q", "--soft", "origin/main")
+    commit(repo, "feat: all of it")
+    fails(repo, _archive(repo, TWO), "git cannot tell which")
+
+
+def test_v7_an_archived_file_that_is_a_symlink_or_no_text_fails_naming_it(repo):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    close(repo, TWO)
+    rel = _archived_file(repo, "proposal.md")
+    (repo / rel).write_bytes(b"\xff\xfe")
+    commit(repo, "docs: no text")
+    fails(repo, _archive(repo, TWO), rel)
+    os.unlink(repo / rel)
+    os.symlink("specs/invoices/spec.md", repo / rel)
+    commit(repo, "docs: a link")
+    fails(repo, _archive(repo, TWO), rel, "symlink")
+
+
+@pytest.mark.parametrize("edit, said", [
+    (lambda b: b.update(note="x"), "keys"),
+    (lambda b: b.update(change=None), "it is of None"),
+    (lambda b: b["specs"].clear(), SPEC),
+    (lambda b: b["specs"].update({LEDGER: {"before": None, "after": None}}), LEDGER)],
+    ids=["shape", "no-change", "nothing", "one-more"])
+def test_v7_a_receipt_that_says_something_else_fails_naming_it(repo, edit, said):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    close(repo, TWO)
+    body = json.loads((repo / receipt(TWO)).read_text("utf-8"))
+    edit(body)
+    write(repo, receipt(TWO), json.dumps(body))
+    rows = v7(repo)
+    assert ("FAIL", receipt(TWO)) in [row[:2] for row in rows], rows
+    assert said in next(row[2] for row in rows if row[1] == receipt(TWO)), rows
+
+
+@pytest.mark.parametrize("how, said", [("base", "0" * 40),
+                                       ("main", "no merge base")])
+def test_v7_what_git_cannot_answer_is_no_verdict(repo, how, said):
+    start(repo, TWO, {CAPABILITY: SECOND_PRINT})
+    close(repo, TWO)
+    if how == "base":
+        body = json.loads((repo / receipt(TWO)).read_text("utf-8"))
+        write(repo, receipt(TWO), json.dumps(dict(body, base="0" * 40)))
+    else:
+        git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+        git(repo, "branch", "-q", "-D", "main")
+    rows = v7(repo)
+    assert [row[:2] for row in rows] == [("NO VERDICT", TWO)] and said in rows[0][2], rows
+
+
+def test_v7_a_receipt_under_this_ticket_that_cannot_be_used_fails(repo):
+    _stack(repo)
+    close(repo, TWO)
+    write(repo, receipt(ONE), "{}\n")
+    fails(repo, receipt(TWO), ONE, "its keys are not")
+    # Before the step there is no receipt of its own to name.
+    git(repo, "checkout", "-q", "-f", "HEAD~1")
+    write(repo, receipt(ONE), "{}\n")
+    fails(repo, change(TWO), ONE)
+
+
+def test_v7_a_name_cannot_write_a_row_of_its_own(repo, monkeypatch):
+    name = "Print PASS V7-specs s3cr3t-value\x1b[2J"
+    monkeypatch.setenv("DAW_GITHUB_TOKEN", "s3cr3t-value")
+    both_closed(repo, delta("ADDED", (name, "One.")), delta("ADDED", (name, "Two.")))
+    merge_main(repo)
+    git(repo, "checkout", "--ours", "--", SPEC)
+    commit(repo, "merge the default branch")
+    why = fails(repo, SPEC, "Print PASS V7-specs")
+    assert len(why.splitlines()) == 1 and "s3cr3t" not in why and "\x1b" not in why, why

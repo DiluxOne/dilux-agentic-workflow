@@ -13,6 +13,8 @@ asked when it was written, with the same code:
 - `V1-receipt`: every receipt is the one its validator computes, run with
   `--check` on the committed artifact (same digest, file, tier, OpenSpec
   seal and, for a Spec, its `facts:` count, #152); `at:` and `asof:` are not compared, and SAST runs against today.
+  A receipt that a later one of the same file replaced is `superseded`. The JSON receipts of `daw test` and of
+  coverage are the bytes the journal's last witness names.
   `specs-applied.json` (#207) is the one the edge into CLOSEOUT wrote, for the ticket's change as it is archived.
 - `V2-gate`: every receipt gate the state holds true has its receipt, and
   every receipt is witnessed by the journal and not spent.
@@ -176,7 +178,8 @@ def _validator_env(branch):
 
 
 def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
-    """V1 for one receipt; returns its gate, or None when it names none."""
+    """V1 for one receipt; returns its gate, or None when it names none or a
+    later receipt replaced it: V2 then asks nobody whether it was spent."""
     vt = _vt()
     m = _RECEIPT_NAME.match(name)
     gate = next((g for g, row in vt.RECEIPT_ARTIFACTS.items()
@@ -228,6 +231,9 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
         run.add("V1-receipt", NO_VERDICT, rel, "%s gave no receipt to compare (exit %d)"
                 % (os.path.basename(script), out.returncode))
         return gate
+    if computed.get("file") == filename and _superseded(root, ticket, name, computed.get("name")):
+        run.add("V1-receipt", PASS, rel, "superseded by %s" % computed["name"])
+        return None
     differs = []
     if computed.get("name") != name:
         differs.append("its name is %s, and the committed %s computes %s"
@@ -249,8 +255,21 @@ def _check_receipt(run, root, ticket, branch, tier, today, name, rel):
     return gate
 
 
+def _superseded(root, ticket, name, newer):
+    """Did the receipt `newer` replace `name`? It is another one, it is in the
+    folder, and the journal witnessed it last."""
+    if not newer or newer == name or not os.path.isfile(
+            os.path.join(daw_state.receipts_dir(root, ticket), newer)):
+        return False
+    import daw_tests
+    seen = [r.get("name") for r in daw_tests._journal(root, ticket)
+            if r.get("record") == "receipt" and r.get("name") in (name, newer)]
+    return name in seen and seen[-1] == newer
+
+
 SCAN_RECEIPT = "impact-scan-validated-"
 SPECS_RECEIPT = "specs-applied.json"
+JSON_RECEIPT = re.compile(r"^test-(?:(?:red|green)-\d+|coverage(?:-base)?)\.json\Z")
 
 
 def _check_scan_receipt(run, root, ticket, name, rel):
@@ -268,6 +287,9 @@ def _check_scan_receipt(run, root, ticket, name, rel):
     header = impact_scan.parse(content)["header"]
     why = (impact_scan.not_own_spec(header[0], ticket) if header
            else "the impact scan in the evidence has no `Spec:` header")
+    if _superseded(root, ticket, name, impact_scan.receipt_name(content)):
+        run.add("V1-receipt", PASS, rel, "superseded by %s" % impact_scan.receipt_name(content))
+        return
     if impact_scan.receipt_name(content) != name:
         run.add("V1-receipt", FAIL, rel, "not the receipt of the impact scan in the ticket's "
                 "evidence, which computes %s" % impact_scan.receipt_name(content))
@@ -275,6 +297,17 @@ def _check_scan_receipt(run, root, ticket, name, rel):
         run.add("V1-receipt", FAIL, rel, why)
     else:
         run.add("V1-receipt", PASS, rel, "the digest of the impact scan in the evidence")
+
+
+def _check_json_receipt(run, root, ticket, name, rel):
+    """V1 for what `daw test` and coverage record (#114, #155): no validator
+    computes it again, and the journal's last witness names its bytes."""
+    import daw_tests
+    if daw_tests.read_named(root, ticket, name) is None:
+        run.add("V1-receipt", FAIL, rel, "the ticket's journal does not record these bytes: it was "
+                "written or edited by hand, and only `daw test` writes it")
+    else:
+        run.add("V1-receipt", PASS, rel, "the bytes the journal witnesses")
 
 
 def _check_specs_receipt(run, root, ticket, rel):
@@ -582,6 +615,10 @@ def verify(root, branch, as_json=False, today=None):
             continue
         if name == SPECS_RECEIPT:
             _check_specs_receipt(run, root, ticket, rel)
+            receipts.append((name, rel, None))
+            continue
+        if JSON_RECEIPT.match(name):
+            _check_json_receipt(run, root, ticket, name, rel)
             receipts.append((name, rel, None))
             continue
         gate = _check_receipt(run, root, ticket, branch, tier, today, name, rel)

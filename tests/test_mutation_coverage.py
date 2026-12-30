@@ -185,6 +185,47 @@ SPECS_RULES_208 = (
     "daw specs apply does not wait for a transition to end",
 )
 
+# The rules of #209 (daw verify recomputes the descriptions): each has its fault.
+SPECS_RULES_209 = (
+    "the step's receipt may be missing at CLOSEOUT",
+    "closing the ticket lets its receipt go",
+    "a receipt of any shape is recomputed",
+    "a receipt of another change is recomputed",
+    "an archived change edited after it was applied is recomputed",
+    "the edited file of an archived change is not named",
+    "a commit's files are sealed in another order than the disk's",
+    "a receipt that does not recompute at its own base passes",
+    "a rebase makes an honest receipt a forged one",
+    "a rebase takes the ticket under this one out of its receipt",
+    "a description that is not what the changes make passes",
+    "a description no change touches may be edited",
+    "a description nobody committed yet is not seen",
+    "before CLOSEOUT the ticket's change is expected in the descriptions",
+    "a ticket already merged is applied once more over the default branch",
+    "a stale description does not name daw specs apply as its way out",
+    "a requirement two tickets changed passes",
+    "a row carries the texts of the requirements in conflict",
+    "an older change archived by hand is behind its description",
+    "a description that is a symlink passes",
+    "the ticket under this one is not named over its description",
+    "a refusal that names no file passes",
+    "what git cannot answer passes V7",
+    "a requirement's name writes a row of its own",
+    "the changes older tickets left open are not named",
+    "a change the branch closed is named as left open",
+    "daw verify does not ask V7",
+    "closing the ticket switches V7 off",
+    "a ticket with no `specs` is asked V7",
+    "a V7 that cannot run passes",
+    "a receipt a newer one replaced fails V1",
+    "a receipt is superseded by one that is not there",
+    "a receipt is superseded by one the journal witnessed before it",
+    "a superseded receipt is asked whether it was spent",
+    "an impact scan's receipt a newer one replaced fails V1",
+    "the receipts of daw test are not ones a gate reads",
+    "a receipt of daw test the journal does not witness passes",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -207,6 +248,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #207 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in SPECS_RULES_208 if "#208: " + r not in listed]
     assert not missing, "rules of #208 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SPECS_RULES_209 if "#209: " + r not in listed]
+    assert not missing, "rules of #209 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():

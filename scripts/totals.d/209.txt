@@ -1,0 +1,3 @@
+# #209: `daw verify` recomputes the descriptions, the archived change and their receipt (V7-specs), and V1 takes a replaced receipt and those of `daw test`.
+# One fault for each rule (tests/test_specs_verify.py, tests/test_specs_merge.py, tests/test_daw_verify.py; listed in tests/test_mutation_coverage.py, SPECS_RULES_209).
+mutations +37

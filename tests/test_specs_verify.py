@@ -365,3 +365,62 @@ def test_c2_one_edited_word_fails_naming_the_file(closed, name):
     assert "edited" in rows[0][2], rows
     if not name:
         assert "daw.py specs apply" in rows[0][2], rows
+
+
+def test_a_receipt_forged_with_its_journal_line_fails_v7_only(closed):
+    _edited(closed, lambda b: b["specs"][DESCRIPTION].update(after="0" * 64))
+    path = P.folder(closed) / "journal.jsonl"
+    kept = [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
+    for rec in kept:
+        if rec.get("name") == "specs-applied.json":
+            rec["sha256"] = hashlib.sha256((closed / RECEIPT).read_bytes()).hexdigest()
+    path.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
+    D.commit_all(closed, "chore: the receipt and its witness")
+    r, rows = v7(closed)
+    assert r.returncode == 1
+    assert [row[:2] for row in rows] == [("FAIL", RECEIPT)] and DESCRIPTION in rows[0][2], rows
+    assert not [c for c in json.loads(r.stdout)["checks"]
+                if c["rule"] == "V1-receipt" and c["verdict"] != "PASS"], r.stdout[-2500:]
+
+
+def test_removing_the_receipt_does_not_switch_v7_off(closed):
+    os.unlink(closed / RECEIPT)
+    D.commit_all(closed, "chore: no receipt")
+    r, rows = v7(closed)
+    assert r.returncode == 1 and [row[:2] for row in rows] == [("FAIL", RECEIPT)], rows
+
+
+@pytest.mark.parametrize("phase", ["CLOSEOUT", "IDLE"])
+def test_a_ticket_without_specs_gets_no_v7_row(closed, phase):
+    """One classified before #207: nothing of V7 is said of it, open or closed."""
+    held = dict(state(closed), specs=None, phase=phase)
+    for entry in held["history"]:
+        entry.pop("specs", None)
+    P.write(closed, "daw/tickets/%s/state.json" % TICKET, json.dumps(held))
+    reword(closed, DESCRIPTION, "SHALL", "MAY")
+    D.commit_all(closed, "chore: classified before")
+    assert v7(closed)[1] == []
+
+
+def test_closing_the_ticket_does_not_switch_v7_off(closed):
+    held = state(closed)
+    held.update(phase="IDLE", specs=None, tier=None, history=held["history"] + [
+        {"from": "CLOSEOUT", "to": "IDLE", "action": "closed", "ticket": TICKET,
+         "tier": "FEATURE", "specs": "daw"}])
+    P.write(closed, "daw/tickets/%s/state.json" % TICKET, json.dumps(held))
+    reword(closed, DESCRIPTION, "SHALL", "MAY")
+    D.commit_all(closed, "chore: closed")
+    assert [row[:2] for row in v7(closed)[1]] == [("FAIL", DESCRIPTION)]
+
+
+def test_v7_that_cannot_run_is_no_verdict_and_never_a_pass(closed, monkeypatch):
+    monkeypatch.syspath_prepend(SCRIPTS)
+    import daw_specs
+    import daw_verify
+
+    def broken(*_):
+        raise RuntimeError("anything")
+    monkeypatch.setattr(daw_specs, "verify_findings", broken)
+    run = daw_verify.Run(True)
+    daw_verify._check_specs(run, str(closed), TICKET, state(closed))
+    assert [(c["rule"], c["verdict"]) for c in run.checks] == [("V7-specs", "NO VERDICT")]
