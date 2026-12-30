@@ -399,6 +399,14 @@ def change_defined(root, change):
     return _sealed(out)
 
 
+def fix_defined(root, text, change):
+    """What the `define` receipt of a FIX's RCA hashes (#211): its text, and the
+    ticket's change (`change_defined`) when it has one, so approving the RCA
+    approves both and an edit to either drops it. `change` is None for a FIX
+    that leaves the descriptions as they are, whose RCA hashes as it always did."""
+    return text if change is None else text + change_defined(root, change)
+
+
 def records(journal):
     """Every record of a journal file, in order; a line that is not one is
     passed over, and a journal that cannot be read holds none."""

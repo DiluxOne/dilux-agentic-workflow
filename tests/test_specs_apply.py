@@ -427,8 +427,8 @@ def test_a_branch_with_no_default_branch_is_no_verdict(repo):
 
 @pytest.mark.parametrize("state", [
     dict(STATE, specs=None), {k: v for k, v in STATE.items() if k != "specs"},
-    dict(STATE, tier="FIX"), dict(STATE, tier="QUICK-FIX")])
-def test_the_step_is_only_a_features_with_specs_daw(repo, state):
+    dict(STATE, tier="FIX", specs=None), dict(STATE, tier="QUICK-FIX", specs=None)])
+def test_the_step_is_only_of_a_ticket_with_specs_daw(repo, state):
     was = all_of(repo)
     for name in ("run_step", "revert_step"):
         undo = getattr(specs(), name)(str(repo), TICKET, state)

@@ -54,6 +54,12 @@ _KEYWORD = re.compile(r"^\**[ \t]*(WHEN|THEN|AND|IF|WHILE|WHERE)[ \t]*\**[ \t]*[
 # `_TEST_MARK` is a bullet that means to be one; `_TEST` is one.
 _TEST_MARK = re.compile(r"^[ \t]*[-*][ \t]+\*\*TEST:?\*\*", re.I)
 _TEST = re.compile(r"^- \*\*TEST\*\* (.{1,300}?)::(.{1,300})$")
+# What a FIX or a QUICK-FIX says of `openspec/specs/` (#211), in its approved
+# document. `_DESCRIBED` is a line that means to say it; `_UNCHANGED` says it.
+DESCRIBED_LINE = "**Described behaviour:** unchanged — <why>"
+_DESCRIBED = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\*\*Described behaviou?r\b", re.I)
+_UNCHANGED = re.compile(r"^(?:[-*][ \t]+)?\*\*Described behaviour:\*\*[ \t]+unchanged[ \t]+—(.*)$")
+_PLACEHOLDER = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]|<[^<>]*>")
 
 
 class ChangeError(ValueError):
@@ -330,6 +336,30 @@ def without_test_lines(text):
     as it is."""
     out = {i for i, _, mark in test_lines(text) if mark["file"]}
     return "\n".join(ln for i, ln in enumerate(text.split("\n")) if i not in out) if out else text
+
+
+def unchanged_reason(text):
+    """The reason of the document's one line `**Described behaviour:** unchanged
+    — <why>`, outside a code fence, or None when it has no such line. The one
+    reader of it: F-PRD-14, the step into CLOSEOUT and its receipt ask here.
+
+    Raises ChangeError for two lines, for one that says anything else, and for
+    a reason that is empty or still the template's placeholder."""
+    lines = text.split("\n")
+    said = [ln.strip() for ln, inside in zip(lines, fenced(lines))
+            if not inside and _DESCRIBED.match(ln)]
+    if not said:
+        return None
+    if len(said) > 1:
+        raise ChangeError("it has %d `**Described behaviour:**` lines, and it says it once"
+                          % len(said))
+    m = _UNCHANGED.match(said[0])
+    if not m:
+        raise ChangeError("its line is not `%s`: %s" % (DESCRIBED_LINE, said[0][:200]))
+    if not any(c.isalnum() for c in _PLACEHOLDER.sub("", m.group(1))):
+        raise ChangeError("its line `%s` gives no reason: say why the behaviour described stays "
+                          "as it is" % DESCRIBED_LINE)
+    return m.group(1).strip()
 
 
 def _rename_name(value):
