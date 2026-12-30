@@ -638,6 +638,8 @@ WHAT_VALUES = ("openspec",)
 
 
 SPECS_VALUES = ("daw",)
+# The tiers that leave CLASSIFY with it: what they do reaches the product.
+SPECS_TIERS = ("FEATURE", "FIX", "QUICK-FIX")
 
 
 def _pause_behind(history, upto, entry):
@@ -1004,7 +1006,8 @@ def what_missing(root, old_state, new_state):
 
 
 def specs_missing(root, old_state, new_state, state_path):
-    """A FEATURE leaves CLASSIFY with `specs: "daw"` (#207).
+    """A FEATURE, a FIX and a QUICK-FIX leave CLASSIFY with `specs: "daw"`
+    (#207, #211).
 
     As `what_missing`: `_check_specs` refuses it dropped or changed later, and
     a state that left CLASSIFY without it would read for good as a ticket
@@ -1012,15 +1015,17 @@ def specs_missing(root, old_state, new_state, state_path):
     legacy state file has no folder for the step's receipt, so it owes none."""
     old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
     fresh = new_h[len(old_h):]
-    if len(fresh) != 1 or not _leaves_classify(fresh[0]) or new_state.get("tier") != "FEATURE":
+    if (len(fresh) != 1 or not _leaves_classify(fresh[0])
+            or new_state.get("tier") not in SPECS_TIERS):
         return None
     if (new_state.get("specs") == "daw" or not new_state.get("ticket")
             or daw_state.kind_of(state_path)[0] == "legacy"):
         return None
     return ("leaving CLASSIFY needs the state's `specs`, which is "
-            f"{new_state.get('specs')!r}: a new FEATURE is classified with \"daw\", so that its "
-            "change is applied to openspec/specs/ and archived in its own commit. Take this edge "
-            "with `transition.py`, which writes it.")
+            f"{new_state.get('specs')!r}: a new {new_state.get('tier')} is classified with "
+            "\"daw\", so that its change is applied to openspec/specs/ and archived in its own "
+            "commit, or a fix with none says why. Take this edge with `transition.py`, which "
+            "writes it.")
 
 
 def _check_ticket_registered(root, old_state, new_state, state_path=None):
@@ -2665,9 +2670,18 @@ def _prd_receipt_missing(root, state):
     # counted as no claim — and became a wall the moment that stopped being true:
     # neither QUICK-FIX nor FIX could leave DEFINE at all. Measured on a clean
     # install, following the skills' own instructions to the letter.
+    # A new FIX or QUICK-FIX (`specs: "daw"`, #211) says in that document what
+    # it does to what is described. A FIX that alters it has a change too, which
+    # its RCA's receipt seals; a QUICK-FIX has none, and no change opens its gate.
+    new_fix = state.get("specs") == "daw"
     if (state.get("tier") or "") == "FIX":
         return _receipt_missing(root, state, "define", *_artifact_row("define", "specs"),
-                                "root cause analysis")
+                                "root cause analysis",
+                                sealer=_fix_sealer(state.get("ticket")) if new_fix else None)
+    if new_fix and state.get("tier") == "QUICK-FIX":
+        receipt, subdir, _stems, script = _artifact_row("define", "prd")
+        return _receipt_missing(root, state, "define", receipt, subdir, ("fix",), script,
+                                "fix-brief")
     # A FEATURE whose DEFINE wrote an OpenSpec change instead of a PRD: the
     # receipt seals every file of the change (`daw_receipt.change_defined`, the
     # one definition the validator hashes too), so an edit to any of them —
@@ -2728,6 +2742,23 @@ def _prd_receipt_missing(root, state):
                 sealed_note=" — any file of %s, which the receipt seals whole, so the approval "
                             "was dropped" % change)
     return _receipt_missing(root, state, "define", *_artifact_row("define", "prd"), "PRD")
+
+
+def _fix_sealer(ticket):
+    """What the define receipt of a new FIX covers: its RCA, and the ticket's
+    change when it has one (`daw_receipt.fix_defined`, which the validator
+    hashes too)."""
+    def seal(_path, text, root):
+        change, why = _define_change(root, ticket) or (None, None)
+        if why:
+            return text, why
+        try:
+            return _daw_module("daw_receipt").fix_defined(root, text, change), None
+        except ImportError:
+            return text, "daw_receipt.py, which seals the change, could not be loaded"
+        except ValueError as exc:   # SealError
+            return text, str(exc)
+    return seal
 
 
 def _daw_module(name):
@@ -2846,9 +2877,9 @@ def _specs_uncommitted(root, state):
         return ("the commit gate needs git to say whether openspec/ is committed, and it could "
                 "not. Run `git status -- openspec` and claim the gate again.")
     names = [ln[2:].strip() for ln in dirty.splitlines() if ln[2:].strip()]
-    return ("the commit gate says this work is committed, and openspec/ is not: %s%s. DAW updated "
-            "the descriptions and archived the change on the way into CLOSEOUT, and staged them: "
-            "they go in the ticket's own commit."
+    return ("the commit gate says this work is committed, and openspec/ is not: %s%s. What DAW "
+            "wrote and staged there on the way into CLOSEOUT, the descriptions and the archived "
+            "change, goes in the ticket's own commit; put back what it did not write."
             % (", ".join(names[:3]), "" if len(names) <= 3 else " (and others)"))
 
 

@@ -1,7 +1,8 @@
 """#207 C8: a ticket classified before the update closes as it did before.
 
-`specs: "daw"` is written in a FEATURE's state on the edge out of CLASSIFY, and
-it is what makes the edge into CLOSEOUT apply and archive the ticket's change. A
+`specs: "daw"` is written in the state on the edge out of CLASSIFY, for a FEATURE
+and, since #211, for a FIX and a QUICK-FIX, and it is what makes the edge into
+CLOSEOUT apply and archive the ticket's change, or keep why a fix has none. A
 ticket classified before has no such field: no step, no new refusal, and a
 person archives its change, as before. The same ticket is walked with the field
 and without it, and the guards of the field are asked directly: it is kept
@@ -182,12 +183,23 @@ def test_a_ticket_in_the_legacy_state_file_records_none(tmp_path):
     assert state["what"] == "openspec" and state.get("specs") is None
 
 
-@pytest.mark.parametrize("tier, value", [("FEATURE", "daw"), ("FIX", None), ("QUICK-FIX", None)])
-def test_only_a_feature_leaves_classify_with_it(tier, value):
+@pytest.mark.parametrize("tier, folder, value", [
+    ("FEATURE", True, "daw"), ("FIX", True, "daw"), ("QUICK-FIX", True, "daw"),
+    ("DISCOVERY", True, None), ("FIX", False, None)])
+def test_a_feature_and_a_fix_leave_classify_with_it(tier, folder, value):
     helper = V._load("transition", "daw/scripts/transition.py")
     was = R.state("CLASSIFY", tier=tier, history=[R.entry("IDLE", "CLASSIFY", ticket=TICKET)])
-    state = helper.build_next_state(was, "DEFINE", "classified", [], tier)
+    state = helper.build_next_state(was, "DEFINE", "classified", [], tier, in_folder=folder)
     assert state.get("specs") == value and state["history"][-1].get("specs") == value
+
+
+@pytest.mark.parametrize("tier", ["FIX", "QUICK-FIX"])
+def test_a_fix_under_way_stays_without_it(tier):
+    helper = V._load("transition", "daw/scripts/transition.py")
+    was = R.state("DEFINE", tier=tier, what="openspec",
+                  history=[R.entry("CLASSIFY", "DEFINE", ticket=TICKET, tier=tier)])
+    state = helper.build_next_state(was, "CODE", "approved", ["define"], None)
+    assert state.get("specs") is None and "specs" not in state["history"][-1]
 
 
 HIST = [R.entry("IDLE", "CLASSIFY", ticket=TICKET), R.entry("CLASSIFY", "DEFINE", ticket=TICKET)]
@@ -238,8 +250,10 @@ def test_a_resume_and_a_split_child_come_back_with_the_pauses_value(
 
 
 @pytest.mark.parametrize("change, asked", [
-    ({}, True), ({"specs": "daw"}, False), ({"tier": "FIX"}, False), ({"ticket": None}, False)])
-def test_a_feature_does_not_leave_classify_without_it(tmp_path, change, asked):
+    ({}, True), ({"tier": "FIX"}, True), ({"tier": "QUICK-FIX"}, True), ({"specs": "daw"}, False),
+    ({"tier": "FIX", "specs": "daw"}, False), ({"tier": "DISCOVERY"}, False),
+    ({"ticket": None}, False)])
+def test_no_ticket_that_changes_the_product_leaves_classify_without_it(tmp_path, change, asked):
     before = R.state("CLASSIFY", history=HIST[:1])
     after = dict(R.state("DEFINE", what="openspec", history=HIST), **change)
     mine = str(tmp_path / "daw" / "tickets" / TICKET / "state.json")

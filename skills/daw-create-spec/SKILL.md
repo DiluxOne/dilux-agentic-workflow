@@ -80,8 +80,12 @@ spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LE
 2. Identify the root cause and the affected files.
 3. Produce the document: problem, root cause, solution with steps, tests, regression risk.
 
-A FIX needs no OpenSpec change. If its fix-plan names one (`**OpenSpec change:**`),
-`F-SPEC-OS-01/02` apply to it and its receipt seals that change.
+**When the FIX has an OpenSpec change** (its RCA has no `**Described behaviour:**` line, because the fix
+alters what is described), the fix-plan names it under its title, `**OpenSpec change:**
+openspec/changes/<name>`, and writes only the how (`F-SPEC-OS-01/02`). Name each scenario's test in the
+change as in step 7 above (`F-SPEC-OS-03`), and the same test in the fix-plan's `## Tests`, whole, since
+it has no block to say the file: `` - [ ] `tests/test_export.py::test_header` — regression test ``. Edit
+nothing else of the change, nor of the RCA. A FIX whose RCA says `unchanged` names no change.
 
 The **Rollback plan** is mandatory for FIX (F-SPEC-15), and the fix-plan references the RCA that
 DEFINE produced (`docs/daw/specs/rca-{ticket}.md`) — the reference is a convention of the tier, not

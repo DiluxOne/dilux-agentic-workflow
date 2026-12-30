@@ -630,3 +630,127 @@ def test_the_define_seal_leaves_out_the_test_lines_and_nothing_else(tmp_path):
         P.write(tmp_path, P.CHANGE + "/" + rel,
                 "### Requirement: R\n#### Scenario: S\n%s\n" % LINE)
         assert daw_receipt.change_defined(root, P.CHANGE) != bare, rel
+
+
+# ── #211: a FIX that alters what is described: its RCA and its change ─────────
+#
+# On a FIX walked to PLAN by the real scripts, its RCA approved with its change.
+
+F = _load("seal_specs_fix", "tests/test_specs_fix.py")
+
+
+def test_the_receipt_of_an_rca_seals_its_text_and_its_change(tmp_path):
+    F.write_change(tmp_path)
+    alone = daw_receipt.fix_defined(str(tmp_path), "# RCA\n", None)
+    both = daw_receipt.fix_defined(str(tmp_path), "# RCA\n", F.CHANGE)
+    assert alone == "# RCA\n"
+    assert both == "# RCA\n" + daw_receipt.change_defined(str(tmp_path), F.CHANGE)
+    # The TEST lines PLAN writes are no part of it, as for a FEATURE.
+    F.name_tests(tmp_path)
+    assert daw_receipt.fix_defined(str(tmp_path), "# RCA\n", F.CHANGE) == both
+
+
+@pytest.fixture(scope="module")
+def built_fix_plan(tmp_path_factory):
+    def walk(repo):
+        F.to_define(repo, "FIX")
+        F.write_change(repo)
+        F.P.write(repo, F.RCA, F.RCA_TEXT)
+        F.approve_define(repo)
+        F.name_tests(repo)
+    return F.built(tmp_path_factory, "seal-fix", walk)
+
+
+@pytest.fixture()
+def fix_plan(built_fix_plan, tmp_path, monkeypatch):
+    return F.V.copy_of(built_fix_plan, tmp_path, monkeypatch)
+
+
+NAMED = "\n**OpenSpec change:** %s\n" % F.CHANGE
+
+
+def plan_of(repo, text=None):
+    F.P.write(repo, F.PLAN, F.fix_plan(NAMED) if text is None else text)
+    return F.validate(repo, "validate_spec.py", F.PLAN)
+
+
+def test_a_fix_plan_names_the_change_and_each_scenarios_test(fix_plan):
+    out = plan_of(fix_plan)
+    assert out.returncode == 0 and "✅ F-SPEC-OS-03" in out.stdout, out.stdout[-2500:]
+    name, = [n for n in F.P.receipt_names(fix_plan) if n.startswith("spec-validated-")]
+    held = (F.P.folder(fix_plan) / "receipts" / name).read_text(encoding="utf-8")
+    assert "tests: 2\n" in held and "openspec: %s\n" % F.CHANGE in held, held
+
+
+@pytest.mark.parametrize("how, rule", [
+    (lambda text: text.replace(NAMED, "\n"), "F-SPEC-OS-01"),
+    (lambda text: text.replace(F.CHANGE, "openspec/changes/fix-002-another"), "F-SPEC-OS-01"),
+    (lambda text: text + "\n### Requirement: Export the list\n", "F-SPEC-OS-02"),
+    (lambda text: text.replace("%s::test_empty" % F.TEST, "test_empty"), "F-SPEC-OS-03"),
+], ids=["no-change", "another", "copied", "bare-test"])
+def test_a_fix_plan_of_a_fix_with_a_change_is_held_to_the_bridge(fix_plan, how, rule):
+    F.P.write(fix_plan, "openspec/changes/fix-002-another/proposal.md", "## Why\nAnother.\n")
+    out = plan_of(fix_plan, how(F.fix_plan(NAMED)))
+    assert out.returncode == 2 and failed(out, rule), out.stdout[-2500:]
+
+
+@pytest.mark.parametrize("form", ["`%s`", "%s", "(%s)", "%s:", "**%s**"])
+def test_a_fix_plan_names_a_test_with_or_without_backticks(fix_plan, form):
+    named = "%s::test_empty" % F.TEST
+    out = plan_of(fix_plan, F.fix_plan(NAMED).replace("`%s`" % named, form % named))
+    assert out.returncode == 0, out.stdout[-2500:]
+
+
+@pytest.mark.parametrize("rel", [F.RCA, F.DELTA])
+def test_plan_edits_neither_the_rca_nor_the_change_define_approved(fix_plan, rel):
+    with open(fix_plan / rel, "a", encoding="utf-8") as fh:
+        fh.write("\nOne more line.\n")
+    out = plan_of(fix_plan)
+    assert out.returncode == 2 and os03(out), out.stdout[-2500:]
+    # Nor by validating it again from here.
+    F.ok(F.validate(fix_plan, "validate_prd.py", F.RCA))
+    assert os03(plan_of(fix_plan)), "a receipt nobody approved was taken"
+
+
+def test_a_fix_whose_rca_is_gone_has_no_verdict_on_what_was_approved(fix_plan):
+    os.unlink(fix_plan / F.RCA)
+    out = plan_of(fix_plan)
+    assert out.returncode == 2 and "cannot be read" in "".join(os03(out)), out.stdout[-2500:]
+
+
+def test_a_fix_classified_before_is_held_to_none_of_it(fix_plan):
+    path = F.P.folder(fix_plan) / "state.json"
+    path.write_text(json.dumps(dict(F.V.state(fix_plan), specs=None)), encoding="utf-8")
+    out = plan_of(fix_plan, F.fix_plan())
+    assert out.returncode == 0 and "F-SPEC-OS" not in out.stdout, out.stdout[-2500:]
+    out = plan_of(fix_plan)
+    assert out.returncode == 0 and "F-SPEC-OS-03" not in out.stdout, out.stdout[-2500:]
+
+
+def test_a_fix_plan_approved_before_the_fix_had_a_change_owes_its_tests(fix_plan):
+    receipt = "daw/tickets/%s/receipts/spec-validated-0123456789ab" % F.TICKET
+    F.P.write(fix_plan, receipt, "fix-%s.md\ntier: FIX\nfacts: none\n" % F.TICKET)
+    out = plan_of(fix_plan)
+    assert out.returncode == 0 and "✅ F-SPEC-OS-03" in out.stdout, out.stdout[-2500:]
+
+
+def test_a_fix_that_leaves_what_is_described_owes_no_change(fix_plan):
+    shutil.rmtree(fix_plan / F.CHANGE)
+    out = plan_of(fix_plan, F.fix_plan())
+    assert out.returncode == 0 and "F-SPEC-OS" not in out.stdout, out.stdout[-2500:]
+
+
+def test_a_fix_with_no_change_that_names_another_owes_it_no_test(fix_plan):
+    shutil.rmtree(fix_plan / F.CHANGE)
+    other = "openspec/changes/add-export"
+    F.P.write(fix_plan, other + "/proposal.md", "## Why\nAnother.\n")
+    F.P.write(fix_plan, other + "/specs/invoices/spec.md", REQUIREMENT)
+    out = plan_of(fix_plan, F.fix_plan(NAMED.replace(F.CHANGE, other)))
+    assert out.returncode == 0 and "✅ F-SPEC-OS-01" in out.stdout, out.stdout[-2500:]
+    assert "F-SPEC-OS-03" not in out.stdout, out.stdout[-2500:]
+
+
+def test_two_changes_for_one_fix_are_no_verdict(fix_plan):
+    F.P.write(fix_plan, "openspec/changes/fix-001-another/proposal.md", "## Why\nAnother.\n")
+    out = plan_of(fix_plan)
+    assert out.returncode == 2 and failed(out, "F-SPEC-OS-01"), out.stdout[-2500:]

@@ -124,7 +124,7 @@ SPECS_RULES_207 = (
     "the undo leaves the index as the step left it",
     "going back drops an edit made after the step",
     "going back trusts a receipt nobody witnessed",
-    "a FIX's change is applied too",
+    "the step runs for a ticket classified before it",
     "daw verify takes a specs receipt of any shape",
     "daw verify takes another change's specs receipt",
     "daw verify does not ask where the change was archived",
@@ -134,7 +134,7 @@ SPECS_RULES_207 = (
     "going back from CLOSEOUT leaves the change applied",
     "a transition that does not land leaves the change applied",
     "a new FEATURE does not record `specs`",
-    "a FIX records `specs`, which no step serves yet",
+    "a DISCOVERY ticket records `specs`, which no step serves",
     "a ticket in the legacy state file records `specs`",
     "a resumed ticket loses its `specs`",
     "the hook lets `specs` be dropped or changed mid-ticket",
@@ -263,6 +263,67 @@ SCENARIO_TESTS_210 = (
     "daw verify does not compare the tests a Spec's receipt counts",
 )
 
+# The rules of #211 (a FIX and a QUICK-FIX say what they do to what is described): each has its fault.
+FIX_RULES_211 = (
+    "a document that says it twice is read once",
+    "a line that says another thing reads as no line",
+    "the template's placeholder is a reason",
+    "a line in an example is the document's",
+    "the RCA's receipt does not seal its change",
+    "a state nobody can read is a ticket that owes nothing",
+    "a `specs` DAW never writes is a ticket classified before",
+    "a QUICK-FIX has a change",
+    "a FIX says the behaviour is unchanged and has a change that alters it",
+    "a FIX says neither",
+    "the line in the change's own proposal is not read",
+    "a fix closes over a description edited by hand",
+    "a hand edit staged and put back on disk is not seen",
+    "a new description nobody added to git is not seen",
+    "a description reached through a symlink is not seen",
+    "what the ticket under a fix applied is an edit by hand",
+    "what the fix's own change wrote is an edit by hand",
+    "a description in conflict is the one git had",
+    "the command that puts a staged description back leaves it staged",
+    "the command that puts it back names an unquoted path",
+    "a finished run is undone to the witness the cut one left",
+    "the receipt of a fix does not say why",
+    "a FEATURE may have a receipt of no change",
+    "a receipt of no change names what it changed",
+    "a receipt gives a reason the approved document does not",
+    "going back does not take the receipt of a fix back",
+    "the approval of a fix with no change asks for one",
+    "daw specs apply asks a fix with no change for one",
+    "a scenario a MODIFIED drops is not named",
+    "a requirement renamed in the same change drops nothing",
+    "a REMOVED requirement drops its scenarios",
+    "the trial in DEFINE does not apply the change",
+    "a change that does not apply passes DEFINE",
+    "a base git cannot say passes for a change that applies",
+    "the change is tried again once the ticket left DEFINE",
+    "a FEATURE's change is not tried in DEFINE",
+    "F-PRD-14 is not asked of a fix",
+    "a state that cannot be read passes F-PRD-14",
+    "a FEATURE says the behaviour is unchanged beside its requirements",
+    "the change of a FIX is not judged with its RCA",
+    "a fix is asked to invent an NFR",
+    "a FIX's change earns a receipt apart from its RCA",
+    "an RCA that names itself a split index skips F-PRD-14",
+    "an RCA that names itself a multirepo index skips F-PRD-14",
+    "the receipt of an RCA does not name the change it seals",
+    "the status box does not say why the descriptions stay",
+    "a FIX leaves CLASSIFY without `specs`",
+    "the define gate of a FIX does not see its change edited",
+    "a FIX classified before is asked for a receipt over its change",
+    "a change opens the define gate of a QUICK-FIX",
+    "the fix-plan of a FIX with a change may not name it",
+    "a fix-plan of two changes passes as one with none",
+    "the tests a fix-plan names are not read",
+    "a fix-plan approved before the FIX had a change spares its tests",
+    "the step does not look up the tests of a FIX whose fix-plan was approved before it had a change",
+    "PLAN edits the RCA DEFINE approved with its change",
+    "a FIX owes the tests of a change that is not its own",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -289,6 +350,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #209 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in SCENARIO_TESTS_210 if "#210: " + r not in listed]
     assert not missing, "rules of #210 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in FIX_RULES_211 if "#211: " + r not in listed]
+    assert not missing, "rules of #211 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():

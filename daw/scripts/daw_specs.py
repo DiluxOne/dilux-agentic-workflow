@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""The step that keeps `openspec/specs/` true: a FEATURE's change, applied (#207).
+"""The step that keeps `openspec/specs/` true: a ticket's change, applied (#207).
 
 A ticket's OpenSpec change says what it alters; `openspec/specs/<capability>/
 spec.md` says what the product does today. The ticket's own commit has to carry
-both, so `transition.py --write` runs this on the edge into CLOSEOUT of a FEATURE
+both, so `transition.py --write` runs this on the edge into CLOSEOUT of a ticket
 whose state has `specs: "daw"`: it applies the change to the descriptions,
-archives it and leaves a receipt, and nobody runs `openspec archive`.
+archives it and leaves a receipt, and nobody runs `openspec archive`. A FIX or a
+QUICK-FIX whose approved document says `**Described behaviour:** unchanged — <why>`
+has no change (#211): the descriptions stay as they are and the receipt keeps why.
 
 - `apply_change(before, change)` is pure: the descriptions after the change.
 - `base_descriptions(root, ticket, base)` reads the descriptions at a commit and
   applies to them the changes of the tickets this branch is stacked on.
 - `compute(root, ticket, base)` applies the ticket's own change to those. It
   never reads `openspec/specs/` from disk.
+- `described(root, ticket, tier)` is what a FIX or a QUICK-FIX says it does to
+  them, and `try_change(root, ticket)` is F-PRD-13's trial in DEFINE.
 - `run_step`, `revert_step` and `apply_again` are the only writers. Every check
   comes before the first write, a run cut halfway is finished by the next one,
   and what a run that fails did is undone. `apply_again` is `daw specs apply`
@@ -30,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,6 +54,7 @@ import daw_worker  # noqa: E402 — what of a worker is never printed
 DAW = "daw"                            # the one value of the state's `specs`
 SPECS = "openspec/specs"
 RECEIPT = "specs-applied.json"
+FIXES = ("FIX", "QUICK-FIX")           # the tiers that may leave them as they are
 APPROVED = "specs-approved"            # the journal's record of what was approved
 COMMAND = "python3 .daw/scripts/daw.py specs apply"
 _DESCRIPTION = re.compile(r"^openspec/specs/(.+)/spec\.md$")
@@ -96,9 +102,91 @@ class SpecsUnknown(ValueError):
 
 
 def applies(state):
-    """Is the step this ticket's? A FEATURE classified with `specs: "daw"`."""
-    return (isinstance(state, dict) and state.get("specs") == DAW
-            and state.get("tier") == "FEATURE")
+    """Is the step this ticket's? One classified with `specs: "daw"`."""
+    return isinstance(state, dict) and state.get("specs") == DAW
+
+
+def ticket_state(root, ticket):
+    """The state in the ticket's folder, as `carried` reads it. None when it
+    has no state here; SpecsUnknown when nobody can read it."""
+    path = daw_state.ticket_path(root, ticket)
+    if not os.path.lexists(path):
+        return None
+    state = daw_state._read_json(path) or {}
+    if state.get("phase", "?") == "?":
+        raise SpecsUnknown("the state of ticket %s cannot be read" % ticket)
+    state = carried(state)
+    if state.get("specs") not in (None, DAW):
+        raise SpecsUnknown("the state of ticket %s says `specs: %r`, which DAW never writes"
+                           % (ticket, state["specs"]))
+    return state
+
+
+def ticket_of(root, change):
+    """The ticket with a folder here whose change this is, or None."""
+    return _ticket_named(_ticket_folders(root), change.rsplit("/", 1)[-1])
+
+
+# ── What a FIX does to what is described (#211) ──────────────────────────────
+
+def approved_document(ticket, tier):
+    """The document DEFINE approves for a FIX or a QUICK-FIX, repo-relative."""
+    return ("docs/daw/specs/rca-%s.md" if tier == "FIX" else "docs/daw/prd/fix-%s.md") % ticket
+
+
+def described(root, ticket, tier, text=None):
+    """What a FIX or a QUICK-FIX says it does to what is described: `(why it
+    stays as it is, None)`, or `(None, its change)`. `text` is its approved
+    document, read from the disk when it is not given. The one answer: F-PRD-14,
+    the step into CLOSEOUT and the check of its receipt ask here.
+
+    Raises SpecsRefused for a FIX with both or neither, for a QUICK-FIX with a
+    change or no line, and for what cannot be read as either."""
+    doc = approved_document(ticket, tier)
+    if text is None:
+        try:
+            with open(_full(root, doc), encoding="utf-8") as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SpecsRefused("%s, which says what the ticket does to what is described, cannot "
+                               "be read (%s)" % (doc, type(exc).__name__))
+    said = doc
+    try:
+        change = daw_change.find_change(root, ticket)
+        reason = daw_change.unchanged_reason(text)
+        if change is not None and reason is None and tier == "FIX":
+            said = change + "/proposal.md"
+            held = dict(daw_receipt.change_files(root, change))
+            if said not in held:
+                raise SpecsRefused("%s has no proposal.md" % change)
+            reason = daw_change.unchanged_reason(held[said])
+    except daw_receipt.SealError as why:
+        raise SpecsRefused(str(why))
+    except daw_change.ChangeError as why:
+        raise SpecsRefused(shown("%s: %s" % (said, why)))
+    if change is not None and tier != "FIX":
+        raise SpecsRefused("ticket %s is a QUICK-FIX and has the change %s: a fix that alters what "
+                           "is described is a FIX. Remove the change, or abandon the ticket and "
+                           "classify it as a FIX" % (ticket, change))
+    if change is not None and reason is not None:
+        raise SpecsRefused("%s says the behaviour described is unchanged, and the ticket has the "
+                           "change %s, which alters it. Keep one of the two" % (said, change))
+    if change is None and reason is None:
+        raise SpecsRefused("%s does not say what the fix does to what is described. When it "
+                           "restores it, write the line `%s`%s" % (
+                               doc, daw_change.DESCRIBED_LINE,
+                               "; when it alters it, write its OpenSpec change `openspec/changes/"
+                               "%s-<name>/` in DEFINE" % ticket.lower() if tier == "FIX" else ""))
+    return reason, change
+
+
+def unchanged_said(root, ticket):
+    """Why the ticket left the descriptions as they are, as its receipt says it,
+    safe to print; None when it changed them, or no such receipt is witnessed."""
+    body = daw_tests.read_named(root, ticket, RECEIPT)
+    if body is None or _malformed(body) or body["change"] is not None:
+        return None
+    return shown(body["unchanged"] or "") or None
 
 
 # ── Applying a change to the descriptions ────────────────────────────────────
@@ -551,8 +639,8 @@ def approval_line(root, ticket, state):
     """The record the edge DEFINE -> PLAN leaves in the ticket's journal: the
     change approved, and each requirement it touches as HEAD describes it. The
     digests are what is compared later: a rebase or a clone can lose the commit.
-    None for a ticket the step is not for."""
-    if not applies(state):
+    None for a ticket the step is not for, and for a fix with no change."""
+    if not applies(state) or (state.get("tier") in FIXES and _change_named(root, ticket) is None):
         return None
     code, out, why = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     if code != 0:
@@ -792,7 +880,8 @@ class _Back:
     """How to put the tree back: the undo of a step, called with nothing.
 
     Returns None, or what could not be put back. Each part is tried whatever
-    happened to the one before it."""
+    happened to the one before it. A step that wrote only its receipt has no
+    file, no move (None) and no path, and its undo leaves the index alone."""
 
     def __init__(self, root, ticket, files, move, paths, receipt, journal, entries):
         self.root, self.ticket, self.files, self.move = root, ticket, files, move
@@ -807,8 +896,9 @@ class _Back:
     def __call__(self):
         parts = [(rel, lambda rel=rel, data=data: _put(self.root, rel, data))
                  for rel, data in self.files.items()]
-        parts += [(self.move[1], lambda: _move(self.root, *self.move)),
-                  ("the index", self._index),
+        if self.move:
+            parts.append((self.move[1], lambda: _move(self.root, *self.move)))
+        parts += [("the index", self._index),
                   (RECEIPT, lambda: _write_bytes(_receipt_path(self.root, self.ticket),
                                                  self.receipt)),
                   (daw_state.TICKET_JOURNAL, lambda: _write_bytes(
@@ -877,19 +967,38 @@ def receipt_problem(root, ticket):
         return why
     try:
         change = daw_change.find_change(root, ticket)
-        if change is None or body["change"] != change:
+        if body["change"] != change:
             return "it is of %s, and ticket %s's change is %s" % (body["change"], ticket, change)
-        place = daw_change.change_folder(root, change)
-        if body["archived"] != place:
-            return "it says the change was archived at %s, and it is at %s" % (
-                body["archived"], place)
-        if body["change_sha256"] != _digest(daw_receipt.change_sealed(root, change)):
-            return "the archived change is not the one that was applied: %s was edited" % place
-    except (daw_change.ChangeError, daw_receipt.SealError, OSError) as exc:
+        if change is None:
+            why = _unchanged_problem(root, ticket, body)
+            if why:
+                return why
+        else:
+            place = daw_change.change_folder(root, change)
+            if body["archived"] != place:
+                return "it says the change was archived at %s, and it is at %s" % (
+                    body["archived"], place)
+            if body["change_sha256"] != _digest(daw_receipt.change_sealed(root, change)):
+                return "the archived change is not the one that was applied: %s was edited" % place
+    except (daw_change.ChangeError, daw_receipt.SealError, SpecsRefused, SpecsUnknown,
+            OSError) as exc:
         return str(exc)
     if daw_tests.read_named(root, ticket, RECEIPT) != body:
         return ("the ticket's journal does not record these bytes: it was written or edited by "
                 "hand, and only the step on the edge into CLOSEOUT writes it")
+    return None
+
+
+def _unchanged_problem(root, ticket, body):
+    """Why the ticket may not have this receipt of no change, or None."""
+    state = ticket_state(root, ticket)
+    if not applies(state) or state.get("tier") not in FIXES:
+        return ("it says ticket %s has no change, and only a FIX or a QUICK-FIX leaves the "
+                "descriptions as they are" % ticket)
+    if body["archived"] or body["change_sha256"] or body["specs"]:
+        return "it says nothing changed, and names what did"
+    if body["unchanged"] != described(root, ticket, state["tier"])[0]:
+        return "its reason is not the one %s gives" % approved_document(ticket, state["tier"])
     return None
 
 
@@ -961,8 +1070,85 @@ def _not_ignored(root, rels):
                            "out of .gitignore" % os.fsdecode(out.split(b"\0")[0]))
 
 
+def _in_index(root, rel):
+    """The text the index holds for `rel`: None when it has none, False while
+    git has it in conflict."""
+    entries = _index_entries(root, [rel])
+    if not entries:
+        return None
+    if len(entries) > 1 or entries[0][2] != b"0":
+        return False
+    code, out, why = _git(root, "cat-file", "blob", entries[0][1].decode("ascii"))
+    if code != 0:
+        raise SpecsUnknown("git cannot read %s in its index (%s)" % (rel, why))
+    return _text(out, "%s in the index" % rel)
+
+
+def _not_by_hand(root, ticket, base, against, own):
+    """Refuse a fix over a description somebody edited by hand (#211): each one
+    that differs from the merge base, on disk or in the index, new ones too,
+    holds what the tickets under this one left there. `own` are the capabilities
+    of the ticket's own change, which the step compares by itself. By content,
+    so however it was written: by a tool, a shell or a commit."""
+    listed = set()
+    diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--relative", "-z")
+    for args in (diff + (base,), diff + ("--cached", base),
+                 ("ls-files", "--others", "--exclude-standard", "-z")):
+        code, out, why = _git(root, _LITERAL, *args, "--", SPECS)
+        if code != 0:
+            raise SpecsUnknown("git cannot say which descriptions differ from %s (%s)"
+                               % (base[:12], why))
+        listed |= {os.fsdecode(path) for path in out.split(b"\0") if path}
+    for rel in sorted(listed):
+        _no_symlink(root, rel)
+    caps = {m.group(1): rel for rel in listed for m in [_DESCRIPTION.match(rel)]
+            if m and m.group(1) not in own}
+    if not caps:
+        return
+    left, edited = _before(root, ticket, sorted(caps), base, check=True), []
+    for cap, rel in sorted(caps.items()):
+        data = _on_disk(root, rel)
+        if ((None if data is None else _text(data, rel)) != left[cap]
+                or _in_index(root, rel) != left[cap]):
+            edited.append(rel + _way_back(root, rel, {_digest(left[cap])}, base))
+    if edited:
+        raise SpecsRefused(shown(
+            "%s: not what %s (%s) describes, and no change of ticket %s says why. Put back what "
+            "was edited by hand; a FIX that alters what is described writes it as an OpenSpec "
+            "change in DEFINE, and DAW applies it" % (", ".join(edited), against, base[:12],
+                                                     ticket)))
+
+
+def _write_receipt(root, ticket, body):
+    """The step's receipt, when it is not there already, and as it is read back."""
+    if daw_tests.read_named(root, ticket, RECEIPT) != body:
+        daw_tests.write_receipt(root, ticket, RECEIPT, body)
+    why = receipt_problem(root, ticket)
+    if why:
+        raise SpecsUnknown("the receipt %s did not land: %s" % (RECEIPT, why))
+
+
+def _keep(root, ticket, base, reason):
+    """The step of a fix that leaves the descriptions as they are: its receipt,
+    which says why, and nothing else. Returns the undo."""
+    journal = _bytes(daw_state.ticket_journal_path(root, ticket))
+    if os.path.lexists(_receipt_path(root, ticket)):       # a cut run's, as in `run_step`
+        journal = _without_last_witness(journal)
+    undo = _Back(root, ticket, {}, None, [], None, journal, None)
+    try:
+        _write_receipt(root, ticket, {"change": None, "change_sha256": None, "archived": None,
+                                      "base": base, "specs": {}, "unchanged": reason})
+    except BaseException as exc:
+        left = undo()
+        if isinstance(exc, (OSError, SpecsUnknown)):
+            raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
+        raise
+    return undo
+
+
 def run_step(root, ticket, state):
-    """Apply the ticket's change, archive it and write its receipt. Returns the
+    """Apply the ticket's change, archive it and write its receipt; for a fix
+    that leaves the descriptions as they are, the receipt alone. Returns the
     undo: a callable that puts everything back.
 
     Every check runs before the first write. Nothing records how far a run got:
@@ -977,11 +1163,19 @@ def run_step(root, ticket, state):
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
+    if state.get("tier") in FIXES:
+        reason, change = described(root, ticket, state["tier"])
+        _not_by_hand(root, ticket, base, against,
+                     _parsed(root, ticket)[1]["capabilities"] if change else [])
+        if change is None:
+            return _keep(root, ticket, base, reason)
     change, parsed = _parsed(root, ticket)
     before, after, known = _compute(root, ticket, parsed, base)
     if not known:
         print("daw-transition: %s." % (_UNKNOWN % ticket), file=sys.stderr)
-    if not daw_receipt.approved_before_tests(root, ticket):
+    # A fix with `specs` is newer than the TEST lines: a receipt of its fix-plan
+    # with none is from before it had a change, not from before the rule.
+    if state.get("tier") in FIXES or not daw_receipt.approved_before_tests(root, ticket):
         _tested(root, parsed)
     rels = {description_path(c): c for c in before}
     raw, done = {}, False
@@ -1023,11 +1217,7 @@ def run_step(root, ticket, state):
             if raw[rel] is None or _text(raw[rel], rel) != after[cap]:
                 _put(root, rel, _encoded(after[cap], raw[rel]))
         _move(root, change, target)
-        if daw_tests.read_named(root, ticket, RECEIPT) != body:
-            daw_tests.write_receipt(root, ticket, RECEIPT, body)
-        why = receipt_problem(root, ticket)
-        if why:
-            raise SpecsUnknown("the receipt %s did not land: %s" % (RECEIPT, why))
+        _write_receipt(root, ticket, body)
         _stage(root, paths)
     except BaseException as exc:
         left = undo()
@@ -1043,8 +1233,10 @@ def _way_back(root, rel, known, base):
     for commit in [base] + (out.decode("ascii").split() if code == 0 else []):
         text = _at_commit(root, commit, rel)
         if _digest(text) in known:
-            return " (`%s`)" % ("rm %s" % rel if text is None else
-                                "git checkout %s -- %s" % (commit[:12], rel))
+            return " (`%s`)" % (
+                "%s %s" % ("git rm -f --" if _index_entries(root, [rel]) else "rm",
+                           shlex.quote(rel)) if text is None else
+                "git checkout %s -- %s" % (commit[:12], shlex.quote(rel)))
     return ""
 
 
@@ -1061,6 +1253,13 @@ def revert_step(root, ticket, state):
     if not applies(state):
         return _nothing
     receipt = _bytes(_receipt_path(root, ticket))
+    body = daw_tests.read_named(root, ticket, RECEIPT)
+    if body is not None and not _malformed(body) and body["change"] is None:
+        # It changed no description, so there is nothing to lose: only the receipt goes.
+        undo = _Back(root, ticket, {}, None, [], receipt,
+                     _bytes(daw_state.ticket_journal_path(root, ticket)), None)
+        _write_bytes(_receipt_path(root, ticket), None)
+        return undo
     try:
         change = daw_change.find_change(root, ticket)
         place = daw_change.change_folder(root, change) if change else None
@@ -1068,7 +1267,6 @@ def revert_step(root, ticket, state):
         raise SpecsRefused(str(why))
     if receipt is None and place == change:
         return _nothing                  # the step never ran here, or was taken back
-    body = daw_tests.read_named(root, ticket, RECEIPT)
     if (body is None or _malformed(body) or not body["archived"] or body["change"] != change
             or place not in (change, body["archived"])):
         raise SpecsRefused("the receipt %s is missing, or it is not the one the step wrote, so "
@@ -1108,6 +1306,48 @@ def revert_step(root, ticket, state):
             raise SpecsUnknown("%s%s" % (exc, "; and DAW " + left if left else ""))
         raise
     return undo
+
+
+# ── DEFINE: does the change apply? (F-PRD-13, W-PRD-07) ──────────────────────
+
+def _scenario_names(lines):
+    """The scenarios of a requirement, by name; one that was only a number by its place."""
+    return [head for kind, head in daw_change.headings(_scenarios_named(lines))
+            if kind == "scenario"]
+
+
+def _dropped(before, change):
+    """`[(capability, requirement, scenario)]`: what the description has and the
+    text a MODIFIED puts in its place does not. A REMOVED drops nothing: it says so."""
+    was, out = {}, []
+    for pair in change["renames"]:                 # by the name it has in the description
+        old, new = daw_change.bare(pair["from"]), daw_change.bare(pair["to"])
+        was[pair["capability"], new] = was.pop((pair["capability"], old), old)
+    for req in change["requirements"]:
+        if req["delta"] != "MODIFIED":
+            continue
+        cap, name = req["capability"], daw_change.bare(req["header"])
+        held = was.get((cap, name), name)
+        text = _requirements_of(cap, before[cap], [held])[held]
+        kept = _scenario_names(req["body"])
+        for scenario in _scenario_names((text or "").split("\n")):
+            if scenario in kept:
+                kept.remove(scenario)
+            else:
+                out.append((cap, name, scenario))
+    return out
+
+
+def try_change(root, ticket):
+    """The ticket's change tried over the descriptions its branch rests on
+    today, in memory: what `daw specs apply` reads, and nothing is written.
+    Returns `_dropped`. Raises SpecsRefused when it does not apply, naming the
+    capability and the requirement, and SpecsUnknown when git cannot say."""
+    base = _base_now(root)[0]
+    parsed = _parsed(root, ticket)[1]
+    before = _before(root, ticket, parsed["capabilities"], base, check=True)
+    apply_change(before, parsed)
+    return _dropped(before, parsed)
 
 
 # ── The branch took the default branch: the change, applied again ────────────
@@ -1167,7 +1407,7 @@ def _last_entry(state):
 
 
 def _ticket_here(root):
-    """(ticket, its state as `carried` reads it) of the branch."""
+    """(ticket, its state) of the branch, as `ticket_state` reads it."""
     kind, path, _ = daw_state.resolve(root)
     if kind == "legacy":
         return (daw_state._read_json(path) or {}).get("ticket"), {}
@@ -1175,10 +1415,7 @@ def _ticket_here(root):
     if ticket is None:
         raise SpecsRefused("this branch names no ticket with a folder in %s/. In a rebase, run it "
                            "when the rebase ends" % daw_state.TICKETS)
-    state = daw_state._read_json(daw_state.ticket_path(root, ticket)) or {}
-    if state.get("phase", "?") == "?":
-        raise SpecsUnknown("the state of ticket %s cannot be read" % ticket)
-    return ticket, carried(state)
+    return ticket, ticket_state(root, ticket)
 
 
 def _change_named(root, ticket):
@@ -1233,14 +1470,19 @@ def apply_again(root):
     ticket, state = _ticket_here(root)
     done = {"ticket": ticket, "base": None, "written": [], "said": []}
     if not applies(state):
-        done["said"].append("ticket %s keeps no description: only a FEATURE classified with "
+        done["said"].append("ticket %s keeps no description: only one classified with "
                             "`specs: \"daw\"` does" % ticket)
         return done
     base, against, merging = _base_now(root)
-    if state["phase"] == "DEFINE" and _change_named(root, ticket) is None:
-        done["said"].append("ticket %s has no change yet, so there is nothing of it to write"
-                            % ticket)
-        return done
+    if _change_named(root, ticket) is None:
+        if state["phase"] == "DEFINE":
+            done["said"].append("ticket %s has no change yet, so there is nothing of it to write"
+                                % ticket)
+            return done
+        if state.get("tier") in FIXES:
+            done["said"].append("ticket %s has no change: it leaves the descriptions as they are, "
+                                "so there is nothing of it to write" % ticket)
+            return done
     done["base"] = base
     change, parsed = _parsed(root, ticket)
     name = change.rsplit("/", 1)[-1]
@@ -1391,8 +1633,10 @@ def _judge(root, ticket, state, fail):
     body = _receipt_body(root, ticket)
     at = state["phase"] if state["phase"] != daw_state.IDLE else _last_entry(state).get("from")
     if body is None and at == "CLOSEOUT":
-        fail(receipt, "missing: the change of ticket %s is applied on the way into CLOSEOUT, which "
-             "writes it, and nothing says that ran. Restore it from the ticket's commits" % ticket)
+        fail(receipt, "missing: %s on the way into CLOSEOUT, which writes it, and nothing says that "
+             "ran. Restore it from the ticket's commits" % (
+                 "the change of ticket %s is applied" % ticket if change else
+                 "ticket %s says why it leaves the descriptions as they are" % ticket))
         return None
     if body is not None:
         if body["change"] != change:
@@ -1416,6 +1660,9 @@ def _judge(root, ticket, state, fail):
                  "%s: %s" % (body["base"][:12], why))
     known = _descriptions(root, ticket, change, parsed, body, base, fail)
     said = "%s holds what %s (%s) describes" % (SPECS, against, base[:12])
+    if change is None:
+        return "%s, %s" % (said, "and ticket %s has no change" % ticket if body is None else
+                           "which ticket %s leaves as they are, and its receipt says why" % ticket)
     if body is None:
         return said + ": the ticket's change is applied on the way into CLOSEOUT"
     return "%s with the ticket's change in it, and the receipt recomputes%s" % (

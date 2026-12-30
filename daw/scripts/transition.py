@@ -347,11 +347,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # until its CLOSEOUT. The hook refuses it removed or changed later.
         if from_phase == "CLASSIFY":
             new_state["what"] = "openspec"
-            # Beside it, who keeps `openspec/specs/` true: a FEATURE's change is
-            # applied and archived by DAW on the edge into CLOSEOUT (#207). A
-            # state with no `specs` is a ticket classified before, whose change
-            # a person archives.
-            if in_folder and new_state.get("tier") == "FEATURE":
+            # Beside it, who keeps `openspec/specs/` true: the ticket's change
+            # is applied and archived by DAW on the edge into CLOSEOUT (#207),
+            # and a FIX or a QUICK-FIX with none says why (#211). A state with
+            # no `specs` is a ticket classified before, whose change a person
+            # archives.
+            if in_folder and new_state.get("tier") in _load_validator().SPECS_TIERS:
                 new_state["specs"] = "daw"
         # A stored name before #161 that already means the mode asked for is
         # kept: naming the same mode again changes nothing, and the hook
@@ -599,6 +600,16 @@ def define_artifact(root, state):
         return None
 
 
+def _unchanged(state, root):
+    """Why a fix left the descriptions as they are (#211), from the receipt of
+    the step into CLOSEOUT, or None. Never raises, as `define_artifact`."""
+    try:
+        import daw_specs
+        return daw_specs.unchanged_said(root, state.get("ticket"))
+    except Exception:                    # noqa: BLE001 — a status line never breaks a write
+        return None
+
+
 def _status_box(state, vt, graph, root=None):
     """Where the run stands, printed by the tool that just moved it.
 
@@ -641,6 +652,9 @@ def _status_box(state, vt, graph, root=None):
     what = define_artifact(root, state) if root else None
     if what:
         lines.append("   what: %s" % what)
+    why = _unchanged(state, root) if root and phase == "CLOSEOUT" else None
+    if why:
+        lines.append("   described behaviour: unchanged — %s" % why)
     if nxt:
         lines.append("   next: %s" % " · ".join(nxt))
     return "\n".join(lines)
@@ -650,7 +664,8 @@ def _specs_step(root, ticket, old_state, new_state):
     """What this edge does to `openspec/` (`daw_specs`, #207), and its undo.
 
     Into CLOSEOUT from the phase before it, the ticket's change is applied and
-    archived; back to VERIFY, that is taken back. A resume into CLOSEOUT is not
+    archived, or a fix's receipt says why there is none; back to VERIFY (a
+    QUICK-FIX, to CODE), that is taken back. A resume into CLOSEOUT is not
     the step again: it ran before the pause. Exits 2 with the reason, with
     nothing written, when it cannot be done.
     """
@@ -667,9 +682,10 @@ def _specs_step(root, ticket, old_state, new_state):
     try:
         return getattr(daw_specs, name)(root, ticket, new_state)
     except (daw_specs.SpecsRefused, daw_specs.SpecsUnknown) as why:
-        print("daw-transition: nothing was written: the ticket's OpenSpec change could not be %s: "
-              "%s." % ("applied to openspec/specs/" if name == "run_step" else "taken back", why),
-              file=sys.stderr)
+        print("daw-transition: nothing was written: %s: %s." % (
+            "openspec/specs/ could not be left as the ticket says" if name == "run_step" else
+            "what the edge into CLOSEOUT did to openspec/ could not be taken back", why),
+            file=sys.stderr)
         sys.exit(2)
 
 

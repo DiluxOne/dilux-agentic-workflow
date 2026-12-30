@@ -716,13 +716,36 @@ def test_a_ticket_with_no_change_yet_has_nothing_to_write(repo):
     assert r.returncode == 0 and "no change yet" in r.stderr, r.stderr
 
 
-@pytest.mark.parametrize("more", [{"specs": None}, {"tier": "FIX"}])
-def test_a_ticket_the_step_is_not_for_is_told_so(repo, more):
+@pytest.mark.parametrize("tier", ["FEATURE", "FIX"])
+def test_a_ticket_the_step_is_not_for_is_told_so(repo, tier):
     both_closed(repo, FIRST_LIST, SECOND_PRINT)
-    set_state(repo, TWO, "CLOSEOUT", **more)
+    set_state(repo, TWO, "CLOSEOUT", specs=None, tier=tier)
     was = everything(repo)
     r = daw_specs_apply(repo)
     assert r.returncode == 0 and TWO in r.stderr and everything(repo) == was, r.stderr
+
+
+@pytest.mark.parametrize("tier", ["FIX", "QUICK-FIX"])
+def test_a_fix_with_no_change_is_told_it_leaves_the_descriptions_as_they_are(repo, tier):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    git(repo, "checkout", "-q", "--no-track", "-b", "fix/FIX-004-a-typo", "origin/main")
+    set_state(repo, "FIX-004", "CLOSEOUT", tier=tier)
+    commit(repo, "fix: a typo")
+    was = everything(repo)
+    r = daw_specs_apply(repo)
+    assert r.returncode == 0 and "leaves the descriptions as they are" in r.stderr, r.stderr
+    assert everything(repo) == was
+
+
+def test_a_fix_with_a_change_applies_it_again(repo):
+    both_closed(repo, FIRST_LIST, SECOND_PRINT)
+    set_state(repo, TWO, "CLOSEOUT", tier="FIX")
+    commit(repo, "chore: a FIX")
+    merge_main(repo)
+    r = daw_specs_apply(repo)
+    assert r.returncode == 0, r.stderr
+    assert "The first ticket's list." in described(repo)
+    assert "The second ticket's print." in described(repo)
 
 
 def test_a_branch_that_names_no_ticket_is_refused(repo):

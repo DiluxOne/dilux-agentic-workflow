@@ -26,6 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the change model, beside it
 import daw_park  # noqa: E402 — the counters and the limits (#109)
+import daw_specs  # noqa: E402 — what a ticket does to `openspec/specs/` (#207, #211)
+import daw_state  # noqa: E402 — which names can be a ticket's
 
 
 def _familia_members(mapa_path):
@@ -373,7 +375,9 @@ def _judge_change(parsed, tier, fail, ok, warn, rows):
         problems.append("scenario(s) with no AC-NN id: " + ", ".join(blank))
     groups = (("FR", [r["id"] for r in frs]), ("NFR", [r["id"] for r in nfrs]),
               ("AC", [s["id"] for s in scenarios if s["id"]]))
-    empty = [p for p, ids in groups if not ids]
+    # A fix's change is what it alters of what is described, and an NFR made up
+    # for it would stay in the descriptions for good (#211).
+    empty = [p for p, ids in groups if not ids and not (p == "NFR" and tier == "FIX")]
     if empty:
         problems.append("no %s in the change — a requirement is `### Requirement: FR-01 <name>` "
                         "or `NFR-01 <name>`, a criterion `#### Scenario: AC-01 <name>`, and a "
@@ -504,6 +508,78 @@ def _change_target(path):
     return (root, change) if change else None
 
 
+# ── What the ticket does to what is described (#211) ─────────────────────────
+
+def _ticket_of_document(path):
+    """(root, ticket) of a document DEFINE names for its ticket, else (root, None)."""
+    m = re.match(r"^(?:prd|fix|rca)-(.+)\.md$", os.path.basename(path))
+    ticket = m.group(1) if m and daw_state.ticket_id_ok(m.group(1)) else None
+    return daw_receipt.repo_root(path), ticket
+
+
+def _state_of(root, ticket, fail):
+    """The ticket's state when DAW keeps the descriptions true for it, else
+    None. A state nobody can read is a FAIL: it is never read as a ticket
+    classified before, which owes nothing here."""
+    try:
+        state = daw_specs.ticket_state(root, ticket) if ticket else None
+    except daw_specs.SpecsUnknown as why:
+        fail("F-PRD-14", "what the ticket owes of what is described is unknown: %s" % why)
+        return None
+    return state if daw_specs.applies(state) else None
+
+
+def _trial(root, ticket, state, fail, ok, warn, rows):
+    """F-PRD-13 and W-PRD-07: the change, tried in DEFINE over the descriptions
+    the branch rests on, in memory."""
+    if state.get("phase") != "DEFINE":
+        rows.append("  ·  F-PRD-13 not run: the ticket is out of DEFINE, and the receipts of the "
+                    "step into CLOSEOUT say what is applied")
+        return
+    try:
+        dropped = daw_specs.try_change(root, ticket)
+    except daw_specs.SpecsUnknown as why:
+        warn("F-PRD-13", "whether the change applies to openspec/specs/ is not known: %s. The "
+                         "edge into CLOSEOUT refuses while it is not" % why)
+        return
+    except daw_specs.SpecsRefused as why:
+        fail("F-PRD-13", "the change does not apply to openspec/specs/: %s" % why)
+        return
+    ok("F-PRD-13", "the change applies to the descriptions in openspec/specs/")
+    if dropped:
+        warn("W-PRD-07", "a MODIFIED requirement replaces the one described whole, and leaves out "
+                         "a scenario it has: %s. Write it again if it still holds" % "; ".join(
+                             "capability `%s`, requirement `%s`, scenario `%s`" % row
+                             for row in dropped))
+
+
+def _fix_rules(root, ticket, state, text, fail, ok, warn, rows):
+    """F-PRD-14 on a FIX's RCA or a QUICK-FIX's brief, and the PRD's rules on
+    the change a FIX has. Returns `(change, what the receipt seals)`."""
+    try:
+        reason, change = daw_specs.described(root, ticket, state["tier"], text)
+    except daw_specs.SpecsRefused as why:
+        fail("F-PRD-14", str(why))
+        return None, text
+    if change is None:
+        ok("F-PRD-14", "the fix leaves what is described as it is: %s" % daw_specs.shown(reason))
+        return None, text
+    ok("F-PRD-14", "the fix alters what is described, and %s says how" % change)
+    try:
+        parsed = daw_change.parse_change(root, change)
+        sealed = daw_receipt.fix_defined(root, text, change)
+    except (OSError, UnicodeDecodeError, daw_change.ChangeError, daw_receipt.SealError) as exc:
+        fail("F-PRD-08", "the change %s cannot be read: %s" % (change, exc))
+        return None, text
+
+    def of_the_change(add):
+        return lambda rule, msg: add(rule, "the change: " + msg)
+    # The rules the script leaves to the reader are printed once, with the RCA's.
+    _judge_change(parsed, "FIX", of_the_change(fail), of_the_change(ok), of_the_change(warn), [])
+    _trial(root, ticket, state, fail, ok, warn, rows)
+    return change, sealed
+
+
 def _loop_rule(text, fail, ok, label="PRD loops", ceiling=3):
     """F-PRD-LOOP, on whichever header carries the counters, held to
     `ceiling`: `limits.gate-attempts` of the config (#109)."""
@@ -560,7 +636,34 @@ def _main_change(args, root, change):
         counts["warn"] += 1
         rows.append(f"  ⚠️ {rule}: {msg}")
 
+    try:
+        ticket = daw_specs.ticket_of(root, change)
+    except daw_specs.SpecsUnknown as why:
+        print(f"validate_prd: whose change {change} is cannot be told: {why}", file=sys.stderr)
+        return 3
+    state = _state_of(root, ticket, fail)
+    if state and state.get("tier") in daw_specs.FIXES:
+        # One receipt and one approval: the define gate reads the fix's document.
+        doc = daw_specs.approved_document(ticket, state["tier"])
+        print("validate_prd: %s is of ticket %s, a %s, and DEFINE approves its %s. Run "
+              "`python3 .daw/scripts/validate_prd.py %s --tier %s`: %s"
+              % (change, ticket, state["tier"], doc, doc, state["tier"],
+                 "it judges the change too, and its receipt seals both" if state["tier"] == "FIX"
+                 else "a QUICK-FIX has no change"), file=sys.stderr)
+        return 3
     _judge_change(parsed, args.tier, fail, ok, warn, rows)
+    if state:
+        try:
+            said = daw_change.unchanged_reason(parsed["proposal"]) is not None
+        except daw_change.ChangeError:
+            said = True
+        if said:
+            fail("F-PRD-14", "proposal.md has a `**Described behaviour:**` line, and its "
+                             "requirements alter what is described: the line is of a FIX or a "
+                             "QUICK-FIX that alters nothing. Take it out")
+        else:
+            ok("F-PRD-14", "the change says what it alters of what is described")
+        _trial(root, ticket, state, fail, ok, warn, rows)
     # The counters live in the proposal's header now; `PRD loops` is still
     # read, so a header carried over from a PRD keeps counting.
     label = "Define loops" if re.search(r"^[ \t]*\|\s*Define loops\s*\|", parsed["proposal"],
@@ -645,12 +748,20 @@ def main():
         warns += 1
         rows.append(f"  ⚠️ {rule}: {msg}")
 
+    # The RCA or the brief DEFINE approves for a new FIX or QUICK-FIX (#211),
+    # by its name wherever it is: its receipt names no folder.
+    root, ticket = _ticket_of_document(args.prd)
+    state = _state_of(root, ticket, fail)
+    fix = bool(state) and state.get("tier") in daw_specs.FIXES and os.path.basename(
+        args.prd) == os.path.basename(daw_specs.approved_document(ticket, state["tier"]))
+    change, sealed = None, text
+
     # A split index is not a PRD and must not be judged as one: the protocol
     # REPLACES the parent with an index, and the AC list it used to hold is gone
     # the moment the split lands. So the one thing nobody could check afterwards
     # is whether the parts actually cover the whole — and nothing did. The index
     # now carries the mapping, and this is where it is counted.
-    if SPLIT_INDEX.search(text):
+    if SPLIT_INDEX.search(text) and not fix:
         # The header is a table here, like every other field of the index, so it
         # is read as one — `_after_label` reads `label:` prose and found nothing.
         m = re.search(r"^\|\s*Acceptance criteria to cover\s*\|\s*(\d+)",
@@ -743,7 +854,8 @@ def main():
     # may claim a repo's part is done, so a row the gate cannot parse is a part
     # the gate cannot hold, which is why the shape is a FAIL and not a style
     # note. Judged by these rules alone, like the split index above.
-    if re.search(r"^\|\s*Status\s*\|\s*Multirepo", text, re.MULTILINE | re.IGNORECASE):
+    if (re.search(r"^\|\s*Status\s*\|\s*Multirepo", text, re.MULTILINE | re.IGNORECASE)
+            and not fix):
         rows_found = _family_parser()(text)
         problems = []
         # One row is a split (#107), as the ticket record's parts take it.
@@ -994,6 +1106,8 @@ def main():
         rows.append("      MANUAL: judge them and say so explicitly in your report.")
         rows.append("      A rule the script names and never prints is one nobody judges.")
 
+    if fix:
+        change, sealed = _fix_rules(root, ticket, state, text, fail, ok, warn, rows)
     _loop_rule(text, fail, ok, ceiling=daw_park.gate_limit(args.prd))
 
     verdict = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
@@ -1032,7 +1146,9 @@ def main():
         # PRD after validating and the hash no longer matches — validate again.
         # One writer for all six receipts, so the rule cannot drift six ways —
         # and so that writing one is RECORDED in the journal the gate reads.
-        print(daw_receipt.receipt_line(args.prd, "prd", text, args.tier))
+        print(daw_receipt.receipt_line(args.prd, "prd", sealed, args.tier, openspec=change))
+        if change:
+            print("Seals: %s, with %s" % (change, os.path.basename(args.prd)))
 
     # The table above is for the USER, and it does not reach them by itself.
     #

@@ -173,7 +173,7 @@ There is no master switch: in drop-in mode DAW is active by virtue of its hooks 
 
 ### The step into CLOSEOUT (`.daw/scripts/daw_specs.py`)
 
-A FEATURE classified with `specs: "daw"` has its OpenSpec change applied by DAW (#207). On the edge
+A ticket classified with `specs: "daw"` has its OpenSpec change applied by DAW (#207). On the edge
 into CLOSEOUT, after every gate passed and before the state is written, `transition.py --write` calls
 `run_step`: it reads the descriptions the change touches at the merge base with the default branch,
 applies the change in the order RENAMED, REMOVED, MODIFIED, ADDED, each requirement matched by its
@@ -217,12 +217,34 @@ edge is refused naming the scenario and the test when the file is not there or d
 the same question `daw test red` asks (`daw_tests.holds_test`), and nothing is run. A path that is not
 well formed, goes through a symlink or is no regular file is missing, and is never opened.
 Requirements the ticket does not touch are not asked, and neither is a ticket whose `spec` receipts
-carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`).
+carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`). A FIX with a
+change is always asked: such a receipt is of its fix-plan before it had one.
 
 `daw_change.test_lines` is the one reader of the line. DEFINE's receipt hashes `change_defined`, the
 change without the well-formed ones, so PLAN adds them under a standing approval; the Spec's receipt
 and `specs-applied.json` hash every byte. What DEFINE approved is read from the ticket's journal
 (`define_approved`), never from the receipts on disk: validating again from PLAN writes one more.
+
+**A FIX or a QUICK-FIX** says what it does to what is described (#211), and `described` is the one
+answer: the reason of the line `**Described behaviour:** unchanged — <why>` in its approved document (the
+RCA, or the brief; `daw_change.unchanged_reason` reads it), or, for a FIX, its change. Both or neither is
+refused by F-PRD-14 in DEFINE and again by the step.
+
+- With the line, `run_step` writes no description, archives nothing and stages nothing. The receipt has
+  `change`, `change_sha256` and `archived` null, `specs` empty and the reason in `unchanged`;
+  `transition.py` prints it in its box. `receipt_problem` takes such a receipt only for one of these
+  two tiers, with no change, whose document gives that reason. Going back removes it.
+- With a change, the RCA stays the approved document. `validate_prd.py` on the RCA judges the change
+  too, and its receipt hashes both (`daw_receipt.fix_defined`, which the define gate hashes as well), so
+  there is one approval. On the change's folder it exits 3 and names the RCA.
+- `_not_by_hand` runs first, for both: every `spec.md` under `openspec/specs/` that differs from the
+  merge base, on disk or in the index, new ones too, has to hold what the tickets under this one left
+  there. What the ticket's own change touches keeps the check above. It compares content, so a shell or
+  a commit passes it no more than a tool does. A FEATURE is not asked: that would refuse tickets under
+  way. A FEATURE's, and one edited after the edge into CLOSEOUT, are for `V7-specs` to name.
+
+`try_change` is F-PRD-13: in DEFINE, the change applied in memory over what the branch rests on, read
+as `apply_again` reads it there, and the scenarios a MODIFIED requirement drops (W-PRD-07).
 
 **What the pull request is asked** (#209) is `verify_findings`, the rule `V7-specs` of `daw verify`. It
 writes nothing and trusts no text on disk: the receipt is recomputed at its own base, the descriptions

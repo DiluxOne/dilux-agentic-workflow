@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.5.0
+version: 2.6.0
 ---
 
 # Branch Conventions
@@ -156,7 +156,8 @@ still cheap to act on.
 
 ### After taking another branch: `daw specs apply`
 
-A FEATURE with `specs: "daw"` in its state shares `openspec/specs/` with every other ticket, and
+A ticket with `specs: "daw"` in its state and an OpenSpec change (a FEATURE, or a FIX that alters what
+is described) shares `openspec/specs/` with every other ticket, and
 git's text merge does not know what a requirement is. So right after the branch takes the default
 branch, or the branch under this one, by merge or by rebase and in any phase:
 
@@ -165,7 +166,8 @@ python3 .daw/scripts/daw.py specs apply
 ```
 
 It writes the descriptions this ticket touches again over what is there now and stages them; commit
-them as part of the update. When it says they are already right, there is nothing to commit.
+them as part of the update. When it says they are already right, there is nothing to commit. A fix
+with no change leaves the descriptions as they are, and it says so.
 
 - **A merge that stops on a conflict:** run it before `git merge --continue`. It settles
   `openspec/specs/<capability>/spec.md`; any other file in conflict is settled as always.

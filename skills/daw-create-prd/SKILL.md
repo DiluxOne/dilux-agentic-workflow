@@ -3,7 +3,7 @@ name: daw-create-prd
 description: >
   Creates or updates a FEATURE's what, as an OpenSpec change: proposal and capability specs with
   functional and non-functional requirements, acceptance criteria, scope and risks (and a
-  QUICK-FIX's fix-brief). Trigger: /daw-create-prd, during DAW's DEFINE phase.
+  QUICK-FIX's fix-brief, and the change of a FIX that alters what is described). Trigger: /daw-create-prd, during DAW's DEFINE phase.
 ---
 
 # Skill: /daw-create-prd
@@ -63,16 +63,35 @@ fix-brief** and mark the `define` gate:
 - **Change**: {file}:{line} — {description of the modification}
 - **Regression test**: {name of the test that reproduces the bug BEFORE and passes AFTER}
 - **Risk**: none / {explain it if there is one}
+- **Described behaviour:** unchanged — {why what `openspec/specs/` says stays as it is}
 ```
 
-- Validation: the 4 sections present and non-empty → verdict **PASS**. Do NOT run the `F-PRD-*`
-  rules (see "Tier Modifier: QUICK-FIX" in `.daw/rules/validation-rules.instructions.md`).
+- **The last line** (`F-PRD-14`, when the state has `specs: "daw"`): exactly those words, with the
+  reason on the same line, for the person who approves it: *"the message had a typo; nothing describes
+  its text"*. `openspec/specs/` then stays as it is and the reason goes in the ticket's receipt. A fix
+  that has to alter what is described there is not a QUICK-FIX: abandon the ticket and classify it as a
+  FIX, which writes a change.
+- Validation: the 4 sections present and non-empty, and that line → verdict **PASS**. Do NOT run the
+  other `F-PRD-*` rules (see "Tier Modifier: QUICK-FIX" in `.daw/rules/validation-rules.instructions.md`).
 - Set `gates.define = true` on the DEFINE→CODE transition.
 - Do NOT invoke `daw-validate-prd` with FEATURE rules.
 
+### Branch: tier = FIX
+
+A FIX's document is its RCA, `docs/daw/specs/rca-{ticket}.md`, which DEFINE writes
+(`.daw/rules/define.instructions.md`, "Root Cause Analysis"), and it says what the fix does to what
+`openspec/specs/` describes, one of the two:
+
+- `**Described behaviour:** unchanged — <why>`, on a line of its own, when the fix restores what is
+  described or nothing describes it. There is no change to write.
+- An OpenSpec change, when the fix alters what is described: write it here, from the templates below,
+  with no line in the RCA nor in the proposal. Its `proposal.md` needs no Out of Scope and it needs no
+  `NFR`: write one only if the fix is about it. Run `daw-validate-prd` on the RCA, never on the change's
+  folder: it judges both, and one receipt seals both.
+
 ### Branch: tier = FEATURE
 
-The what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/` (e.g.
+The proposal never has a `**Described behaviour:**` line: its requirements say what changes. The what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/` (e.g.
 `openspec/changes/feat-001-invoice-export/`), holding:
 
 - `proposal.md`, from the proposal template below;
@@ -127,7 +146,7 @@ every `NFR` states a number.
 
 ## OpenSpec Change Templates
 
-For a FEATURE (the branch above).
+For a FEATURE, and for a FIX that alters what is described (the branches above).
 
 ### Proposal template (`proposal.md`)
 
@@ -190,8 +209,9 @@ the ID left out.
 The IDs are this ticket's: they are not written in `openspec/specs/`, so give every requirement and
 scenario a name of its own, never only a number. Write no `- **TEST** …` line: PLAN names each
 scenario's test, once the spec has its blocks. A scenario taken whole from `openspec/specs/` under
-`MODIFIED` comes without the one it has there. A change that does not apply is refused on the edge
-into CLOSEOUT, naming the capability and the requirement.
+`MODIFIED` comes without the one it has there. `daw-validate-prd` tries the change over what is
+described and refuses one that does not apply, naming the capability and the requirement (`F-PRD-13`);
+it warns of a scenario a `MODIFIED` leaves out (`W-PRD-07`): write it again, unless it goes on purpose.
 
 ```markdown
 ## ADDED Requirements

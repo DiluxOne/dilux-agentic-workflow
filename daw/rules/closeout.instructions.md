@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.11.0
+version: 2.12.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -23,6 +23,12 @@ Read the state's `tier` to determine your behavior.
 > through the return edges. A scenario whose test does not exist is refused too, by its name and its
 > `<file>::<name>`: write the test in CODE, or correct the line in PLAN. Going back to VERIFY takes the step back. A ticket with no `specs` was
 > classified before: its change stays open, and the user archives it after the merge.
+>
+> **A FIX or a QUICK-FIX with no change leaves `openspec/specs/` as it is.** The edge writes why in
+> `receipts/specs-applied.json`, from the approved document's `**Described behaviour:** unchanged —
+> <why>`, and prints it. It refuses when a description was edited by hand, committed or not, naming
+> the file and the command that puts it back: a FIX that alters what is described goes back to
+> DEFINE and writes it as an OpenSpec change. Never edit a description to make the edge pass.
 
 ---
 
@@ -213,6 +219,9 @@ Present the final summary:
 │  Ticket: [ticket] — [title]                              │
 │  Tier: [tier]                                            │
 │  Commit: [short hash]                                    │
+│  Described behaviour: [FIX and QUICK-FIX: "unchanged —   │
+│                <why>", as transition.py printed it, or   │
+│                the change it applied]                     │
 │  PR: [url or "not created"]                              │
 │  Integration: [merged into X | on the PR | next ticket   │
 │                branches off this one | left to you]      │

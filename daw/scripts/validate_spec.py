@@ -499,7 +499,7 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
     change, files = None, []
     if not named:
         fail("F-SPEC-OS-01", "the spec names no OpenSpec change. A FEATURE classified with "
-                             "`what: openspec` carries one line, "
+                             "`what: openspec`, and a FIX that has a change, carries one line, "
                              "`**OpenSpec change:** openspec/changes/<name>`")
     else:
         try:
@@ -582,6 +582,15 @@ def _order_rules(text, fail, ok, rows):
     return len(blocks)
 
 
+def _plan_tests(text):
+    """The tests a fix-plan names whole, `<file>::<name>`, in backticks or
+    not: it has no block, so nothing else says which file a test is in."""
+    out = []
+    for item in _bullets(_section_body(text, ("tests", "pruebas"))):
+        out += re.findall(r"`([^`]+)`", item) + [t.strip(",;:.()*") for t in item.split()]
+    return [t for t in out if "::" in t]
+
+
 def _tests_named(parsed, blocks):
     """F-SPEC-OS-03's findings on the TEST lines of a change, and how many
     scenarios have theirs: exactly one for each scenario the change adds or
@@ -615,19 +624,26 @@ def _tests_named(parsed, blocks):
     return bad, count
 
 
-def _scenario_tests(text, repo, ticket, change, fail, ok):
+def _scenario_tests(text, repo, ticket, change, fail, ok, is_fix=False):
     """F-SPEC-OS-03 (#210): each scenario names its test, and PLAN edited
-    nothing else of the change DEFINE approved. Returns the receipt's `tests:`
-    value, or None when it failed."""
+    nothing else of the change DEFINE approved, with its RCA for a FIX (#211).
+    Returns the receipt's `tests:` value, or None when it failed."""
     import daw_tests  # same directory; it reads the blocks with this module's parsing
     try:
         parsed = daw_change.parse_change(repo, change)
-        now = daw_receipt.DEFINE_RECEIPT + daw_receipt.digest_of(
-            daw_receipt.change_defined(repo, change))
+        defined = daw_receipt.change_defined(repo, change)
+        if is_fix:
+            with open(os.path.join(repo, *daw_specs.approved_document(ticket, "FIX").split("/")),
+                      encoding="utf-8") as fh:
+                defined = daw_receipt.fix_defined(repo, fh.read(), change)
+        now = daw_receipt.DEFINE_RECEIPT + daw_receipt.digest_of(defined)
     except (OSError, UnicodeDecodeError, daw_change.ChangeError, daw_receipt.SealError) as why:
         fail("F-SPEC-OS-03", "%s cannot be read, so its tests are unknown: %s" % (change, why))
         return None
-    bad, count = _tests_named(parsed, daw_tests.blocks(text))
+    blocks = daw_tests.blocks(text)
+    if is_fix:
+        blocks.append({"files": [], "tests": _plan_tests(text)})
+    bad, count = _tests_named(parsed, blocks)
     if bad:
         fail("F-SPEC-OS-03", "%s. PLAN writes one line, `- **TEST** <file>::<name>`, after the "
                              "last bullet of each scenario the change adds or modifies"
@@ -637,11 +653,11 @@ def _scenario_tests(text, repo, ticket, change, fail, ok):
         fail("F-SPEC-OS-03", "the ticket's journal has no receipt of DEFINE for %s, so what was "
                              "approved is unknown. Go back to DEFINE and validate it there" % change)
     elif approved != now:
-        fail("F-SPEC-OS-03", "%s is not what DEFINE approved (%s; it is %s now). Beside its TEST "
+        fail("F-SPEC-OS-03", "%s is not what DEFINE approved (%s; it is %s now)%s. Beside its TEST "
                              "lines PLAN changes nothing in it, a blank line included, and "
                              "validating it again from here does not approve it. Put the rest "
                              "back as it was, or go back to DEFINE to change it"
-             % (change, approved, now))
+             % (change, approved, now, ", or its RCA is not" if is_fix else ""))
     if bad or approved != now:
         return None
     ok("F-SPEC-OS-03", "each scenario the change writes names its test (%d), a Required test of "
@@ -978,18 +994,26 @@ def main():
                  % undo.group(0))
 
     # ── The OpenSpec bridge (F-SPEC-OS-01/02/03) ───────────────────────────────
-    # A new FEATURE's spec (`what: openspec`) owes a change. A FIX answers to an
-    # RCA, not to a change, and a legacy ticket (no `what`) to its PRD, so each
-    # is held to the bridge only when its spec names a change itself.
-    tests_value = None
+    # A new FEATURE's spec (`what: openspec`) owes a change, and so does the
+    # fix-plan of a new FIX that has one (`specs: "daw"`, #211). Any other FIX
+    # answers to its RCA, and a legacy ticket (no `what`) to its PRD, so each is
+    # held to the bridge only when its spec names a change itself.
+    tests_value, fix_change = None, None
+    if is_fix and ticket and what_version != daw_receipt.WHAT_UNKNOWN:
+        try:
+            if daw_specs.applies(daw_specs.ticket_state(repo, ticket)):
+                fix_change = daw_change.find_change(repo, ticket)
+        except (daw_specs.SpecsUnknown, daw_change.ChangeError) as why:
+            fail("F-SPEC-OS-01", "whether the FIX has a change its fix-plan owes is unknown: %s"
+                 % why)
     if what_version == daw_receipt.WHAT_UNKNOWN:
         fail("F-SPEC-OS-01", "the ticket's method version cannot be read: its state (%s) is "
                              % daw_state.display(daw_state.state_path(repo)) +
                              "unreadable or its `what` is not one the helper writes. It is not "
                              "read as the legacy path: repair the state, then validate again")
-    elif ((what_version == daw_receipt.WHAT_OPENSPEC and not is_fix)
+    elif ((what_version == daw_receipt.WHAT_OPENSPEC and not is_fix) or fix_change
           or daw_receipt.openspec_named(text)):
-        change = _openspec_rules(text, repo, fail, ok, expected=expected)
+        change = _openspec_rules(text, repo, fail, ok, expected=fix_change or expected)
         # A Spec approved before #210 (its receipts carry no `tests:` line) goes
         # on as it was approved, as with the facts above.
         try:
@@ -997,11 +1021,14 @@ def main():
         except daw_state.Corrupt as why:
             state = None
             fail("F-SPEC-OS-03", "the state does not say whether DAW applies the change: %s" % why)
-        if change and daw_specs.applies(state):
-            if daw_receipt.approved_before_tests(repo, filename=os.path.basename(args.spec)):
+        if change and daw_specs.applies(state) and (not is_fix or change == fix_change):
+            # A fix is never one of those: its change is of #211, and a receipt
+            # with no `tests:` is of its fix-plan before it had one.
+            if not is_fix and daw_receipt.approved_before_tests(
+                    repo, filename=os.path.basename(args.spec)):
                 rows.append("  ·  F-SPEC-OS-03 does not apply: the Spec was approved before #210")
             else:
-                tests_value = _scenario_tests(text, repo, ticket, change, fail, ok)
+                tests_value = _scenario_tests(text, repo, ticket, change, fail, ok, is_fix)
 
     # What the receipt will hash: the spec and the change it names, whatever the
     # config says — the seal goes by the spec. A change that cannot be sealed is

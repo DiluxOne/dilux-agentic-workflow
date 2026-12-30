@@ -1,0 +1,3 @@
+# #211: a FIX and a QUICK-FIX say why what is described stays as it is, or a FIX has a change.
+# One fault for each rule of the line, of F-PRD-13 and F-PRD-14, of the receipt that seals an RCA with its change, of the fix-plan, of the hand edit and of the receipt of no change (tests/test_specs_fix.py, tests/test_validators.py, tests/test_openspec_seal.py, tests/test_specs_merge.py; listed in tests/test_mutation_coverage.py, FIX_RULES_211).
+mutations +57
