@@ -68,6 +68,11 @@ asked to stop, or `refused` with the reason.
   as `daw take` does. A ticket another live session owns is refused, naming the owner, and no tool
   starts. A ticket nobody classified (IDLE or CLASSIFY) is refused: autonomy is chosen there by a
   person (or with `daw new --autonomy`), never by a run.
+- **A ticket that waits on another** does not start
+  ([TICKET-RECORDS.md](TICKET-RECORDS.md#a-ticket-that-waits-on-another-154)): `daw run` asks before it
+  takes the ticket and exits 2 with the reasons, and so it does when the answer is `unknown`, which
+  the next `daw run` asks again. Blocked in the middle of a run, the ticket's next transition is
+  refused, and the run ends as one that moved nothing (`no-progress`).
 - **Each phase** gets a short fixed prompt, built in code: the ticket, the phase, the phase's rule
   file (`daw/rules/<phase>.instructions.md`) and how to ask for an approval. Nothing in it comes from
   the model or from the ticket's text. The tool's output is captured and written, redacted, to

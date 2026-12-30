@@ -18,6 +18,10 @@ It adds no reader and no rule of its own:
   lease runs out (`daw_lease.lease_expiry`), or `orphaned` when
   `daw_lease.orphaned` says so by this machine's clock. A heartbeat that
   cannot be read is `unknown`, never `orphaned`.
+- **Blocked by** (#154): what each ticket waits on, as `daw_blockers`, the one
+  place that knows, answers. It is asked through one object per listing, so
+  nothing is asked twice; a ticket whose parts are all recorded `done` or
+  `dropped` is finished and is not asked about.
 - **Unknown**: a part whose repository, branch or state cannot be read is a
   row with the reason, never left out and never shown with a phase.
 
@@ -35,13 +39,14 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import daw_blockers  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_state  # noqa: E402
 import daw_tickets  # noqa: E402
 
 UNKNOWN = "unknown"
 COLUMNS = ("ID", "Title", "Tier", "Repository", "Phase", "Owner", "Status", "Parked",
-           "Reason")
+           "Blocked by", "Reason")
 _SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 _BROKEN = re.compile(r"^%s/([^/:]+)\.md\b" % re.escape(daw_tickets.FOLDER))
 
@@ -68,7 +73,8 @@ def _o(text):
 def _row(ticket, rec, repo, status):
     return {"id": _c(ticket), "title": _c(rec.get("title")), "tier": _c(rec.get("tier")),
             "repo": _c(repo), "phase": "", "owner": None, "orphaned": False,
-            "status": _c(status), "parked": "", "unknown": None}
+            "status": _c(status), "parked": "", "blocked": None, "blocked_by": [],
+            "unknown": None}
 
 
 def _unknown(row, reason):
@@ -164,8 +170,22 @@ def _owner(repos, clone, ticket, holder, row):
                                          lease, tolerance) is not None
 
 
+def _waits(asker, records, listed):
+    """Each row's `blocked`, the state of `daw_blockers`' verdict on its ticket
+    (None: a finished ticket, not asked about), and `blocked_by`: each blocker,
+    then what is wrong with the ticket's links themselves, with no `id`."""
+    for row in listed:
+        parts = records[row["id"]].get("parts") or []
+        if all(p["status"] == "done" or p["status"].startswith("dropped: ") for p in parts):
+            continue
+        verdict = asker.blocked(row["id"])
+        row["blocked"] = verdict["state"]
+        row["blocked_by"] = verdict["blockers"] + [
+            dict(note, id=None, remove=None) for note in verdict["notes"]]
+
+
 def _records(root, own=False):
-    """(records by ID, broken rows) of the registry `root` reads: with `own`,
+    """(records by ID, broken rows, why each is broken) of the registry `root` reads: with `own`,
     origin's own `daw/tickets`, whatever family `root` names."""
     try:
         if own:
@@ -184,14 +204,14 @@ def _records(root, own=False):
         m = _BROKEN.match(reason)
         bad.append(_unknown(_row(m.group(1) if m else "?", {}, "", ""),
                             "the record breaks its schema: %s" % _o(reason)))
-    return records, bad
+    return records, bad, broken
 
 
 def rows(root, now=None, proc=None, host=None, own=False):
     """Every part of every record of the registry `root` reads, as rows.
     Raises `Failed` when the registry cannot be read."""
     root = os.path.abspath(root)
-    records, out = _records(root, own)
+    records, out, broken = _records(root, own)
     repos = _Repos(root, now or daw_lease.real_clock, proc or daw_lease.ProcessTable(),
                    host or daw_lease.here())
     listed = []
@@ -199,6 +219,9 @@ def rows(root, now=None, proc=None, host=None, own=False):
         rec = records[ticket]
         for part in rec.get("parts") or []:
             listed.append(_part(repos, ticket, rec, part))
+    asker = daw_blockers.Asker(root, own=own, repos=repos)
+    asker.take(records, broken)
+    _waits(asker, records, listed)
     return listed + out
 
 
@@ -247,7 +270,29 @@ def _cell(row, key):
         return owner_cell(row)
     if key == "unknown":
         return row["unknown"] or ""
+    if key == "blocked_by":
+        return blocked_cell(row)
     return row[key]
+
+
+def _still(row):
+    """What still holds the row's ticket: every blocker that is not `clear`."""
+    return [b for b in row["blocked_by"] if b["state"] != daw_blockers.CLEAR]
+
+
+def blocked_cell(row):
+    """The tickets it waits on, by ID; one that was dropped with the command
+    that removes the link, and what is `unknown` or `refused` with its reason."""
+    cells = []
+    for b in _still(row):
+        if b["state"] == daw_blockers.DROPPED:
+            cells.append("%s (dropped; a person removes the link with: %s)"
+                         % (b["id"], b["remove"]))
+        elif b["state"] == daw_blockers.BLOCKED:
+            cells.append(b["id"])
+        else:
+            cells.append("%s%s: %s" % (b["id"] + " " if b["id"] else "", b["state"], b["reason"]))
+    return daw_lease._clean("; ".join(cells), None)
 
 
 _WHO = re.compile(r"(.*?)\s*<([^<>]*)>$")
@@ -280,9 +325,12 @@ def mine(row, email):
     return identity(holder["who"])[1].lower() == email.strip().lower()
 
 
-def filter_rows(listed, owner=None, email=None, phase=None, status=None, tier=None):
+def filter_rows(listed, owner=None, email=None, phase=None, status=None, tier=None,
+                blocked=False, blocked_by=None):
     """The rows every filter given keeps: `phase`, `status` and `tier` exact,
-    ignoring case; `owner` by `owned_by`; `email` (`--mine`) by `mine`."""
+    ignoring case; `owner` by `owned_by`; `email` (`--mine`) by `mine`;
+    `blocked` the tickets that are not `clear`, those that could not be judged
+    included; `blocked_by` those that still wait on that ticket."""
     exact = (("phase", phase), ("status", status), ("tier", tier))
     kept = []
     for row in listed:
@@ -292,6 +340,11 @@ def filter_rows(listed, owner=None, email=None, phase=None, status=None, tier=No
         if owner is not None and not owned_by(row, owner):
             continue
         if email is not None and not mine(row, email):
+            continue
+        if blocked and not _still(row):
+            continue
+        if blocked_by is not None and blocked_by.strip().lower() not in {
+                b["id"].lower() for b in _still(row) if b["id"]}:
             continue
         kept.append(row)
     return kept
@@ -310,7 +363,8 @@ def owner_cell(row):
 
 
 def render_table(listed):
-    keys = ("id", "title", "tier", "repo", "phase", "owner", "status", "parked", "unknown")
+    keys = ("id", "title", "tier", "repo", "phase", "owner", "status", "parked",
+            "blocked_by", "unknown")
     table = [list(COLUMNS)] + [[_cell(r, k) for k in keys] for r in listed]
     widths = [max(len(line[i]) for line in table) for i in range(len(keys))]
     fmt = lambda line: " | ".join(c.ljust(w) for c, w in zip(line, widths)).rstrip()
@@ -345,7 +399,8 @@ def main(args, out=None, err=None):
         print("daw list: %s" % why, file=err)
         return 2
     listed = filter_rows(listed, owner=args.owner, email=email, phase=args.phase,
-                         status=args.status, tier=args.tier)
+                         status=args.status, tier=args.tier, blocked=args.blocked,
+                         blocked_by=args.blocked_by)
     if args.json:
         out.write(json.dumps(listed, indent=2) + "\n")
     else:

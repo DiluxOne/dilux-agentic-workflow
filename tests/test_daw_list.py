@@ -632,3 +632,149 @@ def test_c6_the_tests_use_local_bare_repositories_fakes_and_no_model_or_forge():
     # and nothing in the environment fakes the clock.
     assert not re.search(r"""["'](push|commit|checkout|switch|branch|update-ref)["']""", lst)
     assert "import forge" not in lst and "os.environ" not in lst and "getenv(" not in lst
+
+
+# ── #154: what each ticket waits on ──────────────────────────────────────────
+
+@pytest.fixture()
+def waits(tmp_path, env, monkeypatch):
+    """A registry whose tickets wait on each other, and a `gh` that lists no
+    merged pull request in acme/api."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import blockers_kit as kit
+    from fakecli import FakeCLI
+    ws, api = repo(tmp_path, "ws"), repo(tmp_path, "api")
+    cli = FakeCLI(tmp_path, monkeypatch)
+    cli.add("gh", {"pr list --repo acme/api": {"out": "[]"}})
+
+    def add(ticket, status="active", by=(), root=ws):
+        kit.record(root, ticket, parts=(("acme/api", status),), by=by)
+    return ws, api, cli, add
+
+
+def judged(row):
+    """The row's `blocked`, or a word no test expects when it has none."""
+    return row.get("blocked", "no such field")
+
+
+def held(row):
+    return row.get("blocked_by", [])
+
+
+def test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_link(waits):
+    ws, api, cli, add = waits
+    add("FEAT-1", "dropped: the idea did not survive")
+    add("FEAT-2", by=("FEAT-1",))
+    add("FEAT-3")
+    r = daw_list(ws)
+    assert r.returncode == 0, r.stderr
+    head = [c.strip() for c in r.stdout.splitlines()[0].split("|")]
+    assert head[-2:] == ["Blocked by", "Reason"], head
+    [line] = [ln for ln in r.stdout.splitlines() if ln.startswith("FEAT-2")]
+    cell = line.split("|")[head.index("Blocked by")]
+    assert "FEAT-1" in cell and "dropped" in cell, line
+    assert "daw unblock FEAT-2 --by FEAT-1" in cell, line
+
+    r = daw_list(ws, "--json")
+    got = {row["id"]: row for row in json.loads(r.stdout)}
+    [b] = held(got["FEAT-2"])
+    assert judged(got["FEAT-2"]) == "blocked"
+    assert (b["id"], b["state"], b["remove"]) == (
+        "FEAT-1", "dropped", "daw unblock FEAT-2 --by FEAT-1"), b
+    assert "dropped" in b["reason"], b
+    assert judged(got["FEAT-3"]) == "clear" and held(got["FEAT-3"]) == []
+    # A finished ticket waits on nothing: it is not asked about.
+    assert judged(got["FEAT-1"]) is None and held(got["FEAT-1"]) == []
+    assert cli.calls("gh") == [], "a dropped blocker needs no word of the forge"
+
+
+def test_154_c5_the_filters_keep_what_is_blocked_and_what_waits_on_a_ticket(waits):
+    ws, api, cli, add = waits
+    add("FEAT-1")
+    add("FEAT-2", by=("FEAT-1",))
+    add("FEAT-3", by=("FEAT-2", "FEAT-1"))
+    add("FEAT-4", by=("FEAT-99",))                   # refused: no such ticket
+
+    def ids(*args):
+        r = daw_list(ws, *args, "--json")
+        assert r.returncode == 0, r.stderr
+        return [row["id"] for row in json.loads(r.stdout)]
+    assert ids("--blocked") == ["FEAT-2", "FEAT-3", "FEAT-4"]
+    assert ids("--blocked-by", "feat-1") == ["FEAT-2", "FEAT-3"]
+    assert ids("--blocked-by", "FEAT-2") == ["FEAT-3"]
+    assert ids("--blocked-by", "FEAT-9") == [], "FEAT-99 is not FEAT-9"
+    # Each pull request is asked about once for the whole list.
+    r = daw_list(ws, "--blocked")
+    assert "FEAT-4" in r.stdout and "refused" in r.stdout and "FEAT-99" in r.stdout, r.stdout
+
+
+def test_154_c5_a_blocker_that_no_longer_blocks_is_not_a_filters_answer(waits):
+    ws, api, cli, add = waits
+    add("FEAT-1")
+    add("FEAT-2", by=("FEAT-1",))
+    cli.add("gh", {"pr list --repo acme/api": {"out": json.dumps(
+        [{"number": 4, "headRefName": "feat/FEAT-1-x", "state": "MERGED"}])}})
+    r = daw_list(ws, "--json")
+    [row] = [row for row in json.loads(r.stdout) if row["id"] == "FEAT-2"]
+    assert judged(row) == "clear" and [b["state"] for b in held(row)] == ["clear"], row
+    assert json.loads(daw_list(ws, "--blocked", "--json").stdout) == []
+    assert json.loads(daw_list(ws, "--blocked-by", "FEAT-1", "--json").stdout) == []
+
+
+def test_154_c5_a_forge_that_fails_is_asked_once_and_every_ticket_says_unknown(waits):
+    ws, api, cli, add = waits
+    cli.add("gh", {"pr list": {"rc": 1, "err": "error connecting to api.github.com\n"}})
+    for n in (1, 2, 3):
+        add("FEAT-%d" % n)
+        add("FEAT-1%d" % n, by=("FEAT-%d" % n,))
+    r = daw_list(ws)
+    assert r.returncode == 0, r.stderr
+    said = [ln for ln in r.stdout.splitlines() if "error connecting" in ln]
+    assert len(said) == 3 and all("unknown" in ln for ln in said), r.stdout
+    assert len(cli.calls("gh")) == 1, cli.calls("gh")
+
+
+def test_154_c5_a_ticket_whose_links_cannot_be_read_says_why(waits):
+    ws, api, cli, add = waits
+    add("FEAT-1", by=("FEAT-2",))
+    add("FEAT-2", by=("FEAT-1",))
+    r = daw_list(ws, "--json")
+    rows_ = json.loads(r.stdout)
+    assert [judged(row) for row in rows_] == ["refused", "refused"], rows_
+    [cycle] = [b for b in held(rows_[0]) if b["id"] is None]
+    assert "FEAT-1 -> FEAT-2 -> FEAT-1" in cycle["reason"], cycle
+    assert "FEAT-1 -> FEAT-2 -> FEAT-1" in daw_list(ws).stdout
+
+
+def test_154_c5_repos_reads_each_registrys_own_links(waits, tmp_path):
+    ws, api, cli, add = waits
+    solo = repo(tmp_path, "solo")
+    add("FEAT-1", "dropped: no")
+    add("FEAT-2", by=("FEAT-1",))
+    add("FEAT-1", root=solo)
+    add("FEAT-2", root=solo)
+    r = daw_list(ws, "--repos", "ws,solo", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [judged(row) for row in json.loads(r.stdout)] == [None, "blocked", "clear", "clear"]
+
+
+def test_154_c5_repos_asks_each_repositorys_own_issues(waits):
+    ws, api, cli, add = waits
+    import blockers_kit as kit
+    (ws / ".daw").mkdir()
+    (ws / ".daw" / "config.yml").write_text("version: 2\ntickets:\n  id-source: issue\n")
+    git(ws, "add", "-A")
+    git(ws, "commit", "-q", "-m", "config")
+    git(ws, "push", "-q", "origin", "main")
+    # A record in api's own registry, and then api joins ws's family.
+    kit.record(api, "FEAT-5", issue="https://github.com/acme/api/issues/5")
+    (api / "AGENTS.md").write_text("# api\n\n## Repo family\n\n| Field | Value |\n"
+                                   "|---|---|\n| Workspace | acme/ws |\n")
+    git(api, "add", "AGENTS.md")
+    git(api, "commit", "-q", "-m", "agents")
+    cli.add("gh", {"api repos/{owner}/{repo}/issues/5/dependencies/blocked_by?per_page=100":
+                   {"out": "[]"}})
+    r = daw_list(ws, "--repos", "api", "--json")
+    assert [judged(row) for row in json.loads(r.stdout)] == ["clear"], r.stdout + r.stderr
+    where = [d for c, d in zip(cli.calls("gh"), cli.cwds("gh")) if "dependencies" in c[-1]]
+    assert where == [os.path.realpath(str(api))], where

@@ -11,6 +11,8 @@ exist and adds the loop between them.
    hooks do not load headless (`headless.refuse_reason`), or full access
    without isolation (`daw_worker.full_access_allowed`), is refused before
    anything is taken.
+   So is a ticket that waits on another (`daw_blockers`, #154): only `clear`
+   starts, and an `unknown` is asked again by the next `daw run`.
 2. **The reservation.** The run is a session of its own, `run-<host>-<pid>-…`,
    and takes the ticket with `daw_lease.take`. A ticket another live session
    owns is refused with the sentence that names its owner, and no tool starts.
@@ -51,6 +53,7 @@ import time
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import daw_blockers  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_models  # noqa: E402
 import daw_park  # noqa: E402
@@ -280,6 +283,10 @@ def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
     chosen = check_tool(root, tool, env)
     if not daw_lease.has_origin(root) or daw_lease.ticket_branch(root, ticket) is None:
         raise Refused("%s has no branch here or on origin: %s" % (ticket, CLASSIFY_FIRST))
+    waits = daw_blockers.blocked(root, ticket, env)
+    if waits["state"] != daw_blockers.CLEAR:
+        raise Refused("whether %s may start is `%s`, and a run starts only when it is `clear`. %s"
+                      % (ticket, waits["state"], " ".join(daw_blockers.lines(waits))))
     session = new_session()
     daw_lease.record_live(root, session, os.getpid())
     try:
