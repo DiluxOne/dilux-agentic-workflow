@@ -5768,7 +5768,7 @@ MUTATIONS = [
           "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
     ("the fast layer's 50 runs in CI go back to 50 in every shard",
      edit(".github/workflows/mutations.yml",
-          "if: github.event_name == 'pull_request' && matrix.shard <= 10",
+          "if: github.event_name == 'pull_request' && matrix.shard <= 25",
           "if: github.event_name == 'pull_request'")),
     # #108: `daw list` only reads. One fault per rule, each killed by
     # tests/test_daw_list.py (C6); the lease's tolerance is #104's fault above.

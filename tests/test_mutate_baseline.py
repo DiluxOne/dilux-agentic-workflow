@@ -142,6 +142,17 @@ def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
 
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "mutations.yml")
 
+# Measured, not estimated, in shard 8 of
+# https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52661625959:
+# its faults took 42 minutes, and the second round of tests/ ended 13 minutes
+# after the first. A round is two runs, the default --jobs on a 4-core runner.
+SHARD_MINUTES = 42
+ROUND_MINUTES = 13
+RUNS_A_ROUND = 2
+# The job's limit, and what a shard leaves free of it.
+LIMIT_MINUTES = 75
+SPARE_MINUTES = 15
+
 
 def _flake_step(path=WORKFLOW):
     """`(step, job)`: the one step of the mutations job that runs the fast layer."""
@@ -168,6 +179,20 @@ def _check_fifty_runs(step):
     assert shards * runs == 50, "%d shards of %d runs are not 50 runs" % (shards, runs)
 
 
+def _shard_minutes(runs):
+    """A shard's faults, then its runs of tests/, a round at a time."""
+    return SHARD_MINUTES + -(-runs // RUNS_A_ROUND) * ROUND_MINUTES
+
+
+def _check_fits_the_limit(step):
+    """2 runs in a shard are one round: 42 + 13 = 55 of the 75 minutes."""
+    assert "--jobs" not in step["run"], "the step sets how many run at a time: %s" % step["run"]
+    _, runs = _split(step)
+    total = _shard_minutes(runs)
+    assert total <= LIMIT_MINUTES - SPARE_MINUTES, (
+        "a shard with %d runs of tests/ takes %d minutes" % (runs, total))
+
+
 def test_214_c1_the_shards_times_the_runs_of_each_are_50():
     step, _ = _flake_step()
     _check_fifty_runs(step)
@@ -180,15 +205,16 @@ def test_214_c1_a_step_with_no_shard_condition_is_refused():
         _check_fifty_runs(dict(step, **{"if": "github.event_name == 'pull_request'"}))
 
 
+def test_214_c2_a_shard_and_its_runs_leave_15_of_the_75_minutes_free():
+    step, _ = _flake_step()
+    _check_fits_the_limit(step)
+    assert _mutate().RUNNER_JOBS == RUNS_A_ROUND, "mutate.py's default --jobs in CI moved"
+
+
 def test_c3_ci_runs_the_fast_layer_split_across_shards_inside_the_limit():
     step, job = _flake_step()
-    shards, per_shard = _split(step)
+    shards, _ = _split(step)
     assert "pull_request" in step["if"], "the step runs outside a pull request: %r" % step["if"]
     mutate = _mutate()
     assert shards <= mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
     assert job["timeout-minutes"] == 75, "the job's time limit moved"
-    # Two at a time (the default --jobs on a 4-core runner), each run of
-    # tests/ well under five minutes even under load, on top of the shard's
-    # own target: it has to fit the 75 minutes, or it is split further.
-    waves = -(-per_shard // 2)
-    assert mutate.SHARD_TARGET_MINUTES["mutations"] + waves * 5 <= 75 - 15
