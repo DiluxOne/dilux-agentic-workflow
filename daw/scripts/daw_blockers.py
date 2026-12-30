@@ -555,6 +555,9 @@ def main(cmd, root, ticket, by, out=None, err=None):
     """`daw block` and `daw unblock`: exit 0, or 2 with the reason and nothing
     written."""
     out, err = out or sys.stdout, err or sys.stderr
+    # The root, never the folder it was called from: the settings are read there.
+    root = os.path.abspath(root) if root != "." else (
+        daw_state.find_root() or os.path.abspath("."))
     try:
         if cmd == "block":
             wrote = block(root, ticket, by)

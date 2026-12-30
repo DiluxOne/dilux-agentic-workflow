@@ -11,7 +11,7 @@ exist and adds the loop between them.
    hooks do not load headless (`headless.refuse_reason`), or full access
    without isolation (`daw_worker.full_access_allowed`), is refused before
    anything is taken.
-   Nor does a ticket that waits on another (`daw_blockers`, #154): only `clear`
+   So is a ticket that waits on another (`daw_blockers`, #154): only `clear`
    starts, and an `unknown` is asked again by the next `daw run`.
 2. **The reservation.** The run is a session of its own, `run-<host>-<pid>-…`,
    and takes the ticket with `daw_lease.take`. A ticket another live session

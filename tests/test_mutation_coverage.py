@@ -869,6 +869,8 @@ RULES_154 = {
         "test_c2_under_counter_the_forges_relation_is_never_read",
     "source: under issue daw block writes the record":
         "test_c2_daw_block_writes_nothing_and_names_the_forges_command",
+    "source: daw block reads the settings of the folder it is called from":
+        "test_c2_daw_block_reads_the_settings_from_a_folder_below_the_root",
     "source: a family's issues are asked in the member":
         "test_c2_a_familys_issues_are_asked_in_the_workspace",
     "source: daw list --repos asks an entry's workspace for its issues":

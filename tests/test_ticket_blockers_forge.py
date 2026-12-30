@@ -6,12 +6,13 @@ never stands in for it. Local bare repositories, no network, no model.
 """
 import json
 import os
+import subprocess
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from blockers_kit import (NONE_MERGED, blocked, branch, daw, env, git, merged, on_forge,  # noqa: E402,F401
+from blockers_kit import (DAW, NONE_MERGED, blocked, branch, daw, env, git, merged, on_forge,  # noqa: E402,F401
                           record, registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
 
@@ -99,6 +100,18 @@ def test_c2_daw_block_writes_nothing_and_names_the_forges_command(shop):
     assert r.returncode == 2 and registry_tip(clone) == tip, r.stderr
     assert "gh api -X DELETE repos/acme/shop/issues/5/dependencies/blocked_by/" in r.stderr, r
     assert not [c for c in cli.calls("gh") if "-X" in c], "DAW wrote the relation itself"
+
+
+def test_c2_daw_block_reads_the_settings_from_a_folder_below_the_root(shop):
+    clone, cli = shop
+    answers(cli, {5: []})
+    below = clone / "src"
+    below.mkdir()
+    tip = registry_tip(clone)
+    r = subprocess.run([sys.executable, DAW, "block", "FEAT-5", "--by", "FEAT-3"],
+                       capture_output=True, text=True, cwd=str(below))
+    assert r.returncode == 2 and "id-source: issue" in r.stderr, r.stdout + r.stderr
+    assert registry_tip(clone) == tip
 
 
 def test_c2_an_issue_closed_as_not_planned_is_a_dropped_blocker(shop):

@@ -7632,6 +7632,10 @@ MUTATIONS = [
           "        daw_tickets.fetch(root)\n",
           "    if False:\n"
           "        daw_tickets.fetch(root)\n")),
+    ("#154 source: daw block reads the settings of the folder it is called from",
+     edit("daw/scripts/daw_blockers.py",
+          "        daw_state.find_root() or os.path.abspath(\".\"))\n",
+          "        os.path.abspath(\".\"))\n")),
     ("#154 source: a family's issues are asked in the member",
      edit("daw/scripts/daw_blockers.py",
           "        return self.root if self.own else daw_tickets.issue_home(self.root)\n",
