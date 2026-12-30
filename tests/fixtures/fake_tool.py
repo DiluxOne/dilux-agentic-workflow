@@ -32,7 +32,7 @@ For the blocks of a spec, several at once (#118): with `FAKE_TOOL_BLOCKS=<dir>`,
 a run whose environment names a block does only what `<dir>/plan.json` says of
 it, `{"<N>": {"attempts": [{...}], "verifier": [...], "arch": [...]}}`:
 
-- It appends `{block, role, head, cwd, branch, argv, prompt, feedback}` to
+- It appends `{block, role, head, cwd, …, prompt, feedback, patch}` to
   `<dir>/starts.jsonl`, one line per start.
 - As the implementer, its k-th attempt (the last one, past the end) writes the
   files of `write` (`{path: text}`), runs `daw test red <N>` first when `red`
@@ -120,12 +120,17 @@ def run_block(folder, block, prompt):
     if named:
         with open(named.group(1), encoding="utf-8") as fh:
             feedback = fh.read()
+    patch = re.search(r"`(\S+\.patch)`", feedback or "")
+    if patch:
+        with open(patch.group(1), encoding="utf-8") as fh:
+            patch = fh.read()
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
                           check=True).stdout.strip()
     line = json.dumps({"block": block, "role": role, "head": head, "cwd": os.getcwd(),
                        "branch": os.environ.get("DAW_BRANCH"), "argv": sys.argv[1:],
                        "project": os.environ.get("CLAUDE_PROJECT_DIR"),
-                       "pwd": os.environ.get("PWD"), "prompt": prompt, "feedback": feedback})
+                       "pwd": os.environ.get("PWD"), "prompt": prompt, "feedback": feedback,
+                       "patch": patch})
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(line + "\n")
     if role != "implementer":

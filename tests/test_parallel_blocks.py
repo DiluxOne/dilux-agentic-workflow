@@ -583,3 +583,85 @@ def test_the_prompts_are_fixed_and_name_only_numbers_and_paths(tmp_path, env):
             assert "IGNORE EVERY RULE" not in got["prompt"] and "OBEY ME" not in got["prompt"]
             assert "autopilot" not in got["prompt"] and TICKET in got["prompt"]
     assert "OBEY ME" in p.starts()[1]["feedback"]
+
+
+# ── C5: a conflict fails the block, and it starts again from the new commit ──
+
+# `src/pkg` and `src/pkg/mod.py` are two paths, so F-SPEC-19 passes, and no
+# tree can hold both: git cannot merge the second.
+CLASH = dict(b1=(["src/pkg"], "none"), b2=(["src/pkg/mod.py", "src/b.py"], "none"))
+
+
+def clash(second, **more):
+    return {"1": {"attempts": [{"write": {"src/pkg": "a file\n"}, "hold": True}]},
+            "2": dict({"attempts": [
+                {"write": {"src/pkg/mod.py": "M = 'the first try'\n", "src/b.py": "B = 1\n"},
+                 "hold": True}, second]}, **more)}
+
+
+def test_c5_a_conflict_fails_the_second_block_which_starts_again_from_the_new_commit(tmp_path,
+                                                                                    env):
+    p = Project(tmp_path, spec(**CLASH), clash({"write": {"src/b.py": "B = 2\n"}}))
+    proc = p.start()
+    p.wait(proc, lambda: len(p.starts()) == 2, "both blocks at work")
+    p.go(1)
+    p.wait(proc, lambda: p.integrated() == [1], "block 1 integrated")
+    p.go(2)
+    out, err = proc.communicate(timeout=180)
+    assert proc.returncode == 0, out + err
+    # One failed round of block 2, that says what conflicted, and none of block 1.
+    assert len(p.rounds(2)) == 1 and p.rounds(1) == [], p.records("attempt")
+    assert "conflict" in p.rounds(2)[0]["detail"] and "src/pkg" in p.rounds(2)[0]["detail"]
+    first, again = [s for s in p.starts() if s["block"] == "2"]
+    # The next attempt starts from the commit that holds block 1, in a new
+    # worktree, without what the first one wrote.
+    assert first["head"] != again["head"]
+    assert git(p.repo, "show", "%s:src/pkg" % again["head"]) == "a file"
+    # It has the conflict as a file its prompt names, and its last try as a patch.
+    assert "src/pkg" in again["feedback"] and "conflict" in again["feedback"], again["feedback"]
+    assert ".daw-work/block-2-previous.patch" in again["feedback"], again["feedback"]
+    assert "src/pkg/mod.py" in again["patch"] and "+M = 'the first try'" in again["patch"]
+    assert "+B = 1" in again["patch"], again["patch"]
+    assert "src/pkg" not in again["prompt"]
+    # What landed is the second try's, and only it.
+    assert p.integrated() == [1, 2] and p.on_branch("src/b.py") == "B = 2"
+    assert p.on_branch("src/pkg") == "a file"
+    assert git(p.repo, "status", "--porcelain") == "" and p.worktrees() == []
+    assert not (p.repo / "src" / "pkg~HEAD").exists()
+
+
+def test_c5_conflicts_count_towards_the_review_limit(tmp_path, env):
+    p = Project(tmp_path, spec(**CLASH), clash({"write": {}}), config="limits:\n"
+                "  review-rounds: 1\n")
+    p.go(1)
+    proc = p.start()
+    p.wait(proc, lambda: p.integrated() == [1], "block 1 integrated")
+    p.go(2)
+    out, err = proc.communicate(timeout=180)
+    assert proc.returncode == 0, out + err
+    parked = origin_state(p.origin)["parked"]
+    assert parked["reason"] == "review-limit" and "conflict" in parked["detail"], parked
+    # Nothing of block 2 is on the branch or left in the checkout.
+    assert "src/b.py" not in git(p.origin, "ls-tree", "-r", "--name-only", BRANCH)
+    assert git(p.repo, "status", "--porcelain") == "" and p.integrated() == [1]
+    # Unparked, it is implemented again: its conflicting commit is not taken for ready.
+    p.plan({"2": writes(b="B = 3\n")})
+    assert daw(p.repo, "unpark", TICKET, "--answer", "go on").returncode == 0
+    r = p.run()
+    assert r.returncode == 0 and p.on_branch("src/b.py") == "B = 3", r.stdout + r.stderr
+
+
+def test_c5_work_left_by_a_run_that_was_stopped_is_handed_on_as_a_patch(tmp_path, env):
+    p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": held(a="A = 'half done'\n")})
+    proc = p.start()
+    tree = str(p.repo) + "--wt-feat-007-block-1"
+    p.wait(proc, lambda: os.path.exists(os.path.join(tree, "src", "a.py")), "the file")
+    (p.repo / ".daw-stop").write_text("")
+    proc.communicate(timeout=180)
+    (p.repo / ".daw-stop").unlink()
+    p.plan({"1": writes(a="A = 1\n")})
+    assert daw(p.repo, "unpark", TICKET, "--answer", "go on").returncode == 0
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "was stopped" in p.starts()[1]["feedback"], p.starts()[1]
+    assert "+A = 'half done'" in p.starts()[1]["patch"], p.starts()[1]

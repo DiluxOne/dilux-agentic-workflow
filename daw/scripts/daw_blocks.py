@@ -26,8 +26,12 @@ receipts `daw_tests`', the marker `transition.py`'s, the order `block_graph`'s.
   merge, one commit per block, a `block-integrated` record and a push. The
   records are what a later start goes on from. The state's marker follows, one
   block at a time, through `transition.py --block`.
-- **A failed attempt** (its review, its tests, a file it does not list) is one
-  failed round of the block, which `limits.review-rounds` counts and the
+- **A conflict** undoes the merge and fails the attempt. The next one starts in
+  a new worktree at the new integrated commit, with the conflict and a patch of
+  what the last one did as files it reads; a failed review or test is corrected
+  in the same worktree.
+- **A failed attempt** (its review, its tests, a file it does not list, a
+  conflict) is one failed round of the block, which `limits.review-rounds` counts and the
   model's ladder climbs. When something parks the ticket, no block starts, and
   the ones running finish and are recorded.
 - **At the end**, on the ticket branch, every block's tests and the whole
@@ -95,8 +99,8 @@ IMPLEMENT = HEAD % "implementer (daw-implementer)" + (
     "before the code; every assumption you made where the spec left something open; what you saw "
     "outside your block and did not touch. If the block cannot be done as the spec says, change "
     "nothing more and end with one line `BLOCKED: <why>`.\n")
-CORRECT = ("This is a new attempt: the last one failed. Read why in {file} first, and correct "
-           "that.\n")
+CORRECT = ("This is a new attempt: the last one was not integrated. Read why in {file} first, and "
+           "start from that.\n")
 REVIEW = (
     "`git diff {base} HEAD` is the block as it was implemented, and {report} is its implementer's "
     "report. Change no file: whatever you change is discarded.\n"
@@ -179,13 +183,18 @@ def _must(wt, *args):
     return out
 
 
-def _names(wt, *args):
-    """The paths a `-z` listing of git prints."""
-    r = subprocess.run(["git", "-C", wt, *args, "-z"], capture_output=True,
-                       stdin=subprocess.DEVNULL, timeout=300)
+def _output(wt, *args):
+    """What git prints, as bytes: a path or a file need not be UTF-8."""
+    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, stdin=subprocess.DEVNULL,
+                       timeout=300)
     if r.returncode != 0:
         raise Refused("git %s failed in %s" % (args[0], wt))
-    return [os.fsdecode(n) for n in r.stdout.split(b"\0") if n]
+    return r.stdout
+
+
+def _names(wt, *args):
+    """The paths a `-z` listing of git prints."""
+    return [os.fsdecode(n) for n in _output(wt, *args, "-z").split(b"\0") if n]
 
 
 def _worktrees(wt):
@@ -279,9 +288,14 @@ class _Blocks:
     def _keep(self, n, what, text):
         path = self._file(n, what)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
+        with open(path, "w", encoding="utf-8", errors="surrogateescape") as fh:
             fh.write(daw_worker.redact(text, self.env)[0].rstrip("\n") + "\n")
         return path
+
+    def _drop(self, n, *what):
+        for name in what:
+            if os.path.isfile(self._file(n, name)):
+                os.unlink(self._file(n, name))
 
     def _hand(self, n, what):
         """The file, where the block's run reads it; its path there, or None."""
@@ -363,6 +377,7 @@ class _Blocks:
         """Implement, test and review the block. The commit and the verdicts."""
         n, tree, base = job["block"], job["tree"], job["base"]
         feedback = self._hand(n, "feedback.md")
+        self._hand(n, "previous.patch")
         said = self._tool(job, "implementer", self._prompt(
             job, IMPLEMENT, feedback=CORRECT.format(file=feedback) if feedback else ""))
         self._keep(n, "report.md", said)
@@ -638,13 +653,36 @@ class _Blocks:
         tree, head = self.trees[n], _must(self.wt, "rev-parse", "HEAD")
         if self._listed(n):
             base = _git(self.wt, "merge-base", _git(tree, "rev-parse", "HEAD")[1] or head, head)
-            if os.path.isdir(tree) and base[0] == 0 and n in self.kept:
-                return base[1]
+            if os.path.isdir(tree) and base[0] == 0:
+                if n in self.kept:
+                    return base[1]
+                self._hand_on(n, base[1])
             self._remove(n)
         if os.path.lexists(tree):
             raise Refused("%s is there and is no worktree of a block: move it away" % tree)
         _must(self.wt, "worktree", "add", "--quiet", "--detach", tree, head)
         return head
+
+    def _hand_on(self, n, base):
+        """What a worktree about to go holds of its block, as a patch the next
+        attempt reads: nothing an attempt wrote is lost with its worktree."""
+        tree = self.trees[n]
+        _must(tree, "reset", "--quiet", "--soft", base)
+        _must(tree, "reset", "--quiet")
+        mine = [p for p in self._changed(tree, base) if p in self.blocks[n]["files"]]
+        if not mine:
+            return
+        _must(tree, "add", "--all", "--", *mine)
+        patch = _output(tree, "diff", "--cached", "--binary", "--no-ext-diff", base)
+        self._keep(n, "previous.patch", patch.decode("utf-8", "surrogateescape"))
+        told = "# The last attempt at block %d was stopped\n" % n
+        if os.path.isfile(self._file(n, "feedback.md")):
+            with open(self._file(n, "feedback.md"), encoding="utf-8") as fh:
+                told = fh.read()
+        self._keep(n, "feedback.md", told + "\nThis worktree is new, and holds what is integrated "
+                   "by now. What the last attempt had changed is not in it: it is in "
+                   "`%s/block-%d-previous.patch`, to take from what still fits.\n"
+                   % (daw_state.WORK, n))
 
     def _remove(self, n):
         if self._listed(n):
@@ -654,12 +692,16 @@ class _Blocks:
     # ── Integrating a block ──────────────────────────────────────────────────
 
     def _message(self, n):
-        """The block's one commit on the ticket branch."""
+        """The block's one commit on the ticket branch. Where a person approves
+        it, it names the attempt they approve: another one asks again."""
         head = "✨ feat(%s): block %d" % (self.ticket, n)
         name = daw_park._clean(daw_worker.redact(self.blocks[n]["name"], self.env)[0], 200)
         head = (head + ", " + name)[:72].rstrip(" ,") if name else head
-        return "%s\n\nRefs: %s\n\n%s\n" % (head, self.ticket, "AI-assisted: yes" if self.stepwise
-                                           else "AI-full: yes")
+        if not self.stepwise:
+            return "%s\n\nRefs: %s\n\nAI-full: yes\n" % (head, self.ticket)
+        ready = self.ready[n]
+        return "%s\n\nAs reviewed at attempt %s, %s.\nRefs: %s\n\nAI-assisted: yes\n" % (
+            head, ready.get("attempt"), str(ready["commit"])[:12], self.ticket)
 
     def _sealed(self, message):
         """Has a person seen this very message? The commit gate's question."""
@@ -704,7 +746,12 @@ class _Blocks:
         code, out, err = _git(self.wt, "-c", "merge.ff=true", "merge", "--squash", "--quiet",
                               ready["commit"])
         if code != 0:
+            clash = self._clash(ready["commit"])
             self._undo(before)
+            if clash:
+                said = [l for l in (out + "\n" + err).splitlines() if "CONFLICT" in l]
+                return self._reopen(n, "it is in conflict with what is integrated, in %s"
+                                    % ", ".join("`%s`" % p for p in clash[:20]), "\n".join(said))
             raise Refused("block %d could not be merged: %s"
                           % (n, daw_lease._clean(err or out, 300)))
         if _git(self.wt, "diff", "--cached", "--quiet", "HEAD")[0] != 0:
@@ -727,11 +774,21 @@ class _Blocks:
             for rel in SEAL:
                 if os.path.lexists(os.path.join(self.wt, rel)):
                     os.unlink(os.path.join(self.wt, rel))
-        if os.path.isfile(self._file(n, "feedback.md")):
-            os.unlink(self._file(n, "feedback.md"))
+        self._drop(n, "feedback.md", "previous.patch")
         self._remove(n)
         self.say("block %d is integrated" % n)
         self._advance()
+
+    def _clash(self, commit):
+        """The paths git left in conflict. Where a file and a folder want one
+        name git sets one aside as `name~HEAD`: the name is what clashes."""
+        out = set()
+        for path in _names(self.wt, "diff", "--name-only", "--diff-filter=U"):
+            if "~" in path and all(_git(self.wt, "cat-file", "-e", "%s:%s" % (rev, path))[0] != 0
+                                   for rev in ("HEAD", commit)):
+                path = path.rsplit("~", 1)[0]
+            out.add(path)
+        return sorted(out)
 
     def _undo(self, before):
         """The ticket's checkout as it was at `before`: it had nothing that was
