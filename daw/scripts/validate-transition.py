@@ -734,12 +734,11 @@ def _check_specs(old_state, new_state, appended, history_before):
             f"`specs` must be null or \"daw\", got {raw_new!r}. It says who keeps openspec/specs/ "
             "true for the ticket, and the helper writes it; nothing else is a value."
         )
-    if old_specs == raw_new or new_state.get("phase", IDLE) == IDLE:
+    if new_state.get("phase", IDLE) == IDLE:
         return                       # at IDLE `_check_idle_invariant` demands null
     edges = [e for e in appended if isinstance(e, dict)]
-    if old_specs is None and any(e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY)
-                                 for e in edges):
-        return
+    # The way back in first: both sides are null there when the value was
+    # dropped, and nothing below would see it.
     history = list(history_before) + edges
     for idx, e in enumerate(edges):
         if e.get("from") == IDLE and (_is_resume(e) or _is_split_open(e)):
@@ -750,6 +749,11 @@ def _check_specs(old_state, new_state, appended, history_before):
                 f"`specs` is {raw_new!r} on the way back in, and the pause this rests on carried "
                 f"{expected!r}. A ticket keeps the value it was classified with."
             )
+    if old_specs == raw_new:
+        return
+    if old_specs is None and any(e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY)
+                                 for e in edges):
+        return
     raise Block(
         f"`specs` changed {old_specs!r}→{raw_new!r} outside CLASSIFY. It is recorded on the edge "
         "out of CLASSIFY and holds until the ticket ends: with \"daw\", the edge into CLOSEOUT "
