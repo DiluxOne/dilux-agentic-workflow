@@ -9,8 +9,11 @@ GitHub does the cancelling, so what a test can hold is the configuration: each
 group is worked out here from the workflow's own text, over the events GitHub
 sends, with `github.ref` as GitHub sets it on each.
 """
+import importlib.util
 import os
 import re
+import shutil
+import sys
 
 import pytest
 
@@ -214,3 +217,45 @@ def test_c4_a_new_push_or_a_reopen_runs_and_cancels_the_old_run(action):
     group, cancel = concurrency(mutations, pull_request(action))
     assert cancel is True, "%s leaves the old run going" % action
     assert group == concurrency(mutations, pull_request("opened"))[0], group
+
+
+# ── C5: it cannot come off quietly ───────────────────────────────────────────
+
+NEW_FAULTS = {
+    "a merged pull request's run of the mutations goes on, on the shared runners":
+        test_c1_a_close_cancels_the_group_of_the_pull_requests_own_run,
+    "closing a pull request cancels the group of its ref, which may be main's":
+        test_c2_a_merged_close_whose_ref_is_main_does_not_join_the_group_of_main,
+}
+
+
+def in_a_copy(tmp_path, monkeypatch):
+    """The facts above, asked from here on of a copy of the workflows."""
+    copy = tmp_path / ".github" / "workflows"
+    shutil.copytree(WORKFLOWS, copy)
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOWS", str(copy))
+    return copy
+
+
+@pytest.mark.parametrize("label", sorted(NEW_FAULTS))
+def test_c5_each_way_back_is_a_fault_this_file_catches(label, tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "mutate_205", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    faults = dict(mutate.MUTATIONS)
+    assert label in faults, "scripts/mutate.py has no fault %r" % label
+    in_a_copy(tmp_path, monkeypatch)
+    NEW_FAULTS[label]()  # the copy before the fault: green
+    assert faults[label](str(tmp_path)) is None, "the fault %r no longer applies" % label
+    with pytest.raises(AssertionError):
+        NEW_FAULTS[label]()
+
+
+def test_c5_this_file_catches_the_cancelling_workflow_gone(tmp_path, monkeypatch):
+    copy = in_a_copy(tmp_path, monkeypatch)
+    for name in that_cancel_on_a_close():
+        (copy / name).unlink()
+    for fact in NEW_FAULTS.values():
+        with pytest.raises(AssertionError):
+            fact()
