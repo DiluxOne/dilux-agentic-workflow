@@ -304,8 +304,12 @@ def _resumed_from(old_state, field):
 
 
 def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
-                     autonomy=None, edge_clears=(), ticket=None, title=None, tracker=None):
-    """The complete state for the next step. Read-only over old_state (deep copy)."""
+                     autonomy=None, edge_clears=(), ticket=None, title=None, tracker=None,
+                     in_folder=True):
+    """The complete state for the next step. Read-only over old_state (deep copy).
+
+    `in_folder` is False for a ticket in the legacy state file, which has no
+    folder for the receipt `specs` asks for."""
     new_state = json.loads(json.dumps(old_state))  # deep copy
     from_phase = old_state.get("phase", "IDLE")
 
@@ -320,6 +324,7 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # CLASSIFY.
         for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy", "what"):
             new_state[key] = None
+        new_state["specs"] = None        # as `what` does, for the same reason
         # The recorded config ends with the ticket too (#100).
         new_state["config"] = None
         # …and so does its owner (#104): a pause and the closeout release it.
@@ -342,6 +347,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         # until its CLOSEOUT. The hook refuses it removed or changed later.
         if from_phase == "CLASSIFY":
             new_state["what"] = "openspec"
+            # Beside it, who keeps `openspec/specs/` true: a FEATURE's change is
+            # applied and archived by DAW on the edge into CLOSEOUT (#207). A
+            # state with no `specs` is a ticket classified before, whose change
+            # a person archives.
+            if in_folder and new_state.get("tier") == "FEATURE":
+                new_state["specs"] = "daw"
         # A stored name before #161 that already means the mode asked for is
         # kept: naming the same mode again changes nothing, and the hook
         # compares the stored text.
@@ -473,11 +484,15 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     if (from_phase == "IDLE" and to_phase not in ("IDLE", "CLASSIFY")
             and _verb in ("resume", "split")):
         new_state["what"] = _load_validator().reentry_what(history, len(history), entry)
+        new_state["specs"] = _load_validator().reentry_specs(history, len(history), entry)
     # …and the method version is stamped on the edge, for the reason the tier
     # is: the pause that resets the header must still say which path it left.
     run_what = new_state.get("what") or old_state.get("what")
     if run_what:
         entry["what"] = run_what
+    run_specs = new_state.get("specs") or old_state.get("specs")
+    if run_specs:
+        entry["specs"] = run_specs
     history.append(entry)
     new_state["history"] = history
     return new_state
@@ -579,9 +594,9 @@ def define_artifact(root, state):
             sys.path.insert(0, here)
         import daw_change
         change = daw_change.find_change(root, ticket)
+        return daw_change.change_folder(root, change) + "/" if change else None
     except Exception:
         return None
-    return change + "/" if change else None
 
 
 def _status_box(state, vt, graph, root=None):
@@ -631,9 +646,56 @@ def _status_box(state, vt, graph, root=None):
     return "\n".join(lines)
 
 
+def _specs_step(root, ticket, old_state, new_state):
+    """What this edge does to `openspec/` (`daw_specs`, #207), and its undo.
+
+    Into CLOSEOUT from the phase before it, the ticket's change is applied and
+    archived; back to VERIFY, that is taken back. A resume into CLOSEOUT is not
+    the step again: it ran before the pause. Exits 2 with the reason, with
+    nothing written, when it cannot be done.
+    """
+    frm, to = old_state.get("phase", "IDLE"), new_state.get("phase", "IDLE")
+    if to == "CLOSEOUT" and frm not in ("IDLE", "CLOSEOUT"):
+        name = "run_step"
+    elif frm == "CLOSEOUT" and to not in ("IDLE", "CLOSEOUT"):
+        name = "revert_step"
+    else:
+        return None
+    if new_state.get("specs") is None:
+        return None
+    import daw_specs
+    try:
+        return getattr(daw_specs, name)(root, ticket, new_state)
+    except (daw_specs.SpecsRefused, daw_specs.SpecsUnknown) as why:
+        print("daw-transition: nothing was written: the ticket's OpenSpec change could not be %s: "
+              "%s." % ("applied to openspec/specs/" if name == "run_step" else "taken back", why),
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def _undo_all(held):
+    """Every undo of a transition that did not land, the newest first."""
+    while held:
+        left = held.pop()()
+        if left:
+            print("daw-transition: %s." % left, file=sys.stderr)
+
+
 def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
-    """Print the state, and land it when asked. One writer, so `--claim` and a
-    transition cannot drift on atomicity."""
+    """Print the state, and land it when asked, with what its edge does to
+    `openspec/`: a transition that does not land, whatever stopped it, leaves
+    neither."""
+    held = []
+    try:
+        _land(args, state, seen, vt, graph, old_state, held)
+    except BaseException:
+        _undo_all(held)
+        raise
+
+
+def _land(args, state, seen, vt, graph, old_state, held):
+    """`_emit`'s work. One writer, so `--claim` and a transition cannot drift on
+    atomicity. `held` gets the undo of each thing done until the commit lands."""
     # Redacted like its journal copy, so history and journal stay equal (#111).
     emitted = daw_worker.scrub(json.dumps(state, indent=2, ensure_ascii=False))
     root = daw_state.root_of(args.state)
@@ -673,6 +735,10 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
                 previous = fh.read()
         except OSError:
             previous = None
+        if daw_state.kind_of(dest)[0] == "ticket":
+            step = _specs_step(root, daw_state.kind_of(dest)[1], old_state or {}, state)
+            if step is not None:
+                held += [step, lambda: _restore(dest, previous)]
         os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
         # Atomic on purpose: the state is read by hooks between any two shell
         # commands, and a half-written file reads as corruption. The temp name
@@ -697,6 +763,8 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
         undo = None
         if vt is not None and daw_state.kind_of(dest)[0] == "ticket":
             undo = _record_proof(root, dest, vt, old_state or {}, state)
+            if held:
+                held.append(undo)
         if after is not None:
             reason = after("commit")
             if reason:
@@ -708,6 +776,8 @@ def _emit(args, state, seen=None, vt=None, graph=None, old_state=None):
                 print("daw-transition: the state was not changed, because DAW's commit of its "
                       "folder did not land: %s" % reason, file=sys.stderr)
                 sys.exit(2)
+        held.clear()                     # it landed: nothing after this takes it back
+        if after is not None:
             after("done")
         _clear_parked_row(root, old_state or {}, state)
     print(emitted)
@@ -1393,7 +1463,7 @@ def main():
     new_state = build_next_state(old_state, args.to, args.action, args.gate, args.tier,
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
-                                 tracker=args.tracker)
+                                 tracker=args.tracker, in_folder=_kind != "legacy")
 
     # A parked ticket waits (#109): said first, before any gate asks for its
     # evidence, because no evidence moves it. `validate()` below refuses the
@@ -1475,6 +1545,7 @@ def main():
         _reason = _reason or vt.impact_scan_receipt_missing(_root, old_state, new_state)
         _reason = _reason or vt.facts_recheck_missing(_root, old_state, new_state)
         _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
+        _reason = _reason or vt.specs_missing(_root, old_state, new_state, args.state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)
             sys.exit(2)

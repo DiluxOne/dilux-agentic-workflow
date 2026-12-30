@@ -21,6 +21,10 @@ Creates a commit following Gitmoji + Conventional Commits, with mandatory AI att
 1. Run `git status` and `git diff --staged`.
 2. If nothing is staged, look at the working tree:
    - **Dirty** → ask the user which files to include.
+   - **What DAW staged under `openspec/`, in CLOSEOUT** (`specs: "daw"` in the state) → always goes in
+     this commit, whole: the updated `openspec/specs/` and the archived change. Never ask about it,
+     never unstage it, and never run `openspec archive`. If you stage anything else with it, add to
+     the index (`git add <file>`), do not rebuild it.
    - **Clean, in CLOSEOUT** → there is nothing left to commit, because the earlier phases already
      committed their own artifacts. Do NOT manufacture an empty commit: run
      `git log <base>..HEAD --oneline`, show the branch's commits, and report the gate as satisfied

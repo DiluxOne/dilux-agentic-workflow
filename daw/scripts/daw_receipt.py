@@ -292,8 +292,19 @@ def change_files(root, change):
     even when it stays inside the repository: hashing the link would leave its
     target free to change after the approval, and following it would seal a
     file that is not the change's.
+
+    Each path is built from the change's OPEN path, `openspec/changes/<name>/…`,
+    wherever the folder is now (`daw_change.change_folder`): archiving a change
+    moves it and changes nothing anyone approved, so its seals hold.
     """
-    folder = os.path.join(root, *change.split("/"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import daw_change  # same directory; imported here, as it imports this one
+    try:
+        folder = os.path.join(root, *daw_change.change_folder(root, change).split("/"))
+    except daw_change.ChangeError as why:
+        raise SealError(str(why))
     if os.path.islink(folder) or not os.path.isdir(folder):
         raise SealError("%s is not a folder in this repository" % change)
     if not _inside(folder, root):
@@ -304,11 +315,11 @@ def change_files(root, change):
         for name in list(dirs):
             p = os.path.join(base, name)
             if os.path.islink(p):
-                raise SealError("%s is a symlink, which no receipt seals"
-                                % os.path.relpath(p, root).replace(os.sep, "/"))
+                raise SealError("%s/%s is a symlink, which no receipt seals"
+                                % (change, os.path.relpath(p, folder).replace(os.sep, "/")))
         for name in sorted(files):
             p = os.path.join(base, name)
-            relp = os.path.relpath(p, root).replace(os.sep, "/")
+            relp = change + "/" + os.path.relpath(p, folder).replace(os.sep, "/")
             if os.path.islink(p):
                 raise SealError("%s is a symlink, which no receipt seals" % relp)
             if not os.path.isfile(p):

@@ -501,7 +501,11 @@ def _openspec_rules(text, repo, fail, ok, expected=None):
     else:
         try:
             change = daw_receipt.openspec_change(text)
-            if not os.path.isfile(os.path.join(repo, *change.split("/"), "proposal.md")):
+            try:
+                place = daw_change.change_folder(repo, change)
+            except daw_change.ChangeError as why:
+                raise daw_receipt.SealError(str(why))
+            if not os.path.isfile(os.path.join(repo, *place.split("/"), "proposal.md")):
                 raise daw_receipt.SealError("%s has no proposal.md (does the folder exist?)"
                                             % change)
             if expected and change != expected:

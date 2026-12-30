@@ -103,6 +103,52 @@ FAMILY_RULES_107 = (
     "verify passes a registry that cannot be fetched",
 )
 
+# The rules of #207 (a FEATURE's change is applied and archived by DAW): each has its fault.
+SPECS_RULES_207 = (
+    "a change adds a requirement the description already has",
+    "a change that modifies a requirement twice keeps the last text only",
+    "a requirement with only a number for a name is written",
+    "a RENAMED section with no pair in it renames nothing and says nothing",
+    "the ticket's own numbers are written in the descriptions",
+    "a heading inside a code fence cuts the requirement it is in",
+    "a commit git cannot read is a capability with no description",
+    "a blob git lost is a capability with no description",
+    "the step writes over a description somebody edited",
+    "the step writes through a symlink",
+    "the step runs where git ignores openspec/",
+    "a run after a cut one is undone to the half-done tree",
+    "an archived folder does not keep its first date",
+    "a run after a cut one witnesses its receipt twice",
+    "a step that fails halfway leaves what it wrote",
+    "the step does not stage what it wrote",
+    "the undo leaves the index as the step left it",
+    "going back drops an edit made after the step",
+    "going back trusts a receipt nobody witnessed",
+    "a FIX's change is applied too",
+    "daw verify takes a specs receipt of any shape",
+    "daw verify takes another change's specs receipt",
+    "daw verify does not ask where the change was archived",
+    "daw verify takes an archived change edited after it was applied",
+    "daw verify takes a specs receipt the journal does not witness",
+    "the edge into CLOSEOUT applies nothing",
+    "going back from CLOSEOUT leaves the change applied",
+    "a transition that does not land leaves the change applied",
+    "a new FEATURE does not record `specs`",
+    "a FIX records `specs`, which no step serves yet",
+    "a ticket in the legacy state file records `specs`",
+    "a resumed ticket loses its `specs`",
+    "the hook lets `specs` be dropped or changed mid-ticket",
+    "the hook lets `specs` be dropped on the way back from a pause",
+    "an IDLE state may keep `specs`",
+    "a FEATURE may leave CLASSIFY with no `specs`",
+    "the hook does not ask for `specs` on the edge out of CLASSIFY",
+    "the commit gate does not see a new file of openspec/",
+    "the commit gate asks for openspec/ of a ticket classified before",
+    "a change open and archived at once is read from one of the two",
+    "a ticket's change is lost once it is archived",
+    "archiving a change drops the approvals that seal it",
+)
+
 # The tests of #100, #106 and #107, and the ones that reach a forge's CLI through the code.
 NEW_TESTS = ("test_config_record.py", "test_daw_init.py", "test_daw_workspace.py",
              "test_mutation_coverage.py", "test_daw_new.py", "test_ticket_registry_gate.py",
@@ -121,6 +167,8 @@ def test_every_refusal_has_a_mutation_in_the_list():
     assert not missing, "rules of #106 with no fault in scripts/mutate.py: %s" % missing
     missing = [r for r in FAMILY_RULES_107 if r not in listed]
     assert not missing, "rules of #107 with no fault in scripts/mutate.py: %s" % missing
+    missing = [r for r in SPECS_RULES_207 if "#207: " + r not in listed]
+    assert not missing, "rules of #207 with no fault in scripts/mutate.py: %s" % missing
 
 
 def test_107_the_family_tests_reach_no_forge_no_network_and_no_model():

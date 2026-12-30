@@ -171,6 +171,28 @@ where the repo root comes from, and how that harness spells "no".
 There is no master switch: in drop-in mode DAW is active by virtue of its hooks being wired in
 `settings.json`.
 
+### The step into CLOSEOUT (`.daw/scripts/daw_specs.py`)
+
+A FEATURE classified with `specs: "daw"` has its OpenSpec change applied by DAW (#207). On the edge
+into CLOSEOUT, after every gate passed and before the state is written, `transition.py --write` calls
+`run_step`: it reads the descriptions the change touches at the merge base with the default branch,
+applies the change in the order RENAMED, REMOVED, MODIFIED, ADDED, each requirement matched by its
+name with the ticket's number left out, writes `openspec/specs/`, moves the change to
+`openspec/changes/archive/<date>-<name>/`, writes `receipts/specs-applied.json`, witnessed in the
+journal by its sha256, and stages exactly those paths. DAW's own commit still takes only the ticket's
+folder: the agent's CLOSEOUT commit carries the rest, and the `commit` gate refuses while anything of
+`openspec/` is left out.
+
+Every check comes before the first write, and a description that holds neither the base's text nor
+the applied one is somebody's edit: the edge is refused, naming the file. Nothing records progress.
+Each action is skipped when its result is there, so a run after a killed one ends with the same tree.
+What a transition that does not land did (a refused commit, a rejected push) is undone, and
+`CLOSEOUT → VERIFY` takes the step back from its receipt (`revert_step`).
+
+A change keeps one name for life, its open path `openspec/changes/<name>`:
+`daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
+the open path wherever that is, so archiving drops no approval.
+
 ### FSM validator (`.daw/scripts/validate-transition.py`)
 
 Two modes over the same graph and the same `validate()`:
@@ -195,7 +217,7 @@ it lives in `GATE_EVIDENCE` next to `decide_pre`/`decide_post`.
 
 All eight have an entry. Six want a receipt naming their artifact's current bytes — `define`,
 `spec`, `threat`, `sast`, `tests`, `verify` — `commit` asks git whether tracked changes are still in
-the working tree, and `pr` asks the forge through `daw/scripts/forge.py` (`gh` or `az`). Each runs on the write that makes the claim —
+the working tree (and, for a ticket with `specs: "daw"`, anything of `openspec/`, new files included), and `pr` asks the forge through `daw/scripts/forge.py` (`gh` or `az`). Each runs on the write that makes the claim —
 not on every later write, or editing a PRD two phases on would brick the session — and on both
 paths: pre-write for the write tools, and in post mode for the edge the journal has not recorded
 yet, which is how a `jq`/`sed` write is caught.
@@ -429,7 +451,7 @@ for the group.
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (50 for the kill map), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (60 of 90 for the kill map, whose limit went from 75 to 90 when the list reached the 1536 faults that 256 shards of six could hold, #207), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
