@@ -188,7 +188,9 @@ the ID left out.
 ```
 
 The IDs are this ticket's: they are not written in `openspec/specs/`, so give every requirement and
-scenario a name of its own, never only a number. A change that does not apply is refused on the edge
+scenario a name of its own, never only a number. Write no `- **TEST** …` line: PLAN names each
+scenario's test, once the spec has its blocks. A scenario taken whole from `openspec/specs/` under
+`MODIFIED` comes without the one it has there. A change that does not apply is refused on the edge
 into CLOSEOUT, naming the capability and the requirement.
 
 ```markdown

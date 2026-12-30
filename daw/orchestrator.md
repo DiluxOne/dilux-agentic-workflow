@@ -491,7 +491,7 @@ refusing to ship.
 - **Agents:** `daw-impact-scanner`, `daw-arch-auditor`
 - **Blocked:** 🔒 source code. Modifying the PRD directly (if it needs changes → roll back to DEFINE,
   see `.daw/rules/plan.instructions.md`). Writing outside `docs/daw/specs/`, `docs/daw/security/`
-  and `docs/adr/`.
+  and `docs/adr/`, but for the TEST line of each scenario of the ticket's change (F-SPEC-OS-03).
 - **Status line:** `📐 {TIER} · Planning spec [2/5] | {ticket}: {title}`
 - **Do NOT use EnterPlanMode.** Design here is conversational.
 - **Critical rule:** the Impact Scan is MANDATORY before presenting the plan (existence, siblings,

@@ -50,6 +50,10 @@ _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _BULLET = re.compile(r"^[ \t]*[-*][ \t]+(.*)$")
 _KEYWORD = re.compile(r"^\**[ \t]*(WHEN|THEN|AND|IF|WHILE|WHERE)[ \t]*\**[ \t]*[:,]?[ \t]*(.*)$",
                       re.I)
+# The test of a scenario (#210): `- **TEST** <file>::<name>`, written by PLAN.
+# `_TEST_MARK` is a bullet that means to be one; `_TEST` is one.
+_TEST_MARK = re.compile(r"^[ \t]*[-*][ \t]+\*\*TEST:?\*\*", re.I)
+_TEST = re.compile(r"^- \*\*TEST\*\* (.{1,300}?)::(.{1,300})$")
 
 
 class ChangeError(ValueError):
@@ -283,6 +287,51 @@ def headings(lines):
             yield ("heading", ln) if not inside and _HEADING.match(ln) else (None, None)
 
 
+def test_line(line):
+    """A `**TEST**` bullet as `{"text", "file", "name"}`, or None for any other
+    line. `file` and `name` are None when it is not exactly
+    `- **TEST** <file>::<name>` with a repo-relative file: an absolute path,
+    `..`, `.`, an empty segment, a backslash or a character that does not print
+    is never handed on as a path."""
+    if not _TEST_MARK.match(line):
+        return None
+    line = line.rstrip(" \t")
+    m = _TEST.match(line) if line.isprintable() and "`" not in line else None
+    file, name = m.groups() if m else ("", "")
+    if (file != file.strip() or name != name.strip() or "\\" in file
+            or re.match(r"[A-Za-z]:", file) or not all(name.split("::"))
+            or any(part in ("", ".", "..") for part in file.split("/"))):
+        file = name = None
+    return {"text": "".join(c if c.isprintable() else "?" for c in line.strip()),
+            "file": file, "name": name}
+
+
+def test_lines(text):
+    """Every `**TEST**` bullet of a spec.md that is inside a scenario of a
+    requirement and outside a code fence, as (its line's index, the scenario's
+    heading, `test_line`). The one answer to which lines those are: what the
+    `define` seal leaves out, what F-SPEC-OS-03 judges and what the step into
+    CLOSEOUT looks up are the same ones."""
+    lines = text.split("\n")
+    requirement, scenario = False, None
+    for i, (ln, inside, (kind, head)) in enumerate(zip(lines, fenced(lines), headings(lines))):
+        if kind in ("requirement", "heading"):
+            requirement, scenario = kind == "requirement", None
+        elif kind == "scenario":
+            scenario = head if requirement else None
+        elif scenario is not None and not inside:
+            mark = test_line(ln)
+            if mark:
+                yield i, scenario, mark
+
+
+def without_test_lines(text):
+    """The spec.md with its well-formed TEST lines left out, every other byte
+    as it is."""
+    out = {i for i, _, mark in test_lines(text) if mark["file"]}
+    return "\n".join(ln for i, ln in enumerate(text.split("\n")) if i not in out) if out else text
+
+
 def _rename_name(value):
     m = _REQ.match(value.strip("`").strip())
     return (m.group(1) if m else value.strip("`").strip())
@@ -297,9 +346,10 @@ def parse_change(root, change):
     (FR / NFR / None), `delta` (ADDED / MODIFIED / REMOVED / RENAMED), `file`,
     `statement`, `capability` (the folder under `specs/` its file is in),
     `body` (its raw lines, the heading left out) and `scenarios`; each scenario
-    has `id` (AC-NN or None), `name`, `parts` [(KEYWORD, text)], `sentence` and
-    `then`. `capabilities`: every capability with a file, sorted. `renames`: one
-    dict per FROM/TO pair of a `RENAMED Requirements` section, `{capability,
+    has `id` (AC-NN or None), `name`, `parts` [(KEYWORD, text)], `sentence`,
+    `then` and `tests`, its `**TEST**` bullets as `test_line` reads them; a
+    well-formed one is no part of the sentence. `capabilities`: every capability
+    with a file, sorted. `renames`: one dict per FROM/TO pair of a `RENAMED Requirements` section, `{capability,
     file, from, to}`, with None for the half that is missing (both, for a
     section with no pair). `purposes`: a file's own `## Purpose`, by capability.
 
@@ -356,7 +406,8 @@ def parse_change(root, change):
             pairs = purpose = None
 
         lines = text.split("\n")
-        for ln, inside in zip(lines, fenced(lines)):
+        tests = {i: mark for i, _, mark in test_lines(text)}
+        for i, (ln, inside) in enumerate(zip(lines, fenced(lines))):
             m = None if inside else _DELTA.match(ln)
             if m:
                 close_section()
@@ -405,9 +456,13 @@ def parse_change(root, change):
                 mid = _AC_ID.match(head)
                 scn = {"id": mid.group(1) if mid else None,
                        "name": mid.group(2).strip() if mid else head, "header": head,
-                       "fr": req["id"], "_lines": []}
+                       "fr": req["id"], "_lines": [], "tests": []}
                 continue
             if scn is not None:
+                if i in tests:
+                    scn["tests"].append(tests[i])
+                    if tests[i]["file"]:
+                        continue
                 scn["_lines"].append(ln)
             elif req is not None:
                 req["_lines"].append(ln)

@@ -207,21 +207,7 @@ def current_ticket(root):
 
 
 def _journal(root, ticket):
-    _, journal, _ = daw_receipt.location(root, ticket)
-    out = []
-    try:
-        with open(journal, "rb") as fh:
-            raw = fh.read()
-    except OSError:
-        return out
-    for line in raw.splitlines():
-        try:
-            rec = json.loads(line.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out
+    return daw_receipt.records(daw_receipt.location(root, ticket)[1])
 
 
 def block_in_progress(root, state):
@@ -396,13 +382,18 @@ def _test_exists(root, tid, paths):
     holding its name? `path::name` names both; a bare name is looked for in
     every test file of the block (passed as `paths` candidates by the caller)."""
     path, sep, rest = tid.partition("::")
-    if not sep:
-        return False
-    name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
     path = _norm(path)
-    if not is_test_file(path, paths):
-        return False
+    return bool(sep) and is_test_file(path, paths) and holds_test(root, path, rest)
+
+
+def holds_test(root, path, test):
+    """Is `path` a regular file under `root` that holds the name of `test`: its
+    last `::` part, the parameters in `[…]` left out? The one answer to whether
+    a test is there: it is looked up, never run."""
+    name = test.rsplit("::", 1)[-1].split("[", 1)[0]
     full = os.path.join(root, *path.split("/"))
+    if not name or not os.path.isfile(full):
+        return False
     try:
         with open(full, encoding="utf-8", errors="replace") as fh:
             text = fh.read()

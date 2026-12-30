@@ -141,6 +141,11 @@ start):
    `tests.local.paths`). A command that cannot start leaves a `skipped` receipt: let through with a
    notice, refused under `tests.local.required: true`.
 
+   **A Required test keeps the file and the name the change gives it.** With `specs: "daw"` in the
+   state, each scenario of the ticket's change names its test (`- **TEST** <file>::<name>`), and the
+   edge into CLOSEOUT refuses one that does not exist. A test that has to be called something else, or
+   live somewhere else, is a corrective loop back to PLAN: never edit the change here.
+
 3. **Receive its report** and read it. It carries the status, the files touched, the tests, **the
    assumptions it made** and findings outside its scope. If it returned `BLOCKED`, do not push:
    resolve whatever stopped it (this may require a corrective loop back to PLAN) and dispatch again.

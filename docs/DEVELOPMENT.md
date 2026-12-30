@@ -201,7 +201,8 @@ transition holds. Two things decide what it writes over:
   witnessed receipts. A receipt of one of those that cannot be used stops it, naming its ticket. For
   a base older than today's, only what the branch had when it wrote its own receipt counts.
 - The approval. The edge `DEFINE → PLAN` writes `{"record": "specs-approved", …}` in the ticket's
-  journal, with HEAD and the sha256 of each requirement the change touches. `compute` compares them
+  journal, with HEAD, the digest of the change (`change_defined`, so the TEST lines PLAN adds later
+  leave it standing) and the sha256 of each requirement the change touches. `compute` compares these
   with the new base by name, numbers left out. One that changed, or a name that both tickets added,
   is a `SpecsConflict`: it stops the command and the edge into CLOSEOUT, with both versions and
   nothing written. A ticket approved before this has no line: the commit its define receipt came
@@ -209,6 +210,19 @@ transition holds. Two things decide what it writes over:
 
 Git's text merge decides neither: it conflicts on two requirements added side by side, and joins two
 edits of one requirement when their lines are apart.
+
+Each scenario the change adds or modifies names its test, `- **TEST** <file>::<name>`, a line PLAN
+writes (`F-SPEC-OS-03`, #210). `missing_tests` looks it up among the checks, before any write, and the
+edge is refused naming the scenario and the test when the file is not there or does not hold the name:
+the same question `daw test red` asks (`daw_tests.holds_test`), and nothing is run. A path that is not
+well formed, goes through a symlink or is no regular file is missing, and is never opened.
+Requirements the ticket does not touch are not asked, and neither is a ticket whose `spec` receipts
+carry no `tests:` line, which was approved before (`daw_receipt.approved_before_tests`).
+
+`daw_change.test_lines` is the one reader of the line. DEFINE's receipt hashes `change_defined`, the
+change without the well-formed ones, so PLAN adds them under a standing approval; the Spec's receipt
+and `specs-applied.json` hash every byte. What DEFINE approved is read from the ticket's journal
+(`define_approved`), never from the receipts on disk: validating again from PLAN writes one more.
 
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under

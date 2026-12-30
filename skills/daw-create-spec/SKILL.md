@@ -40,8 +40,8 @@ what the implementation is judged against.
 1. Read the change DEFINE wrote and the `define` gate sealed:
    `openspec/changes/{ticket-lowercase}-{short-name}/proposal.md` and its
    `specs/{capability}/spec.md`. Its `### Requirement: FR-NN` / `NFR-NN` headings are the
-   requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Do not edit it here:
-   a change to the what goes back to DEFINE.
+   requirements, its `#### Scenario: AC-NN` headings the acceptance criteria. Step 7 adds its TEST
+   lines and nothing else: a change to the what goes back to DEFINE.
 2. Read the architecture conventions.
 3. Put the one link in the header: `**OpenSpec change:** openspec/changes/<name>`, naming that
    change, the ticket's, and no other (`F-SPEC-OS-01`).
@@ -51,7 +51,26 @@ what the implementation is judged against.
    tasks, execution order, final verification — never a `### Requirement:`, a `#### Scenario:` or a
    line copied from the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by
    its ID.
-6. Every block carries: files to create/modify, logic, required tests, completion criterion.
+6. Every block carries: files to create/modify, logic, required tests, completion criterion. List
+   the test files under **Files** too.
+7. **Name each scenario's test in the change** (`F-SPEC-OS-03`), when the state has `specs: "daw"`:
+   one line right after the last bullet of every `#### Scenario:` under ADDED or MODIFIED, with a
+   Required test of the spec, and no other edit, not even a blank line:
+
+   ```markdown
+   #### Scenario: AC-01 Owner exports the filtered list
+   - **WHEN** the owner asks for an export of a filtered list
+   - **THEN** THE system SHALL return a CSV with one row per invoice the filter shows
+   - **TEST** tests/test_export.py::test_export_filtered
+   ```
+
+   The file is relative to the repository. The spec names the same test, as
+   `` `tests/test_export.py::test_export_filtered` `` or by its name in a block whose **Files** list
+   `tests/test_export.py`. A MODIFIED requirement repeats all its scenarios, so each needs its test in
+   this spec, also one whose behaviour stays; a REMOVED one owes none. Do it before
+   `validate_spec.py` and before the impact scan: both seal the change with these lines. The test
+   itself is CODE's to write, with that name in that file: a scenario whose test does not exist stops
+   the ticket on its way into CLOSEOUT.
 
 A ticket whose state has no `what` was classified before 0.58.0 and keeps its PRD: its
 spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LEGACY-PRD.md`.
@@ -144,6 +163,7 @@ list the same file declare an order between them (F-SPEC-19).]
 **Files**
 - `path/to/file.ts` (new) — [what it does]
 - `path/to/other.ts` (modified) — [what changes]
+- `path/to/file.test.ts` (new) — [the block's tests]
 
 **Logic**
 [What this block implements, citing the facts it rests on by ID (FACT-01).]
@@ -253,6 +273,7 @@ None — the form, its route and its table are new; nothing here rests on existi
 
 **Files**
 - `app/routes/public.py` (new) — las rutas del formulario
+- `tests/test_public.py` (new) — sus pruebas
 
 **Logic**
 Implements FR-01: the anonymous form posts a ticket and receives its id.
@@ -293,6 +314,7 @@ The three tests pass and `POST /tickets` returns 201 with the created id.
 
 **Files**
 - `app/routes/listing.py` (new) — el listado protegido
+- `tests/test_listing.py` (new) — sus pruebas
 
 **Logic**
 Implements FR-02: the listing reads the tickets Block 1 persists.

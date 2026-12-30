@@ -407,3 +407,225 @@ def test_find_change_names_an_archived_change_by_its_open_path(repo):
     (repo / "openspec/changes/feat-001-import").mkdir()
     with pytest.raises(daw_change.ChangeError):
         daw_change.find_change(str(repo), "FEAT-001")
+
+
+# ── #210: each scenario names its test, and PLAN edits nothing else ───────────
+#
+# On a ticket walked to PLAN by the real scripts, with `specs: "daw"` in its state.
+
+V = _load("seal_specs_verify", "tests/test_specs_verify.py")
+P = V.P
+DELTA = P.CHANGE + "/" + P._OS.CAPABILITY
+AC1 = "`AC-01 Owner exports the filtered list`"
+LINE = "- **TEST** %s::test_form_visible" % P.TESTS
+
+
+@pytest.fixture(scope="module")
+def built_plan(tmp_path_factory):
+    base = tmp_path_factory.mktemp("seal-plan")
+    (base / "home").mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        V.D._set_env(base / "home", mp)
+        P.to_plan(P.make_repo(base))
+    return base
+
+
+@pytest.fixture()
+def plan(built_plan, tmp_path, monkeypatch):
+    return V.copy_of(built_plan, tmp_path, monkeypatch)
+
+
+def spec_of(plan, text=None):
+    P.write(plan, P.SPEC, text or P.SPEC_TEXT)
+    return P.run(plan, VALIDATE, P.SPEC, "--tier", "FEATURE")
+
+
+def os03(out):
+    return [ln for ln in out.stdout.splitlines() if "❌ F-SPEC-OS-03" in ln]
+
+
+def edit(plan, old, new, rel=DELTA):
+    text = (plan / rel).read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    P.write(plan, rel, text.replace(old, new))
+
+
+def spec_receipts(plan):
+    return [n for n in P.receipt_names(plan) if n.startswith("spec-validated-")]
+
+
+def test_a_scenario_with_its_test_passes_and_the_receipt_counts_them(plan):
+    P.name_tests(plan)
+    out = spec_of(plan)
+    assert out.returncode == 0 and "✅ F-SPEC-OS-03" in out.stdout, out.stdout[-2500:]
+    name, = spec_receipts(plan)
+    lines = (P.folder(plan) / "receipts" / name).read_text(encoding="utf-8").splitlines()
+    assert "tests: 4" in lines, lines
+    assert [r["tests"] for r in P.journal(plan) if r.get("name") == name] == ["4"]
+    # The lines are PLAN's to write: the approval of DEFINE stands.
+    root = os.path.realpath(str(plan))
+    assert vt._prd_receipt_missing(root, V.state(plan)) is None
+
+
+def test_a_required_test_may_be_named_with_its_file(plan):
+    P.name_tests(plan)
+    bare = P.SPEC_TEXT.replace("- `%s` (new) — sus pruebas\n" % P.TESTS, "")
+    out = spec_of(plan, bare)
+    assert len(os03(out)) == 1 and "`%s::test_columnas`" % P.TESTS in os03(out)[0], os03(out)
+    for name in P.SCENARIO_TESTS.values():
+        bare = bare.replace("- [ ] %s " % name, "- [ ] `%s::%s` " % (P.TESTS, name))
+    out = spec_of(plan, bare)
+    assert out.returncode == 0, out.stdout[-2500:]
+
+
+@pytest.mark.parametrize("line, said", [
+    ("", "no TEST line"),
+    (LINE + "\n" + LINE, "2 TEST lines"),
+    ("- **TEST** ../out.py::test_form_visible", "is not `- **TEST** <file>::<name>`"),
+    ("- **TEST** /etc/hosts::localhost", "is not `- **TEST** <file>::<name>`"),
+    ("- **TEST** test_form_visible", "is not `- **TEST** <file>::<name>`"),
+    ("- **TEST** %s::test_nobody_requires" % P.TESTS, "no Required test"),
+    ("- **TEST** tests/other.py::test_form_visible", "no Required test"),
+    ("```\n%s\n```" % LINE, "no TEST line"),
+], ids=["none", "two", "dotdot", "absolute", "no-file", "not-required", "other-file", "fenced"])
+def test_a_scenario_without_its_one_required_test_is_refused_naming_it(plan, line, said):
+    P.name_tests(plan)
+    edit(plan, "\n" + LINE, "\n" + line if line else "")
+    out = spec_of(plan)
+    rows = os03(out)
+    assert out.returncode == 2 and rows and AC1 in rows[0] and said in rows[0], out.stdout[-2500:]
+    assert "AC-02" not in rows[0], rows[0]
+    assert not spec_receipts(plan), "a refused spec left a receipt"
+
+
+@pytest.mark.parametrize("how", [
+    lambda r: edit(r, "one row per invoice", "one row per customer"),
+    lambda r: edit(r, "\n" + LINE, "\n" + LINE + "\n"),
+    lambda r: edit(r, "- Exporting to PDF", "- Exporting to XML", P.CHANGE + "/proposal.md"),
+    lambda r: P.write(r, P.CHANGE + "/design.md", "One more.\n"),
+], ids=["scenario", "blank-line", "proposal", "new-file"])
+def test_any_other_edit_of_the_approved_change_is_refused_validated_again_or_not(plan, how):
+    P.name_tests(plan)
+    how(plan)
+    out = spec_of(plan)
+    assert out.returncode == 2 and "not what DEFINE approved" in os03(out)[0], out.stdout[-2500:]
+    # Validated again from PLAN, it has a receipt, and nobody approved it.
+    ok = P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE")
+    assert ok.returncode == 0, ok.stdout[-1500:]
+    out = spec_of(plan)
+    assert out.returncode == 2 and "not what DEFINE approved" in os03(out)[0], out.stdout[-2500:]
+
+
+def test_an_edit_approved_in_define_is_what_plan_starts_from(plan):
+    P.write(plan, ".daw-work/goback-proposal.txt", "correction: PLAN -> DEFINE: the rows\n")
+    P.ok(P.transition(plan, "--to", "DEFINE", "--action", "correction: the rows", "--write"))
+    edit(plan, "one row per invoice", "one row per customer")
+    P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE"))
+    P.commit_docs(plan, "docs: the rows")
+    P.ok(P.transition(plan, "--claim", "define", "--write"))
+    P.ok(P.transition(plan, "--to", "PLAN", "--action", "approved again", "--write"))
+    P.name_tests(plan)
+    out = spec_of(plan)
+    assert out.returncode == 0, out.stdout[-2500:]
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_change_no_receipt_of_define_names_is_refused(plan, again):
+    path = P.folder(plan) / "journal.jsonl"
+    path.write_text("".join(ln + "\n" for ln in path.read_text(encoding="utf-8").splitlines()
+                            if "prd-validated-" not in ln), encoding="utf-8")
+    P.name_tests(plan)
+    if again:           # one written after the edge out of DEFINE is not its approval
+        P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE"))
+    out = spec_of(plan)
+    assert out.returncode == 2 and "no receipt of DEFINE" in os03(out)[0], out.stdout[-2500:]
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_a_spec_approved_before_is_not_asked_for_its_tests(plan, old):
+    receipt = "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\n" + ("" if old else "tests: 4\n")
+    P.write(plan, "daw/tickets/FEAT-001/receipts/spec-validated-0123456789ab", receipt)
+    out = spec_of(plan)
+    assert (out.returncode == 0) is old and bool(os03(out)) is not old, out.stdout[-2500:]
+    if old:
+        written, = [n for n in spec_receipts(plan) if not n.endswith("0123456789ab")]
+        text = (P.folder(plan) / "receipts" / written).read_text(encoding="utf-8")
+        assert "tests:" not in text, text
+
+
+def test_a_state_that_breaks_its_schema_is_refused_not_skipped(plan):
+    path = P.folder(plan) / "state.json"
+    path.write_text(json.dumps(dict(V.state(plan), specs="openspec")), encoding="utf-8")
+    out = spec_of(plan)
+    assert out.returncode == 2 and os03(out), out.stdout[-2500:]
+
+
+REMOVES = """## REMOVED Requirements
+
+### Requirement: FR-01 Fax
+Nobody has one.
+
+#### Scenario: AC-01 Fax
+- **WHEN** the owner faxes
+%s
+"""
+
+
+def _found(tmp_path, delta, tests=()):
+    P._OS.write_change(tmp_path, spec=delta)
+    validator = _load("seal_validate_spec", "daw/scripts/validate_spec.py")
+    parsed = daw_change.parse_change(str(tmp_path), P.CHANGE)
+    return validator._tests_named(parsed, [{"files": ["t.py"], "tests": list(tests)}])
+
+
+def test_a_removed_requirement_owes_no_test_and_hides_none(tmp_path):
+    assert _found(tmp_path, REMOVES % "- **THEN** a page goes out") == ([], 0)
+    bad, _ = _found(tmp_path, REMOVES % "- **TEST** t.py::anything at all")
+    assert len(bad) == 1 and "AC-01 Fax" in bad[0], bad
+
+
+def test_a_modified_requirement_owes_the_test_of_each_scenario(tmp_path):
+    delta = REMOVES.replace("REMOVED", "MODIFIED")
+    bad, count = _found(tmp_path, delta % "- **THEN** a page goes out")
+    assert len(bad) == 1 and "no TEST line" in bad[0] and count == 0
+    assert _found(tmp_path, delta % "- **TEST** t.py::test_x", ["test_x"]) == ([], 1)
+
+
+def test_the_line_is_no_part_of_the_scenarios_sentence(tmp_path):
+    P._OS.write_change(tmp_path)
+    was = daw_change.parse_change(str(tmp_path), P.CHANGE)["requirements"][0]["scenarios"][0]
+    P.name_tests(tmp_path)
+    now = daw_change.parse_change(str(tmp_path), P.CHANGE)["requirements"][0]["scenarios"][0]
+    assert was["tests"] == [] and now["tests"] == [
+        {"text": LINE, "file": P.TESTS, "name": "test_form_visible"}]
+    for key in ("parts", "sentence", "then"):
+        assert was[key] == now[key], key
+    # One that is not well formed stays where it was written, and is marked.
+    P.write(tmp_path, DELTA, (REMOVES % "- **TEST** nowhere").replace("REMOVED", "ADDED"))
+    odd = daw_change.parse_change(str(tmp_path), P.CHANGE)["requirements"][0]["scenarios"][0]
+    assert "nowhere" in odd["sentence"] and odd["tests"][0]["file"] is None
+
+
+def test_the_define_seal_leaves_out_the_test_lines_and_nothing_else(tmp_path):
+    root = str(tmp_path)
+    P._OS.write_change(tmp_path)
+    was = daw_receipt.change_sealed(root, P.CHANGE)
+    assert daw_receipt.change_defined(root, P.CHANGE) == was, "a receipt on disk no longer holds"
+    P.name_tests(tmp_path)
+    assert daw_receipt.change_defined(root, P.CHANGE) == was
+    assert daw_receipt.change_sealed(root, P.CHANGE) != was, "PLAN's lines are sealed by nothing"
+    named = (tmp_path / DELTA).read_text(encoding="utf-8")
+    for text in (named + "## Notes\n%s\n" % LINE, named + "\n```\n%s\n```\n" % LINE,
+                 named + "- **TEST** ../x.py::y\n", named + "- **TEST** %s\n" % ("x" * 700),
+                 named.replace("### Requirement: FR-02 Keep the columns of the screen\n",
+                               "### Requirement: FR-02 Keep the columns of the screen\n%s\n" % LINE)):
+        assert text != named
+        P.write(tmp_path, DELTA, text)
+        assert daw_receipt.change_defined(root, P.CHANGE) != was, text[-300:]
+    P.write(tmp_path, DELTA, named)
+    for rel in ("proposal.md", "specs/notes.md", "specs/.hidden/spec.md"):
+        P.write(tmp_path, P.CHANGE + "/" + rel, "### Requirement: R\n#### Scenario: S\n")
+        bare = daw_receipt.change_defined(root, P.CHANGE)
+        P.write(tmp_path, P.CHANGE + "/" + rel,
+                "### Requirement: R\n#### Scenario: S\n%s\n" % LINE)
+        assert daw_receipt.change_defined(root, P.CHANGE) != bare, rel
