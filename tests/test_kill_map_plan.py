@@ -146,6 +146,12 @@ def test_c3_the_tree_file_has_a_run_url_and_a_positive_figure():
     assert re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+", run), run
 
 
+def test_227_c4_the_figure_is_the_one_measured_in_run_52726883953():
+    minutes, run = mod().read_kill_map_minutes()
+    assert (minutes, run) == (
+        9.0, "https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953")
+
+
 def test_c3_the_plan_changes_when_the_figure_changes():
     count = len(mod().MUTATIONS)
     # 9.0 is the floor's 12 faults a shard; at 12.0 the measured figure holds 9.

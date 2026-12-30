@@ -536,8 +536,8 @@ output, and `--shard` reads its N from the same job. `--cover` refuses a literal
 no re-sharding any more: add faults, and the count follows. A plan past GitHub's 256-job matrix is
 refused with the reason; raise the target time or split the job. The kill map's 256 shards of twelve
 faults hold 3072; the `mutations` job's, of eleven, refuse the list first, past 2816. The kill map's
-limit was 75 minutes and then 90, and each time the list reached what 256 shards could hold (#207,
-#227). At 90, shards of seven faults, estimated at 56 minutes, took 73 to 87 in
+limit was 75 minutes and then 90: the list reached what 256 shards hold at 75, and came within a
+dozen faults of it at 90 (#207, #227). At 90, shards of seven faults, estimated at 56 minutes, took 73 to 87 in
 [run 52726883953](https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953), so
 the floor's two figures, 15 and 25 minutes, come from that run.
 
