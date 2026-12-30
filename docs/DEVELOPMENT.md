@@ -258,6 +258,18 @@ before changing it:
   sits over tickets that landed later. The recompute is then asked again without the changes today's base
   has archived: first those whose receipt is younger than the ticket's, then all of them.
 
+It also asks for the tests that are described (#212, `_removed_tests`): `missing_tests` over every
+description as it should be, so a line taken out by hand still counts, and with the ticket's own change
+in it before CLOSEOUT too, so the test of a requirement it removes may go in CODE. A missing test fails
+when it is there at today's merge base (`daw_tests.names_test` over git's blob), or when a change applied
+on this branch brought its line: the ticket's own once the step ran, or one under it, unless that Spec
+was approved before #210. One the merge base had lost already is not this branch's. The step into
+CLOSEOUT asks what the ticket writes, once; this asks what is described, on each pull request.
+
+`tests/test_specs_flow.py` walks all of this in order: two FEATUREs on one description, their merges with
+git's conflict between them, and a FIX, from CLASSIFY to `daw verify` on the default branch, with a
+stand-in for every program that could reach the network or a model.
+
 A change keeps one name for life, its open path `openspec/changes/<name>`:
 `daw_change.change_folder` says where its files are, and `daw_receipt.change_files` hashes them under
 the open path wherever that is, so archiving drops no approval.
@@ -511,8 +523,21 @@ once held 363 shards at once while other repositories' jobs waited, so at most 5
 shards and 100 `kill-map` shards run at once (`strategy.max-parallel`; GitHub has no limit across
 the jobs of a run). No shard is dropped, so a run takes longer: about 2 h 20 min, against one to
 one and a half hours with no limit; 50 for the kill map too would take about four hours, for
-about 240 shards of 44 minutes. `tests/test_pre_pr.py` holds both numbers and the trigger, and
+about 200 shards of 55 minutes. `tests/test_pre_pr.py` holds both numbers and the trigger, and
 `mutate.py` has a fault for each.
+
+**The descriptions DAW writes are valid OpenSpec** (#212), and OpenSpec itself says so: the job
+`openspec` of `verify.yml` runs `scripts/check_openspec.py`, and the required `suite (…)` jobs need it.
+The script copies `scripts/openspec/example/`, applies its change (an ADDED, a MODIFIED, a REMOVED and a
+RENAMED requirement) with `daw_specs.apply_change`, and runs `openspec validate --strict` over the change
+and over the descriptions that come out. The validator has to name each of them and nothing else, since
+it exits 0 with nothing to validate, and then has to refuse one with no scenario. It is installed in a
+temporary folder from `scripts/openspec/package-lock.json`, which pins it and every package under it by
+hash, with no install script run and none of the caller's environment. To move the pin, change the
+version in `scripts/openspec/package.json`, run `npm install --package-lock-only --ignore-scripts` in
+that folder and then the script. It needs Node 22.20 or newer. `make pre-pr` runs it where there is npm,
+and says so where there is none: DAW needs neither npm nor OpenSpec, and the suite never runs the real
+one (`tests/test_openspec_validator.py` runs the script over stand-ins).
 
 **Closing or merging a pull request cancels its run of `mutations.yml`** (#205), queued or in
 progress. Nothing reads that result any more, `main` runs the workflow on the merged code, and the
@@ -529,7 +554,7 @@ for the group.
 matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (60 of 90 for the kill map, whose limit went from 75 to 90 when the list reached the 1536 faults that 256 shards of six could hold, #207), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (70 of 105 for the kill map, whose limit went from 75 to 90 when the list reached the 1536 faults that 256 shards of six could hold, #207, and to 105 when it reached the 1792 of seven, #212), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
 (`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
 output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
 `/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
@@ -625,8 +650,9 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   the job took since its first step (`job seconds:`).
 - **The required checks keep their names.** In `verify.yml`, `plan` feeds the `shard` matrix
   (os × python × `fromJSON(needs.plan.outputs.suite-shards)`), the steps that are not the suite
-  run in a `prose` job of their own, and the four `suite (<os>, python <version>)` jobs are gates:
-  `if: always()`, red unless the plan, every shard and the prose job succeeded, and then
+  run in a `prose` job of their own, the OpenSpec validator in the `openspec` job (#212), and the
+  four `suite (<os>, python <version>)` jobs are gates: `if: always()`, red unless the plan, every
+  shard, the prose job and the `openspec` job succeeded, and then
   `suite_shards.py --cover` over that system's reports, which fails, naming the unit, when a unit
   ran in no shard, in two, or with a count other than its pin, or when a test file of `tests/` or
   a guard ran in no part or in two. A shard that took more than two thirds of the job's 15
