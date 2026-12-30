@@ -4,13 +4,16 @@
 `blocked(root, ticket)` answers, and nothing else does: `transition.py`,
 `daw run` and `daw list` call it and add no rule of their own. Its verdict is
 
-    {"ticket", "state", "blockers": [{"id", "state", "reason", "remove"}], "reasons"}
+    {"ticket", "state", "blockers": [{"id", "state", "reason", "remove"}],
+     "notes": [{"state", "reason"}], "reasons"}
 
 - **state** is `clear`, `blocked`, `unknown` or `refused`, and only `clear`
   lets an unattended session go on. When several apply the order is `refused`,
   `blocked`, `unknown`, `clear`, and `reasons` lists them all.
 - **blockers** are the tickets it was told to wait on, each with its own state
   (those four, or `dropped`), why, and the command that removes the link.
+- **notes** are what is wrong with the ticket itself and no one blocker: its
+  links are a cycle, or could not be read.
 
 Nothing is stored, so an `unknown` is asked again at the next call.
 
@@ -72,17 +75,15 @@ def _verdict(ticket, blockers=(), notes=()):
     blockers, notes = list(blockers), list(notes)
     said = notes + [b for b in blockers if b["state"] != CLEAR]
     states = {BLOCKED if s["state"] == DROPPED else s["state"] for s in said}
-    return {"ticket": ticket, "blockers": blockers, "reasons": [s["reason"] for s in said],
+    return {"ticket": ticket, "blockers": blockers, "notes": notes, "reasons": [s["reason"] for s in said],
             "state": next((s for s in _ORDER if s in states), CLEAR)}
 
 
 def lines(verdict):
     """The verdict as sentences for a person, one per reason, each with the
     command that removes its link."""
-    waits = waiting(verdict)
-    out = ["%s: %s" % (verdict["ticket"], reason) for reason in verdict["reasons"]
-           if reason not in {b["reason"] for b in waits}]
-    for b in waits:
+    out = ["%s: %s" % (verdict["ticket"], note["reason"]) for note in verdict["notes"]]
+    for b in waiting(verdict):
         out.append("%s waits on %s (%s): %s. A person removes the link with: %s"
                    % (verdict["ticket"], b["id"], b["state"], b["reason"], b["remove"]))
     return out
@@ -119,11 +120,14 @@ class Asker:
     asked about) for as long as it lives: one command, never longer. A forge
     that failed once is not waited for again: the rest get the same reason."""
 
-    def __init__(self, root, env=None):
+    def __init__(self, root, env=None, own=False, repos=None):
+        """`own`: `root`'s own registry and issues, whatever family it is of
+        (`daw list --repos`). `repos`: what the caller already read of each
+        repository's branches (`daw_list._Repos`)."""
         self.root = os.path.abspath(root)
-        self.env = env
+        self.env, self.own = env, own
         self.records = self.broken = None
-        self._repos = None
+        self._repos = repos
         self._down = None                     # why the forge does not answer, once it did not
         self._verdicts, self._merged, self._items, self._links = {}, {}, {}, {}
 
@@ -250,7 +254,7 @@ class Asker:
         import forge
         if ticket not in self._links:
             try:
-                home = daw_tickets.issue_home(self.root)
+                home = self._home()
             except daw_tickets.Failed as why:
                 return None, str(why)
             if self._down:
@@ -261,6 +265,10 @@ class Asker:
             if links is None:
                 self._failed(why)
         return self._links[ticket]
+
+    def _home(self):
+        """The repository whose forge numbers the issues."""
+        return self.root if self.own else daw_tickets.issue_home(self.root)
 
     def _failed(self, why):
         """Keep `why` for whatever is asked next, unless it is of one thing alone."""
@@ -280,8 +288,8 @@ class Asker:
     def _remove(self, ticket, link):
         """The forge's command that takes `link` out of `ticket`'s issue."""
         import forge
-        return forge.link_commands(daw_tickets.issue_home(self.root), issue_number(ticket),
-                                   link["number"], self.records[ticket].get("issue"),
+        return forge.link_commands(self._home(), issue_number(ticket), link["number"],
+                                   self.records[ticket].get("issue"),
                                    link["id"])[1]
 
     def _born_from(self, link):
