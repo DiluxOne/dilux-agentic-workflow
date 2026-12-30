@@ -207,6 +207,13 @@ def _target(root):
     return chosen, remote
 
 
+def slug_of(root):
+    """The slug of `root`'s own repository on its forge, as `merged_pr_for`
+    takes it, or None when its origin names none this module knows."""
+    target = _target(root)
+    return target[1]["slug"] if target and target[1] else None
+
+
 # ── github ───────────────────────────────────────────────────────────────────
 
 def _run(argv, root, timeout):

@@ -1,0 +1,2 @@
+# #154: a ticket can wait on another ticket. The suite checks that every script compiles, one check each: daw/scripts/daw_blockers.py is one more.
+checks source-integrity +1

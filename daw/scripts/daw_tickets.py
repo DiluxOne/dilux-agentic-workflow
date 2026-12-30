@@ -88,7 +88,7 @@ _SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
-           ("Issue", "issue"), ("Autonomy", "autonomy"))
+           ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -297,6 +297,23 @@ def _cycle(parts):
     return None
 
 
+def blocked_ids(text, where):
+    """The tickets a `Blocked by` field names, in its order (#154). Only its
+    form is judged here: IDs, none twice. Whether each has a record, and
+    whether the links are a cycle, is `daw_blockers`' to say over the whole
+    registry, so a record that names a wrong ticket still loads and
+    `daw unblock` can repair it."""
+    ids = [part.strip() for part in text.split(",")]
+    for n, ticket in enumerate(ids):
+        m = _ID.match(ticket)
+        if not m or int(m.group(2)) == 0:
+            raise Invalid("%s: `Blocked by` is a comma list of ticket IDs, and `%s` is not one"
+                          % (where, ticket))
+        if ticket in ids[:n]:
+            raise Invalid("%s: `Blocked by` names %s twice" % (where, ticket))
+    return ids
+
+
 def render(rec, where="the record"):
     """The record's text. Checked first: nothing writes a record that `parse`
     would refuse."""
@@ -306,6 +323,8 @@ def render(rec, where="the record"):
         header["issue"] = rec["issue"]
     if rec.get("autonomy") is not None:
         header["autonomy"] = rec["autonomy"]
+    if rec.get("blocked-by"):
+        header["blocked-by"] = ", ".join(rec["blocked-by"])
     _check_header(header, where)
     _check_id(header["id"], header["tier"], where)
     why = title_problem(header["title"])
@@ -370,6 +389,8 @@ def parse(text, where="the record"):
         if key in header:
             raise Invalid("%s:%d: `%s` is written twice" % (where, i, f.group(1)))
         header[key] = f.group(2).strip()
+        if key == "blocked-by":
+            blocked_at = i
     _check_header(header, where)
     _check_id(header["id"], header["tier"], "%s:1" % where)
     why = title_problem(header["title"])
@@ -386,6 +407,8 @@ def parse(text, where="the record"):
     four = head == TABLE_HEAD_PARKED
     if i + 1 >= len(lines) or not (_SEP4 if four else _SEP).match(lines[i + 1].strip()):
         raise Invalid("%s:%d: the table's second line is not its separator" % (where, i + 2))
+    if "blocked-by" in header:
+        header["blocked-by"] = blocked_ids(header["blocked-by"], "%s:%d" % (where, blocked_at))
     parts, rows_at = [], []
     for n in range(i + 2, len(lines)):
         line = lines[n].strip()

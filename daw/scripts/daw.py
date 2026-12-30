@@ -19,6 +19,8 @@
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
                                                | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
+    python3 .daw/scripts/daw.py block <TICKET> --by <TICKET> [--repo .]
+    python3 .daw/scripts/daw.py unblock <TICKET> --by <TICKET> [--repo .]
     python3 .daw/scripts/daw.py explore [propose --file <json> | approve [<n> …] | end] [--repo .]
     python3 .daw/scripts/daw.py specs apply [--repo .]
 
@@ -79,6 +81,13 @@ reason. `unpark` journals the answer (or the approval of the go-back), clears
 `parked`, commits and pushes; the next session reads the answer from the
 journal. `unpark` is a person's command: the hook refuses it in the agent's
 shell. The rules are `daw_park.py`'s. Exit: 0 = done · 2 = refused, with the
+reason on stderr.
+
+`block` writes that a ticket waits on another in its record, and `unblock`
+takes the link out (#154). `unblock` is a person's command, like `unpark`: the
+hook refuses it in the agent's shell, and both refuse inside a run. The rules,
+and the one function that says whether a ticket is blocked, are
+`daw_blockers.py`'s. Exit: 0 = the record says so · 2 = refused, with the
 reason on stderr.
 
 `config show` prints the effective settings, one `key: value  (level)` line
@@ -839,6 +848,13 @@ def main(argv=None):
     how.add_argument("--approve", action="store_true",
                      help="approve the parked go-back, arrow, commit or merge")
     unpark.add_argument("--repo", default=".")
+    for name, does in (("block", "write that a ticket waits on another (#154)"),
+                       ("unblock", "take a ticket's wait on another out (#154)")):
+        link = sub.add_parser(name, help=does)
+        link.add_argument("ticket")
+        link.add_argument("--by", required=True, metavar="TICKET",
+                          help="the ticket it waits on")
+        link.add_argument("--repo", default=".", help="the repository (default: .)")
     explore = sub.add_parser("explore", help="the rules of /daw-explore: propose tickets, "
                                              "approve some or none (#160)")
     explore.add_argument("--repo", default=".", help="the repository (default: .)")
@@ -875,6 +891,10 @@ def main(argv=None):
         return daw_explore.main(args)
     if args.cmd in ("park", "unpark"):
         return parking(args)
+    if args.cmd in ("block", "unblock"):
+        sys.path.insert(0, _HERE)
+        import daw_blockers  # same directory
+        return daw_blockers.main(args.cmd, args.repo, args.ticket, args.by)
     if args.cmd in ("take", "release"):
         return lease(args)
     if args.cmd == "run":
