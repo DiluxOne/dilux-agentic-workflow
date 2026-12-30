@@ -20,6 +20,10 @@ SHELL := bash
 BASE ?= origin/main
 MODEL ?= opencode/claude-sonnet-5
 
+# The OpenSpec validator is an npm package (#212). DAW needs no npm, so where
+# there is none this says so and goes on: verify.yml has it, and never skips it.
+NPM ?= $(shell command -v npm)
+
 # CI runs the suite in shards and adds their reports back up (#137); here it
 # runs whole, in one report, and the same cover reads it.
 SUITE_REPORT := $(or $(TMPDIR),/tmp)/daw-suite-report.txt
@@ -34,6 +38,7 @@ verify:
 	python3 evals/runner.py --repo . --offline
 	python3 evals/runner.py --repo . --offline --control
 	python3 scripts/lint_kill_map.py --repo .
+	$(if $(strip $(NPM)),python3 scripts/check_openspec.py,@echo "openspec: skipped, there is no npm here; verify.yml runs it")
 	python3 scripts/suite_shards.py --plan
 	bash scripts/verify_install.sh --report "$(SUITE_REPORT)"
 	python3 scripts/suite_shards.py --cover "$(SUITE_REPORT)"

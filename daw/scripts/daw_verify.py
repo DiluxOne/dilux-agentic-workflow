@@ -36,7 +36,7 @@ asked when it was written, with the same code:
 - `V7-specs`: for a ticket whose state has `specs: "daw"` (#209, `daw_specs`),
   its receipt recomputes at its own base, the archived change is the one that
   was applied, and `openspec/specs/` holds what the changes make of it at
-  today's merge base.
+  today's merge base; and the branch removed no test a description names (#212).
 
 It only reads the ticket: nothing in the working tree is written, the only
 write is V6's `git fetch` of the registry branch into its tracking ref (refs

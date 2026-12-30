@@ -125,6 +125,28 @@ jobs:
       - name: Every check of the prose linter can still go red, or says why not
         run: python3 scripts/lint_kill_map.py --repo .
 
+  # The descriptions DAW writes into `openspec/specs/` are valid OpenSpec, asked
+  # of the validator itself (#212). Once: what it reads is text, the same on
+  # every system. The validator is third-party code, so it has a job of its own,
+  # which holds no secret: `scripts/openspec/package-lock.json` pins it and each
+  # package under it by hash, and no install script runs. The `suite (…)` jobs
+  # need it, so it stops a merge with no change to branch protection.
+  openspec:
+    name: the descriptions DAW writes are valid OpenSpec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The pinned validator needs Node 22.20 or newer.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: The pinned OpenSpec validator takes what DAW writes
+        run: python3 scripts/check_openspec.py
+
   # How many shards the suite needs, asked of the suite. It ran whole in one job
   # per system and Python, under a 15-minute limit it had grown into: 8–10
   # minutes on macOS in the morning of 2026-12-18, 13–14 by the afternoon, and
@@ -242,14 +264,14 @@ jobs:
 
   # The required checks, under the names branch protection has always listed:
   # one per system and Python, whatever N is. Always, and red unless the plan,
-  # every shard and the prose checks passed: without `always()` a failed shard
+  # every shard, the prose checks and the OpenSpec validator passed: without `always()` a failed shard
   # makes this job SKIPPED, and a required check that was skipped reads as
   # passed. Then the shards' reports, which must add up to every unit exactly
   # once with its pinned count: a shard dropped from the matrix, or a unit no
   # slice holds, is green job by job and red here.
   suite:
     name: suite (${{ matrix.os }}, python ${{ matrix.python }})
-    needs: [plan, shard, prose]
+    needs: [plan, shard, prose, openspec]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -259,14 +281,15 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12"]
     steps:
-      - name: the plan, every shard and the prose checks passed
+      - name: the plan, every shard, the prose checks and the OpenSpec validator passed
         run: |
-          echo "plan: $PLAN, shard: $SHARD, prose: $PROSE"
-          test "$PLAN" = success && test "$SHARD" = success && test "$PROSE" = success
+          echo "plan: $PLAN, shard: $SHARD, prose: $PROSE, openspec: $OPENSPEC"
+          test "$PLAN" = success && test "$SHARD" = success && test "$PROSE" = success && test "$OPENSPEC" = success
         env:
           PLAN: ${{ needs.plan.result }}
           SHARD: ${{ needs.shard.result }}
           PROSE: ${{ needs.prose.result }}
+          OPENSPEC: ${{ needs.openspec.result }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
