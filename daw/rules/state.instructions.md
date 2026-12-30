@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.15.0
+version: 2.16.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -84,6 +84,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   "block": "string | null",
   "discovery": "object | null",
   "config": "object | null",
+  "specs": "string | null",
   "history": []
 }
 ```
@@ -102,6 +103,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 | `block` | `string \| null` | Free text | Which block of the spec is being implemented (CODE phase). |
 | `discovery` | `object \| null` | Free object | DISCOVERY's working notes, for a DISCOVERY ticket opened before `/daw-explore`. `/daw-explore` writes no state: the notes of a ticket it creates live on the registry branch (`daw notes <ID>`). |
 | `config` | `object \| null` | `{"workspace_sha": "<sha> \| null", "digest": "<sha256>"}` | The config this ticket recorded when it left CLASSIFY, written by `transition.py` with `.daw-sessions/config-<ticket>.json` (the workspace's commit and the digest of the organization and repository files). Every reader of `.daw/config.yml` reads that record for the rest of the ticket; it cannot change after CLASSIFY, an edited record is refused as tampered, and it is `null` in IDLE. Never write it by hand. |
+| `specs` | `string \| null` | `"daw"`, `null` | Who keeps `openspec/specs/` true. `"daw"`: the edge into CLOSEOUT applies the ticket's OpenSpec change to the descriptions, archives it and writes `receipts/specs-applied.json`; the edge back to VERIFY takes it back. Written by `transition.py` when a FEATURE leaves CLASSIFY, kept through a pause, a resume and a split, and `null` in IDLE; the hook refuses it dropped or changed. Absent or `null`: a ticket classified before, or of another tier, with no step and a change the user archives. Never write it by hand. |
 | `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
 
 ### The history entry

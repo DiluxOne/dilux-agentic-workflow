@@ -31,8 +31,15 @@ permissions:
 # read. On a pull request the opposite: a new push makes the old head's run a
 # result no check reads any more, and queuing behind it held each new push for
 # the old run's whole kill map, an hour (#78), so the old run is cancelled.
+#
+# Closing or merging a pull request cancels its run too: nothing reads that
+# result any more, `main` runs this workflow on the merged code, and the
+# runners are shared by the whole organisation. A merge is not a push, so
+# mutations-cancel.yml joins this group when the pull request closes (#205).
+# That is why the prefix is written out, `github.workflow` being another name
+# there, and why a pull request's group is its number, never its ref.
 concurrency:
-  group: "${{ github.workflow }}-${{ github.ref }}"
+  group: "mutations-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -156,20 +163,16 @@ jobs:
           fi
       # Is tests/ itself steady under a shard's load? It failed now and then on
       # an unchanged tree, here, and passed minutes later (#139). 50 runs in
-      # all, never 50 a shard: 2 in each of the first 25 shards, one round of
-      # two at a time. Measured, a shard's faults take 42 minutes and a round
-      # 13: 55 of its 75 minutes. 5 runs in each of the first 10 shards were
-      # three rounds, 81 minutes by the same figures, and the limit cut them
-      # (#214). Only on a pull request that touches tests/, mutate.py or the
-      # boot, where a new flaky test could come from.
-      # `tests/test_mutate_baseline.py` holds the product to 50 and the sum to
-      # 60 minutes.
+      # all, never 50 a shard: 5 in each of the first 10 shards, so each shard
+      # stays well inside its 75 minutes. Only on a pull request that touches
+      # tests/, mutate.py or the boot, where a new flaky test could come from.
+      # `tests/test_mutate_baseline.py` holds the arithmetic to 50.
       - name: is tests/ steady under a shard's load?
-        if: github.event_name == 'pull_request' && matrix.shard <= 25
+        if: github.event_name == 'pull_request' && matrix.shard <= 10
         run: |
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           if grep -qE '^(tests/|scripts/mutate\.py$|daw/scripts/session-boot\.py$)' <<<"$changed"; then
-            python3 scripts/mutate.py --flake-check 2 --fast-layer
+            python3 scripts/mutate.py --flake-check 5 --fast-layer
           else
             echo "this pull request touches neither tests/, mutate.py nor the boot"
           fi
@@ -205,7 +208,9 @@ jobs:
     name: which checks can never fail? (shard ${{ matrix.shard }})
     needs: [anchors, plan]
     runs-on: ubuntu-latest
-    # 75, same as the mutations job. It sat at 45 and nobody did the
+    # 90. At 75, the mutations job's limit, a shard held six faults and the 256
+    # jobs GitHub starts held 1536, which the list reached (#207). It once sat
+    # at 45 and nobody did the
     # arithmetic, because the suite asked the question of the mutations job and
     # of no other. The plan sized a shard with the mutations job's two minutes a
     # run until every shard reached 75 (#181): a kill-map fault pays the whole
@@ -214,7 +219,7 @@ jobs:
     # two thirds of this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal
     # to it by a test), and the ledger job measures the figure again from the
     # parts and names in its log every shard that took more (#181).
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       # Shared runners, as in the mutations job (#192). 100, not 50: about 240

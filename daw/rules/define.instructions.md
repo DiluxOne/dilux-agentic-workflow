@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.19.1
+version: 2.20.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -196,7 +196,13 @@ had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over
 The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
 sources. FIX, QUICK-FIX, DISCOVERY and FREE, and
 the split and multirepo indexes, are unchanged (each sub-ticket of a split writes its own change).
-`openspec archive` after the merge stays the user's step.
+
+**Who applies the change.** A FEATURE whose state has `specs: "daw"` (written when it leaves
+CLASSIFY) has its change applied to `openspec/specs/` and archived by DAW on the way into CLOSEOUT,
+in the ticket's own commit: nobody runs `openspec archive` for it. The description matches by name,
+so a `MODIFIED`, `REMOVED` or `RENAMED` requirement is named exactly as `openspec/specs/` names it;
+the `FR-NN`, `NFR-NN` and `AC-NN` numbers are the ticket's and are never written there. A ticket with
+no `specs` was classified before: `openspec archive` after the merge stays the user's step.
 
 ---
 

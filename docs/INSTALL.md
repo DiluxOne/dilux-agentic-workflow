@@ -275,6 +275,12 @@ change, `openspec/changes/<ticket>-<name>/`, and the ticket's state records that
 when it leaves CLASSIFY; there is no format to choose. Running `openspec init`, for the OpenSpec
 CLI's own agent files, stays your step: `/daw-init` only suggests it, and never reaches the network.
 
+`openspec/specs/` says what the product does today, and DAW keeps it true: on the way into CLOSEOUT a
+new FEATURE's change is applied to it and archived, in the ticket's own commit, with no OpenSpec CLI
+and no step of yours. `openspec/` must not be in `.gitignore`. A ticket under way when DAW was
+updated (its state has no `specs`), a FIX and a QUICK-FIX work as before: archive such a change with
+`openspec archive` after the merge.
+
 Skipping it keeps today's flow: a project that sets nothing runs on the schema's defaults. The file
 is written at IDLE only, so the settings do not change under a ticket that is running.
 

@@ -1,0 +1,2 @@
+# #205: a closed pull request ends its own run of the mutations. One fault stops the cancelling, one builds its group from github.ref (tests/test_mutations_cancel.py, C5).
+mutations +2

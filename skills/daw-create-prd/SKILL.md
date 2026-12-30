@@ -169,6 +169,28 @@ For a FEATURE (the branch above).
 `MODIFIED Requirements` and `REMOVED Requirements` follow the same shape, when the feature changes
 or removes behaviour that exists. Requirement and scenario IDs are unique across the whole change.
 
+**Read `openspec/specs/{capability}/spec.md` first**, when it exists: DAW applies this change to it on
+the way into CLOSEOUT (`specs: "daw"` in the state) and matches each requirement by its name, exactly,
+the ID left out.
+
+- `ADDED`: a name the description does not have.
+- `MODIFIED`: the name as the description has it, after the ID, and the requirement **whole**, every
+  scenario that stays included: its text replaces the one there.
+- `REMOVED`: the name as the description has it, and why it goes.
+- `RENAMED`: a pair of lines for each, with no requirement heading under it. To change its text too,
+  add it under `MODIFIED` with the new name.
+
+```markdown
+## RENAMED Requirements
+
+- FROM: `### Requirement: [the name in openspec/specs]`
+- TO: `### Requirement: [the new name]`
+```
+
+The IDs are this ticket's: they are not written in `openspec/specs/`, so give every requirement and
+scenario a name of its own, never only a number. A change that does not apply is refused on the edge
+into CLOSEOUT, naming the capability and the requirement.
+
 ```markdown
 ## ADDED Requirements
 
