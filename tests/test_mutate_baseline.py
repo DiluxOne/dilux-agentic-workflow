@@ -193,6 +193,13 @@ def _check_fits_the_limit(step):
         "a shard with %d runs of tests/ takes %d minutes" % (runs, total))
 
 
+def _old_split(step):
+    """The step as it was until #214: 5 runs in each of the first 10 shards."""
+    return dict(step, **{
+        "if": "github.event_name == 'pull_request' && matrix.shard <= 10",
+        "run": re.sub(r"--flake-check\s+\d+", "--flake-check 5", step["run"])})
+
+
 def test_214_c1_the_shards_times_the_runs_of_each_are_50():
     step, _ = _flake_step()
     _check_fifty_runs(step)
@@ -209,6 +216,15 @@ def test_214_c2_a_shard_and_its_runs_leave_15_of_the_75_minutes_free():
     step, _ = _flake_step()
     _check_fits_the_limit(step)
     assert _mutate().RUNNER_JOBS == RUNS_A_ROUND, "mutate.py's default --jobs in CI moved"
+
+
+def test_214_c3_the_old_split_fails_the_sum_and_only_the_sum():
+    """Three rounds: 42 + 3 * 13 = 81 minutes, though its runs still add up to 50."""
+    step = _old_split(_flake_step()[0])
+    assert _split(step) == (10, 5)
+    _check_fifty_runs(step)
+    with pytest.raises(AssertionError, match="5 runs of tests/ takes 81 minutes"):
+        _check_fits_the_limit(step)
 
 
 def test_c3_ci_runs_the_fast_layer_split_across_shards_inside_the_limit():
