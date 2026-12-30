@@ -129,6 +129,7 @@ class Asker:
         self.env, self.own = env, own
         self.records = self.broken = None
         self._repos = repos
+        self._source = None                   # `_id_source`'s answer, once it was asked
         self._down = None                     # why the forge does not answer, once it did not
         self._verdicts, self._merged, self._items, self._links = {}, {}, {}, {}
 
@@ -170,6 +171,17 @@ class Asker:
         return (remote != daw_lease.REMOTE or daw_lease.has_origin(self.root)
                 or daw_lease._git(self.root, "rev-parse", "--verify", "--quiet", ref)[0] == 0)
 
+    def _id_source(self):
+        """(where the links are, None) or (None, why it could not be read),
+        asked once: in a family it is the workspace's setting, which may have
+        to be read from the forge."""
+        if self._source is None:
+            try:
+                self._source = daw_tickets.id_source(self.root), None
+            except daw_tickets.Failed as why:
+                self._source = None, str(why) or "no reason was given"
+        return self._source
+
     # ── The question ─────────────────────────────────────────────────────────
 
     def _judge(self, ticket):
@@ -188,9 +200,8 @@ class Asker:
         rec = self.records.get(ticket)
         if rec is None or not (rec.get("blocked-by") or rec.get("issue")):
             return _verdict(ticket)           # no field and no issue: no source has a link
-        try:
-            source = daw_tickets.id_source(self.root)
-        except daw_tickets.Failed as why:
+        source, why = self._id_source()
+        if why:
             return _verdict(ticket, notes=[_said(
                 UNKNOWN, "`tickets.id-source` could not be read, so where its links are is not "
                 "known: %s" % _o(why))])

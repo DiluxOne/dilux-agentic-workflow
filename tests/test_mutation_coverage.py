@@ -993,6 +993,8 @@ RULES_154 = {
         "test_c4_an_error_nobody_expected_is_unknown_never_clear",
     "unknown: a forge that is down is waited for once per question":
         "test_c4_a_forge_that_failed_once_is_not_waited_for_again",
+    "unknown: where the links are is read again for every ticket":
+        "test_c4_where_the_links_are_is_asked_once_for_a_whole_listing",
     "unknown: a repository the forge does not find is the forge down":
         "test_c4_a_forge_that_failed_once_is_not_waited_for_again",
     "unknown: the forge's words reach the terminal as they came":

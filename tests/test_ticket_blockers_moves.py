@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blockers_kit import (NONE_MERGED, ROOT, SCRIPTS, DAW, blocked, branch, env, git,  # noqa: E402,F401
-                          merged, record, repo)
+                          merged, module, record, repo)
 from fakecli import FakeCLI  # noqa: E402
 
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
@@ -190,9 +190,34 @@ def test_c4_a_forge_that_failed_once_is_not_waited_for_again(shop):
     assert [b["state"] for b in got["blockers"]] == ["unknown", "blocked", "blocked"], got
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_c4_where_the_links_are_is_asked_once_for_a_whole_listing(shop, monkeypatch, fails):
+    """In a family the settings are the workspace's, which may be read from
+    the forge: a listing asks once, whether it answered or not."""
+    import daw_tickets as dt
+    clone, cli = shop
+    asker, asked = module().Asker(str(clone)), []
+
+    def id_source(root):
+        asked.append(root)
+        if fails:
+            raise dt.Failed("the config cannot be read: the workspace did not answer")
+        return "counter"
+    monkeypatch.setattr(dt, "id_source", id_source)
+    record(clone, "FEAT-21", by=("FEAT-22",))
+    record(clone, "FEAT-22", by=("FEAT-23",))
+    record(clone, "FEAT-23", by=("FEAT-22",))
+    got = [asker.blocked("FEAT-2%d" % n) for n in (1, 2, 3)]
+    if fails:
+        assert [g["state"] for g in got] == ["unknown"] * 3, got
+        assert all("the workspace did not answer" in " ".join(g["reasons"]) for g in got), got
+    else:
+        assert "unknown" not in [g["state"] for g in got], got
+    assert len(asked) == 1, "the settings were read %d times" % len(asked)
+
+
 def test_c4_an_error_nobody_expected_is_unknown_never_clear(shop, monkeypatch):
     clone, _ = shop
-    from blockers_kit import module
 
     def broke(*args):
         raise RuntimeError("the disk went away")
