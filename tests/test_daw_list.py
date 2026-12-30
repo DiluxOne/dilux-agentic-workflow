@@ -652,6 +652,15 @@ def waits(tmp_path, env, monkeypatch):
     return ws, api, cli, add
 
 
+def judged(row):
+    """The row's `blocked`, or a word no test expects when it has none."""
+    return row.get("blocked", "no such field")
+
+
+def held(row):
+    return row.get("blocked_by", [])
+
+
 def test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_link(waits):
     ws, api, cli, add = waits
     add("FEAT-1", "dropped: the idea did not survive")
@@ -668,14 +677,14 @@ def test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_lin
 
     r = daw_list(ws, "--json")
     got = {row["id"]: row for row in json.loads(r.stdout)}
-    [b] = got["FEAT-2"]["blocked_by"]
-    assert got["FEAT-2"]["blocked"] == "blocked"
+    [b] = held(got["FEAT-2"])
+    assert judged(got["FEAT-2"]) == "blocked"
     assert (b["id"], b["state"], b["remove"]) == (
         "FEAT-1", "dropped", "daw unblock FEAT-2 --by FEAT-1"), b
     assert "dropped" in b["reason"], b
-    assert got["FEAT-3"]["blocked"] == "clear" and got["FEAT-3"]["blocked_by"] == []
+    assert judged(got["FEAT-3"]) == "clear" and held(got["FEAT-3"]) == []
     # A finished ticket waits on nothing: it is not asked about.
-    assert got["FEAT-1"]["blocked"] is None and got["FEAT-1"]["blocked_by"] == []
+    assert judged(got["FEAT-1"]) is None and held(got["FEAT-1"]) == []
     assert cli.calls("gh") == [], "a dropped blocker needs no word of the forge"
 
 
@@ -707,7 +716,7 @@ def test_154_c5_a_blocker_that_no_longer_blocks_is_not_a_filters_answer(waits):
         [{"number": 4, "headRefName": "feat/FEAT-1-x", "state": "MERGED"}])}})
     r = daw_list(ws, "--json")
     [row] = [row for row in json.loads(r.stdout) if row["id"] == "FEAT-2"]
-    assert row["blocked"] == "clear" and row["blocked_by"][0]["state"] == "clear", row
+    assert judged(row) == "clear" and [b["state"] for b in held(row)] == ["clear"], row
     assert json.loads(daw_list(ws, "--blocked", "--json").stdout) == []
     assert json.loads(daw_list(ws, "--blocked-by", "FEAT-1", "--json").stdout) == []
 
@@ -731,8 +740,8 @@ def test_154_c5_a_ticket_whose_links_cannot_be_read_says_why(waits):
     add("FEAT-2", by=("FEAT-1",))
     r = daw_list(ws, "--json")
     rows_ = json.loads(r.stdout)
-    assert [row["blocked"] for row in rows_] == ["refused", "refused"], rows_
-    [cycle] = [b for b in rows_[0]["blocked_by"] if b["id"] is None]
+    assert [judged(row) for row in rows_] == ["refused", "refused"], rows_
+    [cycle] = [b for b in held(rows_[0]) if b["id"] is None]
     assert "FEAT-1 -> FEAT-2 -> FEAT-1" in cycle["reason"], cycle
     assert "FEAT-1 -> FEAT-2 -> FEAT-1" in daw_list(ws).stdout
 
@@ -746,7 +755,7 @@ def test_154_c5_repos_reads_each_registrys_own_links(waits, tmp_path):
     add("FEAT-2", root=solo)
     r = daw_list(ws, "--repos", "ws,solo", "--json")
     assert r.returncode == 0, r.stderr
-    assert [row["blocked"] for row in json.loads(r.stdout)] == [None, "blocked", "clear", "clear"]
+    assert [judged(row) for row in json.loads(r.stdout)] == [None, "blocked", "clear", "clear"]
 
 
 def test_154_c5_repos_asks_each_repositorys_own_issues(waits):
@@ -766,6 +775,6 @@ def test_154_c5_repos_asks_each_repositorys_own_issues(waits):
     cli.add("gh", {"api repos/{owner}/{repo}/issues/5/dependencies/blocked_by?per_page=100":
                    {"out": "[]"}})
     r = daw_list(ws, "--repos", "api", "--json")
-    assert [row["blocked"] for row in json.loads(r.stdout)] == ["clear"], r.stdout + r.stderr
+    assert [judged(row) for row in json.loads(r.stdout)] == ["clear"], r.stdout + r.stderr
     where = [d for c, d in zip(cli.calls("gh"), cli.cwds("gh")) if "dependencies" in c[-1]]
     assert where == [os.path.realpath(str(api))], where
