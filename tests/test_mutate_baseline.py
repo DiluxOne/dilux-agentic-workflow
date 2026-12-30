@@ -269,9 +269,13 @@ OLD_SPLIT_FAULT = "the fast layer's 50 runs in CI go back to 5 in each of the fi
 def test_214_c5_the_fault_that_puts_the_old_split_back_applies_and_is_caught(tmp_path):
     step, _ = _flake_step()
     if _split(step) == (10, 5):
-        # This is the mutated copy: its anchors are gone because the fault is
-        # in, and a red here would be the fault catching itself. C2 catches it.
-        pytest.skip("this tree already carries the old split")
+        # The fault is in this tree already, so its anchors are gone, and a red
+        # for that would be the fault catching itself: C2's test catches it.
+        # What is left to ask is asked of the tree as it is, never skipped,
+        # because "Test first" takes a skipped test for a broken run.
+        with pytest.raises(AssertionError, match="takes 81 minutes"):
+            _check_fits_the_limit(step)
+        return
     mutate = _mutate()
     faults = [fault for label, fault in mutate.MUTATIONS if label == OLD_SPLIT_FAULT]
     assert len(faults) == 1, "%d faults put the old split back, not one" % len(faults)
