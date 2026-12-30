@@ -1,0 +1,16 @@
+{
+  "kind": "lane-decision",
+  "issue": 220,
+  "lane": "org-sync",
+  "decided_by": "policy",
+  "decided": "policy",
+  "rule": "policy/autonomy.yml#lanes.org-sync",
+  "policy": "DiluxOne/.github@d9b02ba747c982f595f90f0a32e5db67d40b9a8b",
+  "at": "2026-12-30T09:29:54Z",
+  "run": "https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52721501118",
+  "evidence": {
+    "label": "lane:org-sync",
+    "labelled_by": "dilux-bot[bot]",
+    "verdict": "accept"
+  }
+}
