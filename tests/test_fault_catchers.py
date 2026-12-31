@@ -227,3 +227,45 @@ def test_c4_a_test_that_does_not_run_catches_nothing(tmp_path):
     r = kit.run(tree, "--shard", "1/1")
     assert r.returncode == 1 and "test_flags.py::test_a" in r.stdout, r.stdout
     assert "Injecting" not in r.stdout, r.stdout
+
+
+# ── C5: a new fault comes with its line ──────────────────────────────────────
+
+def test_c5_a_fault_the_change_adds_with_no_line_is_red_and_says_the_command(tmp_path):
+    old, new = ("a breaks", kit.fault("a")), ("c breaks", kit.fault("c"))
+    tree = kit.make(tmp_path, [old])
+    kit.base_branch(tree)
+    r = kit.run(tree, "--check-anchors", "--base", "base")
+    assert r.returncode == 0, "red for a fault the base already had with no line: " + r.stdout
+    kit.write(tree, "scripts/mutate.py", kit.with_list(kit.read(tree, "scripts/mutate.py"), [new, old]))
+    kit.commit(tree)
+    r = kit.run(tree, "--check-anchors", "--base", "base")
+    assert r.returncode == 1 and "c breaks" in r.stdout and "a breaks" not in r.stdout, r.stdout
+    assert "scripts/mutate.py --write-catchers --issue" in r.stdout and "--only 1" in r.stdout, r.stdout
+    # The command it says writes the line, and then it is green.
+    assert kit.run(tree, "--write-catchers", "--issue", "7", "--only", "1").returncode == 0
+    r = kit.run(tree, "--check-anchors", "--base", "base")
+    assert r.returncode == 0, r.stdout
+
+
+def test_c5_with_no_base_named_it_takes_the_pull_requests_or_main(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a"))])
+    r = kit.run(tree, "--check-anchors")
+    assert r.returncode == 0 and "no base branch to compare with" in r.stdout, r.stdout
+    kit.base_branch(tree)
+    kit.write(tree, "scripts/mutate.py", kit.with_list(
+        kit.read(tree, "scripts/mutate.py"), [("c breaks", kit.fault("c"))]))
+    kit.commit(tree)
+    assert "no base branch to compare with" in kit.run(tree, "--check-anchors").stdout
+    kit.git(tree, "update-ref", "refs/remotes/origin/release", "base")
+    assert kit.run(tree, "--check-anchors", GITHUB_BASE_REF="release").returncode == 1
+    kit.git(tree, "update-ref", "refs/remotes/origin/main", "base")
+    assert kit.run(tree, "--check-anchors").returncode == 1
+    r = kit.run(tree, "--check-anchors", "--base", "nowhere")
+    assert r.returncode != 0 and "--base nowhere" in r.stderr, r.stdout + r.stderr
+
+
+def test_c5_two_faults_with_one_description_are_refused(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a")), ("a breaks", kit.fault("b"))])
+    r = kit.run(tree, "--check-anchors")
+    assert r.returncode == 1 and "has the description of mutation 1" in r.stdout, r.stdout
