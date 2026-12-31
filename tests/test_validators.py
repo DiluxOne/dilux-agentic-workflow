@@ -1416,54 +1416,6 @@ def test_flow_current_con_remoto_ofrece_push_y_pushea(tmp_path):
         "it said it was pushing and the remote does not have the install commit"
 
 
-# ── A shard with no mutations from the diff is an answer, not a failure ──────
-
-def test_un_shard_sin_mutaciones_del_diff_contesta_vacio_y_no_muere(tmp_path):
-    """Measured on the dependabot PRs: a diff touching 3 mutations left the
-    other 21 shards with an empty selection, and the anti-"I measured
-    nothing" guard killed them in red. A shard with no work in a sharded
-    --changed run is an ordinary answer — the shards that do have them answer
-    the question."""
-    spec_ = importlib.util.spec_from_file_location(
-        "mut_shard", os.path.join(ROOT, "scripts/mutate.py"))
-    mut = importlib.util.module_from_spec(spec_)
-    spec_.loader.exec_module(mut)
-    objetivo = "daw/rules/define.instructions.md"
-    tocadas = {i for i, (_l, m) in enumerate(mut.MUTATIONS, 1)
-               if getattr(m, "probe", None) is None or m.probe[1] == objetivo}
-    assert tocadas, "no fault names the scenario's file"
-    n = 24
-    vacios = [s for s in range(1, n + 1)
-              if not tocadas & set(mut.slice_of("%d/%d" % (s, n), len(mut.MUTATIONS)))]
-    assert vacios, "el diff del escenario toca mutaciones en los 24 shards; elegir otro archivo"
-    # A minimal synthetic repo: the runner only needs to sit in a git whose
-    # last commit touches the scenario's file. No cloning ROOT — the mutation
-    # suite runs these tests inside a copy WITHOUT .git, and a clone of that
-    # copy died at 128 before measuring anything.
-    clone = tmp_path / "repo"
-    (clone / "scripts").mkdir(parents=True)
-    (clone / os.path.dirname(objetivo)).mkdir(parents=True)
-    shutil.copy(os.path.join(ROOT, "scripts/mutate.py"),
-                str(clone / "scripts" / "mutate.py"))
-    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
-    for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
-        subprocess.run(["git", "-C", str(clone), "config", k, v], check=True)
-    (clone / objetivo).write_text("# base\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(clone), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(clone), "commit", "-qm", "base"], check=True)
-    with open(clone / objetivo, "a", encoding="utf-8") as f:
-        f.write("\n<!-- tocado por el escenario del shard vacío -->\n")
-    subprocess.run(["git", "-C", str(clone), "add", "--", objetivo], check=True)
-    subprocess.run(["git", "-C", str(clone), "commit", "-qm", "toca define"], check=True)
-    r = subprocess.run(["python3", "scripts/mutate.py",
-                        "--shard", "%d/%d" % (vacios[0], n), "--changed", "HEAD~1"],
-                       cwd=str(clone), capture_output=True, text=True)
-    assert r.returncode == 0, \
-        "the shard with no work died in red again: " + (r.stdout + r.stderr)[-300:]
-    assert "holds none of the" in r.stdout, \
-        "the empty shard did not say why it injected nothing: " + r.stdout[-300:]
-
-
 # ── The multirepo index (F-PRD-12) ──────────────────────────────────────────
 
 INDICE_FAMILIA = """# Parent PRD: Checkout

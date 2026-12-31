@@ -1,8 +1,8 @@
 name: mutations-cancel
 
 # A closed pull request, merged or not, ends its own run of `mutations`.
-# Nothing in this repository reads that result any more, `main` starts its own
-# run on the merged code, and the old run holds up to 150 of the runners the
+# Nothing in this repository reads that result any more, the weekly run on `main`
+# measures the merged code, and the old run holds up to 75 of the runners the
 # whole organisation shares, for hours (#205).
 #
 # A workflow of its own, and not `closed` in the types of mutations.yml: there,

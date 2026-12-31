@@ -1,40 +1,43 @@
 name: mutations
 
-# Split from `verify` because it is slow by nature — it runs the whole suite
-# once per injected fault — and because the two answer different questions.
+# Split from `verify` because it is slow by nature — it breaks DAW once per
+# fault of `scripts/mutate.py` — and because the two answer different questions.
 # `verify` asks whether the suite passes. This asks whether the suite CAN fail,
 # which is the only way to tell a passing suite from one that cannot go red.
 #
-# Not on every push to every branch: at nearly two hundred faults that is the
-# full suite two hundred times for a typo fix. On the pull request (narrowed
-# to what the change touches), on main, and weekly. Not in the merge queue: a
-# group's pull request already ran it, and a second run of about 370 shards per
+# A fault is judged by what is known to catch it, its line in
+# `scripts/catchers.d/`, and by the whole suite only when that says nothing
+# (#233). When every fault paid for the whole suite, one run was about 345 hours
+# of machine time, for each push that added a fault and for each merge.
+#
+# On the pull request, the faults its change can alter the answer of
+# (`mutate.py --select`). The whole list once a week and by hand, never on a push
+# to main: the pull request already asked what its change could alter. Not in the
+# merge queue either: a group's pull request already ran it, and a second run per
 # merge would hold the organisation's shared runners for nothing (#192).
 on:
   pull_request:
-  push:
-    branches: [main]
   schedule:
-    # Mondays, 06:00 UTC. Nothing here reaches the network, so this does not
-    # catch a third party moving — it catches the runner image moving under us,
-    # which has broken this suite before.
+    # Mondays, 06:00 UTC. The whole list, which is the coverage figure. It also
+    # catches the runner image moving under us, which has broken this suite
+    # before.
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Queued, not cancelled, on main and on the schedule. A cancelled run and a
+# Queued, not cancelled, on the schedule and by hand. A cancelled run and a
 # failed run look alike in the checks list and in the badge, and this is the
-# job whose whole purpose is to report a number honestly — so a second push to
-# main waits its turn instead of turning the first one into a result nobody can
+# job whose whole purpose is to report a number honestly — so a second whole run
+# waits its turn instead of turning the first one into a result nobody can
 # read. On a pull request the opposite: a new push makes the old head's run a
 # result no check reads any more, and queuing behind it held each new push for
-# the old run's whole kill map, an hour (#78), so the old run is cancelled.
+# the old run's whole list, an hour (#78), so the old run is cancelled.
 #
 # Closing or merging a pull request cancels its run too: nothing reads that
-# result any more, `main` runs this workflow on the merged code, and the
-# runners are shared by the whole organisation. A merge is not a push, so
+# result any more, the weekly run on `main` measures the merged code, and the
+# runners are shared by the whole organisation. A close is not a push, so
 # mutations-cancel.yml joins this group when the pull request closes (#205).
 # That is why the prefix is written out, `github.workflow` being another name
 # there, and why a pull request's group is its number, never its ref.
@@ -49,6 +52,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A new fault comes with its line, and which one is new is asked of the
+          # base branch: a shallow clone has no merge base to compare with.
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -59,35 +66,54 @@ jobs:
       # recorded the mutation as killed without any real check having noticed.
       # An instrument that reports success for its own side effect does not
       # measure anything.
-      - run: python3 scripts/mutate.py --check-anchors
+      - run: python3 scripts/mutate.py --check-anchors --base "origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
 
-  # How many shards the list needs, asked of the list. The count used to be
+  # Which faults, and in how many shards, asked of the list. The count used to be
   # written here, in the matrix, the job's name and `--shard I/N`, and every
   # pull request that added enough faults had to edit this file — the one file
   # the autopilot cannot push — and two of them at once conflicted with main
-  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: two
-  # minutes a run for `mutations`, the measured minutes of
-  # `scripts/kill_map_minutes.txt` for `kill-map`, a baseline per shard, a
-  # target time per shard for each job), always over the whole list, so a pull request's shards are
-  # main's. Nothing here comes from the event: the values are integers printed
-  # from the checked-out list.
+  # and stalled (#130). `mutate.py` holds the arithmetic (`shard_plan`: what each
+  # fault's catchers cost in `scripts/suite_costs.txt`, the baselines they need,
+  # a target time per shard). The base branch's name reaches the script through
+  # the environment, never written into the command; git resolves it to a commit,
+  # and the base's list is parsed, never run. What this job hands on is numbers.
   plan:
     name: how many shards does the list need?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      faults: ${{ steps.plan.outputs.faults }}
+      load: ${{ steps.plan.outputs.load }}
       mutations-shards: ${{ steps.plan.outputs.mutations-shards }}
       mutations-count: ${{ steps.plan.outputs.mutations-count }}
-      kill-map-shards: ${{ steps.plan.outputs.kill-map-shards }}
-      kill-map-count: ${{ steps.plan.outputs.kill-map-count }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      # Each command on its own line, its output in a file first: a pipe or a
+      # `$(…)` inside an argument would hide that it failed.
       - id: plan
         run: |
-          python3 scripts/mutate.py --plan-shards | tee -a "$GITHUB_OUTPUT"
+          faults=all
+          load=false
+          if [ "$EVENT" = pull_request ]; then
+            python3 scripts/mutate.py --select --base "origin/$BASE_REF" > selected.txt
+            faults="$(paste -sd, selected.txt)"
+            git diff --name-only "origin/$BASE_REF...HEAD" > changed.txt
+            if grep -qE '^(tests/|scripts/mutate\.py$|daw/scripts/session-boot\.py$)' changed.txt; then
+              load=true
+            fi
+          fi
+          python3 scripts/mutate.py --plan-shards --faults "$faults" > plan.txt
+          { echo "faults=$faults"; echo "load=$load"; cat plan.txt; } | tee -a "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
 
   mutations:
     # No count in the name: the count is computed, and branch protection lists
@@ -96,36 +122,25 @@ jobs:
     name: can the suite fail? (shard ${{ matrix.shard }})
     needs: plan
     runs-on: ubuntu-latest
-    # One fault is one full run of the suite, so the slice count is not a
-    # preference — it is what keeps a shard under the ceiling. Ten slices did,
-    # for a list of 393 faults and a suite of 460 checks. Both grew, and three
-    # consecutive runs died at exactly 45:00 and reported "cancelled", which is
-    # the shape this repository already named as "not an answer": the coverage
-    # number CI publishes was unobtainable and nothing said so. Twenty-four
-    # slices put a shard back at roughly half the ceiling, until a change to
-    # the validators made its slowest shard take 70 minutes, an hour every
-    # pull request waited, and one shard lost by the runner restarted the
-    # hour (#78). Ninety-six slices bring it to about twenty minutes; the
-    # organisation has the runners, and `make pre-pr` leaves this slice to
-    # them. Whoever adds faults: divide, do not delete — and the division is
-    # now `plan`'s: it grows the shard count with the list, to about
-    # twenty-four minutes a shard.
-    timeout-minutes: 75
+    # The plan aims a shard at 30 minutes, and at two thirds of this when that
+    # needs more jobs than GitHub starts or a fault does not fit it: a fault with
+    # no line costs the whole suite. The estimate is a mean, and GitHub's runners
+    # spread wide around it, so a shard is cancelled only past half again of it
+    # (#207, #227). JOB_LIMIT_MINUTES in mutate.py, held equal by a test. Whoever
+    # adds faults: write their lines, do not delete faults.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       # The organisation's runners are shared by every repository: a run of
       # about 370 shards once held 363 of them at once while other
-      # repositories' jobs waited in the queue (#192). 50 here and 100 in
-      # `kill-map` cap a run at 150 shards; no shard is dropped, so a run takes
-      # longer, about 2 h 20 min instead of one to one and a half hours.
+      # repositories' jobs waited in the queue (#192). No shard is dropped, so a
+      # run takes longer.
       max-parallel: 50
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # `--changed` diffs against the base branch, and a shallow clone has
-          # no merge base to diff against.
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
@@ -137,106 +152,74 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml pytest
           # Load-bearing HERE in a way it is nowhere else. The suite's preflight
-          # calls `bad()` for a missing tool, so without this the suite exits
-          # non-zero on every copy — and this job reads a non-zero exit as "the
-          # fault was caught". Every mutation reported killed, none examined,
-          # 100% printed. The runner now refuses a red baseline rather than
+          # calls `bad()` for a missing tool, so without this every unit exits
+          # non-zero on every copy. The runner refuses a red baseline rather than
           # reporting on it, which turns that into a failed job; installing the
           # CLI is what turns it back into a measurement.
           npm install -g @anthropic-ai/claude-code
       # Every mutation here is a defect that actually shipped once; a surviving
       # one is a check that does not exist. This job must not be made "faster"
       # by deleting mutations — that is deleting the measurement, not the cost.
-      # On a pull request, the slice is narrowed to the faults whose file the
-      # diff touches — the question a PR actually asks is whether the suite can
-      # still fail WHERE THIS CHANGE WENT, and answering the wider one costs
-      # four hundred full runs of the suite on every push. The shards stay, so
-      # the required checks keep their names and a docs-only change comes back
-      # in seconds saying it injected nothing. On main and on the weekly
-      # schedule there is no `--changed`, and that run is the coverage figure.
-      # The merge queue does not run it: its pull request already did (#192).
-      - run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --changed "origin/${{ github.base_ref }}"
-          else
-            python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}
-          fi
-      # Is tests/ itself steady under a shard's load? It failed now and then on
-      # an unchanged tree, here, and passed minutes later (#139). 50 runs in
-      # all, never 50 a shard: 2 in each of the first 25 shards, one round of
-      # two at a time. Measured, a shard's faults take 42 minutes and a round
-      # 13: 55 of its 75 minutes. 5 runs in each of the first 10 shards were
-      # three rounds, 81 minutes by the same figures, and the limit cut them
-      # (#214). Only on a pull request that touches tests/, mutate.py or the
-      # boot, where a new flaky test could come from.
-      # `tests/test_mutate_baseline.py` holds the product to 50 and the sum to
-      # 60 minutes.
-      - name: is tests/ steady under a shard's load?
-        if: github.event_name == 'pull_request' && matrix.shard <= 25
-        run: |
-          changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
-          if grep -qE '^(tests/|scripts/mutate\.py$|daw/scripts/session-boot\.py$)' <<<"$changed"; then
-            python3 scripts/mutate.py --flake-check 2 --fast-layer
-          else
-            echo "this pull request touches neither tests/, mutate.py nor the boot"
-          fi
+      # Each shard is handed the plan's own selection, so a docs-only change comes
+      # back in seconds saying it injected nothing.
+      - run: python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --faults "$FAULTS" --found "found-${{ matrix.shard }}.txt"
         env:
-          BASE_REF: ${{ github.base_ref }}
+          FAULTS: ${{ needs.plan.outputs.faults }}
+      # The lines it found for the faults that have none, on a red run too: what
+      # the whole suite answered is not thrown away with the run (#233).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: found-${{ matrix.shard }}
+          path: found-${{ matrix.shard }}.txt
+          if-no-files-found: ignore
 
-  # ── Are there checks that cannot fail? ─────────────────────────────────────
-  #
-  # The kill map records WHICH check catches each fault. Crossed against every
-  # `bad` the suite knows how to say, what remains are the checks no fault
-  # provokes: whether they can fail is unknown, and a check that cannot fail
-  # reports green for not knowing how to say anything else. Five of those
-  # shipped in this repo — they were reading themselves, and surfaced by
-  # accident.
-  #
-  # Here and not on anyone's machine: it is 472 COMPLETE runs of the suite,
-  # without the stop at the first ✗ (which would show only the first check of
-  # each fault — the wrong question). Locally that is ~2.5 hours; split across
-  # twenty-four, fifteen minutes.
-  #
-  # Where everything else runs, and not on demand. It sat seventeen pull
-  # requests behind `if: workflow_dispatch`, on the argument that it answers a
-  # question about the SUITE and the suite does not change on every push. This
-  # repository's suite changes on almost every push: new `bad`s and new faults
-  # are half of what gets merged here. `docs/CHECKS-THAT-CANNOT-FAIL.md` had
-  # not been touched since PR #7, and the job that compares it is the only one
-  # that could say so. A job that does not run is not a gate — which is exactly
-  # the rule `--cover` applies to the mutations job, two jobs up.
-  #
-  # The cost, stated and not discovered: the pull request gate goes from about
-  # twenty minutes to about forty-seven. Measured on 20-Aug-2026, not estimated.
-  kill-map:
-    name: which checks can never fail? (shard ${{ matrix.shard }})
-    needs: [anchors, plan]
+  # The lines the shards of a whole run found, as one file of
+  # `scripts/catchers.d/`: rename it to an issue's number and commit it. Nothing
+  # here commits it.
+  catchers:
+    name: the lines this run found
+    needs: [plan, mutations]
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    # 180. A shard's estimate, at most two thirds of it, holds twelve faults, so
-    # the 256 jobs GitHub starts hold 3072; the mutations job, eleven a shard,
-    # refuses the list first, past 2816. A lower limit cut shards that broke
-    # nothing and left the list almost no room to grow (#207, #227). It once sat
-    # at 45 and nobody did the arithmetic, because the suite asked the question
-    # of the mutations job and of no other. The plan sized a shard with the
-    # mutations job's two minutes a run until every shard reached its limit
-    # (#181): a kill-map fault pays the whole suite. `plan` now reads the
-    # measured minutes a fault, with the run they came from, in
-    # `scripts/kill_map_minutes.txt`, keeps a shard at or under two thirds of
-    # this limit (KILL_MAP_LIMIT_MINUTES in mutate.py, held equal to it by a
-    # test), and the ledger job measures the figure again from the
-    # parts and names in its log every shard that took more (#181).
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      # Shared runners, as in the mutations job (#192). 100, not 50: about 150
-      # shards of up to two hours each would take about six hours at 50.
-      max-parallel: 100
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.kill-map-shards) }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          fetch-depth: 0
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: found-*
+          path: found
+          merge-multiple: true
+      - run: |
+          mkdir -p found catchers
+          python3 scripts/mutate.py --join-catchers found > "catchers/$GITHUB_RUN_ID.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catchers
+          path: catchers
+
+  # Is tests/ itself steady under a shard's load? It failed now and then on an
+  # unchanged tree, in a shard, and passed minutes later (#139). 50 runs in all,
+  # 2 in each of 25 jobs, one round of two at a time: about 13 minutes measured
+  # (#214). A job of its own since #233: in the first 25 shards it fitted only
+  # while a plan had 25 of them. Only on a pull request that touches tests/,
+  # mutate.py or the boot, where a new flaky test could come from.
+  load:
+    name: is tests/ steady under a shard's load? (${{ matrix.job }})
+    needs: plan
+    if: needs.plan.outputs.load == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 25
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -245,70 +228,29 @@ jobs:
           node-version: "20"
       - run: |
           python3 -m pip install --quiet pyyaml pytest
-          # Same as the mutations job: the suite's preflight calls `bad()` for
-          # a missing tool, so without the CLI the suite exits non-zero on a
-          # CLEAN tree — and in a mutations job that reads as every fault
-          # caught. The baseline refuses it, which turns the false 100% into a
-          # red job; installing it is what turns it back into a measurement.
-          # The suite checks for this, and it told me so here.
           npm install -g @anthropic-ai/claude-code
-      - run: |
-          python3 scripts/mutate.py --shard ${{ matrix.shard }}/${{ needs.plan.outputs.kill-map-count }} --no-fast \
-                  --kill-map "kill-map-${{ matrix.shard }}.json"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: kill-map-${{ matrix.shard }}
-          path: kill-map-${{ matrix.shard }}.json
-          if-no-files-found: error
+      - run: python3 scripts/mutate.py --flake-check 2 --fast-layer
 
+  # Are there checks that cannot fail? Every `bad` of the suite is the catcher of
+  # some fault, or `docs/CHECKS-THAT-CANNOT-FAIL.md` says why none is: one in
+  # neither is red, and one in both is red. It reads the tree and runs nothing.
+  # It took a whole run of the suite per fault, 274 hours, to ask which checks
+  # caught something, until the lines of `scripts/catchers.d/` said it (#233).
+  #
+  # The ledger is the EXPECTATION, not the report. A generated report that gets
+  # committed and never regenerated lies within two weeks; an expectation CI
+  # compares cannot age in silence. It is the idiom of SAST suppressions: it does
+  # not forbid, it makes you say it.
   kill-map-ledger:
     name: does the ledger still describe the suite?
-    needs: kill-map
-    # Always, and red unless every kill-map shard passed. This is the check
-    # branch protection requires for the kill map, because the shards' names
-    # follow a computed count (#130); without `always()` a failed shard makes
-    # this job SKIPPED, and a required check that was skipped reads as passed.
-    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: every kill-map shard passed
-        run: |
-          echo "kill-map: $KILL_MAP"
-          test "$KILL_MAP" = success
-        env:
-          KILL_MAP: ${{ needs.kill-map.result }}
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: kill-map-*
-          path: parts
-          merge-multiple: true
-      # The ledger is the EXPECTATION, not the report. A generated report that
-      # gets committed and never regenerated lies within two weeks; an
-      # expectation CI compares cannot age in silence. A new check that cannot
-      # fail comes in red until someone writes down why, or writes it a fault.
-      # It is the idiom of SAST suppressions: it does not forbid, it makes you
-      # say it.
-      - run: python3 -m pip install --quiet pyyaml
-      # `--run` also writes kill_map_minutes.txt, the minutes a fault measured
-      # over these parts, with this run's URL, and the log names every shard
-      # that took more than two thirds of its limit, without failing for it
-      # (#181). When the figure drifts, the file in this run's artifact is the
-      # one to commit to scripts/. The URL is built from this run's own context.
-      - run: |
-          python3 scripts/kill_map_ledger.py --parts parts --ledger docs/CHECKS-THAT-CANNOT-FAIL.md \
-                  --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: kill-map-merged
-          path: |
-            kill-map-merged.json
-            kill_map_minutes.txt
+      - run: python3 scripts/kill_map_ledger.py --ledger docs/CHECKS-THAT-CANNOT-FAIL.md
 
   coverage:
     name: did every fault get injected?
@@ -342,6 +284,7 @@ jobs:
       # `verify_install.sh` exists to catch, one layer up. Given the list the
       # plan actually handed the matrix, so a plan one shard short of its count
       # fails here, on the real run, and not only in the file.
-      - run: python3 scripts/mutate.py --cover .github/workflows/mutations.yml --shards "$PLANNED"
+      - run: python3 scripts/mutate.py --cover .github/workflows/mutations.yml --faults "$FAULTS" --shards "$PLANNED"
         env:
+          FAULTS: ${{ needs.plan.outputs.faults }}
           PLANNED: ${{ needs.plan.outputs.mutations-shards }}

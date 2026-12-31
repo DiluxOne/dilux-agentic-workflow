@@ -5,13 +5,13 @@ include dx.mk
 # organisation's checks (dx.mk). Every line runs under `bash -euo pipefail` and
 # the targets never in parallel, so the first failure stops it there.
 #
-# Left to CI, and said here so nobody reads them as forgotten: the mutation
-# slice of the change (`--changed`: one full run of the suite per fault, over
-# two hours on one machine for a change to the validators, which no
-# autopilot run fits; mutations.yml runs it in as many shards as
-# `mutate.py --plan-shards` computes, required before a merge, #78, #130) and the kill map (472 complete runs of the suite, about 2.5
-# hours on one machine; mutations.yml says why). Here, the anchors and the
-# cover, which take seconds.
+# Left to CI, and said here so nobody reads them as forgotten: the faults the
+# change can alter the answer of (`mutate.py --select`), which a change to how
+# they are judged makes the whole list, hours on one machine. mutations.yml runs
+# them in as many shards as `mutate.py --plan-shards` computes, required before a
+# merge (#78, #130, #233). Here, what takes seconds: the anchors, with a line for
+# each fault the change adds, the plan and its cover, and the ledger of the checks
+# no fault catches anything with.
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 .NOTPARALLEL:
@@ -44,14 +44,17 @@ verify:
 	python3 scripts/suite_shards.py --cover "$(SUITE_REPORT)"
 	python3 scripts/suite_shards.py --measure --run local "$(SUITE_REPORT)"
 
-# The shard list the plan computes, which the coverage job is handed by the
-# plan job in CI: here the same list, checked the same way.
-PLANNED = $(shell python3 scripts/mutate.py --plan-shards | sed -n 's/^mutations-shards=//p')
+# The faults the change selects and the shards planned for them, which CI's
+# coverage job is handed by its plan job: here the same ones, checked the same way.
+SELECTED := $(or $(TMPDIR),/tmp)/daw-selected-faults.txt
+PLANNED := $(or $(TMPDIR),/tmp)/daw-planned-shards.txt
 
 mutations:
-	python3 scripts/mutate.py --check-anchors
-	python3 scripts/mutate.py --plan-shards
-	python3 scripts/mutate.py --cover .github/workflows/mutations.yml --shards '$(PLANNED)'
+	python3 scripts/mutate.py --check-anchors --base "$(BASE)"
+	python3 scripts/mutate.py --select --base "$(BASE)" > "$(SELECTED)"
+	python3 scripts/mutate.py --plan-shards --faults "$$(paste -sd, "$(SELECTED)")" > "$(PLANNED)"
+	python3 scripts/kill_map_ledger.py --ledger docs/CHECKS-THAT-CANNOT-FAIL.md
+	python3 scripts/mutate.py --cover .github/workflows/mutations.yml --faults "$$(paste -sd, "$(SELECTED)")" --shards "$$(sed -n 's/^mutations-shards=//p' "$(PLANNED)")"
 
 # The layer that needs a model (behavioral.yml, run on demand there). Without
 # a key or the CLI it measures nothing, so it says so and is not counted.

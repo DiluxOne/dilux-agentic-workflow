@@ -10,9 +10,10 @@ that rots quietly — and `docs/RATIONALE.md` §10 explains why the mutation mat
 as much as the check.
 
 - [ ] A check in `scripts/verify_install.sh`, declared in `scripts/totals.d/<issue>.txt` (`checks <unit> +1`)
-- [ ] A mutation in `scripts/mutate.py` that this change kills — **and that survives without it** — declared there too (`mutations +1`)
+- [ ] A mutation in `scripts/mutate.py` that this change kills — **and that survives without it** — declared there too (`mutations +1`), with the line that says what catches it in `scripts/catchers.d/<issue>.txt` (`mutate.py --write-catchers` writes it)
+- [ ] Every new `bad` of `verify_install.sh` is named by one of those lines, or is in `docs/CHECKS-THAT-CANNOT-FAIL.md` with its reason
 - [ ] A check or a mutation removed → declared with what and why (`checks <unit> -1 "<what it asserted>": <why>`, `mutations -1 "<its description>": <why>`)
-- [ ] `python3 scripts/mutate.py` is still 100%
+- [ ] The faults this change can alter are all caught: `python3 scripts/mutate.py --select --base origin/main` lists them, `--only <n>…` runs them
 
 <!-- Which check, which mutation. If neither applies (docs, typo), say so. -->
 

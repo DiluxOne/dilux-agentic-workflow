@@ -456,7 +456,7 @@ A first run of this meter lands far below 100%, and every survivor is a check
 that does not exist yet. That is the point of running it: the number is the only
 honest answer to "are we covered", and it is usually worse than it feels.
 
-Two traps worth knowing about, because both produced a figure that was wrong in
+Three traps worth knowing about, because each produced a figure that was wrong in
 the flattering direction:
 
 - **A stale declared total makes everything look caught.** If the totals in
@@ -466,6 +466,52 @@ the flattering direction:
   `abspath` survived because the test path was rejected by the source guard
   before path resolution mattered at all. A check has to fail for ONE reason,
   and the fixture has to be built so that reason is the only one available.
+- **A test that asks the whole list goes red for every fault.** A fault replaces its
+  own anchor, so `--check-anchors` is red in every mutated copy, and four tests that
+  ran it there caught every fault of the list without looking at one (#233). A test
+  asks it through `every_fault_applies` of `tests/fault_kit.py`, which does not ask it
+  in a copy.
+
+**A fault is judged by what is known to catch it** (#233). Its line in
+`scripts/catchers.d/<issue>.txt` names the test of `tests/`, or the check of
+`verify_install.sh` by its unit and its text, tab-separated; a fault caught by
+several has several lines, and the key is the fault's description, because numbers
+move with every merge:
+
+    <the fault's description>⇥test⇥tests/test_forge.py::test_the_family_gate
+    <the fault's description>⇥check⇥gate⇥PreToolUse should block a phase jump
+
+Only those run in the mutated copy: the test alone, or the unit alone
+(`verify_install.sh --unit <id>`), and one red is a kill. A check counts as red
+when its own `✗` is printed, never because its unit went red for another. If none
+goes red the whole suite is asked, as every fault was before: when it catches the
+fault, the run counts it and prints the line to write; when it does not, the fault
+survived. Before its faults, a run asks the catchers it will use of a copy with no
+fault, and refuses to inject anything if one is red there. The whole suite pays the
+same baseline, but only where its answer is used. What is still running after
+`ANSWER_LIMIT_MINUTES` is stopped and has no answer: the run is red and names it, and
+the other faults of the shard keep theirs. A catcher that went red before the one that
+hangs is still a kill, and the run says which one hung. The whole suite's baseline has
+no such limit.
+
+A fault you add comes with its line, and `--check-anchors` is red without it. This
+finds it and writes it, whatever the number of the fault is:
+
+    python3 scripts/mutate.py --write-catchers --issue <the issue> --only <n>
+
+The text of a check is its `bad "…"` as the suite declares it. One that starts
+with a variable in a helper every unit shares (`have`, `$label blocks…`) is written
+as it is printed. `scripts/catchers.py` reads the lines and refuses, with the file
+and the line, one that names a fault, a test, a unit or a check that is not there.
+A fault that has no line from before is judged by the whole suite until it has one;
+the weekly run leaves the lines it found as the artifact `catchers`, one file to
+commit under an issue's number.
+
+**Every check is some fault's catcher, or says why not.** `scripts/kill_map_ledger.py`
+compares each `bad` of `verify_install.sh` with those lines and with
+[`CHECKS-THAT-CANNOT-FAIL.md`](CHECKS-THAT-CANNOT-FAIL.md): one that is in neither is
+red, and so is one that is in both. It reads the tree and runs nothing. A `bad` you
+add needs a fault whose line names it, or an entry there with its own reason.
 
 Before a run, `python3 scripts/mutate.py --check-anchors` asks whether every
 mutation still finds what it breaks, in seconds instead of after the whole run.
@@ -508,28 +554,35 @@ CI runs both on pull requests, which is where the range exists.
 `.github/workflows/verify.yml`, on every push. The second OS is not ceremony: a
 `find` without `-printf` deleted 41% of the checks on macOS and exited 0.
 
-`.github/workflows/mutations.yml` is separate because it is slow by nature — one
-full run of the suite per injected fault. In one process that does not finish
-inside any timeout worth setting, and a job killed at its timeout reports
-*cancelled*, which is not an answer to the question it was asked. So it runs in
-as many slices as `mutate.py --plan-shards` computes, `mutate.py --shard I/N`, one job each (#78:
-at twenty-four, a change to the validators made the slowest take 70 minutes). Up to 50 start within
-seconds of each other (see below), so a pull request waits for a few shards and not for all of them. `make pre-pr`
-does not run this slice: it is CI's, required before a merge. (A job that has not finished reports
-as *pending* whether it is running or waiting for a runner — the two are indistinguishable in the
-checks list, and the only way to tell them apart is to compare each job's `startedAt` against the
+`.github/workflows/mutations.yml` is separate because it is slow by nature: it breaks DAW once per
+fault of the list. In one process that does not finish inside any timeout worth setting, and a job
+killed at its timeout reports *cancelled*, which is not an answer to the question it was asked. So it
+runs in as many shards as `mutate.py --plan-shards` computes, `mutate.py --shard I/N`, one job each.
+`make pre-pr` does not run them: they are CI's, required before a merge. (A job that has not finished
+reports as *pending* whether it is running or waiting for a runner — the two are indistinguishable in
+the checks list, and the only way to tell them apart is to compare each job's `startedAt` against the
 run's creation.)
 
-**Where it runs, and how much of it at once** (#192). `mutations.yml` runs on pull requests, on
-`main` and weekly, not in the merge queue: a group's pull request already ran it, and the queue
-would start a second run of about 370 shards per merge. The queue still runs `verify.yml` and
-`plugin-checks-ai.yml`. The organisation's runners are shared by every repository, and one run
-once held 363 shards at once while other repositories' jobs waited, so at most 50 `mutations`
-shards and 100 `kill-map` shards run at once (`strategy.max-parallel`; GitHub has no limit across
-the jobs of a run). No shard is dropped, so a run takes longer: about four hours for the kill map's
-150 or so shards of up to two hours, against about two with no limit; 50 for the kill map too would
-take about six. `tests/test_pre_pr.py` holds both numbers and the trigger, and
-`mutate.py` has a fault for each.
+**What a pull request runs** (#233). `mutate.py --select --base <ref>` prints the numbers of the faults
+whose answer the change can alter, and the `plan` job hands them to every shard. It compares the list
+with the one at the merge base, fault by fault, and picks those the change adds or alters, those whose
+line it alters, those whose file it touches, and those whose catcher's test file or unit it touches
+(the code of `verify_install.sh` outside every unit is every unit's). Adding a fault therefore runs
+that one. A change to how a fault is judged, which is anything `judge` reaches in `mutate.py` and all
+of `catchers.py`, comments aside, runs the whole list, because each answer may have changed. A fault
+with no line is not picked by a touched test or unit, since nothing says what catches it: the weekly
+run covers it. When every fault paid for the whole suite, a push that added one took about 345 hours
+of machine time ([run 52726883953](https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953)).
+
+**Where it runs, and how much of it at once** (#192, #233). `mutations.yml` runs on pull requests,
+the faults the change can alter the answer of (`mutate.py --select`); once a week and by hand, the
+whole list; never on a push to `main`, nor in the merge queue: the pull request already asked what its
+change could alter. The queue still runs `verify.yml` and `plugin-checks-ai.yml`. The organisation's
+runners are shared by every repository, and one run once held 363 shards at once while other
+repositories' jobs waited, so at most 50 `mutations` shards and 25 `load` jobs run at once
+(`strategy.max-parallel`; GitHub has no limit across the jobs of a run). No shard is dropped, so a run
+takes longer. `tests/test_pre_pr.py` holds both numbers, `tests/test_mutations_workflow.py` the
+triggers, and `mutate.py` has a fault for each.
 
 **The descriptions DAW writes are valid OpenSpec** (#212), and OpenSpec itself says so: the job
 `openspec` of `verify.yml` runs `scripts/check_openspec.py`, and the required `suite (…)` jobs need it.
@@ -545,54 +598,48 @@ and says so where there is none: DAW needs neither npm nor OpenSpec, and the sui
 one (`tests/test_openspec_validator.py` runs the script over stand-ins).
 
 **Closing or merging a pull request cancels its run of `mutations.yml`** (#205), queued or in
-progress. Nothing reads that result any more, `main` runs the workflow on the merged code, and the
-old run would hold up to 150 shared runners for hours. A merge is not a push, so the `concurrency`
+progress. Nothing reads that result any more, the weekly run on `main` measures the merged code, and
+the old run would hold up to 75 shared runners for hours. A close is not a push, so the `concurrency`
 of `mutations.yml` alone does not see it: `mutations-cancel.yml` runs on `pull_request: closed` and
 joins the same group, `mutations-<the pull request's number>`, with `cancel-in-progress`. The group
 is never built from `github.ref` there, which may be `refs/heads/main` once the pull request is
 merged, and it needs no token and no checkout. On `main` a run still waits for the one in progress.
-After a cancel, the two gates with `if: always()` may still start, and fail at their first step.
+After a cancel, the gate with `if: always()` may still start, and fail at its first step.
 `tests/test_mutations_cancel.py` holds this, and `mutate.py` has a fault for the cancelling and one
 for the group.
 
-**The slice count is computed, not written** (#130). It used to live in three places — the
-matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a slice
+**The shard count is computed, not written** (#130). It used to live in three places — the
+matrix, the `--shard I/N` argument, and the arithmetic in `verify_install.sh` that keeps a shard
 under the job's timeout — and every pull request that added enough faults had to edit the
 workflow, the one file the autopilot cannot push; two at once conflicted with `main` and stalled.
-Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once (each job's minutes a suite run, one baseline per shard, a target time per shard for each job: `SHARD_TARGET_MINUTES`), always over the whole list. The kill map was once priced at the `mutations` job's two minutes too, and every one of its shards ran to the 75-minute limit (#178); beside its measured figure (below), it keeps a floor: `WHOLE_SUITE_MINUTES` a whole run, two at a time, after a baseline of `KILL_MAP_BASELINE_MINUTES`, and `tests/test_shard_plan.py` holds `WHOLE_SUITE_MINUTES` at or above what `scripts/suite_costs.txt` says a whole run costs. At a kill-map target of 66 minutes, 13 of its 116 shards still ran past 75, because the estimate is a mean and the runners spread around it: every target now keeps a third of its job's timeout as margin (120 of 180 for the kill map), and the same test holds it there. The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`
-(`mutate.py --plan-shards`); the `mutations` and `kill-map` matrices are the `fromJSON` of that
-output, and `--shard` reads its N from the same job. `--cover` refuses a literal list or a literal
-`/N`, and `verify_install.sh` asks `shard_plan` whether a shard fits its `timeout-minutes`. There is
-no re-sharding any more: add faults, and the count follows. A plan past GitHub's 256-job matrix is
-refused with the reason; raise the target time or split the job. The kill map's 256 shards of twelve
-faults hold 3072; the `mutations` job's, of eleven, refuse the list first, past 2816. The kill map's
-limit was 75 minutes, then 90, then 105, and the list reached what 256 shards hold at the first two:
-1536 faults, in shards of six (#207), and 1792, in shards of seven (#212). At 90, those shards of
-seven, estimated at 56 minutes, took 73 to 87 in
-[run 52726883953](https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953), so
-the floor's two figures, 15 and 25 minutes, come from that run.
+Now `shard_plan` in `scripts/mutate.py` holds the arithmetic once, over the faults selected
+(`--faults`). The workflow's first job, `plan`, prints it to `$GITHUB_OUTPUT`; the `mutations` matrix
+is the `fromJSON` of that output, and `--shard` reads its N and its `--faults` from the same job.
+`--cover` refuses a literal list, a literal `/N` or another selection, and `verify_install.sh` asks
+`shard_plan` whether a shard fits its `timeout-minutes`.
 
-**Each job has its own minutes a run** (#181). `mutations` asks tests/ first and stops at the
-first failing check: two minutes a run (`SUITE_RUN_MINUTES`). `kill-map` pays the whole suite for
-every fault (`--no-fast`), and sized with those two minutes every one of its shards reached its
-limit. Its figure is measured: `scripts/kill_map_minutes.txt` holds the minutes one fault costs a
-kill-map shard at its own concurrency, with the `run` it was measured on, and `--plan-shards`
-fails red when the file is missing, has no run URL or no positive figure; there is no constant to
-fall back to. The plan keeps a kill-map shard, baseline included, at or under two thirds of its
-`timeout-minutes` (`KILL_MAP_LIMIT_MINUTES` × `WARN_FRACTION`, held equal to the workflow by a
-test). Each `--kill-map` part records its `seconds`, `faults` and `minutes_per_fault`; the ledger
-job names, as a warning that fails nothing, every shard that took more than two thirds of its
-limit, and writes `kill_map_minutes.txt` from the parts (`kill_map_ledger.py --run <url>`, the
-slowest figure rounded up to 0.1) into the `kill-map-merged` artifact. When a shard is named,
-commit that file to `scripts/`; never edit it by hand.
+**A fault costs what its catchers cost** (#233), read from `scripts/suite_costs.txt`: a check, its
+unit; a test, its file; one with no measured cost, the largest of its kind; a fault with no line, the
+whole suite. Those are minutes of macOS, twice Linux's, where the shards run. A shard's estimate is
+its setup, the baseline of each catcher it uses, once, and its faults two at a time; faults with the
+same catchers sit together, and those with no line get shards of their own, so only those pay the
+whole suite's baseline. The plan aims a shard at 30 minutes, and at 120 when that needs more than the
+256 jobs GitHub starts from a matrix, or a fault does not fit it. 120 is two thirds of the job's limit
+of 180: the estimate is a mean, and with less margin shards that broke nothing were cancelled (#178,
+#227). A plan past 256 shards even so is refused with the reason: write the missing lines.
+`tests/test_shard_plan.py` holds the limit equal to the workflow's, and plans a list three times as long.
+
+**`tests/` under load is a job of its own** (`load`): 25 jobs of 2 runs each, 50 in all, only on a pull
+request that touches `tests/`, `scripts/mutate.py` or the boot, where a new flaky test could come from
+(#139). No required check waits for it.
 
 **Branch protection requires two names that never change.** It lists the required checks BY
 NAME, and nothing in this repository can read that list — it is GitHub's, not the tree's. A shard
 is named without its count (`can the suite fail? (shard 17)`), so its name would appear and
-disappear as the count moves; the required checks are instead the two gates that read every shard:
-`did every fault get injected?` (`coverage`) and `does the ledger still describe the suite?`
-(`kill-map-ledger`). Both run with `if: always()` and go red unless every job they need succeeded,
-because a required check that was skipped reads as passed. Until the required contexts are
+disappear as the count moves; the required checks are instead `did every fault get injected?`
+(`coverage`), which reads every shard, and `does the ledger still describe the suite?`
+(`kill-map-ledger`), which needs no other job. The first runs with `if: always()` and goes red unless
+every job it needs succeeded, because a required check that was skipped reads as passed. Until the required contexts are
 updated, branch protection still lists the old per-shard names, which no run reports any more, so
 the pull request that introduces this and the merge queue stay blocked. A maintainer updates them
 once, with the call that sets them (what it already required, without a single per-shard name,
@@ -606,8 +653,8 @@ gh api -X PATCH repos/<owner>/<repo>/branches/main/protection/required_status_ch
 Splitting a measurement is how a measurement goes quietly missing: drop a matrix
 entry and every remaining job is still green while the faults in that slice are
 never injected. A `coverage` job answers that separately — `mutate.py --cover`
-reads the workflow the way GitHub reads it and adds the slices back up, so the
-run has to prove it covered the whole list instead of asserting it. It is the
+reads the workflow the way GitHub reads it and adds the shards back up, so the
+run has to prove it covered every fault selected instead of asserting it. It is the
 pinned check count of `verify_install.sh`, one layer up.
 
 **The suite itself runs in shards too** (#137). It ran whole in one job per system and Python,
@@ -740,6 +787,9 @@ lines, so any two open at once conflicted on a number neither side had right (#1
   colon; a removal without both is refused, and so is a mutation declared removed that is still in
   the list. `#` comments and blank lines are allowed; any other line, or any file not named
   `base.txt` or `<digits>.txt`, stops the suite before its first check.
+
+A mutation added this way also says what catches it, in `scripts/catchers.d/<issue>.txt`, and a check
+added is named by such a line ([section 3](#3-scriptsmutatepy--the-meter)).
 
 `scripts/suite_totals.py` adds them up and prints the totals; `verify_install.sh` and
 `suite_shards.py` take them from it and from nowhere else. It reads no environment variable: a

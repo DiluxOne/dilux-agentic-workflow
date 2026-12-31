@@ -18,6 +18,8 @@ import sys
 
 import pytest
 
+import fault_kit as kit
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
 LEDGER = os.path.join(ROOT, "docs", "CHECKS-THAT-CANNOT-FAIL.md")
@@ -241,9 +243,7 @@ def test_c4_the_four_faults_run_with_no_network_and_no_paid_model(tmp_path, monk
         assert shutil.which(name, path=path) is None, "%s is on the test's PATH" % name
 
     # Every fault, the four included, still applies where it was written.
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
-                        "--check-anchors"], capture_output=True, text=True, env=_env())
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    kit.every_fault_applies(env=_env())
     template = PINNED["the template still writes ACs the validator cannot match on"]
     assert template in _faults(), "no fault %r in MUTATIONS" % template
     probe = _faults()[template].probe

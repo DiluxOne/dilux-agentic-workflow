@@ -1,6 +1,6 @@
 """A closed pull request ends its own run of the mutations (#205).
 
-A merge is not a push, so the run of `mutations.yml` a merged pull request
+A close is not a push, so the run of `mutations.yml` a merged pull request
 left behind kept up to 150 of the organisation's shared runners for hours,
 for a result nobody reads. `mutations-cancel.yml` runs when a pull request
 closes and joins that run's `concurrency` group, which cancels it.
@@ -13,10 +13,11 @@ import importlib.util
 import os
 import re
 import shutil
-import subprocess
 import sys
 
 import pytest
+
+import fault_kit as kit
 
 yaml = pytest.importorskip("yaml")
 
@@ -147,8 +148,8 @@ def test_c1_every_close_ends_the_run_whatever_the_pull_request_changes():
 
 def test_c2_a_merged_close_whose_ref_is_main_does_not_join_the_group_of_main():
     mutations = workflows()[MUTATIONS]
-    main, _ = concurrency(mutations, on_main("push"))
-    assert MERGED["ref"] == on_main("push")["ref"]
+    main, _ = concurrency(mutations, on_main("schedule"))
+    assert MERGED["ref"] == on_main("schedule")["ref"]
     own, _ = concurrency(mutations, pull_request("synchronize"))
     assert own != main
     for name, w in that_cancel_on_a_close().items():
@@ -202,13 +203,13 @@ def test_c3_closing_needs_no_permission():
 
 # ── C4: what worked before stays ─────────────────────────────────────────────
 
-@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 def test_c4_on_main_a_run_still_waits_for_the_one_in_progress(event):
     mutations = workflows()[MUTATIONS]
     assert runs_on(mutations, on_main(event)), "%s no longer starts the mutations" % event
     group, cancel = concurrency(mutations, on_main(event))
     assert cancel is False, "%s cancels the run in progress on main" % event
-    assert group == concurrency(mutations, on_main("push"))[0], "%s does not wait for main's run" % event
+    assert group == concurrency(mutations, on_main("schedule"))[0], "%s does not wait for main's run" % event
 
 
 @pytest.mark.parametrize("action", ["synchronize", "reopened"])
@@ -265,20 +266,13 @@ def test_c5_this_file_catches_the_cancelling_workflow_gone(tmp_path, monkeypatch
 # ── C6: every mutation still finds what it breaks ────────────────────────────
 
 def test_c6_every_mutation_still_finds_what_it_breaks():
-    # A copy `mutate.py` made carries a fault that replaced its own anchor, so
-    # asked there this goes red for the fault's own footprint and hands it a
-    # kill no check earned. Those copies leave `.git` out.
-    if not os.path.exists(os.path.join(ROOT, ".git")):
+    if not kit.every_fault_applies():
         pytest.skip("a copy of the tree: the anchors are asked of the tree itself")
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
-                          "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
-                         timeout=300)
-    assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
 
 
 # ── C7: the words agree ──────────────────────────────────────────────────────
 
-def test_c7_the_docs_say_a_close_cancels_the_run_and_main_runs_the_merged_code():
+def test_c7_the_docs_say_a_close_cancels_the_run_and_the_weekly_one_measures_main():
     with open(os.path.join(ROOT, "docs", "DEVELOPMENT.md"), encoding="utf-8") as fh:
         text = fh.read()
     start = text.index("### 5. CI")
@@ -290,9 +284,9 @@ def test_c7_the_docs_say_a_close_cancels_the_run_and_main_runs_the_merged_code()
     for where, said, words in (
             ("docs/DEVELOPMENT.md, section 5,", section,
              ("Closing or merging a pull request cancels its run of `mutations.yml`",
-              "`main` runs the workflow on the merged code")),
+              "the weekly run on `main` measures the merged code")),
             ("the comment on `concurrency`", " ".join(comment.split()),
              ("Closing or merging a pull request cancels its run",
-              "`main` runs this workflow on the merged code"))):
+              "the weekly run on `main` measures the merged code"))):
         for phrase in words:
             assert phrase in said, "%s does not say: %s" % (where, phrase)
