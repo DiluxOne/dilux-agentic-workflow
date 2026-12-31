@@ -3,10 +3,130 @@
 A test that starts a program and looks at it while it works uses this module
 and nothing else: it is the only file of `tests/` that sleeps between two looks
 or starts a program it does not wait for (`tests/test_live_rule.py` holds that).
+So a test never waits a fixed time and never assumes an order:
 
+    with live.start([sys.executable, DAW, "run", TICKET], env=env) as proc:
+        proc.wait(lambda: started(repo), "the tool's start")
+        ...
+        done = proc.finish()
+    assert done.returncode == 0, done.stdout + done.stderr
+
+- `start(argv, **kw)` runs a program and always ends it. A failure of its
+  `wait` or its `finish` shows the exit code and the output.
 - `records(path)` reads a file of JSON lines somebody may still be writing.
 """
+import contextlib
 import json
+import os
+import signal
+import subprocess
+import tempfile
+import time
+
+# The seconds any wait may take. It is a limit and not a delay: a wait ends as
+# soon as what it waits for holds, so a slow machine is never a red test.
+LIMIT = 180
+# Between two looks.
+PAUSE = 0.05
+
+
+def alive(pid):
+    """True while `pid` runs; a zombie waiting to be reaped is gone."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+def _look(met, over=lambda: False):
+    """What `met()` answers as soon as it holds, or None: `LIMIT` passed, or
+    `over()` held and nothing can bring it about any more."""
+    end = time.monotonic() + LIMIT
+    while True:
+        # Asked before the look: what a program did last is there once it ended.
+        last = over() or time.monotonic() > end
+        found = met()
+        if found:
+            return found
+        if last:
+            return None
+        time.sleep(PAUSE)
+
+
+class Program:
+    """A program `start` runs, in a process group of its own."""
+
+    def __init__(self, argv, **kw):
+        self.argv = argv
+        # Files and not pipes: they are read at any moment, and never fill up.
+        self._out, self._err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        kw.setdefault("stdin", subprocess.DEVNULL)
+        self._proc = subprocess.Popen(argv, stdout=self._out, stderr=self._err,
+                                      start_new_session=True, **kw)
+        self.pid = self._proc.pid
+
+    @property
+    def code(self):
+        """Its exit code, or None while it runs."""
+        return self._proc.poll()
+
+    def signal(self, number):
+        self._proc.send_signal(number)
+
+    def output(self):
+        """What it wrote so far: its standard output, then its standard error."""
+        return self._text(self._out) + self._text(self._err)
+
+    @staticmethod
+    def _text(fh):
+        # `pread`: the program writes where this same offset says, so a read
+        # that moved it would have the next line written over another.
+        found = os.pread(fh.fileno(), os.fstat(fh.fileno()).st_size, 0)
+        return found.decode("utf-8", "replace")
+
+    def wait(self, met, what):
+        """Until `met()` holds, and what it answered. A program that ends first
+        fails the test at once, and so does `LIMIT`; both say `what`."""
+        found = _look(met, over=lambda: self.code is not None)
+        if found:
+            return found
+        why = "the program ended first" if self.code is not None else (
+            "the program was still running after %s seconds and was ended" % LIMIT)
+        self.end()
+        raise AssertionError("%s never happened: %s, with exit code %s\n%s\n%s" % (
+            what, why, self.code, self.argv, self.output()))
+
+    def finish(self):
+        """Until it ends by itself: its exit code, its output and its errors."""
+        self.wait(lambda: self.code is not None, "the program's end")
+        return subprocess.CompletedProcess(self.argv, self.code, self._text(self._out),
+                                           self._text(self._err))
+
+    def end(self):
+        """End it, if it still runs."""
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self._proc.wait()
+
+
+@contextlib.contextmanager
+def start(argv, **kw):
+    """`argv` running, as a `Program`; leaving the `with` ends it. `kw` is what
+    `subprocess` takes: `cwd`, `env`, `stdin`."""
+    program = Program(argv, **kw)
+    try:
+        yield program
+    finally:
+        program.end()
 
 
 def records(path):

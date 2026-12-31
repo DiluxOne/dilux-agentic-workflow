@@ -6,12 +6,22 @@ or never: nothing waits a fixed time. `LIMIT` is lowered where a test has to
 reach it.
 """
 import os
+import signal
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live  # noqa: E402
+
+
+def python(code, *args):
+    """The command that runs `code` with this Python, its output unbuffered."""
+    return [sys.executable, "-u", "-c", code] + [str(a) for a in args]
+
+
+# Says it is there, and stays until a signal ends it.
+STAYS = "import signal; print('ready'); signal.pause()"
 
 
 # ── C1: a last line that is half written waits for the next read ─────────────
@@ -46,3 +56,67 @@ def test_c2_a_broken_line_that_ends_is_an_error_naming_the_file_and_the_line(tmp
         live.records(path)
     # The blank line counts: the number is the one an editor shows.
     assert "%s:3:" % path in str(why.value), why.value
+
+
+# ── C3: a program that ends first ends the wait, and the failure shows it ────
+
+def test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output(monkeypatch):
+    says = "import sys; print('to stdout'); print('to stderr', file=sys.stderr); sys.exit(3)"
+    with live.start(python(says)) as proc:
+        proc.finish()
+        # It has ended for certain, so one look is all there is to take.
+        monkeypatch.setattr(live, "LIMIT", 1)
+        looks = []
+        with pytest.raises(AssertionError) as why:
+            proc.wait(lambda: looks.append(1), "the file nobody writes")
+    assert len(looks) == 1, "%d looks at a program that had ended" % len(looks)
+    said = str(why.value)
+    assert "the file nobody writes" in said and "ended first" in said, said
+    assert "exit code 3" in said, said
+    assert "to stdout" in said and "to stderr" in said, said
+
+
+def test_c3_what_the_program_did_last_is_seen_after_it_ended():
+    with live.start(python(STAYS)) as proc:
+        looks = []
+
+        def met():
+            looks.append(1)
+            if len(looks) == 1:         # it ends between this look and the next
+                proc.signal(signal.SIGTERM)
+                proc.finish()
+                return None
+            return "there"
+
+        assert proc.wait(met, "its last act") == "there"
+
+
+def test_c3_the_output_is_read_while_the_program_runs_and_never_blocks_it():
+    # More than any pipe holds, and nobody reads until it is all written.
+    much = "import signal; print('x' * 2000000); print('ready'); signal.pause()"
+    with live.start(python(much)) as proc:
+        proc.wait(lambda: "ready" in proc.output(), "two million characters written")
+        assert proc.code is None
+        proc.signal(signal.SIGTERM)
+        done = proc.finish()
+    assert done.returncode == proc.code == -signal.SIGTERM
+    assert len(done.stdout) > 2000000 and done.stderr == ""
+
+
+def test_c3_the_output_read_while_it_runs_does_not_move_where_it_writes(tmp_path):
+    go = tmp_path / "go"
+    twice = ("import os, sys\nprint('one')\nwhile not os.path.exists(sys.argv[1]): pass\n"
+             "print('two')")
+    with live.start(python(twice, go)) as proc:
+        proc.wait(lambda: "one" in proc.output(), "its first line")
+        go.write_text("")
+        assert proc.finish().stdout == "one\ntwo\n"
+
+
+def test_c3_a_program_is_never_left_running_when_a_test_fails():
+    with pytest.raises(ZeroDivisionError):
+        with live.start(python(STAYS)) as proc:
+            proc.wait(lambda: "ready" in proc.output(), "its start")
+            assert live.alive(proc.pid)
+            1 / 0
+    assert not live.alive(proc.pid)
