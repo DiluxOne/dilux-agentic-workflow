@@ -168,3 +168,155 @@ def test_a_config_with_no_levels_is_the_same_as_before(repo):
     """No key has a default, so a ticket's recorded config still verifies."""
     write(repo, "version: 2\ntests:\n  local:\n    command: \"make test\"\n")
     assert daw_config.load(str(repo))["tests"] == {"local": {"command": "make test"}}
+
+
+# ── `daw_levels.settings`: the one reader of the declared levels ─────────────
+
+def levels(repo):
+    """`daw_levels.settings` of `repo`; imported here, so the tests above say
+    what they say where the module is not there."""
+    import daw_levels
+    return daw_levels.settings(str(repo))
+
+
+def test_the_levels_are_none_when_nobody_declares_one(repo):
+    assert levels(repo) is None, "no config at all"
+    write(repo, "version: 2\ntests:\n  local:\n    command: \"make test\"\n")
+    assert levels(repo) is None
+
+
+def test_each_declared_level_has_all_its_keys(repo):
+    write(repo, """\
+version: 2
+tests:
+  levels:
+    unit:
+      paths: ["tests/unit/**"]
+      command: "python3 -m pytest"
+      select: "{tests}"
+      blocks: true
+    integration:
+      none: "it talks to nothing"
+    e2e:
+      asks: ["src/web/**"]
+      command: " "
+      ticket: "FEAT-012"
+""")
+    empty = {"paths": [], "asks": [], "command": None, "select": None, "ticket": None,
+             "blocks": False, "none": None}
+    assert levels(repo) == {
+        "unit": dict(empty, paths=["tests/unit/**"], command="python3 -m pytest",
+                     select="{tests}", blocks=True),
+        "integration": dict(empty, none="it talks to nothing"),
+        # Asked for, and not set up yet: no `paths`, and the ticket that sets it up.
+        "e2e": dict(empty, asks=["src/web/**"], ticket="FEAT-012"),
+    }
+
+
+def test_only_the_declared_levels_are_there(repo):
+    write(repo, NONE)
+    assert list(levels(repo)) == ["e2e"]
+
+
+def test_an_invalid_level_is_refused_naming_its_key(repo):
+    write(repo, "version: 2\ntests:\n  levels:\n    e2e:\n      paths: \"e2e/**\"\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        levels(repo)
+    assert "`tests.levels.e2e.paths` must be an array" in str(exc.value)
+    write(repo, "version: 2\ntests:\n  levels:\n    smoke:\n      paths: [\"smoke/**\"]\n")
+    with pytest.raises(daw_config.Invalid) as exc:
+        levels(repo)
+    assert "`tests.levels.smoke` is not a setting" in str(exc.value)
+
+
+# ── `daw_tests.settings`: a level's files are test files ─────────────────────
+
+LOCAL = """\
+version: 2
+tests:
+  local:
+    command: "python3 -m pytest"
+    paths: ["tests/**"]
+"""
+E2E = """\
+  levels:
+    unit:
+      paths: ["tests/**", "src/**/*.test.js"]
+    e2e:
+      paths: ["e2e/**"]
+"""
+TICKET = "FEAT-001"
+SPEC = """# Spec FEAT-001
+
+## Block 1 — the login
+
+**Files**
+- `src/login.py` (new) — logs in
+- `e2e/login.spec.js` (new) — its test
+
+**Required tests**
+- [ ] `e2e/login.spec.js::logs in` — validates AC-01
+"""
+
+
+def test_the_test_paths_are_those_of_every_level_too(repo):
+    import daw_tests
+    write(repo, LOCAL + E2E)
+    assert daw_tests.settings(str(repo)) == {
+        "command": "python3 -m pytest", "paths": ["tests/**", "src/**/*.test.js", "e2e/**"]}
+    # A project with only levels' paths, and one whose levels have none.
+    write(repo, LOCAL.replace('    paths: ["tests/**"]\n', "") + E2E)
+    assert daw_tests.settings(str(repo))["paths"] == ["tests/**", "src/**/*.test.js", "e2e/**"]
+    for same in ("", "  levels:\n    e2e:\n      asks: [\"src/**\"]\n",
+                 "  levels:\n    e2e:\n      none: \"no web\"\n"):
+        write(repo, LOCAL + same)
+        assert daw_tests.settings(str(repo)) == {"command": "python3 -m pytest",
+                                                 "paths": ["tests/**"]}
+    # With no `tests.local.command` DAW still runs nothing.
+    write(repo, "version: 2\ntests:\n" + E2E)
+    assert daw_tests.settings(str(repo)) is None
+
+
+def test_widening_the_paths_leaves_the_config_it_read_as_it_was(repo, monkeypatch):
+    import daw_tests
+    data = {"tests": {"local": {"command": "make test", "paths": ["tests/**"]},
+                      "levels": {"e2e": {"paths": ["e2e/**"]}}}}
+    before = json.dumps(data)
+    monkeypatch.setattr(daw_tests.daw_config, "load", lambda root: data)
+    assert daw_tests.settings(str(repo))["paths"] == ["tests/**", "e2e/**"]
+    assert json.dumps(data) == before
+
+
+def test_the_hook_and_red_take_an_e2e_file_for_a_test(repo, monkeypatch):
+    """The e2e file of a block is written before its red receipt, its
+    production file is not, and `daw test red` finds the test there."""
+    import daw_tests
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "daw_vt_levels", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    root = os.path.realpath(str(repo))
+    path = repo / "docs" / "daw" / "specs" / ("spec-%s.md" % TICKET)
+    path.parent.mkdir(parents=True)
+    path.write_text(SPEC)
+    state = {"phase": "CODE", "ticket": TICKET}
+
+    def hook(rel):
+        return vt.red_receipt_missing(os.path.join(root, *rel.split("/")), root, state)
+    write(repo, LOCAL)
+    assert hook("e2e/login.spec.js"), "without the level it is a production file"
+    write(repo, LOCAL + E2E)
+    assert hook("e2e/login.spec.js") is None
+    assert "Block 1" in hook("src/login.py")
+
+    block = daw_tests.read_blocks(root, TICKET)[0]
+    monkeypatch.setattr(daw_tests, "_context", lambda r, n: (
+        root, daw_tests.settings(root), TICKET, block))
+    with pytest.raises(daw_tests.Refused) as exc:
+        daw_tests.red(root, 1)
+    assert "e2e/login.spec.js::logs in" in str(exc.value)
+    assert "`tests.levels`" in str(exc.value), "it does not say a level's paths count"
+    (repo / "e2e").mkdir()
+    (repo / "e2e" / "login.spec.js").write_text("test('logs in', () => {})\n")
+    assert daw_tests.missing_tests(root, block, daw_tests.settings(root)["paths"]) == []

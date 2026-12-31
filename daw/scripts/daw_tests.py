@@ -6,8 +6,9 @@ the model wrote. `tests.local` in `.daw/config.yml` names the command, and this
 module runs it and records what happened:
 
 - `daw test red <block>` (`red`): every test the spec's **Required tests** of
-  that block names has to exist (its file matches `tests.local.paths`, is on
-  disk, and holds the test's name) and, run alone, has to FAIL. The receipt
+  that block names has to exist (its file matches `tests.local.paths` or the
+  `paths` of a level of `tests.levels`, is on disk, and holds the test's name)
+  and, run alone, has to FAIL. The receipt
   `test-red-<block>.json` records the command, the selection, the exit code,
   the duration and the failing tests. Until it exists the pre hook refuses a
   write to the block's production files.
@@ -55,6 +56,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import daw_config  # noqa: E402 — the one reader of the settings
+import daw_levels  # noqa: E402 — the one reader of the test levels
 import daw_receipt  # noqa: E402 — the one receipt writer
 import daw_state  # noqa: E402 — the one answer to "where"
 
@@ -74,13 +76,20 @@ class Refused(Exception):
 def settings(root):
     """`tests.local` of the effective config, or None when no `command` is set.
 
-    Raises `daw_config.Invalid` when the config cannot be read.
+    Its `paths` hold those of every level of `tests.levels` too (#250), so a
+    level's test files are test files wherever this is read; the mapping the
+    config holds is never changed. Raises `daw_config.Invalid` when the config
+    cannot be read.
     """
     data = daw_config.load(root) or {}
     local = (data.get("tests") or {}).get("local") or {}
     if not isinstance(local.get("command"), str) or not local["command"].strip():
         return None
-    return local
+    levels = daw_levels.levels_of(data) or {}
+    of_levels = [p for level in levels.values() for p in level["paths"]]
+    if not of_levels:
+        return local
+    return dict(local, paths=list(dict.fromkeys((local.get("paths") or []) + of_levels)))
 
 
 def settings_coverage(root):
@@ -499,7 +508,8 @@ def red(root, number):
     missing = missing_tests(root, block, paths)
     if missing:
         raise Refused("Block %s: the test%s %s %s missing. Write %s first (in a test file "
-                      "under `tests.local.paths`), then run this again; no red receipt is "
+                      "under `tests.local.paths`, or under the `paths` of a level of "
+                      "`tests.levels`), then run this again; no red receipt is "
                       "written." % (number, "s" if len(missing) > 1 else "",
                                     ", ".join(missing), "are" if len(missing) > 1 else "is",
                                     "them" if len(missing) > 1 else "it"))
