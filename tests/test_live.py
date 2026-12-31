@@ -34,3 +34,15 @@ def test_c1_only_a_line_break_makes_the_last_line_whole(tmp_path, last):
     assert live.records(path) == [{"n": 1}]
     path.write_bytes(last)
     assert live.records(path) == [], "the only line is not whole either"
+
+
+# ── C2: a whole line that is not JSON is an error, named ─────────────────────
+
+@pytest.mark.parametrize("broken", [b'{"n": ', b'{"n": "\xc3"}'], ids=["cut short", "not UTF-8"])
+def test_c2_a_broken_line_that_ends_is_an_error_naming_the_file_and_the_line(tmp_path, broken):
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(b'{"n": 1}\n\n' + broken + b'\n{"n": 3}\n')
+    with pytest.raises(AssertionError) as why:
+        live.records(path)
+    # The blank line counts: the number is the one an editor shows.
+    assert "%s:3:" % path in str(why.value), why.value
