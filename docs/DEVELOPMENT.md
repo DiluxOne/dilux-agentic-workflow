@@ -520,16 +520,15 @@ as *pending* whether it is running or waiting for a runner — the two are indis
 checks list, and the only way to tell them apart is to compare each job's `startedAt` against the
 run's creation.)
 
-**Where it runs, and how much of it at once** (#192). `mutations.yml` runs on pull requests, on
-`main` and weekly, not in the merge queue: a group's pull request already ran it, and the queue
-would start a second run of about 370 shards per merge. The queue still runs `verify.yml` and
-`plugin-checks-ai.yml`. The organisation's runners are shared by every repository, and one run
-once held 363 shards at once while other repositories' jobs waited, so at most 50 `mutations`
-shards and 100 `kill-map` shards run at once (`strategy.max-parallel`; GitHub has no limit across
-the jobs of a run). No shard is dropped, so a run takes longer: about four hours for the kill map's
-150 or so shards of up to two hours, against about two with no limit; 50 for the kill map too would
-take about six. `tests/test_pre_pr.py` holds both numbers and the trigger, and
-`mutate.py` has a fault for each.
+**Where it runs, and how much of it at once** (#192, #233). `mutations.yml` runs on pull requests,
+the faults the change can alter the answer of (`mutate.py --select`); once a week and by hand, the
+whole list; never on a push to `main`, nor in the merge queue: the pull request already asked what its
+change could alter. The queue still runs `verify.yml` and `plugin-checks-ai.yml`. The organisation's
+runners are shared by every repository, and one run once held 363 shards at once while other
+repositories' jobs waited, so at most 50 `mutations` shards and 25 `load` jobs run at once
+(`strategy.max-parallel`; GitHub has no limit across the jobs of a run). No shard is dropped, so a run
+takes longer. `tests/test_pre_pr.py` holds both numbers, `tests/test_mutations_workflow.py` the
+triggers, and `mutate.py` has a fault for each.
 
 **The descriptions DAW writes are valid OpenSpec** (#212), and OpenSpec itself says so: the job
 `openspec` of `verify.yml` runs `scripts/check_openspec.py`, and the required `suite (…)` jobs need it.
@@ -545,13 +544,13 @@ and says so where there is none: DAW needs neither npm nor OpenSpec, and the sui
 one (`tests/test_openspec_validator.py` runs the script over stand-ins).
 
 **Closing or merging a pull request cancels its run of `mutations.yml`** (#205), queued or in
-progress. Nothing reads that result any more, `main` runs the workflow on the merged code, and the
-old run would hold up to 150 shared runners for hours. A merge is not a push, so the `concurrency`
+progress. Nothing reads that result any more, the weekly run on `main` measures the merged code, and
+the old run would hold up to 75 shared runners for hours. A close is not a push, so the `concurrency`
 of `mutations.yml` alone does not see it: `mutations-cancel.yml` runs on `pull_request: closed` and
 joins the same group, `mutations-<the pull request's number>`, with `cancel-in-progress`. The group
 is never built from `github.ref` there, which may be `refs/heads/main` once the pull request is
 merged, and it needs no token and no checkout. On `main` a run still waits for the one in progress.
-After a cancel, the two gates with `if: always()` may still start, and fail at their first step.
+After a cancel, the gate with `if: always()` may still start, and fail at its first step.
 `tests/test_mutations_cancel.py` holds this, and `mutate.py` has a fault for the cancelling and one
 for the group.
 

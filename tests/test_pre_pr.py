@@ -122,8 +122,7 @@ def test_the_merge_queue_still_runs_the_suites():
 
 def test_the_merge_queue_runs_the_suites_but_not_the_mutations():
     on = triggers("mutations.yml")
-    assert sorted(on) == sorted(["pull_request", "push", "schedule", "workflow_dispatch"]), on
-    assert on["push"] == {"branches": ["main"]}, on["push"]
+    assert sorted(on) == sorted(["pull_request", "schedule", "workflow_dispatch"]), on
     for job, body in workflow("mutations.yml")["jobs"].items():
         for step in body.get("steps") or []:
             text = yaml.safe_dump({"run": step.get("run"), "env": step.get("env"),
