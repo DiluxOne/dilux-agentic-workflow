@@ -20,7 +20,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_daw_run import (BRANCH, DAW, STATE, TICKET, TOKEN, daw, env, fake_tool,  # noqa: E402,F401
                           files_holding, git, journal, move_to, open_ticket, origin_state,
-                          runs, state)
+                          runs, state, whole_records)
 
 SPEC = "docs/daw/specs/spec-%s.md" % TICKET
 ORG = "version: 2\nparallel:\n  blocks: %d\n"
@@ -108,9 +108,7 @@ class Project:
         return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def starts(self, role="implementer"):
-        path = self.folder / "starts.jsonl"
-        lines = path.read_text().splitlines() if path.exists() else []
-        return [s for s in map(json.loads, lines) if s["role"] == role]
+        return [s for s in whole_records(self.folder / "starts.jsonl") if s["role"] == role]
 
     def blocks_started(self):
         return [int(s["block"]) for s in self.starts()]
