@@ -24,7 +24,9 @@ The two checks that outgrew a shard run in parts, units of their own (#173):
 
 The units are weighed in minutes, measured on macOS and kept in
 `suite_costs.txt`; a unit with no measured cost takes what its checks cost
-today, and is named on stderr. Every weight is a whole number of thousandths
+today, and is named on stderr. A test file or a guard with no measured cost
+takes the largest of its kind: that guess may add shards and never refuses the
+plan, which only measured time does (#246). Every weight is a whole number of thousandths
 of a minute: a sum of floats differs between Python versions (3.12 sums with
 compensation, 3.11 does not), and a tie the plan breaks one way on one Python
 and the other way on another runs a split the gate refuses.
@@ -229,12 +231,16 @@ def parts_of(kind, names, count, costs, notes):
     return greedy([(n, item_cost(kind, n, costs, notes)) for n in names], count)
 
 
-def unit_weights(table, suite=SUITE, notes=None):
+def unit_weights(table, suite=SUITE, notes=None, guesses=True):
     """{unit: thousandths of a minute, an int}. A measured unit costs what it
     was measured at; one with no measured cost takes what its checks cost today,
     `pins × MILLI_PER_CHECK`,
     and is named in `notes`; a part of `tests/` or of the guards costs the sum of
-    its items, never less than its checks cost today."""
+    its items, never less than its checks cost today.
+
+    With `guesses` False the test files and guards with no measured cost are
+    left out of the parts: what the parts would weigh by measured time alone,
+    which is what `plan` may refuse for (#246)."""
     notes = [] if notes is None else notes
     costs = read_costs(suite)
     weights = {}
@@ -243,7 +249,8 @@ def unit_weights(table, suite=SUITE, notes=None):
                         ("guards", lambda: guard_names(open(suite, encoding="utf-8").read()))):
         n = part_count(table, kind)
         if n:
-            parts[kind] = parts_of(kind[:-1], names(), n, costs, notes)
+            items = [i for i in names() if guesses or i in costs[kind[:-1]]]
+            parts[kind] = parts_of(kind[:-1], items, n, costs, notes)
     for uid, pin in table:
         today = pin * MILLI_PER_CHECK
         m = PART_UNIT.match(uid)
@@ -291,17 +298,38 @@ def loads(table, n, weights=None, suite=SUITE):
     return [sum(w[u] for u in s) for s in assign(table, n, w)]
 
 
-def plan(table, weights=None, suite=SUITE):
-    """The fewest shards whose heaviest one stays under the target time."""
-    w = weights if weights is not None else unit_weights(table, suite)
+def fits(load):
+    """Whether a shard whose units weigh `load` thousandths stays within the
+    target. In thousandths, as ints: the same answer on every Python."""
+    return milli(PREFLIGHT_MINUTES) + load <= SHARD_TARGET_MINUTES * MILLI
+
+
+def over_by_guess(table, weights, measured):
+    """The units over the target by `weights` and within it by `measured`: only
+    the guess for what nobody has measured puts them there, and no number of
+    shards makes a single unit lighter (#246)."""
+    return [u for u, _ in table if not fits(weights[u]) and fits(measured[u])]
+
+
+def plan(table, weights=None, suite=SUITE, measured=None):
+    """The fewest shards in which each one stays within the target time, or
+    holds a single unit that only a guess puts over it. A unit over the target
+    by `measured` (`unit_weights` with no guesses) is refused; `weights` given
+    alone are taken as measured."""
+    if weights is None:
+        weights, measured = unit_weights(table, suite), unit_weights(table, suite, guesses=False)
+    elif measured is None:
+        measured = weights
+    guessed = set(over_by_guess(table, weights, measured))
     for n in range(1, MAX_SHARDS + 1):
-        # In thousandths, as ints: the same answer on every Python.
-        if milli(PREFLIGHT_MINUTES) + max(loads(table, n, w)) <= SHARD_TARGET_MINUTES * MILLI:
+        if all(fits(sum(weights[u] for u in s)) or (len(s) == 1 and s[0] in guessed)
+               for s in assign(table, n, weights)):
             return n
-    heaviest = max(table, key=lambda u: w[u[0]])
+    heaviest = max(table, key=lambda u: measured[u[0]])
     raise SystemExit("no plan of at most %d shards keeps every shard under %d minutes: unit %s "
                      "alone takes %.1f minutes. Split the unit." % (
-                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0], w[heaviest[0]] / MILLI))
+                         MAX_SHARDS, SHARD_TARGET_MINUTES, heaviest[0],
+                         measured[heaviest[0]] / MILLI))
 
 
 def parse_shard(spec):
@@ -607,7 +635,12 @@ def main(argv=None):
         for note in notes:
             print("suite_shards.py: %s" % note, file=sys.stderr)
     if args.plan:
-        n = plan(table, weights)
+        measured = unit_weights(table, args.suite, guesses=False)
+        n = plan(table, weights, measured=measured)
+        for uid in over_by_guess(table, weights, measured):
+            print("suite_shards.py: unit %s is planned at %.1f minutes with its preflight, over "
+                  "the %d-minute target, only because of what has no measured cost" % (
+                      uid, estimate(weights[uid]), SHARD_TARGET_MINUTES), file=sys.stderr)
         print("suite-shards=%s" % json.dumps(list(range(1, n + 1)), separators=(",", ":")))
         print("suite-count=%d" % n)
         return 0

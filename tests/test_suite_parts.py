@@ -125,7 +125,8 @@ def shard_job_limit():
 def test_c1_no_shard_is_estimated_over_half_the_jobs_limit():
     ss = load_shards()
     table = ss.units()
-    weights = ss.unit_weights(table)
+    # By measured time: a file nobody has measured yet weighs a guess (#246).
+    weights = ss.unit_weights(table, guesses=False)
     n = ss.plan(table, weights)
     limit = shard_job_limit()
     for i, load in enumerate(ss.loads(table, n, weights), 1):
@@ -525,6 +526,57 @@ def test_c5_an_unmeasured_test_file_or_guard_is_named_and_takes_the_largest_of_i
     assert "test tests/d_test.py has no measured cost: it takes 2.00 minutes" in out.stderr
     assert "guard g-one has no measured cost: it takes 0.50 minutes" in out.stderr
     assert "tests/test_a.py" not in out.stderr
+
+
+# ── #246: a guess may add shards, and never refuses the plan ────────────────
+
+# Two parts of tests/ measured at 3.0 minutes each, of the 3.5 a shard has room for.
+MEASURED_246 = "run r\nunit alpha 0.2\nunit beta 0.1\n" + "".join(
+    "test %s 1.5\n" % t for t in FIXTURE_TESTS)
+
+
+def plan_246(tmp_path, costs, **tree):
+    suite, script, _ = fixture_tree(tmp_path, costs=costs, **tree)
+    return suite, script, shards_cli("--suite", str(suite), "--plan", script=str(script))
+
+
+def test_246_files_with_no_measured_cost_do_not_stop_the_plan_and_are_named(tmp_path):
+    new = ["tests/test_new_%d.py" % i for i in range(3)]
+    suite, script, out = plan_246(tmp_path, MEASURED_246, tests=FIXTURE_TESTS + new)
+    assert out.returncode == 0, out.stderr
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    for name in new:
+        assert "test %s has no measured cost" % name in out.stderr, out.stderr
+    # Seven files at 1.5 minutes: 6.0 in one part and 4.5 in the other, 2.5 of preflight on top.
+    for uid, minutes in (("tests-1", "8.5"), ("tests-2", "7.0")):
+        assert "unit %s is planned at %s minutes" % (uid, minutes) in out.stderr, out.stderr
+    assert "unit guards-1 is planned" not in out.stderr, out.stderr
+    # What only a guess puts over the target has a shard of its own.
+    n = int(re.search(r"suite-count=(\d+)", out.stdout).group(1))
+    slices = [shards_cli("--suite", str(suite), "--slice", "%d/%d" % (i, n),
+                         script=str(script)).stdout.split() for i in range(1, n + 1)]
+    assert ["tests-1"] in slices and ["tests-2"] in slices, slices
+
+
+def test_246_a_plan_within_the_target_names_no_unit_over_it(tmp_path):
+    _suite, _script, out = plan_246(tmp_path, MEASURED_246)
+    assert out.returncode == 0, out.stderr
+    assert "is planned at" not in out.stderr, out.stderr
+
+
+def test_246_a_part_over_the_target_by_measured_minutes_is_still_refused(tmp_path):
+    # test_a.py fills a part by itself; the three files of the other add up to 1.5 minutes.
+    costs = MEASURED_246.replace(" 1.5\n", " 0.5\n").replace("test_a.py 0.5", "test_a.py 3.6")
+    _suite, _script, out = plan_246(tmp_path, costs, tests=FIXTURE_TESTS + ["tests/test_new.py"])
+    assert out.returncode != 0 and "suite-count" not in out.stdout, out.stdout
+    assert re.search(r"unit tests-\d alone takes 3\.6 minutes\. Split the unit", out.stderr), out.stderr
+
+
+def test_246_a_unit_over_the_target_by_its_checks_estimate_is_still_refused(tmp_path):
+    units = [("huge", 240)] + FIXTURE_UNITS
+    _suite, _script, out = plan_246(tmp_path, MEASURED_246, units=units)
+    assert out.returncode != 0 and "suite-count" not in out.stdout, out.stdout
+    assert "unit huge alone takes 3.6 minutes. Split the unit" in out.stderr, out.stderr
 
 
 # ── C6: a shard past two thirds of its limit is named, and nothing fails ────

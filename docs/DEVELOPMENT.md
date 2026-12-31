@@ -682,7 +682,10 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   minutes `scripts/suite_costs.txt` measured on macOS, the slowest system (#173); a unit with no
   measured cost takes what its checks cost today (`MINUTES_PER_CHECK`, a minute and a half per
   hundred), never less, and `--plan` names it on stderr. Add checks, and the count follows; a
-  single unit too heavy for any shard is refused with the reason: split it. Every weight is a
+  single unit too heavy for any shard, by measured time or by the estimate of its checks, is
+  refused with the reason: split it. A test file or a guard with no measured cost weighs a guess,
+  which may add shards and never refuses the plan (#246): a part that only the guess puts over
+  six minutes gets a shard of its own, and `--plan` names it on stderr. Every weight is a
   whole number of thousandths of a minute: `sum()` of floats differs between Python 3.11 and
   3.12, and a plan that broke a tie differently on the shards' Python than on the gate's ran a
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or

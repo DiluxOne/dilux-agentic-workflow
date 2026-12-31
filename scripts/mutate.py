@@ -8392,6 +8392,11 @@ MUTATIONS = [
      edit("tests/live.py",
           '        return not os.path.exists(STAT % "self")\n',
           "        return False\n")),
+    # #246: a test file with no measured cost weighs a guess, and a guess is no reason to refuse.
+    ("a guess for a test file nobody has measured refuses the suite's plan again",
+     edit("scripts/suite_shards.py",
+          "    guessed = set(over_by_guess(table, weights, measured))\n",
+          "    guessed = set()\n")),
 ]
 
 
