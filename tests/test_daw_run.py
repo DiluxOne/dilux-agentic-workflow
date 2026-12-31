@@ -26,6 +26,7 @@ TOKEN = "ghp_runTokenThatMustNeverLand0123456789"
 
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live  # noqa: E402
 from registry_seed import seed  # noqa: E402
 
 
@@ -153,19 +154,9 @@ def origin_state(origin):
     return json.loads(git(origin, "show", "%s:%s" % (BRANCH, STATE)))
 
 
-def whole_records(path):
-    """The records of a file of one JSON per line, while its writer may still
-    be at work: a last line with no line break is not whole yet, so it waits
-    for the next read. A broken line that ends in one is corrupt, and raises."""
-    if not path.exists():
-        return []
-    # Cut as bytes: the write may have stopped inside a character.
-    whole = path.read_bytes().rpartition(b"\n")[0]
-    return [json.loads(l) for l in whole.split(b"\n") if l.strip()]
-
-
 def journal(repo):
-    return whole_records(repo / JOURNAL)
+    """The ticket's journal, also while a run is writing it."""
+    return live.records(repo / JOURNAL)
 
 
 def runs(repo):
@@ -178,24 +169,6 @@ def starts(tmp_path):
     if not pids.exists():
         return 0
     return sum(1 for l in pids.read_text().splitlines() if l.startswith("tool "))
-
-
-def test_whole_records_leaves_out_only_a_last_line_with_no_line_break(tmp_path):
-    path = tmp_path / "records.jsonl"
-    assert whole_records(path) == [], "a file nobody wrote yet holds no record"
-    path.write_bytes(b'{"n": 1}\n\n{"n": 2}\n')
-    assert whole_records(path) == [{"n": 1}, {"n": 2}]
-    # Cut inside a character, whole but for its line break, and the only line.
-    path.write_bytes(b'{"n": 1}\n{"n": "\xc3')
-    assert whole_records(path) == [{"n": 1}]
-    path.write_bytes(b'{"n": 1}\n{"n": 2}')
-    assert whole_records(path) == [{"n": 1}]
-    path.write_bytes(b'{"n": 1}')
-    assert whole_records(path) == []
-    # A broken line that ends in a line break is a corrupt journal: it is heard.
-    path.write_bytes(b'{"n": 1}\n{"n": \n{"n": 3}\n')
-    with pytest.raises(json.JSONDecodeError):
-        whole_records(path)
 
 
 # ── C1: a run takes the ticket, runs its phase, journals it and releases ─────
@@ -415,18 +388,6 @@ def test_c3_a_tool_that_fails_parks_error(tmp_path, env):
 
 # ── C4: .daw-stop stops the tool, the outcome is stopped, it is released ─────
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    try:
-        with open("/proc/%d/stat" % pid) as fh:
-            return fh.read().split()[2] != "Z"
-    except OSError:
-        return True
-
-
 def test_c4_a_stop_file_created_during_the_run_stops_the_tool_and_releases(tmp_path, env):
     import time
     origin, repo = open_ticket(tmp_path, autonomy="autopilot")
@@ -435,7 +396,7 @@ def test_c4_a_stop_file_created_during_the_run_stops_the_tool_and_releases(tmp_p
     assert r.returncode == 0, r.stdout + r.stderr
     assert time.monotonic() - began < 40, "the tool was waited for, not stopped"
     pid = int((tmp_path / "log" / "pids").read_text().split()[1])
-    assert not alive(pid), "the tool still runs"
+    assert not live.alive(pid), "the tool still runs"
     attempts = runs(repo)
     assert [a["outcome"] for a in attempts] == ["stopped"], attempts
     on_origin = origin_state(origin)
@@ -477,36 +438,31 @@ def test_c5_a_ticket_owned_by_another_session_is_refused_and_no_tool_starts(tmp_
         if (repo / ".daw-sessions" / "harness").exists() else True
 
 
+# `daw run` as the test calls it: it asks who owns the ticket every half second.
+ASKS_OFTEN = """import sys
+sys.path.insert(0, sys.argv[1])
+import daw_run
+print(daw_run.run(sys.argv[2], sys.argv[3], poll=0.2, owner_every=0.5, say=lambda _: None))
+"""
+
+
 def test_c5_a_reservation_lost_during_the_run_stops_it_and_is_not_released(tmp_path, env):
-    import threading
-    import time
-    import daw_run
     origin, repo = open_ticket(tmp_path, autonomy="autopilot")
-    bindir = fake_tool(tmp_path)
-    run_env = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
-    run_env.update(PATH=str(bindir) + os.pathsep + os.environ.get("PATH", ""),
-                   FAKE_TOOL_LOG=str(tmp_path / "log"), FAKE_TOOL_SLEEP="60")
-    got = {}
-    runner = threading.Thread(target=lambda: got.update(said=daw_run.run(
-        str(repo), TICKET, env=run_env, poll=0.2, owner_every=0.5, say=lambda _: None)))
-    runner.start()
-    for _ in range(200):
-        if starts(tmp_path):
-            break
-        time.sleep(0.1)
-    assert starts(tmp_path) == 1
-    # Another session takes the ticket on origin while the tool runs.
-    other = tmp_path / "other"
-    git(tmp_path, "clone", "-q", str(origin), str(other))
-    git(other, "checkout", "-q", BRANCH)
-    st = json.loads((other / STATE).read_text())
-    st["owner"] = dict(st["owner"], session="session-b", who="someone <s@s>")
-    (other / STATE).write_text(json.dumps(st, indent=2) + "\n")
-    git(other, "commit", "-q", "-am", "taken over")
-    git(other, "push", "-q", "origin", BRANCH)
-    runner.join(60)
-    assert not runner.is_alive(), "the run did not stop"
-    assert "taken by another session" in got.get("said", ""), got
+    with live.start([sys.executable, "-c", ASKS_OFTEN, SCRIPTS, str(repo), TICKET],
+                    env=in_process_env(tmp_path, FAKE_TOOL_SLEEP=live.FOREVER)) as proc:
+        proc.wait(lambda: starts(tmp_path), "the tool's start")
+        assert starts(tmp_path) == 1
+        # Another session takes the ticket on origin while the tool runs.
+        other = tmp_path / "other"
+        git(tmp_path, "clone", "-q", str(origin), str(other))
+        git(other, "checkout", "-q", BRANCH)
+        st = json.loads((other / STATE).read_text())
+        st["owner"] = dict(st["owner"], session="session-b", who="someone <s@s>")
+        (other / STATE).write_text(json.dumps(st, indent=2) + "\n")
+        git(other, "commit", "-q", "-am", "taken over")
+        git(other, "push", "-q", "origin", BRANCH)
+        done = proc.finish()
+    assert "taken by another session" in done.stdout, done
     on_origin = origin_state(origin)
     assert on_origin["owner"]["session"] == "session-b", on_origin["owner"]
     assert on_origin.get("parked") is None
