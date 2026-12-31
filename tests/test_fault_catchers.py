@@ -118,3 +118,80 @@ def test_c2_the_suite_runs_one_unit_and_refuses_one_it_does_not_pin(tmp_path):
     for argv in (["--unit", "gamma"], ["--unit"], ["--unit", "beta", "--shard", "1/2"]):
         out = subprocess.run(["bash", suite, *argv], capture_output=True, text=True, env=env)
         assert out.returncode == 2, (argv, out.stdout)
+
+
+# ── C3: when no catcher goes red, the whole suite answers ────────────────────
+
+def test_c3_the_whole_suite_catches_it_and_the_run_prints_the_line_to_write(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a")), ("c breaks", kit.fault("c"))],
+                    [kit.test_line("a breaks", "test_b"), kit.test_line("c breaks", "test_b")])
+    r = kit.run(tree)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "2/2 faults caught" in r.stdout
+    # The first a test catches, the second only a check of the suite does.
+    for line in (kit.test_line("a breaks", "test_a"),
+                 kit.check_line("c breaks", "beta", "the flag c is broken")):
+        assert line in r.stdout.splitlines(), r.stdout
+        with open(str(tree / "scripts" / "catchers.d" / "1.txt"), "a") as fh:
+            fh.write(line + "\n")
+    # …and the lines work: with them the whole suite is not asked again.
+    r = kit.run(tree)
+    assert r.returncode == 0 and "2/2 faults caught" in r.stdout, r.stdout
+    assert "whole suite" not in r.stdout, r.stdout
+
+
+def test_c3_what_nothing_catches_survived_and_the_run_is_red(tmp_path):
+    tree = kit.make(tmp_path, [("d breaks", kit.fault("d"))], [kit.test_line("d breaks", "test_a")])
+    r = kit.run(tree)
+    assert r.returncode == 1, r.stdout
+    assert "← SURVIVED" in r.stdout and "0/1 faults caught" in r.stdout, r.stdout
+    assert {"alpha", "beta", "test_a", "test_b"} <= set(kit.ran(tree, injected=True))
+
+
+def test_c3_a_suite_already_red_answers_nothing(tmp_path):
+    # c is broken in the tree itself: the catcher is green, and so is its baseline,
+    # and the whole suite would go red for every fault it is asked about.
+    tree = kit.make(tmp_path, [("d breaks", kit.fault("d"))], [kit.test_line("d breaks", "test_a")])
+    kit.write(tree, "product/flags.txt", "a=1\nb=1\nc=0\nd=1\n")
+    r = kit.run(tree)
+    assert r.returncode == 1, r.stdout
+    assert "does not pass on an UNMUTATED copy" in r.stdout and "0/0 faults caught" in r.stdout, r.stdout
+
+
+def test_c3_the_whole_suites_baseline_is_paid_only_where_its_answer_is_used(tmp_path):
+    faults = [("a breaks", kit.fault("a")), ("b breaks", kit.fault("b"))]
+    tree = kit.make(tmp_path, faults, [kit.test_line("a breaks", "test_a")])
+    assert kit.run(tree, "--only", "1").returncode == 0
+    assert "beta" not in kit.ran(tree, injected=False)
+    r = kit.run(tree, "--only", "2")   # no line: the whole suite, and first with no fault
+    assert r.returncode == 0 and kit.test_line("b breaks", "test_b") in r.stdout.splitlines(), r.stdout
+    assert "beta" in kit.ran(tree, injected=False)
+
+
+def test_c3_write_catchers_finds_the_missing_lines_and_writes_them(tmp_path):
+    faults = [("a breaks", kit.fault("a")), ("c breaks", kit.fault("c")), ("b breaks", kit.fault("b"))]
+    tree = kit.make(tmp_path, faults, [kit.test_line("b breaks", "test_b")])
+    assert kit.run(tree, "--write-catchers").returncode != 0, "it wrote with no --issue"
+    r = kit.run(tree, "--write-catchers", "--issue", "7")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert kit.read(tree, "scripts/catchers.d/7.txt").splitlines() == [
+        kit.test_line("a breaks", "test_a"), kit.check_line("c breaks", "beta", "the flag c is broken")]
+    r = kit.run(tree)
+    assert r.returncode == 0 and "whole suite" not in r.stdout, r.stdout
+    assert "nothing to write" in kit.run(tree, "--write-catchers", "--issue", "7").stdout
+
+
+def test_c3_the_lines_the_shards_found_are_joined_by_the_same_reader(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a")), ("c breaks", kit.fault("c"))])
+    parts = tree.parent / "parts"
+    parts.mkdir()
+    for i in ("2", "1"):
+        r = kit.run(tree, "--only", i, "--found", str(parts / (i + ".txt")))
+        assert r.returncode == 0, r.stdout + r.stderr
+    r = kit.run(tree, "--join-catchers", str(parts))
+    assert r.returncode == 0 and r.stdout.splitlines() == [
+        kit.test_line("a breaks", "test_a"),
+        kit.check_line("c breaks", "beta", "the flag c is broken")], r.stdout + r.stderr
+    (parts / "3.txt").write_text("a breaks\ttest\ttests/test_flags.py::test_gone\n")
+    r = kit.run(tree, "--join-catchers", str(parts))
+    assert r.returncode != 0 and "3.txt:1" in r.stderr, r.stderr
