@@ -109,7 +109,8 @@ def as_printed(text):
 def satisfies(text, printed):
     """Whether what a check PRINTED is an instance of the declared TEXT."""
     rx, size = pattern(text)
-    return size > 0 and bool(rx.fullmatch(printed))
+    # The space before a variable that printed nothing went with the line's end.
+    return size > 0 and bool(rx.fullmatch(printed) or rx.fullmatch(printed + " "))
 
 
 def names(text, bad):
