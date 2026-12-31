@@ -18,6 +18,7 @@ import sys
 
 import pytest
 
+import conftest
 import fault_kit as kit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -125,10 +126,8 @@ def _tree(tmp_path, label=None):
 
 
 def _env(**extra):
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
-           "HOME": os.environ.get("HOME", "/tmp")}
-    env.update(extra)
-    return env
+    return conftest.only(**{"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
+                            "HOME": os.environ.get("HOME", "/tmp"), **extra})
 
 
 def _install(src, repo):
@@ -235,8 +234,10 @@ def _path_without_forge_or_model(tmp_path):
 
 def test_c4_the_four_faults_run_with_no_network_and_no_paid_model(tmp_path, monkeypatch):
     path = _path_without_forge_or_model(tmp_path)
+    kept = conftest.only()                     # git's maintenance stays off (#248)
     for name in os.environ.copy():
-        monkeypatch.delenv(name)
+        if name not in kept:
+            monkeypatch.delenv(name)
     monkeypatch.setenv("PATH", path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     for name in _FORBIDDEN:
