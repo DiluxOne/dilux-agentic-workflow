@@ -15,6 +15,8 @@ import sys
 
 import pytest
 
+import conftest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 READER = os.path.join(ROOT, "daw", "scripts", "families.py")
 SCHEMA = os.path.join(ROOT, "daw", "family.schema.json")
@@ -393,7 +395,7 @@ def test_c4_the_reader_copied_alone_gives_the_same_results(tmp_path):
     alone.mkdir()
     copy = alone / "families.py"
     shutil.copy(READER, copy)
-    env = {"PATH": os.environ.get("PATH", "")}
+    env = conftest.only(PATH=os.environ.get("PATH", ""))
     found = cases()
     assert found, "no example to run"
     for case in found:

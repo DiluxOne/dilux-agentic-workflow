@@ -585,7 +585,7 @@ def start_a_run(world):
         mp.setattr(daw_run, "check_tool", lambda *_: "claude")
         mp.setattr(daw_lease, "take", started)
         with contextlib.suppress(Started):
-            return refusal(lambda: daw_run.run(str(world / "repo"), TICKET, env={}),
+            return refusal(lambda: daw_run.run(str(world / "repo"), TICKET, env=dict(os.environ)),
                            daw_run.Refused)
 
 
@@ -891,7 +891,8 @@ def session_blocks(world):
     """`daw blocks`, as far as whether they may start here."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(daw_blocks, "plan", lambda *_: (None, "one by one"))
-        return refusal(lambda: daw_blocks.for_session(str(world / "repo"), TICKET, "s-1", env={}),
+        return refusal(lambda: daw_blocks.for_session(str(world / "repo"), TICKET, "s-1",
+                                                      env=dict(os.environ)),
                        daw_blocks.Refused, ask.CouldNotAsk)
 
 

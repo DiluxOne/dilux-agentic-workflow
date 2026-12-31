@@ -1,0 +1,3 @@
+# #248: git cleans nothing up behind a test: tests/conftest.py turns it off for every test and every process one starts, and no test of tests/ takes that away.
+# One fault for each key in the environment and in the template, for what the machine already passes to git, for each refusal of the check of tests/, for how far it reads and for its exceptions (tests/test_git_maintenance.py, tests/test_git_maintenance_rule.py; listed in tests/test_mutation_coverage.py, RULES_248).
+mutations +13

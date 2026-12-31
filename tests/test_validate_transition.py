@@ -20,6 +20,7 @@ names — never about how the verdict is reached. A test that pins the internals
 is a second implementation to keep in step, and this repository already carries
 the scars of having the same rule written twice.
 """
+import contextlib
 import importlib.util
 import json
 import os
@@ -1157,16 +1158,19 @@ def _pr_repo(tmp_path):
     return r
 
 
+@contextlib.contextmanager
+def _stubbed(binpath, **stub_env):
+    """The stub first on PATH, with what it answers, for as long as the `with` lasts."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PATH", binpath, prepend=os.pathsep)
+        for name, value in stub_env.items():
+            mp.setenv(name, value)
+        yield
+
+
 def _ask_pr(repo, binpath, **stub_env):
-    old = os.environ.copy()
-    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
-    for k, v in stub_env.items():
-        os.environ[k] = v
-    try:
+    with _stubbed(binpath, **stub_env):
         return vt._pr_evidence_missing(repo, {"ticket": "T-1"})
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
 
 
 def test_el_gate_pr_sobrevive_al_merge_que_borra_la_rama(tmp_path):
@@ -1426,17 +1430,10 @@ def _fam_repo(tmp_path):
 
 
 def _fam_try(repo, idx, content, binpath, **stub_env):
-    old = os.environ.copy()
-    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
-    for k, v in stub_env.items():
-        os.environ[k] = v
-    try:
+    with _stubbed(binpath, **stub_env):
         return vt.family_index_write_denied(
             idx, repo, "Write",
             {"file_path": "docs/daw/prd/prd-CHK-1.md", "content": content})
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
 
 
 def test_una_fila_done_con_merge_confirmado_pasa(tmp_path):
@@ -1487,16 +1484,11 @@ def test_el_gate_corre_en_decide_pre(tmp_path):
     repo, idx = _fam_repo(tmp_path)
     listo = FAM_INDEX.replace("| none | active |", "| none | done |")
     binpath = _gh_stub(tmp_path)
-    old = os.environ.copy()
-    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
-    os.environ["GH_LIST_OUT"] = '[{"headRefName":"feat/CHK-1-x","state":"OPEN","number":7}]'
-    try:
+    with _stubbed(binpath,
+                  GH_LIST_OUT='[{"headRefName":"feat/CHK-1-x","state":"OPEN","number":7}]'):
         reason = vt.decide_pre(os.path.join(repo, ".daw-state.json"), _GRAPH_PATH,
                                "Write", {"file_path": idx, "content": listo}, [idx],
                                repo=repo)
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
     assert reason and "tienda-back" in reason, \
         "decide_pre let the index lie: %r" % reason
 
@@ -1870,15 +1862,8 @@ def _gh_logging_stub(tmp_path):
 
 
 def _with_gh(binpath, log, fn, **stub_env):
-    old = os.environ.copy()
-    os.environ["PATH"] = binpath + os.pathsep + os.environ["PATH"]
-    os.environ["GH_ARGS_LOG"] = log
-    os.environ.update(stub_env)
-    try:
+    with _stubbed(binpath, GH_ARGS_LOG=log, **stub_env):
         return fn()
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
 
 
 def _gh_calls(log):

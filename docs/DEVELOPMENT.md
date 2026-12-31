@@ -763,6 +763,10 @@ assert done.returncode == 0, done.stdout + done.stderr
 and what to use. A program that stands in for a tool may sleep: it goes in that file's `EXCEPTIONS`
 with its reason, and comes out when it no longer needs to, or the same check is red.
 
+### Running git in a test
+
+`tests/conftest.py` turns git's own cleaning (`maintenance.auto`, `gc.auto`) off for every test and every process one starts (#248), so build a process's `env=` from `os.environ` or with `conftest.only(...)`: `tests/test_git_maintenance_rule.py` names the file and the line of a test that does not.
+
 ### Asking git or a forge
 
 A script of `daw/scripts/` never starts `git`, `gh` or `az` by itself: it asks `daw/scripts/ask.py`

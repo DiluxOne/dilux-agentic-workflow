@@ -179,7 +179,8 @@ def test_gh_ausente_habla_no_estalla():
     tw = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tw)
     # Since #236 every script asks through ask.py, which answers for all.
-    got = tw.ask.gh(None, "pr", "list", env={"PATH": os.path.dirname(os.path.abspath(__file__))})
+    got = tw.ask.gh(None, "pr", "list",
+                    env=dict(os.environ, PATH=os.path.dirname(os.path.abspath(__file__))))
     assert not got.asked and "`gh` is not installed" in got.why, got.why
 
 
