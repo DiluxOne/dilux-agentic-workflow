@@ -37,7 +37,7 @@ def test_c1_a_half_written_last_line_is_left_for_the_next_read(tmp_path):
 
 
 @pytest.mark.parametrize("last", [b'{"n": "\xc3', b'{"n": 2}', b'{'],
-                         ids=["cut inside a character", "whole but for its line break", "cut short"])
+                         ids=["inside a character", "whole but its line break", "cut short"])
 def test_c1_only_a_line_break_makes_the_last_line_whole(tmp_path, last):
     path = tmp_path / "records.jsonl"
     path.write_bytes(b'{"n": 1}\n' + last)
@@ -129,9 +129,9 @@ def test_c3_a_program_is_never_left_running_when_a_test_fails():
 WITH_A_TOOL = ("import subprocess, sys; subprocess.run(['sh', '-c', "
                "'echo $$; sleep 60 & echo $!; wait'], start_new_session=True)")
 # Starts one more process, each in a session of its own, again and again.
-KEEPS_STARTING = ("import select, subprocess\nwhile True:\n"
-                  "    print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid)\n"
-                  "    select.select([], [], [], 0.005)\n")
+KEEPS_STARTING = ("import os, select\nwhile True:\n    pid = os.fork()\n    if not pid:\n"
+                  "        os.setsid()\n        os.execvp('sleep', ['sleep', '60'])\n"
+                  "    print(pid)\n    select.select([], [], [], 0.005)\n")
 
 
 def pids_in(proc):
