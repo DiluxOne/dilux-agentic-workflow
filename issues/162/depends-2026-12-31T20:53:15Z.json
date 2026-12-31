@@ -1,0 +1,14 @@
+{
+  "kind": "depends-seal",
+  "issue": 162,
+  "blocked_by": [
+    "DiluxOne/dilux-agentic-workflow#109",
+    "DiluxOne/dilux-agentic-workflow#144",
+    "DiluxOne/dilux-agentic-workflow#161",
+    "DiluxOne/dilux-agentic-workflow#114",
+    "DiluxOne/dilux-agentic-workflow#160",
+    "DiluxOne/dilux-agentic-workflow#152"
+  ],
+  "why": "answer",
+  "at": "2026-12-31T20:53:15Z"
+}
