@@ -112,6 +112,11 @@ A ticket's ID comes from `daw new` (`daw/scripts/daw_tickets.py`), which pushes 
 edge out of CLASSIFY is refused for an ID with no record. The record, the branch and its protection
 are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
 
+Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
+`transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read
+and written in `daw_tickets.py`, the forge is asked in `forge.py`, and what counts as a forward edge
+is `forward_edges` in `validate-transition.py`, shared with the refusal of a parked ticket.
+
 ## Hooks
 
 Wired in `.claude/settings.json` with `${CLAUDE_PROJECT_DIR}/.claude/hooks/...` paths.
@@ -636,7 +641,7 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
   repeated still refused): the suite runs them in its own order, not the plan's.
 - **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
-  … `tests-6` (a fifth since #108, a sixth since #118): `suite_shards.py --tests I/6` computes each part's files from every file pytest
+  … `tests-7` (a fifth since #108, a sixth since #118, a seventh since #154): `suite_shards.py --tests I/7` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
   exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
   `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts

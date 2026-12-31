@@ -317,6 +317,17 @@ def shell_runs_unpark(command):
     return bool(_UNPARK_RUN.search(command or ""))
 
 
+# …and `daw unblock` (#154), for the same reason: what a ticket waits on is a
+# person's to lift, and the agent whose ticket waits is the one it stops.
+_UNBLOCK_RUN = re.compile(
+    r"\bdaw(?:\.py)?[\"']?\s+unblock\b|\bunblock\s*\(|\bimport\b[^\n|;&]*\bunblock\b")
+
+
+def shell_runs_unblock(command):
+    """Does this shell command run `daw unblock`?"""
+    return bool(_UNBLOCK_RUN.search(command or ""))
+
+
 _IS_COMMIT = re.compile(r"\bgit\b(?![^|&;]*--dry-run)[^|&;]*\bcommit\b")
 
 # `gh … pr … merge`, same matching bargain. The merge is the ONE act in the
@@ -1170,6 +1181,12 @@ def main():
                  "agent that parked the ticket cannot be the one that unparks it. Say what is "
                  "parked and why, and END YOUR TURN: the person runs `daw unpark` in their own "
                  "terminal (or answers here, and the go-back gate takes their turn's seal).")
+        if isinstance(_shell, str) and shell_runs_unblock(_shell):
+            deny(args.dialect, "DAW blocked this command: `daw unblock` is a person's, never the "
+                 "agent's. A ticket waits on another because somebody said so, and the agent "
+                 "that is stopped by it cannot be the one that lifts it. Say what it waits on "
+                 "and why, and END YOUR TURN: the person runs `daw unblock` in their own "
+                 "terminal.")
         if isinstance(_shell, str) and shell_writes_ticket_folder(_shell):
             _proof = daw_state.daw_only_reason(_shell)
             if _proof:

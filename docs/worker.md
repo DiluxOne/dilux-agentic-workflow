@@ -69,7 +69,8 @@ Its permissions, and no more:
 - **Contents: write**, used on ticket branches, on `refs/daw/*` (the heartbeat and the lease) and on
   the registry branch `daw/tickets`.
 - **Pull requests: write**, to open and update the ticket's pull request.
-- **Issues: write**, only when `tickets.id-source: issue`.
+- **Issues: write**, only when `tickets.id-source: issue`. What a ticket waits on is read with it too
+  ([TICKET-RECORDS.md](TICKET-RECORDS.md#a-ticket-that-waits-on-another-154)): no other permission.
 - **No bypass** of the default branch's protection or rulesets: the worker's pull requests are
   reviewed and merged like anyone's.
 

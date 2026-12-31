@@ -88,7 +88,7 @@ _SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
-           ("Issue", "issue"), ("Autonomy", "autonomy"))
+           ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -270,31 +270,50 @@ def _check_parts(parts, rows_at, where, split=False):
                       % (where, line, " -> ".join(cycle)))
 
 
-def _cycle(parts):
-    """A dependency cycle among `parts`, as the names along it with the first
-    repeated at the end, or None. Every dependency names a row by now."""
-    deps = {p["repo"]: p["depends"] for p in parts}
-    done, path = set(), []
-
-    def walk(name):
-        if name in path:
-            return path[path.index(name):] + [name]
-        if name in done:
-            return None
-        path.append(name)
-        for dep in deps.get(name, []):
-            found = walk(dep)
-            if found:
-                return found
-        path.pop()
-        done.add(name)
-        return None
-
-    for p in parts:
-        found = walk(p["repo"])
-        if found:
-            return found
+def cycle_in(waits_on, starts):
+    """A cycle reached from `starts`, as the names along it with the first
+    repeated at the end, or None. `waits_on(name)` is what `name` waits on,
+    asked once of each name: the parts of one ticket here, the tickets of a
+    registry in `daw_blockers`."""
+    done = set()
+    for start in starts:
+        path = [] if start in done else [start]
+        left = [iter(waits_on(name)) for name in path]
+        while path:
+            dep = next(left[-1], None)
+            if dep is None:
+                done.add(path.pop())
+                left.pop()
+            elif dep in path:
+                return path[path.index(dep):] + [dep]
+            elif dep not in done:
+                path.append(dep)
+                left.append(iter(waits_on(dep)))
     return None
+
+
+def _cycle(parts):
+    """A dependency cycle among `parts` (`cycle_in`), or None. Every
+    dependency names a row by now."""
+    deps = {p["repo"]: p["depends"] for p in parts}
+    return cycle_in(lambda name: deps.get(name, []), [p["repo"] for p in parts])
+
+
+def blocked_ids(text, where):
+    """The tickets a `Blocked by` field names, in its order (#154). Only its
+    form is judged here: IDs, none twice. Whether each has a record, and
+    whether the links are a cycle, is `daw_blockers`' to say over the whole
+    registry, so a record that names a wrong ticket still loads and
+    `daw unblock` can repair it."""
+    ids = [part.strip() for part in text.split(",")]
+    for n, ticket in enumerate(ids):
+        m = _ID.match(ticket)
+        if not m or int(m.group(2)) == 0:
+            raise Invalid("%s: `Blocked by` is a comma list of ticket IDs, and `%s` is not one"
+                          % (where, ticket))
+        if ticket in ids[:n]:
+            raise Invalid("%s: `Blocked by` names %s twice" % (where, ticket))
+    return ids
 
 
 def render(rec, where="the record"):
@@ -306,6 +325,8 @@ def render(rec, where="the record"):
         header["issue"] = rec["issue"]
     if rec.get("autonomy") is not None:
         header["autonomy"] = rec["autonomy"]
+    if rec.get("blocked-by"):
+        header["blocked-by"] = ", ".join(rec["blocked-by"])
     _check_header(header, where)
     _check_id(header["id"], header["tier"], where)
     why = title_problem(header["title"])
@@ -370,6 +391,8 @@ def parse(text, where="the record"):
         if key in header:
             raise Invalid("%s:%d: `%s` is written twice" % (where, i, f.group(1)))
         header[key] = f.group(2).strip()
+        if key == "blocked-by":
+            blocked_at = i
     _check_header(header, where)
     _check_id(header["id"], header["tier"], "%s:1" % where)
     why = title_problem(header["title"])
@@ -386,6 +409,8 @@ def parse(text, where="the record"):
     four = head == TABLE_HEAD_PARKED
     if i + 1 >= len(lines) or not (_SEP4 if four else _SEP).match(lines[i + 1].strip()):
         raise Invalid("%s:%d: the table's second line is not its separator" % (where, i + 2))
+    if "blocked-by" in header:
+        header["blocked-by"] = blocked_ids(header["blocked-by"], "%s:%d" % (where, blocked_at))
     parts, rows_at = [], []
     for n in range(i + 2, len(lines)):
         line = lines[n].strip()

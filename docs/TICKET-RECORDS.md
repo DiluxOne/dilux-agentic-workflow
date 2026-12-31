@@ -82,7 +82,9 @@ to whoever can read the repository.
 - The header is checked against [`daw/ticket-record.schema.json`](../daw/ticket-record.schema.json);
   `Issue` is there only under `tickets.id-source: issue`. `Autonomy` (`step-by-step` or
   `autopilot`) is there only when the person chose it with `daw new --autonomy` (#112): CLASSIFY
-  takes it as their choice instead of asking again, and a run never writes it.
+  takes it as their choice instead of asking again, and a run never writes it. `Blocked by` is
+  there only while the ticket waits on another one
+  ([below](#a-ticket-that-waits-on-another-154)).
 - The table has one row per repository the ticket touches. **Status** is `pending`, `active`,
   `done` or `dropped: <why>`, the vocabulary of the multirepo index; **Depends on** is `-` or a
   comma list of other rows' repositories. `daw new` writes one row, the current repository's, as
@@ -143,6 +145,60 @@ python3 .daw/scripts/daw.py part FEAT-009 owner/api --status done
   `family_index_pr.py update-row` flow until it closes: `daw part` on it writes nothing and
   names that command.
 
+## A ticket that waits on another (#154)
+
+`Depends on` orders the parts of one ticket. A ticket that waits on **another ticket** says so in one
+place, which `tickets.id-source` decides:
+
+- **`counter`**: the field `- Blocked by: FEAT-001, FEAT-003` of its record.
+
+  ```bash
+  python3 .daw/scripts/daw.py block FEAT-002 --by FEAT-001
+  python3 .daw/scripts/daw.py unblock FEAT-002 --by FEAT-001
+  ```
+
+  `block` of a link that is there writes nothing and exits 0; `unblock` of one that is not exits 2.
+- **`issue`**: the forge's own relation of the ticket's issue, "blocked by" on GitHub, predecessor on
+  Azure DevOps. DAW only reads it: `daw block` writes nothing, exits 2 and prints the forge's command.
+
+The other source is never read nor merged with it. A record that carries the field under `issue` is
+refused until `daw unblock` takes it out.
+
+**One function answers**, `daw_blockers.blocked(root, ticket)`: `clear`, `blocked`, `unknown` or
+`refused`, with every reason and the command that removes each link. Nothing is stored, so each
+question is asked again.
+
+- **A blocker stops blocking** when it is closed and every part of it is merged or `dropped`. The
+  forge is asked about each merge, whatever the part's row says. Closed means, under `issue`, that its
+  issue is closed (a work item in `Closed` or `Done`; any other state counts as open and is named).
+  Under `counter` it is read from origin: no branch of the ticket is left, or its state there is in
+  CLOSEOUT with no owner, or in IDLE by an edge that is not a pause.
+- **`unknown`**: the registry, a clone, origin or the forge could not be read. It never reads as
+  "nothing blocks it".
+- **`refused`**: a blocker with no record, a ticket that waits on itself, a cycle (named), and, under
+  `issue`, a blocking issue of another repository or with no ticket. `daw block` writes none of
+  these, and what is already there keeps the ticket waiting until someone takes it out.
+- **A dropped blocker** (its parts all `dropped`, its issue closed as not planned, its work item
+  `Removed`) keeps blocking, and says so. A person decides whether the work can go on without it, and
+  removes the link.
+
+**What it stops.** Every forward transition asks, whatever the phase it leaves: the exit of CLASSIFY, a
+resume and the closing edge too. A session is warned and goes on, under `autopilot` as well, because a
+person started it. A run is refused with nothing written, and `daw run` does not start
+([HEADLESS.md](HEADLESS.md#daw-run)). A pause, an abandon and a step back ask nothing. A ticket with no
+record, a legacy one say, is never blocked.
+
+**Who writes it.** Both commands refuse inside a run. In a session the agent may write a link with
+`daw block`, and only a person removes one: the hook refuses `daw unblock` in the agent's shell, as it
+does `daw unpark`, by reading the command's text. It does not look for the forge's own command that
+removes a relation.
+
+**Known limits.** Some blockers stay `unknown`: one with a part whose repository has no clone next to
+this one (under `counter`), and an unsplit ticket whose origin names no repository DAW knows, a GitHub
+Enterprise host say. An abandoned ticket whose parts nobody marked `dropped` still blocks. An Azure
+DevOps process with a completed state of its own blocks too, naming that state. A DAW from before this
+version refuses a record that has the field, so a team updates before it uses `daw block`.
+
 ## Where the registry is
 
 - **A standalone repository or a monorepo:** the branch is in the repository itself, on its
@@ -173,8 +229,16 @@ the local tracking refs those fetches update and, for a part with an owner, the 
 still lists the local worktrees of one repository; `daw list` is the view across repositories.)
 
 - **Columns:** ID, title, tier, repository, phase, owner, the part's status, the parked reason
-  (empty until parking exists) and the reason a row is unknown. `--json` prints the same rows as
-  objects, with `owner` as `{who, expires_at}` or null, `orphaned` and `unknown`.
+  (empty until parking exists), what the ticket waits on and the reason a row is unknown. `--json`
+  prints the same rows as objects, with `owner` as `{who, expires_at}` or null, `orphaned`,
+  `blocked`, `blocked_by` and `unknown`.
+- **Blocked by** ([above](#a-ticket-that-waits-on-another-154)): the tickets that still hold this one,
+  a dropped one with the command that removes the link, and what is `unknown` or `refused` with its
+  reason. In `--json`, `blocked` is the answer's state and `blocked_by` a list of `{id, state, reason,
+  remove}`, one per blocker, those that no longer block included; an entry with no `id` is about the
+  links themselves, a cycle say. A ticket whose parts are all recorded `done` or `dropped` is not
+  asked about: its `blocked` is null. A forge that fails is waited for once, and the rest of the
+  listing gives the same reason.
 - **A part's repository** is the current repository when the part names it, else the clone next
   to it, `<parent>/<name>`: never a clone made for the list. A name that is not one path segment
   is refused.
@@ -192,7 +256,8 @@ still lists the local worktrees of one repository; `daw list` is the view across
   matches the owner's whole name, whole email or the email's part before the `@`, ignoring case,
   never a substring. `--mine` matches the owner's email against `git config user.email`, and exits
   2 when there is none. Both read an identity nobody checked: they filter what is shown and grant
-  nothing.
+  nothing. `--blocked` keeps the tickets that wait, those nobody could judge included, and
+  `--blocked-by <ID>` the ones that still wait on that ticket.
 - **`--repos a,b,c`** gives the same view over several standalone repositories, each read from
   its own origin's `daw/tickets`. An entry is a local clone: a path, or a bare name resolved to
   the directory next to the current repository, as a part's repository is. A forge's `owner/repo`
@@ -214,7 +279,8 @@ resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it g
 
 ## Who writes it
 
-`daw new`, `daw split` and `daw part`, and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
+`daw new`, `daw split`, `daw part`, `daw block`, `daw unblock` and the parking commands (the Parked
+column alone), and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
 the shell commands that write the branch directly: a push to it, a checkout, switch or worktree of
 it, a forced move or deletion of it, and `git update-ref` or a fetch into it or into its
 remote-tracking ref, with the ref bare or quoted (`"daw/tickets"`).

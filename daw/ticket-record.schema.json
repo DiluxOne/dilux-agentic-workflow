@@ -34,6 +34,10 @@
     "autonomy": {
       "description": "The autonomy a person chose with `daw new --autonomy` (#112): CLASSIFY takes it as theirs instead of asking again. A run never writes it.",
       "enum": ["step-by-step", "autopilot"]
+    },
+    "blocked-by": {
+      "description": "The tickets this one waits on (#154), under `tickets.id-source: counter`: a comma list of IDs, none twice, written by `daw block` and `daw unblock`. Under `issue` the links are the forge's, and a record that carries the field is refused by daw_blockers.",
+      "type": "string"
     }
   }
 }

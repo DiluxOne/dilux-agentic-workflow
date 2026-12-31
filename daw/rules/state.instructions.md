@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.17.0
+version: 2.18.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -231,6 +231,12 @@ by the person, writes the turn and the seal those gates read; the next run goes 
 **`parked` is written by `daw park` and `daw unpark` alone.** A write of the state that clears,
 sets or changes it is refused, in-phase or not: the answer has to be journaled. A pause keeps it
 (the resume waits for the unpark); only the closeout and an abandon clear it.
+
+**A ticket can wait on another ticket (#154).** `transition.py --write` asks on every forward edge and
+prints each reason with the command that removes the link. In a session the edge goes on: tell the
+user what the ticket waits on. In a run it is refused: end, saying what it waits on. When the user says that one ticket has to wait for another,
+write it with `python3 .daw/scripts/daw.py block <ID> --by <ID>`. **`daw unblock` is a person's command,
+never yours:** the hook refuses it in the agent's shell.
 
 **A claim is an event.** `--claim` appends its own history entry — `from == to`, `action:
 "claim: <gates>"` — so the audit trail records where every gate was (re-)earned, and after a

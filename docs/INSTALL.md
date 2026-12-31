@@ -386,6 +386,10 @@ Boards, through `az`), and the ID is `FEAT-<its number>`. In a family the issue 
 workspace's repository, so every member shares one numbering. Changing the key on an organization that
 already has tickets is not supported.
 
+The key also says where "this ticket waits on that one" is written: in the ticket's record with
+`counter` (`daw block`, `daw unblock`), in the forge's own relation with `issue`
+([TICKET-RECORDS.md](TICKET-RECORDS.md#a-ticket-that-waits-on-another-154)).
+
 Set the registry up once per repository (or once in the workspace, for a family):
 
 ```bash

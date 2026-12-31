@@ -887,3 +887,186 @@ def test_118_c6_every_criterion_runs_on_temporary_repositories_with_a_fake_tool(
     assert 'out["PATH"] = str(fake_tool(self.top)) + os.pathsep' in src
     assert src.count("subprocess.Popen(") == 1 and "env=self.environ(**fake)" in src
     assert "subprocess.run(" not in src
+
+
+# #154: a ticket waits on another. Each rule, with its fault in
+# scripts/mutate.py and the test that fails when the fault is in: when a
+# blocker is closed and merged, the registry and the record, who may write a
+# link, the one source, the forge's relation, what is refused, the verdict's
+# order, what is not known, the run, the list and the moves.
+RULES_154 = {
+    "closed: a blocker still open on origin stops blocking once it merged":
+        "test_c1_blocked_until_the_blocker_is_closed_with_its_parts_merged",
+    "closed: a CLOSEOUT somebody still owns is closed":
+        "test_c1_blocked_until_the_blocker_is_closed_with_its_parts_merged",
+    "closed: a paused blocker is closed":
+        "test_c1_blocked_until_the_blocker_is_closed_with_its_parts_merged",
+    "closed: the first of several branches naming the blocker is read":
+        "test_c1_a_branch_or_a_state_that_cannot_be_read_is_unknown",
+    "closed: a state that cannot be read is an open one":
+        "test_c1_a_branch_or_a_state_that_cannot_be_read_is_unknown",
+    "merged: a closed blocker with nothing merged stops blocking":
+        "test_c1_blocked_until_the_blocker_is_closed_with_its_parts_merged",
+    "merged: a row that says done stands in for the forge":
+        "test_c1_the_forge_decides_whatever_the_rows_say",
+    "merged: one part's merge is enough":
+        "test_c1_every_part_has_to_merge_and_a_dropped_part_does_not_count",
+    "merged: a dropped part has to merge too":
+        "test_c1_every_part_has_to_merge_and_a_dropped_part_does_not_count",
+    "merged: an unsplit ticket's repository is never found on the forge":
+        "test_c1_an_unsplit_ticket_is_asked_in_the_repository_its_clone_comes_from",
+    "registry: one that cannot be fetched holds no links":
+        "test_c1_a_registry_that_cannot_be_fetched_is_unknown",
+    "registry: a repository with no origin that fetched one before has none":
+        "test_c1_a_registry_that_cannot_be_fetched_is_unknown",
+    "record: another write of the record loses its links":
+        "test_c1_the_link_survives_every_other_write_of_the_record",
+    "record: a blocker named twice is taken":
+        "test_c1_the_field_is_a_list_of_ids_none_twice",
+    "record: a blocker may be any text":
+        "test_c1_the_field_is_a_list_of_ids_none_twice",
+    "person: a run writes what its ticket waits on":
+        "test_c1_both_commands_are_a_persons_never_a_runs",
+    "person: the agent's shell unblocks its own ticket":
+        "test_c1_the_agents_shell_cannot_unblock_its_ticket",
+    "person: an import of daw_blockers' unblock slips past the hook":
+        "test_c1_the_agents_shell_cannot_unblock_its_ticket",
+    "source: under issue the record's field is ignored in silence":
+        "test_c2_a_record_that_carries_the_field_is_refused_and_never_merged",
+    "source: under issue the forge's relation is never asked":
+        "test_c2_the_answer_is_the_relation_github_has",
+    "source: under counter the forge's relation is asked":
+        "test_c2_under_counter_the_forges_relation_is_never_read",
+    "source: under issue daw block writes the record":
+        "test_c2_daw_block_writes_nothing_and_names_the_forges_command",
+    "source: daw block reads the settings of the folder it is called from":
+        "test_c2_daw_block_reads_the_settings_from_a_folder_below_the_root",
+    "source: a family's issues are asked in the member":
+        "test_c2_a_familys_issues_are_asked_in_the_workspace",
+    "source: daw list --repos asks an entry's workspace for its issues":
+        "test_154_c5_repos_asks_each_repositorys_own_issues",
+    "forge: an issue of another repository is read as this one's":
+        "test_c2_a_blocking_issue_that_is_no_ticket_here_is_refused_naming_it",
+    "forge: a blocking issue with no ticket is ignored":
+        "test_c2_a_blocking_issue_that_is_no_ticket_here_is_refused_naming_it",
+    "forge: a full page is the whole relation":
+        "test_c2_an_answer_that_is_not_the_whole_relation_is_unknown",
+    "forge: an issue of another shape is left out of the relation":
+        "test_c2_an_answer_that_is_not_the_whole_relation_is_unknown",
+    "forge: an issue closed as not planned is closed work":
+        "test_c2_an_issue_closed_as_not_planned_is_a_dropped_blocker",
+    "forge: Azure DevOps' successor blocks its predecessor":
+        "test_c2_azures_predecessor_blocks_and_its_successor_does_not",
+    "forge: a work item in a state DAW does not know is closed":
+        "test_c2_which_work_item_states_close_a_blocker",
+    "forge: a removed work item is only an open one":
+        "test_c2_which_work_item_states_close_a_blocker",
+    "forge: a work item of another shape has no predecessors":
+        "test_c2_a_work_item_of_another_shape_is_unknown",
+    "refused: a ticket may wait on itself":
+        "test_c3_a_missing_blocker_and_itself_are_not_written",
+    "refused: a blocker with no record may be written":
+        "test_c3_a_missing_blocker_and_itself_are_not_written",
+    "refused: a blocker whose record is broken is one with no record":
+        "test_c3_what_is_read_wrong_is_refused_naming_the_tickets_and_unblock_repairs_it",
+    "refused: the walk asks what blocks a ticket whose record is broken":
+        "test_c3_an_open_blocker_whose_record_is_broken_is_refused_naming_it",
+    "refused: a cycle is written":
+        "test_c3_a_cycle_is_not_written_and_is_named",
+    "refused: a cycle in the records is read as a wait":
+        "test_c3_what_is_read_wrong_is_refused_naming_the_tickets_and_unblock_repairs_it",
+    "refused: a link is judged before the race and not after it":
+        "test_c3_two_clones_cannot_write_the_two_halves_of_a_cycle",
+    "refused: a cycle on the forge is read as a wait":
+        "test_c3_a_cycle_on_the_forge_is_named_and_each_issue_is_asked_once",
+    "refused: the walk goes on through closed issues":
+        "test_c3_the_walk_stops_at_a_closed_blocker",
+    "order: a wait hides what is refused":
+        "test_c3_every_reason_is_listed_and_refused_comes_first",
+    "order: what is not known hides a wait":
+        "test_c3_every_reason_is_listed_and_refused_comes_first",
+    "unknown: a relation the forge cannot give is no relation":
+        "test_c4_a_forge_that_does_not_answer_is_unknown_and_an_unattended_start_is_refused",
+    "unknown: a merge the forge cannot confirm is a merge":
+        "test_c4_a_merge_the_forge_cannot_confirm_is_unknown",
+    "unknown: an error nobody expected clears the ticket":
+        "test_c4_an_error_nobody_expected_is_unknown_never_clear",
+    "unknown: a forge that is down is waited for once per question":
+        "test_c4_a_forge_that_failed_once_is_not_waited_for_again",
+    "unknown: where the links are is read again for every ticket":
+        "test_c4_where_the_links_are_is_asked_once_for_a_whole_listing",
+    "unknown: a repository the forge does not find is the forge down":
+        "test_c4_a_forge_that_failed_once_is_not_waited_for_again",
+    "unknown: the forge's words reach the terminal as they came":
+        "test_c4_what_the_forge_says_is_printed_without_its_control_characters",
+    "unknown: the relation is asked in the process's own environment":
+        "test_c4_the_forge_is_asked_in_the_environment_it_is_given",
+    "unknown: the merge is asked in the process's own environment":
+        "test_c4_the_forge_is_asked_in_the_environment_it_is_given",
+    "run: daw run starts a ticket that waits":
+        "test_c6_daw_run_refuses_a_blocked_ticket_before_it_takes_it",
+    "run: daw run starts a ticket nobody could judge":
+        "test_c4_a_merge_the_forge_cannot_confirm_is_unknown",
+    "list: a dropped blocker unblocks in silence":
+        "test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_link",
+    "list: a dropped blocker is shown as any other":
+        "test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_link",
+    "list: a finished ticket is asked about":
+        "test_154_c5_a_dropped_blocker_is_shown_with_the_command_that_removes_the_link",
+    "list: --blocked filters nothing":
+        "test_154_c5_the_filters_keep_what_is_blocked_and_what_waits_on_a_ticket",
+    "list: --blocked-by keeps a ticket whose wait is over":
+        "test_154_c5_a_blocker_that_no_longer_blocks_is_not_a_filters_answer",
+    "list: a cycle is not shown":
+        "test_154_c5_a_ticket_whose_links_cannot_be_read_says_why",
+    "move: a transition does not ask what the ticket waits on":
+        "test_c6_from_any_phase_a_session_is_warned_and_goes_on_and_a_run_is_refused",
+    "move: a run is only warned":
+        "test_c6_from_any_phase_a_session_is_warned_and_goes_on_and_a_run_is_refused",
+    "move: a session is refused":
+        "test_c6_from_any_phase_a_session_is_warned_and_goes_on_and_a_run_is_refused",
+    "move: a session goes on with no warning":
+        "test_c6_from_any_phase_a_session_is_warned_and_goes_on_and_a_run_is_refused",
+    "move: a preview asks the forge":
+        "test_c6_going_back_an_abandon_and_a_preview_ask_nothing",
+    "move: a refused resume leaves the checkout on the ticket's branch":
+        "test_c6_a_refused_resume_puts_the_checkout_back_and_a_warned_one_goes_on",
+}
+TESTS_154 = ("test_ticket_blockers.py", "test_ticket_blockers_forge.py",
+             "test_ticket_blockers_moves.py")
+
+
+def test_154_c7_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    mine = {name[len("#154 "):] for name in listed if name.startswith("#154 ")}
+    assert mine == set(RULES_154), "only in one of the two lists: %s" % (mine ^ set(RULES_154))
+    for rule in ("closed", "merged", "registry", "record", "person", "source", "forge", "refused",
+                 "order", "unknown", "run", "list", "move"):
+        assert any(name.startswith(rule + ":") for name in mine), "%s has no fault" % rule
+    source = "\n".join(_source(name) for name in TESTS_154 + ("test_daw_list.py",))
+    for name, test in RULES_154.items():
+        assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
+
+
+def test_154_c7_every_criterion_runs_on_local_repositories_with_a_fake_forge():
+    text = {name: _source(name) for name in TESTS_154 + ("test_daw_list.py", "blockers_kit.py")}
+    for n in range(1, 7):
+        assert any(re.search(r"\ndef test_(154_)?c%d_" % n, src) for src in text.values()), \
+            "no test for C%d" % n
+    for name, src in text.items():
+        # No test starts a forge's CLI or an agent tool itself: `gh` and `az`
+        # are the fakes `FakeCLI` puts first on PATH, and `daw run` starts the
+        # fake tool.
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""",
+                             src), "%s starts a real tool" % name
+        assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC")), src), name
+    for name in TESTS_154:
+        assert "from fakecli import FakeCLI" in text[name], name
+        assert "tmp_path" in text[name], name
+    # Every origin is a bare repository beside the clone.
+    assert '"init", "-q", "--bare"' in text["blockers_kit.py"]
+    assert "http" not in text["blockers_kit.py"], "an origin of a test is not on this disk"
+    moves = text["test_ticket_blockers_moves.py"]
+    assert "PATH=str(stub.parent) + os.pathsep" in moves and "fake_tool.py" in moves
