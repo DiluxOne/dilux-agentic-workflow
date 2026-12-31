@@ -288,12 +288,15 @@ def shard_job_limit():
     return limits.pop()
 
 
+# The target is held by measured time, here and below: a test file nobody has
+# measured yet weighs a guess, which the plan names and never refuses (#246).
 def test_every_planned_shard_fits_two_thirds_of_its_limit():
     ss = load_shards()
     table = ss.units()
     limit = shard_job_limit()
-    n = ss.plan(table)
-    for i, load in enumerate(ss.loads(table, n), 1):
+    weights = ss.unit_weights(table, guesses=False)
+    n = ss.plan(table, weights)
+    for i, load in enumerate(ss.loads(table, n, weights), 1):
         minutes = ss.estimate(load)
         assert minutes < limit * 2 / 3, (
             "shard %d/%d: %d checks, about %.1f minutes with its preflight, against a %d-minute "
@@ -304,8 +307,9 @@ def test_every_planned_shard_fits_two_thirds_of_its_limit():
 def test_the_plan_is_the_fewest_shards_that_fit():
     ss = load_shards()
     table = ss.units()
-    n = ss.plan(table)
-    assert n == 1 or ss.estimate(max(ss.loads(table, n - 1))) > ss.SHARD_TARGET_MINUTES, (
+    weights = ss.unit_weights(table, guesses=False)
+    n = ss.plan(table, weights)
+    assert n == 1 or ss.estimate(max(ss.loads(table, n - 1, weights))) > ss.SHARD_TARGET_MINUTES, (
         "a plan one shard shorter already fits: the plan is not asked of the suite")
 
 
@@ -313,14 +317,15 @@ def test_checks_added_grow_the_number_of_shards_not_their_time():
     ss = load_shards()
     table = ss.units()
     limit = shard_job_limit()
-    last = ss.plan(table)
+    first = last = ss.plan(table, ss.unit_weights(table, guesses=False))
     for extra in (100, 400, 1600, 6400):
         grown = table + [("added-%d" % k, 20) for k in range(extra // 20)]
-        m = ss.plan(grown)
+        weights = ss.unit_weights(grown, guesses=False)
+        m = ss.plan(grown, weights)
         assert m >= last, "%d checks more and fewer shards: %d, then %d" % (extra, last, m)
-        assert max(ss.estimate(x) for x in ss.loads(grown, m)) <= ss.SHARD_TARGET_MINUTES < limit * 2 / 3
+        assert max(ss.estimate(x) for x in ss.loads(grown, m, weights)) <= ss.SHARD_TARGET_MINUTES < limit * 2 / 3
         last = m
-    assert last > ss.plan(table), "6400 checks more and the same shards: the time grew instead"
+    assert last > first, "6400 checks more and the same shards: the time grew instead"
 
 
 # ── C4: the required checks keep their names and follow the suite ───────────
@@ -455,7 +460,7 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     assert ss.JOB_LIMIT_MINUTES == limit == 15
     assert limit * ss.WARN_FRACTION == 10
     table = ss.units()
-    weights = ss.unit_weights(table)
+    weights = ss.unit_weights(table, guesses=False)
     n = ss.plan(table, weights)
     worst = max(ss.estimate(x) for x in ss.loads(table, n, weights))
     assert worst <= ss.SHARD_TARGET_MINUTES < 10, worst

@@ -1,0 +1,3 @@
+# #246: a test file with no measured cost never refuses the suite's plan. One fault: the refusal
+# by a guess, put back (tests/test_suite_parts.py).
+mutations +1

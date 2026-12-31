@@ -1,0 +1,2 @@
+# What catches the fault #246 adds.
+a guess for a test file nobody has measured refuses the suite's plan again	test	tests/test_suite_parts.py::test_246_files_with_no_measured_cost_do_not_stop_the_plan_and_are_named
