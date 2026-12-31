@@ -140,7 +140,9 @@ changes after it. With `tests.coverage` naming the report that command writes (L
 Cobertura), `daw test green` also measures coverage: VERIFY (F-VER-08) holds the lines the change
 adds or changes to a floor (90% by default) and the total to the merge base's, and refuses a report
 of files that changed since. Without it, coverage is the model's report, and the verdict says it
-was not measured. The counts are still the model's report: the `tests` receipt says
+was not measured. `tests.levels` declares the project's `unit`, `integration` and `e2e` tests, and
+an organization asks for a level that its repositories can not drop
+([`docs/INSTALL.md`](docs/INSTALL.md#test-levels-testslevels)); nothing judges a level yet. The counts are still the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
 identified, three coverage numbers against a floor quoted from your project, every skip explained.
 The `sast` receipt says the report judged every catalogued category, located what it found, and did

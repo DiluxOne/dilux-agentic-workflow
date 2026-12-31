@@ -331,6 +331,7 @@ And every key says how a lower level may move what a higher one set (`x-daw-merg
 | `superset` | only add items to a list | the checks that must pass, `[lint]`, may become `[lint, test]` but never lose `lint` |
 | `allowed-in` | pick one of a list the organization declares beside it, which a repository may at most narrow | a role's model size must be one of the organization's `[small, medium]` |
 | `stricter-enum` | move an ordered value only towards its strict end | a review level `normal` may become `strict`, not `loose` |
+| `unasked` | write a reason that stands alone, unless a higher level's `asks` asks for it | the organization asks for `e2e` tests of `src/web/**`; a repository may not say `none` |
 | `fixed` | nothing: only the organization sets it | a policy no repository may override |
 | `own` | set its own value, which wins | a repository's test command, a person's model names |
 
@@ -550,6 +551,50 @@ base's, with both numbers; a floor lowered against the merge base's config; and,
 measured**, a report that is missing, malformed, older than the run, or of files that changed
 since. Cobertura carries no function figure, so functions are not measured with it. Without
 `tests.coverage`, VERIFY says the coverage is the model's report, not measured.
+
+### Test levels: `tests.levels`
+
+Also beside `tests.local`, `tests.levels` says which levels of tests the project has: `unit`,
+`integration` and `e2e`. Each is either set up or, alone, not needed and why:
+
+```yaml
+version: 2
+tests:
+  levels:
+    unit:
+      paths: ["tests/unit/**"]           # this level's test files
+      command: "python3 -m pytest"       # how it runs, as in tests.local
+      select: "{tests}"
+    integration:
+      none: "it talks to nothing else"   # why it needs none: no other key beside it, never empty
+    e2e:
+      asks: ["src/web/**"]               # the files whose change asks for a test of this level
+      ticket: "FEAT-012"                 # asks and no paths: not set up yet, and what sets it up
+      blocks: true                       # false when unset
+```
+
+All are set at the `organization` and `repository` levels. An organization asks for a level with
+`asks`, and a repository can not drop it: it may add globs to `asks` and never take one out
+(`superset`), it may move `blocks` only towards `true` (`stricter-enum`), and it may not write
+`none` over a level whose `asks` is not empty (`unasked`). A repository that does not name the
+level drops nothing: what is asked stays in force. The rest are `own`. Where nobody asks for a
+level, the lower file decides its form: its `none` takes out what the higher file set for that
+level, and a level it sets up takes out the higher file's `none`.
+
+The `paths` of every level count as test files beside `tests.local.paths`: the pre hook lets an
+e2e file be written before the block's red receipt, `daw test red|green` finds a block's tests
+there, and one that changes after the green run does not make its receipt stale.
+
+`/daw-init` proposes a level for each folder it finds: `tests/<level>/` or `test/<level>/`, and
+`e2e/` for `e2e`, with the command it proposes for `tests.local`, or `npx playwright test` for
+`e2e` when there is a `playwright.config.*`. It proposes no `asks` and no `none`, which are yours
+to say, and writes the rest when you confirm (`daw_init.py --levels yes`, with `--tests yes` in the
+same run to write both).
+
+**What DAW does not do yet.** A level is declared and imposed, and not judged: nothing refuses a
+spec with no test of a level that is asked for, whatever `blocks` says, and no level's `command` is
+run. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
+needs another runner.
 
 ## A required pull request check: `daw verify`
 
