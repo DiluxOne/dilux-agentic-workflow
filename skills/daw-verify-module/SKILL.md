@@ -18,7 +18,7 @@ spec. A blocking gate.
   `gates.spec` is true).
 - The implemented code.
 - The tests, and their results.
-- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-08, W-VER-01 to
+- `.daw/rules/validation-rules.instructions.md` §5 for the rules (F-VER-01 to F-VER-10, W-VER-01 to
   W-VER-03) — the single source of truth.
 - The `tier` from `daw/tickets/<ID>/state.json`.
 
@@ -60,6 +60,16 @@ spec. A blocking gate.
    - No dead code or unused imports (W-VER-01).
    - No fragile tests: order dependencies, global state, hardcoded timestamps/IDs (W-VER-03).
 
+6. **Verify that no test was lost** (F-VER-10, with `tests.levels` set in `.daw/config.yml`):
+   - The script compares the test files with the merge base and refuses, as `file::name`, each test
+     removed or newly skipped that no criterion of the ticket names and asks to remove or to skip.
+     A renamed test is a removed one. Put the test back, or go back to DEFINE, where the user
+     approves a criterion that says so; do not write one yourself to pass.
+   - Read the passing row too: it names the criterion that excused a test. Check that it asks for
+     that, and does not only mention it.
+   - F-VER-09 is a warning: without `tests.levels`, that the levels were not checked; with it, that
+     a run of each level is not proven yet.
+
 ### For FIX
 
 The fix-plan is the contract. Run the validator with `--tier FIX`: it reads the plan the way the
@@ -82,6 +92,8 @@ plan never had.
 4. **Verify no regressions were introduced:**
    - The full test suite passes, with the coverage numbers (F-VER-03) and a sad path (F-VER-04).
    - Lint passes (F-VER-05).
+   - No test was lost (F-VER-10), as for FEATURE. With no PRD, the criterion that may ask for it is
+     a numbered step of the fix-plan.
 
 ### Then, for every tier: write the verdict and validate that it is complete
 
@@ -106,7 +118,8 @@ not start (`skipped`), it reports the tests as not proven, and refuses under
 coverage numbers are stated and clear the minimum, and lint and the sad paths have an answer instead
 of a silence. Those numbers remain your report of what you ran, except coverage when
 `tests.coverage` is set: F-VER-08 then reads the report the green run's command wrote, and F-VER-03
-uses its numbers instead of yours. Say that plainly to the
+uses its numbers instead of yours. F-VER-10 reads the test files themselves, against the merge
+base, and never your report. Say that plainly to the
 user rather than letting the receipt imply more.
 
 **Every ❌ from the script is a mandatory loop** — but the loop is on the *report*, not the code:
@@ -193,8 +206,9 @@ Result: PASSED
 
 Every AC by its **identifier** (`AC-01`, not "the first criterion"), every block by its **number**,
 every test the spec promised by **name**, the three coverage numbers, and the floor quoted from the
-project. Those are what F-VER-01 to F-VER-08 look for, one rule each, except F-VER-07 and F-VER-08,
-which read no report: they read the receipts `daw test green <block>` wrote.
+project. Those are what F-VER-01 to F-VER-10 look for, one rule each, except four that read no
+report: F-VER-07 and F-VER-08 read the receipts `daw test green <block>` wrote, F-VER-09 the
+project's `tests.levels`, and F-VER-10 the test files against the merge base.
 
 For a FIX, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
 step by its number as `Step N`, each test by its `test_x` name or, when the plan only describes it,

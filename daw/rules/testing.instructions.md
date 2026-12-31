@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.3.0
+version: 1.4.0
 ---
 
 # Testing Conventions
@@ -133,6 +133,7 @@ describe('<module>/<function>')
 | Tests do not depend on each other | Each test can run alone, in any order |
 | Do not test third-party code | Test your own integration with it |
 | Every fix needs a regression test | The test must reproduce the bug BEFORE the fix |
+| Never remove or skip a test to go on | With `tests.levels` set, VERIFY's F-VER-10 refuses it by name, unless a criterion of the ticket asks for it; a test you rename is one removed |
 
 ## Test Traceability
 
