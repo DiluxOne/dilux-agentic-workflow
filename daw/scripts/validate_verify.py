@@ -7,6 +7,9 @@ left when it ran the project's declared command (`tests.local`, #114): every
 block has one, and no production file changed after it. F-VER-08 (#155) reads
 the coverage receipt the same run wrote from the project's own coverage report
 (`tests.coverage`), and F-VER-03 then judges those numbers, not the report's.
+F-VER-09 and F-VER-10 (#252) read no run and no report: whether the project
+declares its test levels (`tests.levels`) and, when it does, whether a test of
+its test files was removed or newly skipped since the merge base.
 Without `tests.local`,
 or with a run that could not start, the tests are "not proven" (a refusal under
 `tests.local.required: true`). Everything else verifies that **the verdict was
@@ -532,8 +535,8 @@ def main():
     except Exception as exc:                                  # noqa: BLE001
         fail("F-VER-08", "the coverage could not be judged (%s)" % ask.told(exc))
 
-    # F-VER-10 (#252): the tests that were there at the merge base and are gone,
-    # or skipped, now.
+    # F-VER-09 and F-VER-10 (#252): the levels of `tests.levels`, and the tests
+    # that were there at the merge base and are gone, or skipped, now.
     try:
         import daw_levels  # same directory
         _root = daw_receipt.repo_root(args.report)
@@ -542,12 +545,12 @@ def main():
         for rule, level, msg in daw_levels.verify_findings(_root, _tk, spec_text):
             {"fail": fail, "warn": warn, "pass": ok}[level](rule, msg)
     except Exception as exc:                                  # noqa: BLE001
-        fail("F-VER-10", "the test levels, and the tests removed or skipped, could not be judged "
+        fail("F-VER-09", "the test levels, and the tests removed or skipped, could not be judged "
                          "(%s)" % ask.told(exc))
 
-    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`), and F-VER-10 on")
-    rows.append("      the test files against the merge base; the other numbers are the report's. What")
-    rows.append("      else is checked is that the verdict is COMPLETE.")
+    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`), and F-VER-10,")
+    rows.append("      with `tests.levels` set, on the test files against the merge base; the other")
+    rows.append("      numbers are the report's. What else is checked is that the verdict is COMPLETE.")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     out = [f"/daw-verify-module {args.report} — {result}", "─" * 64]

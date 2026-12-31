@@ -871,6 +871,56 @@ def test_c3_the_paths_are_every_test_path_and_with_none_it_is_said(project):
     assert "was not checked" in rows[0]
 
 
+# ── With no `tests.levels` it works as before, and the verdict says so (C6) ──
+
+@pytest.mark.parametrize("config", [None, "version: 2\ntests:\n  local:\n    paths: [\"tests/**\"]\n"])
+def test_c6_with_no_levels_the_verdict_says_they_were_not_checked(project, config):
+    if config is None:
+        (project / ".daw" / "config.yml").unlink()
+    else:
+        write(project, config)
+    lose(project, "removed")
+    (project / "tests" / "test_other.py").unlink()
+    code, runs, lost = verdict(project)
+    assert code == 0 and lost == [], lost
+    assert len(runs) == 1 and runs[0].startswith("⚠️"), runs
+    assert "not checked" in runs[0] and "`tests.levels` is not set" in runs[0], runs
+
+
+def test_c6_with_no_levels_the_receipt_is_the_one_a_ticket_with_them_gets(project):
+    receipts = []
+    for config in (LEVELS, "version: 2\n"):
+        write(project, config)
+        assert verdict(project)[0] == 0
+        found = sorted(project.rglob("verify-validated-*"))
+        receipts.append([(p.name, p.read_bytes()) for p in found])
+        for p in found:
+            p.unlink()
+    assert receipts[0] and [n for n, _ in receipts[0]] == [n for n, _ in receipts[1]], receipts
+
+
+def test_c6_with_no_levels_nothing_more_is_asked_of_git(project, monkeypatch):
+    import ask
+    import daw_levels
+    write(project, "version: 2\n")
+    monkeypatch.setattr(ask, "git", lambda *a, **_: pytest.fail("git was asked %r" % (a,)))
+    (rule, level, said), = daw_levels.verify_findings(str(project), "FEAT-001", SPEC)
+    assert (rule, level) == ("F-VER-09", "warn") and "not checked" in said
+
+
+def test_with_levels_the_verdict_says_their_runs_are_not_proven_yet(project):
+    code, runs, _ = verdict(project)
+    assert code == 0 and len(runs) == 1 and runs[0].startswith("⚠️"), runs
+    assert "`unit`, `e2e`" in runs[0] and "not proven" in runs[0], runs
+
+
+def test_levels_nobody_can_read_are_refused(project):
+    write(project, LEVELS.replace("unit:", "smoke:"))
+    code, runs, lost = verdict(project)
+    assert code == 2 and lost == [], lost
+    assert len(runs) == 1 and runs[0].startswith("❌") and "tests.levels.smoke" in runs[0], runs
+
+
 # ── What each language's tests and skips look like ───────────────────────────
 
 LANGUAGES = {

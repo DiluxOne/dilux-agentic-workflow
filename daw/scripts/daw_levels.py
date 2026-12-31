@@ -12,9 +12,11 @@ with every key there. Who may set what, that `none` stands alone, and that a
 repository drops nothing its organization asks for, are the config reader's
 rules (`daw_config`), so an invalid level is refused before it gets here.
 
-`verify_findings` is what VERIFY asks (#252): F-VER-10 refuses a test that was
-there at the merge base and is removed or newly skipped now, by name, unless a
-criterion of the ticket asks for it.
+`verify_findings` is what VERIFY asks (#252). F-VER-09 says that the levels
+were not checked, when none is declared, or that a run of each one is not
+proven yet. F-VER-10, with levels declared, refuses a test that was there at
+the merge base and is removed or newly skipped now, by name, unless a criterion
+of the ticket asks for it.
 
 It only reads: it runs no level's command and writes nothing.
 """
@@ -62,12 +64,12 @@ def _level(given):
             "blocks": given.get("blocks") is True, "none": text("none")}
 
 
-# ── VERIFY: F-VER-10 ─────────────────────────────────────────────────────────
+# ── VERIFY: F-VER-09 and F-VER-10 ────────────────────────────────────────────
 #
 # `daw_tests` imports this module, and `daw_coverage` and `validate_verify`
 # import `daw_tests`: what is needed of them is imported where it is used.
 
-LOST = "F-VER-10"
+RUNS, LOST = "F-VER-09", "F-VER-10"
 NAMED = 20              # tests a row names before it says how many more
 REMOVED, SKIPPED = "removed", "newly skipped"
 # The word that asks for it, in a criterion that names the test. English and
@@ -89,10 +91,18 @@ def verify_findings(root, ticket, text):
     `[(rule, level, message)]`, level `fail`, `warn` or `pass`. `text` is the
     ticket's Spec or fix-plan. Reads files and asks git; runs nothing."""
     root = os.path.abspath(root)
-    levels = settings(root)
+    try:
+        levels = settings(root)
+    except daw_config.Invalid as why:
+        return [(RUNS, "fail", "%s cannot be read (%s), so the test levels cannot be judged"
+                 % (daw_config.CONFIG, why))]
     if levels is None:
-        return []
-    return [(LOST, level, said) for level, said in _lost_tests(root, ticket, text, levels)]
+        return [(RUNS, "warn", "the test levels were not checked: `tests.levels` is not set, so "
+                               "neither was whether this change removes or skips a test")]
+    runs = [(RUNS, "warn", "the levels of `tests.levels` (%s) are declared, and a run of each one "
+                           "is not proven yet: `daw test` runs every test with "
+                           "`tests.local.command`" % _few(list(levels)))]
+    return runs + [(LOST, level, said) for level, said in _lost_tests(root, ticket, text, levels)]
 
 
 def _lost_tests(root, ticket, text, levels):
