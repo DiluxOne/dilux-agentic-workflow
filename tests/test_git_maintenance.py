@@ -9,11 +9,18 @@ read git's own trace of the commands it ran.
 """
 import os
 import subprocess
+import sys
 
 import pytest
 
 import conftest
 import live
+
+SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "daw", "scripts")
+sys.path.insert(0, SCRIPTS)
+from test_ticket_push import (BRANCH, clone, env, make_origin,  # noqa: E402,F401
+                              open_ticket)
 
 OFF = {"maintenance.auto": "false", "gc.auto": "0"}
 # What a control turns on again, to show that the trace would say so. It ends
@@ -129,3 +136,26 @@ def test_c2_another_global_configuration_turns_nothing_on(file, tmp_path, monkey
     assert {"commit", "push", "receive-pack"} <= trace()
     assert not trace() & CLEANING
     assert settings(tmp_path) == settings(repo) == settings(origin) == OFF
+
+
+# ── C3: a script of DAW, a process of its own that runs git ─────────────────
+
+def test_c3_a_script_that_commits_and_pushes_starts_no_maintenance(tmp_path, env, trace):
+    """`transition.py`: it commits the ticket's folder and pushes it."""
+    origin = make_origin(tmp_path)
+    repo = clone(tmp_path, origin, "a")
+    before = git(origin, "for-each-ref", "refs/heads/" + BRANCH)
+    open_ticket(repo)
+    assert not before and git(origin, "for-each-ref", "refs/heads/" + BRANCH)
+    assert "receive-pack" in trace() and not trace() & CLEANING
+    assert settings(repo) == settings(origin) == OFF
+
+
+def test_c3_a_script_that_drops_every_variable_of_git_finds_both_keys_off(tmp_path):
+    """`check_facts.py` runs git with none of the test's variables."""
+    import check_facts
+    git(tmp_path, "init", "-q", "repo")
+    assert not any(name in check_facts.git_env() for name in conftest.SHARED)
+    for key, value in OFF.items():
+        got = check_facts.git(str(tmp_path / "repo"), ["config", "--get", key])
+        assert got.decode().strip() == value
