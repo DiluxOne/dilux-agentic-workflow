@@ -8,6 +8,7 @@ deterministically, and is what the tests call — the same split as
     daw_init.py --repo . [--force]
     daw_init.py --repo . --family alone|family [--workspace <slug>] [--owners <@team>] [--force]
     daw_init.py --repo . --tests yes
+    daw_init.py --repo . [--tests yes] --levels yes
     daw_init.py --repo . --registry
 
 Every run also proposes `tests.local`, the command DAW runs the project's
@@ -26,6 +27,14 @@ command and proposes `coverage.xml` in Cobertura; a coverage provider in
 proposes `coverage/lcov.info` in LCOV, with `--coverage` and the lcov reporter
 added for vitest and jest. Floor 90. Nothing for a tool it does not recognise
 (Go's cover profile is neither format), and it never installs anything.
+
+And `tests.levels` (#250), from the folders that are there: `tests/<level>/` or
+`test/<level>/` for `unit`, `integration` and `e2e`, and `e2e/` for `e2e`, with
+the command of the `tests.local` proposal, or Playwright's for an `e2e` beside a
+`playwright.config.*`. It proposes no `asks` and no `none`: which files ask for
+a level, and why one is not needed, are the person's to say. `--levels yes`
+writes it, under the `tests:` the file has or as a new one; with `--tests yes`
+in the same run, both, tests first.
 
 `--registry` creates the ticket registry (#106), the branch `daw/tickets` on
 the registry's remote (this repository's origin, or the workspace's in a
@@ -65,6 +74,7 @@ Exit: 0 = written · 1 = refused (nothing written) · 2 = what was written does
 not validate.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -73,6 +83,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_config  # noqa: E402 — same directory, resolved above
+import daw_levels  # noqa: E402
 
 HEADER = ("# DAW's settings for this project, validated against daw/config.schema.json.\n"
           "# Written by /daw-init; edit it between tickets, never during one.\n")
@@ -274,9 +285,9 @@ def render_tests(local, coverage=None):
     return text
 
 
-def write_tests(repo, local, coverage=None):
-    """Add `tests.local` (and `tests.coverage`, when given) to `.daw/config.yml`
-    and read it back. Returns its path."""
+def _settings_file(repo):
+    """`(path, text)` of `.daw/config.yml`, the text None when there is no
+    file. Refused while a ticket is running, and through a symlink."""
     phase = _phase(repo)
     if phase != "IDLE":
         raise Refused("the pipeline is in %s, not IDLE: a ticket's settings do not change "
@@ -288,19 +299,29 @@ def write_tests(repo, local, coverage=None):
             raise Refused("%s is a symlink; the settings are written in the repository itself"
                           % os.path.relpath(p, repo))
     try:
-        with open(path, encoding="utf-8") as fh:
-            old = fh.read()
+        with open(path, encoding="utf-8", newline="") as fh:
+            return path, fh.read()
     except FileNotFoundError:
-        old = None
+        return path, None
+
+
+def _added(old, block):
+    """`old` (None: no file yet) as a `version: 2` file with `block` at its end."""
     if old is None:
-        text = HEADER + "version: 2\n" + render_tests(local, coverage)
-    else:
-        if re.search(r"^tests\s*:", old, re.MULTILINE):
-            raise Refused("%s already sets `tests`; edit it there" % daw_config.CONFIG)
-        text = re.sub(r"^version:\s*1\s*$", "version: 2", old, count=1, flags=re.MULTILINE)
-        text = text.rstrip("\n") + "\n" + render_tests(local, coverage)
-    os.makedirs(folder, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+        return HEADER + "version: 2\n" + block
+    return _version_2(old).rstrip("\r\n") + "\n" + block
+
+
+def _version_2(text):
+    """`text` saying `version: 2`, which nests, where it said 1."""
+    return re.sub(r"^(version\s*:\s*)1(?=\s|$)", r"\g<1>2", text, count=1, flags=re.MULTILINE)
+
+
+def _replace_settings(repo, path, old, text):
+    """Write `text` to `path` and read it back; `old`, the bytes it had, goes
+    back when it does not validate."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
     try:
         daw_config.load(repo)
@@ -308,10 +329,34 @@ def write_tests(repo, local, coverage=None):
         if old is None:
             os.remove(path)
         else:
-            with open(path, "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8", newline="") as fh:
                 fh.write(old)
         raise
+
+
+def write_tests(repo, local, coverage=None):
+    """Add `tests.local` (and `tests.coverage`, when given) to `.daw/config.yml`
+    and read it back. Returns its path."""
+    path, old = _settings_file(repo)
+    if old is not None and re.search(r"^tests\s*:", old, re.MULTILINE):
+        raise Refused("%s already sets `tests`; edit it there" % daw_config.CONFIG)
+    _replace_settings(repo, path, old, _added(old, render_tests(local, coverage)))
     return path
+
+
+def _said(write, key):
+    """Run `write`, which adds `key` to the settings. 0, or the exit code of
+    its refusal, said on stderr."""
+    try:
+        write()
+    except (Refused, OSError) as why:
+        print("daw_init: nothing written: %s" % why, file=sys.stderr)
+        return 1
+    except daw_config.Invalid as why:
+        print("daw_init: %s left as it was: with `%s` it does not validate: %s"
+              % (daw_config.CONFIG, key, why), file=sys.stderr)
+        return 2
+    return 0
 
 
 def tests_main(repo):
@@ -322,15 +367,9 @@ def tests_main(repo):
               "`tests.local` in %s by hand." % daw_config.CONFIG, file=sys.stderr)
         return 1
     local, coverage, _ = propose_coverage(repo, local)
-    try:
-        write_tests(repo, local, coverage)
-    except (Refused, OSError) as why:
-        print("daw_init: nothing written: %s" % why, file=sys.stderr)
-        return 1
-    except daw_config.Invalid as why:
-        print("daw_init: %s left as it was: with `tests` it does not validate: %s"
-              % (daw_config.CONFIG, why), file=sys.stderr)
-        return 2
+    code = _said(lambda: write_tests(repo, local, coverage), "tests")
+    if code:
+        return code
     print("Wrote `tests.local` to %s: DAW runs `%s` (`daw test red|green <block>`)."
           % (daw_config.CONFIG, local["command"]))
     if coverage:
@@ -361,6 +400,118 @@ def print_tests_proposal(repo):
               "@vitest/coverage-*, jest's collectCoverage, c8, nyc), so coverage stays the "
               "model's report, not measured. Set `tests.coverage` by hand to measure it.")
     print("Confirm it with `daw_init.py --repo . --tests yes`, or set `tests.local` by hand.")
+
+
+# ── the test levels (#250) ───────────────────────────────────────────────────
+
+# Playwright's `--grep` runs the tests whose title matches, `|` between names.
+PLAYWRIGHT = {"command": "npx playwright test", "select": "--grep={tests}"}
+
+
+def _level_folders(level):
+    return ["tests/" + level, "test/" + level] + (["e2e"] if level == "e2e" else [])
+
+
+def propose_levels(repo):
+    """`tests.levels` read from the folders that are there, `{level: {paths,
+    command, select}}`, empty when none is. The command is the one proposed for
+    `tests.local`, without the coverage flags, which are the whole suite's; a
+    level has none when no runner is recognised."""
+    local = propose_tests(repo)[0]
+    runs = {k: local[k] for k in ("command", "select")} if local else {}
+    playwright = glob.glob(os.path.join(glob.escape(repo), "playwright.config.*"))
+    levels = {}
+    for level in daw_levels.LEVELS:
+        here = [f for f in _level_folders(level)
+                if os.path.isdir(os.path.join(repo, *f.split("/")))]
+        if here:
+            levels[level] = dict(PLAYWRIGHT if level == "e2e" and playwright else runs,
+                                 paths=[f + "/**" for f in here])
+    return levels
+
+
+def render_levels(levels, indent="  "):
+    """`levels:` and what it holds, to go under `tests:` at `indent`."""
+    out = [indent + "levels:"]
+    for level, given in levels.items():
+        out.append("%s  %s:" % (indent, level))
+        for key in ("command", "select"):
+            if key in given:
+                out.append("%s    %s: %s" % (indent, key, json.dumps(given[key])))
+        out.append("%s    paths: [%s]" % (indent, ", ".join(json.dumps(p) for p in given["paths"])))
+    return "\n".join(out) + "\n"
+
+
+def _under_tests(text, levels):
+    """`text` with `levels` after the last line of its `tests:` block, at the
+    indentation the block has. The block is there and holds something: the
+    config's reader read it."""
+    lines = text.splitlines(True)
+    start = next(i for i, line in enumerate(lines) if re.match(r"tests\s*:", line))
+    indent, last = None, start
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if not line.strip():
+            continue
+        if not line.startswith(" "):
+            if line.startswith("#"):
+                continue
+            break
+        last = i
+        if indent is None and not line.strip().startswith("#"):
+            indent = line[:len(line) - len(line.lstrip())]
+    if not lines[last].endswith("\n"):
+        lines[last] += "\n"
+    return "".join(lines[:last + 1]) + render_levels(levels, indent) + "".join(lines[last + 1:])
+
+
+def write_levels(repo, levels):
+    """Add `tests.levels` to `.daw/config.yml` and read it back. Returns its path."""
+    path, old = _settings_file(repo)
+    tests = daw_config.read_text(old, daw_config.CONFIG).get("tests") if old is not None else None
+    if tests and "levels" in tests:
+        raise Refused("%s already sets `tests.levels`; edit it there" % daw_config.CONFIG)
+    text = (_under_tests(old, levels) if tests
+            else _added(old, "tests:\n" + render_levels(levels)))
+    _replace_settings(repo, path, old, text)
+    return path
+
+
+NO_LEVELS = ("no tests/<level>/ or test/<level>/ folder for unit, integration or e2e, and no "
+             "e2e/. Set `tests.levels` in %s by hand to declare one" % daw_config.CONFIG)
+
+
+def levels_main(repo):
+    levels = propose_levels(repo)
+    if not levels:
+        print("daw_init: nothing written: no test level to propose: %s." % NO_LEVELS,
+              file=sys.stderr)
+        return 1
+    code = _said(lambda: write_levels(repo, levels), "tests.levels")
+    if code:
+        return code
+    print("Wrote `tests.levels` to %s: %s. Their files count as test files once "
+          "`tests.local.command` is set." % (daw_config.CONFIG, ", ".join(levels)))
+    return 0
+
+
+def print_levels_proposal(repo):
+    levels = propose_levels(repo)
+    print("")
+    if not levels:
+        print("No test level proposed: %s." % NO_LEVELS)
+        return
+    print("Proposed, from the folders that are here, the levels of the tests (not written):")
+    print("")
+    print("    tests:")
+    for line in render_levels(levels).splitlines():
+        print("    " + line)
+    print("")
+    print("It proposes no `asks` and no `none`, which are yours to say: `asks: [\"src/web/**\"]` "
+          "under a level is the files whose change asks for a test of it, and `none: \"<why>\"`, "
+          "alone under a level, is why this project needs none.")
+    print("Confirm it with `daw_init.py --repo . --levels yes` (add `--tests yes` to write both), "
+          "or set `tests.levels` by hand.")
 
 
 # ── the family question (#100) ───────────────────────────────────────────────
@@ -527,12 +678,16 @@ def main():
                     help="with --family family: who owns the workspace's .daw/config.yml")
     ap.add_argument("--tests", choices=("yes",),
                     help="write the proposed `tests.local` to .daw/config.yml (once confirmed)")
+    ap.add_argument("--levels", choices=("yes",),
+                    help="write the proposed `tests.levels` to .daw/config.yml (once confirmed); "
+                         "with --tests yes, after it")
     ap.add_argument("--force", action="store_true",
                     help="replace an existing .daw/config.yml, or `## Repo family` section")
     args = ap.parse_args()
     repo = os.path.abspath(args.repo)
-    if args.tests:
-        return tests_main(repo)
+    if args.tests or args.levels:
+        code = tests_main(repo) if args.tests else 0
+        return code or (levels_main(repo) if args.levels else 0)
     if args.registry:
         return registry_main(repo)
     if args.family:
@@ -561,6 +716,7 @@ def main():
     else:
         print("openspec/ is already here: left as it is.")
     print_tests_proposal(repo)
+    print_levels_proposal(repo)
     return 0
 
 

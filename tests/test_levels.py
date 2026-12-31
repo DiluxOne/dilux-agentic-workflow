@@ -320,3 +320,146 @@ def test_the_hook_and_red_take_an_e2e_file_for_a_test(repo, monkeypatch):
     (repo / "e2e").mkdir()
     (repo / "e2e" / "login.spec.js").write_text("test('logs in', () => {})\n")
     assert daw_tests.missing_tests(root, block, daw_tests.settings(root)["paths"]) == []
+
+
+# ── /daw-init proposes the levels, and writes them only when confirmed ───────
+
+INIT = os.path.join(SCRIPTS, "daw_init.py")
+PLAYWRIGHT = {"paths": ["e2e/**"], "command": "npx playwright test", "select": "--grep={tests}"}
+
+
+def init(repo, *argv):
+    return subprocess.run([sys.executable, INIT, "--repo", str(repo), *argv],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def files(repo, *names):
+    for name in names:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+
+
+def declared(repo):
+    return ((daw_config.load(str(repo)) or {}).get("tests") or {}).get("levels")
+
+
+def test_init_proposes_the_levels_it_finds_and_writes_them_on_yes(repo):
+    files(repo, "pyproject.toml", "tests/unit/test_a.py", "test/integration/test_b.py",
+          "e2e/a.spec.js", "playwright.config.ts")
+    r = init(repo)
+    assert r.returncode == 0, r.stderr
+    assert "--levels yes" in r.stdout and "npx playwright test" in r.stdout
+    assert "`asks`" in r.stdout and "`none`" in r.stdout, "it does not say what it leaves out"
+    assert declared(repo) is None, "the proposal was written without a yes"
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert declared(repo) == {
+        "unit": {"paths": ["tests/unit/**"], "command": "python3 -m pytest", "select": "{tests}"},
+        "integration": {"paths": ["test/integration/**"], "command": "python3 -m pytest",
+                        "select": "{tests}"},
+        "e2e": PLAYWRIGHT}
+    # The file /daw-init wrote was `version: 1`, which is flat.
+    assert daw_config.load(str(repo))["version"] == 2
+
+
+def test_init_proposes_a_level_only_from_its_folder(repo):
+    files(repo, "pyproject.toml", "tests/test_a.py", "playwright.config.ts")
+    r = init(repo)
+    assert "No test level proposed" in r.stdout and "tests.levels" in r.stdout
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 1 and "nothing written" in r.stderr
+    assert declared(repo) is None
+
+
+def test_init_writes_a_level_with_no_command_it_does_not_know(repo):
+    """No runner recognised, and pytest-cov's flags are the whole suite's."""
+    files(repo, "tests/e2e/a.txt", "e2e/b.txt")
+    assert init(repo, "--levels", "yes").returncode == 0
+    assert declared(repo) == {"e2e": {"paths": ["tests/e2e/**", "e2e/**"]}}
+
+
+def test_init_writes_both_tests_first(repo):
+    files(repo, "tests/unit/test_a.py")
+    (repo / "pyproject.toml").write_text("[project]\ndependencies = ['pytest-cov']\n")
+    r = init(repo, "--tests", "yes", "--levels", "yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    tests = daw_config.load(str(repo))["tests"]
+    assert "--cov" in tests["local"]["command"] and tests["coverage"]["floor"] == 90
+    assert tests["levels"]["unit"]["command"] == "python3 -m pytest"
+
+
+def test_init_stops_at_the_first_that_fails(repo):
+    files(repo, "tests/unit/test_a.py")
+    r = init(repo, "--tests", "yes", "--levels", "yes")
+    assert r.returncode == 1 and "no test command" in r.stderr
+    assert not (repo / ".daw").exists(), "it went on to write the levels"
+
+
+@pytest.mark.parametrize("text,after", [
+    # Its own indentation, a comment, a key after the block, and no last newline.
+    ("version: 2\ntests:   # ours\n    # how\n    local:\n        command: \"make test\"\n\n"
+     "# where\nforge: github\n",
+     "version: 2\ntests:   # ours\n    # how\n    local:\n        command: \"make test\"\n"
+     "    levels:\n      unit:\n        paths: [\"tests/unit/**\"]\n\n"
+     "# where\nforge: github\n"),
+    ("version: 2\ntests:\n  local:\n    command: \"make test\"",
+     "version: 2\ntests:\n  local:\n    command: \"make test\"\n"
+     "  levels:\n    unit:\n      paths: [\"tests/unit/**\"]\n"),
+    ("version: 1   # flat\nforge: github\n",
+     "version: 2   # flat\nforge: github\n"
+     "tests:\n  levels:\n    unit:\n      paths: [\"tests/unit/**\"]\n"),
+])
+def test_init_writes_the_levels_where_the_file_has_its_tests(repo, text, after):
+    files(repo, "tests/unit/a.txt")
+    path = write(repo, text)
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert path.read_text() == after
+
+
+def test_init_never_writes_over_a_level_already_set(repo):
+    files(repo, "tests/unit/a.txt")
+    path = write(repo, NONE)
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 1 and "already sets `tests.levels`" in r.stderr
+    assert path.read_text() == NONE
+
+
+def test_init_restores_the_file_when_the_levels_do_not_validate(repo, home):
+    """The person's file breaks the config, so what was written cannot be read back."""
+    files(repo, "tests/unit/a.txt")
+    path = write(repo, "version: 1\r\nforge: github\r\n")
+    path.write_bytes(b"version: 1\r\nforge: github\r\n")
+    write(home, "version: 1\nforge: azure\n")
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 2 and "left as it was" in r.stderr, r.stdout + r.stderr
+    assert path.read_bytes() == b"version: 1\r\nforge: github\r\n"
+    path.unlink()
+    write(home, "version: 1\nforge: [azure]\n")
+    assert init(repo, "--levels", "yes").returncode == 2
+    assert not path.exists()
+
+
+def test_init_writes_no_level_over_a_file_that_is_already_invalid(repo):
+    files(repo, "tests/unit/a.txt")
+    path = write(repo, "version: 2\ntests: yes\n")
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 2 and "left as it was" in r.stderr
+    assert path.read_text() == "version: 2\ntests: yes\n"
+
+
+def test_init_writes_no_level_through_a_symlink_or_under_a_ticket(repo, tmp_path):
+    files(repo, "tests/unit/a.txt")
+    real = tmp_path / "elsewhere.yml"
+    real.write_text("version: 1\n")
+    (repo / ".daw").mkdir()
+    os.symlink(real, repo / ".daw" / "config.yml")
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 1 and "symlink" in r.stderr
+    assert real.read_text() == "version: 1\n"
+    (repo / ".daw" / "config.yml").unlink()
+    (repo / ".daw-state.json").write_text(json.dumps({"phase": "CODE", "ticket": "FEAT-001"}))
+    r = init(repo, "--levels", "yes")
+    assert r.returncode == 1 and "CODE" in r.stderr
+    assert not (repo / ".daw" / "config.yml").exists()
