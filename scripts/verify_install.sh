@@ -122,8 +122,8 @@ PYEOF
 # limit, and a pull request that broke nothing was cancelled at 15. It runs in
 # units now, and CI runs a shard of them per job, as many shards as
 # `scripts/suite_shards.py --plan` asks of the pins above. With no flag every
-# unit runs, in order, as it always did: `make pre-pr`, `mutate.py` and the kill
-# map ask the whole suite.
+# unit runs, in order, as it always did: `make pre-pr` asks the whole suite, and
+# so does `mutate.py` for a fault nothing is known to catch.
 #
 #   bash scripts/verify_install.sh --shard I/N [--report FILE]
 #   bash scripts/verify_install.sh --unit ID
@@ -2557,9 +2557,9 @@ python3 - "$SELF" <<'PYPRE' && ok "the mutation run verifies its anchors before 
 import os, re, sys
 src = open(os.path.join(sys.argv[1], "scripts/mutate.py"), encoding="utf-8").read()
 main = src[src.index("def main("):]
-assert re.search(r"if check_anchors\(\) != 0:\s*\n\s*return 1", main), \
-    "main() does not run the anchor preflight"
-assert main.index("check_anchors()") < main.index("for i, (label, mutate) in chosen"), \
+_asked = re.search(r"if check_anchors\(args\.base\) != 0:\s*\n\s*return 1", main)
+assert _asked, "main() does not run the anchor preflight"
+assert _asked.start() < main.index("inject(chosen, "), \
     "the preflight runs after the injection loop, which is not a preflight"
 suite = open(os.path.join(sys.argv[1], "scripts/verify_install.sh"), encoding="utf-8").read()
 assert not re.search(r"mutate\.py\S*\s+--check-anchors", suite), (
@@ -2592,15 +2592,20 @@ runner = open(os.path.join(src, "scripts/mutate.py"), encoding="utf-8").read()
 # and one of those faults is written as the literal this looks for — so read
 # whole, the runner answers "yes" out of the description of removing it. Measured
 # live: the fault survived, found by its own text.
-_run_one = runner[runner.index("def run_one("):]
-_run_one = _run_one[:_run_one.index("\ndef ", 1)]
-assert 'DAW_STOP_ON_FIRST_FAILURE' in _run_one, \
+# Two functions share it since #233: the one that asks the whole suite says `stop`,
+# and the one that starts the suite turns that into the switch.
+def _function(name):
+    body = runner[runner.index("\ndef %s(" % name) + 1:]
+    return body[:body.index("\ndef ")]
+
+
+assert "_suite(repo, stop=True)" in _function("ask_whole_suite") \
+    and re.search(r'if stop:\n +env\["DAW_STOP_ON_FIRST_FAILURE"\] = "1"', _function("_suite")), \
     ("the runner no longer asks the suite to stop at the first failure, so every fault pays the "
      "whole suite after the answer is already known — a cost that shows up as an hour of wall "
      "clock and never as a red check")
-_base = runner[runner.index("def baseline("):]
-_base = _base[:_base.index("\ndef ", 1)]
-assert "DAW_STOP_ON_FIRST_FAILURE" not in _base, \
+_base = _function("baseline")
+assert "DAW_STOP_ON_FIRST_FAILURE" not in _base and "stop=" not in _base, \
     ("the baseline stops at the first failure too, so it stops being a baseline: it would report "
      "an already-red suite as red for one reason and never see the others")
 
@@ -2637,9 +2642,9 @@ PYFAST
 
 # And the other half of the same cost: a pull request does not have to ask
 # whether the suite can fail EVERYWHERE, only whether it can still fail where
-# the diff went. The whole list stays whole and runs on main and on the weekly
-# schedule; that run is the coverage figure and this one is not.
-python3 - "$SELF" <<'PYCHANGED' && ok "a diff selects the mutations that name its files, the suite and the runner select all of them, and a narrowed run says so" || bad "the pull request's mutation run silently measures a subset, or a diff touching the instrument narrows anything at all"
+# the diff went. The whole list stays whole and runs on the weekly schedule and
+# by hand (#233); that run is the coverage figure and this one is not.
+python3 - "$SELF" <<'PYCHANGED' && ok "a diff selects the faults that name its files, the suite's shared code every one a check catches, a change to the judging all of them, and an empty run says so" || bad "the pull request's mutation run silently measures a subset, or a diff touching the instrument narrows anything at all"
 import importlib.util, os, shutil, subprocess, sys, tempfile
 src = sys.argv[1]
 work = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "method")
@@ -2656,27 +2661,42 @@ spec = importlib.util.spec_from_file_location("mut", os.path.join(work, "scripts
 mut = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mut)
 total = len(mut.MUTATIONS)
+lines = mut.read_catchers()
 
 
-def after_touching(rel):
+def after(rel, edit):
     path = os.path.join(work, rel)
-    open(path, "a", encoding="utf-8").write("\n")
+    text = open(path, encoding="utf-8").read()
+    assert edit(text) != text, "%s no longer holds what this check changes" % rel
+    open(path, "w", encoding="utf-8").write(edit(text))
     subprocess.run(["git", "-C", work, "commit", "-qam", "touch " + rel],
                    check=True, capture_output=True)
-    return mut.changed_mutations(base)
+    return mut.select(base, lines)
+
+
+def newline(text):
+    return text + "\n"
 
 
 # A validator: only the faults that name it.
-picked = after_touching("daw/scripts/validate_threat.py")
+picked = after("daw/scripts/validate_threat.py", newline)
 assert 0 < len(picked) < total, \
     "touching one validator selected %d of %d mutations" % (len(picked), total)
 assert all(mut.MUTATIONS[i - 1][1].probe[1] == "daw/scripts/validate_threat.py"
            for i in picked if getattr(mut.MUTATIONS[i - 1][1], "probe", None)), \
     "the selection includes faults that name another file"
 
-# The suite itself: every fault, because the answer for all of them may have moved.
-assert len(after_touching("scripts/verify_install.sh")) == total, \
-    "a diff touching the suite narrowed the run — the one file whose change can flip any fault"
+# What the units of the suite share: every fault a check catches, whichever its
+# unit, because the answer of all of them may have moved.
+checked = {i for i, (label, _) in enumerate(mut.MUTATIONS, 1)
+           if any(c.kind == "check" for c in lines.get(label, []))}
+assert checked and checked <= after("scripts/verify_install.sh", newline), \
+    "a diff touching what every unit shares left out faults that a check of the suite catches"
+
+# How a fault is judged: every fault, whatever catches it.
+assert len(after("scripts/mutate.py", lambda t: t.replace(
+    "\ndef judge(mutate, asked, ", "\ndef judge(mutate, asked_, "))) == total, \
+    "a diff touching how a fault is judged narrowed the run — the one change that can flip any fault"
 
 # And a diff no mutation names at all — a docs-only change, the ordinary case —
 # has to SAY that it injected nothing. A run that prints a percentage over an
@@ -2685,7 +2705,11 @@ assert len(after_touching("scripts/verify_install.sh")) == total, \
 subprocess.run(["git", "-C", work, "checkout", "-q", "-b", "docs-only", base], check=True)
 open(os.path.join(work, "SECURITY.md"), "a", encoding="utf-8").write("\n")
 subprocess.run(["git", "-C", work, "commit", "-qam", "docs"], check=True, capture_output=True)
-r = subprocess.run([sys.executable, os.path.join(work, "scripts/mutate.py"), "--changed", base],
+r = subprocess.run([sys.executable, os.path.join(work, "scripts/mutate.py"), "--select", "--base", base],
+                   capture_output=True, text=True, cwd=work, timeout=120)
+assert r.returncode == 0 and not r.stdout.strip(), \
+    "a docs-only diff selected faults: " + (r.stdout + r.stderr)[-300:]
+r = subprocess.run([sys.executable, os.path.join(work, "scripts/mutate.py"), "--faults", ""],
                    capture_output=True, text=True, cwd=work, timeout=120)
 assert r.returncode == 0, "a docs-only diff failed the mutation run: " + (r.stdout + r.stderr)[-300:]
 assert "injects nothing" in r.stdout, \
