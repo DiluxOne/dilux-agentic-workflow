@@ -195,3 +195,35 @@ def test_c3_the_lines_the_shards_found_are_joined_by_the_same_reader(tmp_path):
     (parts / "3.txt").write_text("a breaks\ttest\ttests/test_flags.py::test_gone\n")
     r = kit.run(tree, "--join-catchers", str(parts))
     assert r.returncode != 0 and "3.txt:1" in r.stderr, r.stderr
+
+
+# ── C4: a catcher that is red with no fault ──────────────────────────────────
+
+def test_c4_a_test_already_red_stops_its_shard_before_anything_is_injected(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a")), ("b breaks", kit.fault("b"))],
+                    [kit.test_line("a breaks", "test_a"), kit.test_line("b breaks", "test_b")])
+    kit.write(tree, "product/flags.txt", "a=1\nb=2\nc=1\nd=1\n")
+    kit.write(tree, "scripts/mutate.py", kit.read(tree, "scripts/mutate.py").replace('"b=1"', '"b=2"'))
+    r = kit.run(tree, "--shard", "1/1")
+    assert r.returncode == 1, r.stdout
+    assert "tests/test_flags.py::test_b" in r.stdout and "Nothing was injected" in r.stdout, r.stdout
+    assert "tests/test_flags.py::test_a" not in r.stdout, "it names a catcher that is green"
+    assert "Injecting" not in r.stdout and "caught  (" not in r.stdout, r.stdout
+
+
+def test_c4_a_unit_already_red_names_the_check(tmp_path):
+    tree = kit.make(tmp_path, [("c breaks", kit.fault("d"))],
+                    [kit.check_line("c breaks", "beta", "the flag c is broken")])
+    kit.write(tree, "product/flags.txt", "a=1\nb=1\nc=0\nd=1\n")
+    r = kit.run(tree, "--shard", "1/1")
+    assert r.returncode == 1 and "beta: the flag c is broken" in r.stdout, r.stdout
+    assert "Injecting" not in r.stdout, r.stdout
+
+
+def test_c4_a_test_that_does_not_run_catches_nothing(tmp_path):
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a"))], [kit.test_line("a breaks", "test_a")])
+    kit.write(tree, "tests/test_flags.py", "import pytest\n" + kit.TESTS.replace(
+        "def test_a", '@pytest.mark.skip(reason="not here")\ndef test_a'))
+    r = kit.run(tree, "--shard", "1/1")
+    assert r.returncode == 1 and "test_flags.py::test_a" in r.stdout, r.stdout
+    assert "Injecting" not in r.stdout, r.stdout
