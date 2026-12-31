@@ -26,9 +26,10 @@ The units are weighed in minutes, measured on macOS and kept in
 `suite_costs.txt`; a unit with no measured cost takes what its checks cost
 today, and is named on stderr. A test file or a guard with no measured cost
 takes the largest of its kind: that guess may add shards, and never refuses the
-plan (#246). Every weight is a whole number of thousandths of a minute: a sum of floats differs between Python versions (3.12 sums with
-compensation, 3.11 does not), and a tie the plan breaks one way on one Python
-and the other way on another runs a split the gate refuses.
+plan (#246). Every weight is a whole number of thousandths of a minute: a sum
+of floats differs between Python versions (3.12 sums with compensation, 3.11
+does not), and a tie the plan breaks one way on one Python and the other way on
+another runs a split the gate refuses.
 
 Always asked of the whole table, so a pull request runs in the shards main
 runs, and a shard's slice is the same on every machine.
