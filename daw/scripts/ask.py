@@ -246,7 +246,7 @@ def _holds_a_repository(folder):
 
 def _text(data):
     """Bytes as text, with the line endings Python's own text mode gives."""
-    text = (data or b"").decode("utf-8", "replace")
+    text = data if isinstance(data, str) else (data or b"").decode("utf-8", "replace")
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
@@ -259,7 +259,8 @@ def _first_error(err):
 
 def _said(output):
     """The program's own sentence, safe to print, or None when it said nothing."""
-    lines = [l.strip() for l in _text(output).splitlines() if l.strip()]
+    output = _text(output)
+    lines = [l.strip() for l in output.splitlines() if l.strip()]
     said = _first_error(output) or (lines[0] if lines else "")
     return _safe(said, WHY_CHARS) or None
 
@@ -349,10 +350,16 @@ def head(root):
 
 def file_at(root, rev, path, raw=False, timeout=30):
     """The text of `path` in the commit `rev`, or None when it is not in it, or
-    when `rev` names no commit."""
+    when `rev` names no commit. Of a commit it cannot read (a shallow clone, a
+    damaged repository) git says that the file is not in it too, so a "no" is
+    one only once the commit's tree was read."""
     got = git(root, "show", "%s:%s" % (rev, path), known=(NOT_IN_THE_COMMIT, NO_SUCH_COMMIT),
               raw=raw, timeout=timeout)
-    return got.out if got.yes else None
+    if got.yes:
+        return got.out
+    if commit(root, rev, timeout) is not None:
+        git(root, "ls-tree", "--full-tree", rev, "--", path, timeout=timeout).out
+    return None
 
 
 def default_branch(root):
