@@ -1,0 +1,10 @@
+# What catches each fault #250 adds.
+#250 unasked: a repository drops a level its organization asks for	test	tests/test_levels.py::test_c5_a_repository_that_drops_an_asked_level_is_refused
+#250 unasked: it loads on a key with no list beside it that asks	test	tests/test_daw_config_levels.py::test_unasked_fits_only_beside_the_list_that_asks
+#250 none: it may have another key beside it	test	tests/test_levels.py::test_none_stands_alone_in_its_file_with_a_reason
+#250 none: its reason may be blank	test	tests/test_levels.py::test_none_stands_alone_in_its_file_with_a_reason
+#250 form: a level the lower file does not need keeps what the higher one set	test	tests/test_levels.py::test_the_lower_file_decides_the_form_of_a_level
+#250 form: a level the lower file sets up keeps the higher one's none	test	tests/test_levels.py::test_the_lower_file_decides_the_form_of_a_level
+#250 paths: a level's test files are production files	test	tests/test_levels.py::test_the_test_paths_are_those_of_every_level_too
+#250 blocks: a level that does not say so blocks	test	tests/test_levels.py::test_each_declared_level_has_all_its_keys
+#250 init: --levels yes writes over levels already set	test	tests/test_levels.py::test_init_never_writes_over_a_level_already_set

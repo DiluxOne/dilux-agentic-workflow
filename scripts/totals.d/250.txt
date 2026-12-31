@@ -1,0 +1,4 @@
+# #250: the levels of a project's tests, `tests.levels`. One fault for each rule of the config's reader, for the form of a level between two files, for the paths a level adds, for the default of `blocks` and for `--levels yes` over levels already set (tests/test_levels.py, tests/test_daw_config_levels.py).
+mutations +9
+# The suite checks that every script compiles, one check each: daw/scripts/daw_levels.py is one more.
+checks source-integrity +1
