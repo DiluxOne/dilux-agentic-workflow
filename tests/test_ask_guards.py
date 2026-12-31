@@ -1004,6 +1004,31 @@ def test_c3_every_function_that_protects_had_a_question_fail_above():
         "%s: %s" % who for who in missing)
 
 
+def test_a_hooks_own_guards_wait_no_longer_than_ten_seconds_for_git(worlds, monkeypatch):
+    # Codex and Gemini end a hook at 15 seconds, and one that was ended refuses
+    # nothing: a git that hangs has to be given up on, and refused, before that.
+    root, waited = str(worlds(in_define) / "repo"), []
+
+    def start(argv, cwd, env, data, to, timeout):
+        waited.append((argv[3:5], timeout))
+        return REAL(argv, cwd, env, data, to, timeout)
+    monkeypatch.setattr(ask, "_start", start)
+    proposal = gate._paths(root)[0]
+    os.makedirs(os.path.dirname(proposal), exist_ok=True)
+    with open(proposal, "w", encoding="utf-8") as fh:
+        fh.write("a commit")
+    import forge
+    for step in (lambda: gate.staged_ticket_folder_altered(root),
+                 lambda: gate.consume_spent_proposal(root),
+                 lambda: vt._branch_insertions(root),
+                 lambda: forge.resolve(root), lambda: forge.known(root),
+                 lambda: forge.slug_of(root)):
+        before = len(waited)
+        step()
+        assert len(waited) > before, "a step asked nothing"
+    assert not [one for one in waited if one[1] > 10], waited
+
+
 # ── The fact check starts git by itself (its EXCEPTIONS row), by the same rule ─
 
 FACTS = """# Spec

@@ -261,7 +261,7 @@ def staged_ticket_folder_altered(repo):
         # commit to hold anything: that is an answer, asked first.
         return set(ask.git(repo, "diff", "--name-only", *extra, "--", daw_state.TICKETS + "/",
                            timeout=10).out.split())
-    if ask.toplevel(repo or ".") is None:
+    if ask.toplevel(repo or ".", timeout=10) is None:
         return None
     altered = sorted(names("--cached") & names())
     if not altered:
@@ -812,7 +812,7 @@ def consume_spent_proposal(repo):
     if digest is None:
         return
     try:
-        if ask.head(repo or ".") is None:
+        if ask.head(repo or ".", timeout=10) is None:
             return                   # no repo or no commit yet: nothing was spent
         head = ask.git(repo, "log", "-1", "--format=%B", timeout=10).out
     except ask.CouldNotAsk as why:

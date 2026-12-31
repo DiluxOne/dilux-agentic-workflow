@@ -2163,14 +2163,14 @@ def _branch_insertions(root):
     branch = ask.branch(root)
     if not branch:
         return None                              # detached head: nothing to compare
-    named = ask.default_branch(root)
+    named = ask.default_branch(root, timeout=10)
     if named == branch:
         return None
     # The trunk as it is here: the local branch, else origin's as last fetched.
     base = next((ref for name in ([named] if named else ["main", "master", "trunk"])
                  for ref in ("refs/heads/" + name, "refs/remotes/origin/" + name)
                  if ask.commit(root, ref, timeout=10) is not None), None)
-    if not base or base == "refs/heads/" + branch or ask.head(root) is None:
+    if not base or base == "refs/heads/" + branch or ask.head(root, timeout=10) is None:
         return None
     stat = ask.git(root, "diff", f"{base}...refs/heads/{branch}", "--shortstat",
                    "--", ".", ":(exclude)docs/daw/", timeout=10).out

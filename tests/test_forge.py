@@ -437,6 +437,27 @@ def test_236_the_receipts_pull_request_that_cannot_be_asked_about_is_no_pass(fak
     refused(gate(repo), "az repos pr show")
 
 
+@pytest.mark.parametrize("url,view,listed,err,live", [
+    (GITHUB, "GH_VIEW", "GH_LIST", "GraphQL: Could not resolve to a PullRequest with the number "
+     "of 41. (repository.pullRequest)\n", [{"number": 7, "state": "OPEN"}]),
+    (AZURE, "AZ_SHOW", "AZ_LIST", "ERROR: TF401180: The requested pull request was not found.\n",
+     [{"pullRequestId": 7, "status": "active", "sourceRefName": "refs/heads/feat/T-1-x"}]),
+], ids=["github", "azure"])
+def test_236_a_receipt_whose_number_the_forge_has_nothing_under_asks_by_the_branch(
+        fakes, monkeypatch, url, view, listed, err, live):
+    # The forge answered: there is no such pull request. Refusing until it
+    # "answers" would lock the ticket for good, and the branch's own decides.
+    repo = make_repo(fakes, url)
+    write_receipt(repo, 41)
+    monkeypatch.setenv(view + "_RC", "1")
+    monkeypatch.setenv(view + "_ERR", err)
+    monkeypatch.setenv(listed + "_OUT", "[]")
+    said = gate(repo)
+    assert said and "the forge has none" in said, said
+    monkeypatch.setenv(listed + "_OUT", json.dumps(live))
+    assert gate(repo) is None
+
+
 def test_c4_an_invalid_config_asks_nothing(fakes, monkeypatch):
     repo = make_repo(fakes, AZURE)
     write_config(repo, "version: 1\nforge: gitlab\n")

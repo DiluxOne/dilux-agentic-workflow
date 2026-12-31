@@ -193,7 +193,7 @@ def resolve(root):
     if chosen:
         return chosen
     try:
-        remote = parse_remote(ask.remote_url(root))
+        remote = parse_remote(ask.remote_url(root, timeout=10))
     except ask.CouldNotAsk as why:
         ask.notice("which forge this repository is on is not known", why)
         return None
@@ -205,7 +205,7 @@ def known(root):
     the origin's own host? Then a question it does not answer decides nothing;
     on any other host there was nobody to ask. True when it cannot be told."""
     try:
-        return bool(_configured(root)) or parse_remote(ask.remote_url(root)) is not None
+        return bool(_configured(root)) or parse_remote(ask.remote_url(root, timeout=10)) is not None
     except ask.CouldNotAsk:
         return True
 
@@ -221,7 +221,7 @@ def _target(root, why=None):
     if chosen is NO_VERDICT:
         return None
     try:
-        url = ask.remote_url(root)
+        url = ask.remote_url(root, timeout=10)
     except ask.CouldNotAsk as could_not:
         _say(why, could_not)
         return None
@@ -288,8 +288,11 @@ def _gh_view(root, number, why=None):
     # only: `isdigit()` alone says yes to `²` or an Arabic-Indic digit.
     if not (str(number).isascii() and str(number).isdigit()):
         return NO_VERDICT
-    pr = _json(_asked(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
-                      root, TIMEOUT), "{}", why)
+    got = _asked(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
+                 root, TIMEOUT, (ask.GH_NO_PR,))
+    if got.asked and not got.yes:
+        return NO_VERDICT                # it answered: there is no such pull request
+    pr = _json(got, "{}", why)
     if pr is NO_VERDICT:
         return NO_VERDICT
     if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
@@ -390,8 +393,11 @@ def _az_view(root, remote, number, why=None):
     number = str(number)
     if not (number.isascii() and number.isdigit()) or not _az_safe(remote["org"]):
         return NO_VERDICT
-    pr = _json(_asked(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
-                       "--detect", "false", "-o", "json"], root, TIMEOUT), why=why)
+    got = _asked(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
+                  "--detect", "false", "-o", "json"], root, TIMEOUT, (ask.AZ_NO_PR,))
+    if got.asked and not got.yes:
+        return NO_VERDICT                # it answered: there is no such pull request
+    pr = _json(got, why=why)
     if pr is NO_VERDICT:
         return NO_VERDICT
     out = _az_pr(pr)
@@ -492,7 +498,8 @@ def pr_list_by_head(root, branch, env=None, why=None):
 def pr_view(root, number, env=None, why=None):
     """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT, with the
     reason it could not be asked appended to `why`: a number that is not one,
-    or another repository's pull request, is no such reason."""
+    that the forge has nothing under, or that is another repository's pull
+    request, is no such reason."""
     with _using(env):
         target = _target(root, why)
         if target is None:

@@ -54,6 +54,9 @@ HTTP_404 = re.compile(r"HTTP 404")
 HTTP_422 = re.compile(r"HTTP 422")
 AZ_NO_ITEM = re.compile(r"TF401174")
 AZ_NO_VERSION = re.compile(r"TF401175")
+# A pull request number the forge has nothing under.
+GH_NO_PR = re.compile(r"Could not resolve to a PullRequest\b")
+AZ_NO_PR = re.compile(r"TF401180")
 
 _USER_OF_URL = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@")
 # What goes between `git` and the question's name, and says nothing about it.
@@ -339,10 +342,14 @@ def answered(name, main):
 
 
 # ── The questions every script has ───────────────────────────────────────────
+#
+# 30 seconds each, and 10 for the branch, unless the caller names its own limit.
+# A hook's own guards and the forge's remote name 10, as they always waited:
+# Codex and Gemini end a hook at 15, and one that was ended refuses nothing.
 
-def toplevel(root):
+def toplevel(root, timeout=30):
     """The top of the work tree `root` is in, or None outside a repository."""
-    got = git(root, "rev-parse", "--show-toplevel", timeout=30)
+    got = git(root, "rev-parse", "--show-toplevel", timeout=timeout)
     return got.out.rstrip("\n") if got.yes else None
 
 
@@ -352,9 +359,9 @@ def branch(root):
     return (got.line or None) if got.yes else None
 
 
-def remote_url(root, remote="origin"):
+def remote_url(root, remote="origin", timeout=30):
     """The URL of `remote`, or None when there is no such remote."""
-    got = git(root, "remote", "get-url", remote, known=(NO_SUCH_REMOTE,), timeout=30)
+    got = git(root, "remote", "get-url", remote, known=(NO_SUCH_REMOTE,), timeout=timeout)
     return (got.line or None) if got.yes else None
 
 
@@ -364,9 +371,9 @@ def commit(root, name="HEAD", timeout=30):
     return (got.line or None) if got.yes else None
 
 
-def head(root):
+def head(root, timeout=30):
     """The commit checked out, or None before the first one."""
-    return commit(root, "HEAD")
+    return commit(root, "HEAD", timeout)
 
 
 def file_at(root, rev, path, raw=False, timeout=30):
@@ -394,10 +401,10 @@ def has_commit(root, sha):
     return git(root, "cat-file", "-e", sha + "^{commit}", known=(NO_SUCH_OBJECT,)).yes
 
 
-def default_branch(root):
+def default_branch(root, timeout=30):
     """The name of `origin`'s default branch, as `origin/HEAD` has it here, or
     None when nothing here names it."""
     got = git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", no=(1,),
-              timeout=30)
+              timeout=timeout)
     name = got.line if got.yes else ""
     return name[len("origin/"):] if name.startswith("origin/") else None

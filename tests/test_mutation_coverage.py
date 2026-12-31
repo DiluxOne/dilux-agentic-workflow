@@ -1163,6 +1163,10 @@ RULES_236 = {
         "test_c4_a_failing_list_is_no_verdict",
     "guards: the pr gate says nothing where no forge can be asked":
         "test_236_on_a_host_no_forge_answers_for_the_gate_passes_and_says_so",
+    "guards: a receipt whose number the forge has nothing under locks the ticket":
+        "test_236_a_receipt_whose_number_the_forge_has_nothing_under_asks_by_the_branch",
+    "guards: a hook waits for git longer than its tool waits for the hook":
+        "test_a_hooks_own_guards_wait_no_longer_than_ten_seconds_for_git",
     "guards: a run commits what it could not search for credentials":
         "test_c3_each_question_that_fails_refuses_the_step",
     "guards: a clone nobody could look at is written":
