@@ -608,3 +608,4 @@ Copilot's hook grows a matcher, so the gate stops being the only filter	check	wr
 a fix-plan that says its order is refused as one that does not	check	gate	a sound fix-plan is refused — the FIX tier cannot leave PLAN at all
 the QUICK-FIX budget counts the documents its own phases commit	check	legal-run	QUICK-FIX blocked by its own fix-brief (docs/daw/ must not count)
 the preflight's loop is written another way, so a unit run without it asserts no tool	check	split-prd	the preflight's tool list was not found, so this shard asserts no tool
+#233: a test is red in every mutated copy, for the anchor the fault itself replaced	test	tests/test_fault_catchers.py::test_c3_no_test_goes_red_for_the_anchor_the_fault_itself_replaced

@@ -456,7 +456,7 @@ A first run of this meter lands far below 100%, and every survivor is a check
 that does not exist yet. That is the point of running it: the number is the only
 honest answer to "are we covered", and it is usually worse than it feels.
 
-Two traps worth knowing about, because both produced a figure that was wrong in
+Three traps worth knowing about, because each produced a figure that was wrong in
 the flattering direction:
 
 - **A stale declared total makes everything look caught.** If the totals in
@@ -466,6 +466,11 @@ the flattering direction:
   `abspath` survived because the test path was rejected by the source guard
   before path resolution mattered at all. A check has to fail for ONE reason,
   and the fixture has to be built so that reason is the only one available.
+- **A test that asks the whole list goes red for every fault.** A fault replaces its
+  own anchor, so `--check-anchors` is red in every mutated copy, and four tests that
+  ran it there caught every fault of the list without looking at one (#233). A test
+  asks it through `every_fault_applies` of `tests/fault_kit.py`, which does not ask it
+  in a copy.
 
 **A fault is judged by what is known to catch it** (#233). Its line in
 `scripts/catchers.d/<issue>.txt` names the test of `tests/`, or the check of

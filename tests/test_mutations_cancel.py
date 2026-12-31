@@ -13,10 +13,11 @@ import importlib.util
 import os
 import re
 import shutil
-import subprocess
 import sys
 
 import pytest
+
+import fault_kit as kit
 
 yaml = pytest.importorskip("yaml")
 
@@ -265,15 +266,8 @@ def test_c5_this_file_catches_the_cancelling_workflow_gone(tmp_path, monkeypatch
 # ── C6: every mutation still finds what it breaks ────────────────────────────
 
 def test_c6_every_mutation_still_finds_what_it_breaks():
-    # A copy `mutate.py` made carries a fault that replaced its own anchor, so
-    # asked there this goes red for the fault's own footprint and hands it a
-    # kill no check earned. Those copies leave `.git` out.
-    if not os.path.exists(os.path.join(ROOT, ".git")):
+    if not kit.every_fault_applies():
         pytest.skip("a copy of the tree: the anchors are asked of the tree itself")
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
-                          "--check-anchors"], cwd=ROOT, capture_output=True, text=True,
-                         timeout=300)
-    assert out.returncode == 0, (out.stdout + out.stderr)[-2000:]
 
 
 # ── C7: the words agree ──────────────────────────────────────────────────────

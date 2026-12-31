@@ -7,6 +7,8 @@ drive the real runner over the small tree of `tests/fault_kit.py`.
 """
 import os
 
+import pytest
+
 import fault_kit as kit
 
 
@@ -208,6 +210,28 @@ def test_c3_the_lines_the_shards_found_are_joined_by_the_same_reader(tmp_path):
     (parts / "3.txt").write_text("a breaks\ttest\ttests/test_flags.py::test_gone\n")
     r = kit.run(tree, "--join-catchers", str(parts))
     assert r.returncode != 0 and "3.txt:1" in r.stderr, r.stderr
+
+
+def test_c3_no_test_goes_red_for_the_anchor_the_fault_itself_replaced(tmp_path):
+    """Four tests asked `--check-anchors` of the tree they ran in. In a mutated copy
+    it is red whatever the fault is, so `tests/` caught them all and none survived."""
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a"))])
+    (tree / ".git").mkdir()
+    assert kit.every_fault_applies(tree) is True
+    kit.write(tree, "product/flags.txt", "a=0\n")
+    with pytest.raises(AssertionError, match="no longer apply"):
+        kit.every_fault_applies(tree)
+    # The copy `mutate.py` makes: the same tree, with no `.git`.
+    (tree / ".git").rmdir()
+    assert kit.every_fault_applies(tree) is False
+    # And nothing in tests/ asks it another way: here it is asked of small trees.
+    here = os.path.dirname(os.path.abspath(__file__))
+    asking = []
+    for name in sorted(os.listdir(here)):
+        if name.endswith(".py"):
+            with open(os.path.join(here, name), encoding="utf-8") as fh:
+                asking += [name] if '"--check-anchors"' in fh.read() else []
+    assert asking == ["fault_kit.py", "test_fault_catchers.py"], asking
 
 
 # ── C4: a catcher that is red with no fault ──────────────────────────────────

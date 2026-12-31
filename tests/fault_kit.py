@@ -160,3 +160,20 @@ def base_branch(tree):
     write(tree, ".gitignore", "__pycache__/\n")
     commit(tree, "base")
     git(tree, "checkout", "-q", "-b", "change")
+
+
+def every_fault_applies(root=ROOT, env=None):
+    """`mutate.py --check-anchors` on the tree at ROOT: every fault finds what it breaks.
+
+    Not asked in a copy `mutate.py` made, which leaves `.git` out: the fault under
+    test has just replaced its own anchor there, so this would go red for every
+    fault of the list and hand each one a kill no check earned. Says whether it
+    asked. No other test asks it of the tree.
+    """
+    if not os.path.exists(os.path.join(str(root), ".git")):
+        return False
+    r = subprocess.run([sys.executable, os.path.join(str(root), "scripts", "mutate.py"),
+                        "--check-anchors"], cwd=str(root), capture_output=True, text=True,
+                       timeout=300, env=env)
+    assert r.returncode == 0, (r.stdout + r.stderr)[-2000:]
+    return True
