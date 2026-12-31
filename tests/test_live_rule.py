@@ -3,7 +3,8 @@
 `time.sleep`, `threading` and `subprocess.Popen` are how a test comes to wait a
 fixed time, or to assume which of two things ends first, and then it fails on
 the day the machine is slow. This reads the syntax tree of every file of
-`tests/` and refuses the three outside `tests/live.py`, and outside `EXCEPTIONS`.
+`tests/` and refuses the three outside `tests/live.py`, and outside `EXCEPTIONS`,
+where one nobody needs any more is refused too.
 """
 import ast
 import os
@@ -97,8 +98,9 @@ def _covers(where, rel):
 
 
 def problems(top, exceptions):
-    """What is wrong under `top`, a sentence each."""
-    said = []
+    """What is wrong under `top`, a sentence each: a call nobody excepted, and
+    an exception nobody needs."""
+    said, needed = [], set()
     for folder, _, files in sorted(os.walk(top)):
         for name in sorted(files):
             path = os.path.join(folder, name)
@@ -108,9 +110,14 @@ def problems(top, exceptions):
             with open(path, encoding="utf-8") as fh:
                 source = fh.read()
             for line, call in calls_of(source):
-                if not any(only in (None, call) and _covers(where, rel)
-                           for where, only, _ in exceptions):
+                excepted = {(where, only) for where, only, _ in exceptions
+                            if only in (None, call) and _covers(where, rel)}
+                needed |= excepted
+                if not excepted:
                     said.append("tests/%s:%d: `%s` in a test: %s" % (rel, line, call, USE[call]))
+    said += ["tests/%s has no %s any more: take it out of EXCEPTIONS"
+             % (where, "`%s`" % only if only else "call of the three")
+             for where, only, _ in exceptions if (where, only) not in needed]
     return said
 
 
@@ -186,3 +193,21 @@ def test_c5_an_exception_covers_its_file_and_its_call_and_no_other(tmp_path):
         "tests/repro/live.py:2: `subprocess.Popen`", "tests/repro/test_one.py:2: `time.sleep`"]
     assert problems(top, [("fake.py", None, "any"), ("other.py", None, "any"),
                           ("repro/", None, "every file of it")]) == []
+
+
+# ── C6: an exception whose file no longer has the call is red ────────────────
+
+def test_c6_an_exception_nothing_needs_any_more_is_refused_naming_it(tmp_path):
+    naps = "import time\ntime.%s(1)\n" % "sleep"
+    top = tree(tmp_path, fake=naps, clean="x = 1\n", repro__test_one="x = 1\n")
+    needed = ("fake.py", "time.sleep", "it stands in for a tool")
+    assert problems(top, [needed]) == []
+    for where, only in (("fake.py", "threading"), ("clean.py", None), ("gone.py", "time.sleep"),
+                        ("repro/", None)):
+        said, = problems(top, [needed, (where, only, "it was needed once")])
+        assert "tests/%s" % where in said and "EXCEPTIONS" in said, said
+        assert "`%s`" % only in said or only is None, said
+
+
+def test_c6_every_exception_says_why():
+    assert all(why.strip() for _, _, why in EXCEPTIONS)
