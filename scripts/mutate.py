@@ -8939,6 +8939,47 @@ def select(base, lines):
     return out
 
 
+def _agree(n, same):
+    """The longest length up to N that SAME says yes to, found by halves."""
+    low = 0
+    while low < n:
+        half = (low + n + 1) // 2
+        low, n = (half, n) if same(half) else (low, half - 1)
+    return low
+
+
+def _syntax_problem(rel, text, mutated, cache):
+    """What stops MUTATED, the file REL whose text is TEXT once broken, from parsing.
+
+    Only the top-level statements the change falls in are compiled, with the one
+    after them: what is above is as it was, and what is below starts anew. Whole
+    files, one of them this one with its list, took more than half of the check.
+    """
+    spans = cache.get(("statements", rel))
+    if spans is None:
+        lines = [0]
+        for ln in text.splitlines(keepends=True):
+            lines.append(lines[-1] + len(ln))
+        try:
+            nodes = ast.parse(text).body
+        except SyntaxError:
+            nodes = []
+        spans = cache[("statements", rel)] = [
+            (lines[min([n.lineno] + [d.lineno for d in getattr(n, "decorator_list", [])]) - 1],
+             lines[n.end_lineno]) for n in nodes]
+    short = min(len(text), len(mutated))
+    head = _agree(short, lambda k: text[:k] == mutated[:k])
+    tail = _agree(short - head, lambda k: text[len(text) - k:] == mutated[len(mutated) - k:])
+    first = max([start for start, _ in spans if start < head] or [0])
+    after = [end for start, end in spans if start >= len(text) - tail]
+    last = len(mutated) - (len(text) - after[0]) if after else len(mutated)
+    try:
+        compile(mutated[first:last], rel, "exec")
+    except SyntaxError as exc:
+        return exc.msg, (exc.lineno or 1) + mutated.count("\n", 0, first)
+    return None
+
+
 def _probe_problem(probe, cache):
     """What stops one probe's edit from applying, or None when it applies.
 
@@ -8960,10 +9001,9 @@ def _probe_problem(probe, cache):
         if _out == cache[rel]:
             return "%s: the substitution changes nothing in %s" % (probe[4], rel)
         if rel.endswith(".py"):
-            try:
-                compile(_out, rel, "exec")
-            except SyntaxError as exc:
-                return "leaves %s uncompilable (%s, line %s)" % (rel, exc.msg, exc.lineno)
+            _bad = _syntax_problem(rel, cache[rel], _out, cache)
+            if _bad:
+                return "leaves %s uncompilable (%s, line %s)" % ((rel,) + _bad)
         return None
 
     if kind == "text":
@@ -8990,12 +9030,10 @@ def _probe_problem(probe, cache):
                 mutated = head + new + tail
             else:
                 mutated = text.replace(needle, new, 1)
-            try:
-                compile(mutated, rel, "exec")
-            except SyntaxError as exc:
+            bad = _syntax_problem(rel, text, mutated, cache)
+            if bad:
                 return ("leaves %s unparseable (%s at line %s), so it measures "
-                        "the file not compiling, not the defect it names"
-                        % (rel, exc.msg, exc.lineno))
+                        "the file not compiling, not the defect it names" % ((rel,) + bad))
     return None
 
 
