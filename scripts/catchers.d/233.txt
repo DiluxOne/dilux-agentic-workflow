@@ -612,3 +612,6 @@ the preflight's loop is written another way, so a unit run without it asserts no
 #233: a touched file selects none of the faults that break it	test	tests/test_fault_select.py::test_c6_a_file_selects_every_fault_that_breaks_it_whatever_the_piece
 #233: a line the change alters does not select its fault	test	tests/test_fault_select.py::test_c6_a_changed_fault_a_changed_line_and_a_changed_helper_are_selected
 #233: a job runs the whole list again to compare the ledger	test	tests/test_mutations_workflow.py::test_c10_no_job_runs_the_whole_suite_once_per_fault
+the run stops asking whether the suite passes before anything is injected	test	tests/test_fault_catchers.py::test_c3_a_suite_already_red_answers_nothing
+the shard timeout goes back under what a shard actually takes	test	tests/test_shard_plan.py::test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it
+a mutation shard's failure stops failing the workflow	test	tests/test_shard_plan.py::test_cover_accepts_the_real_workflow
