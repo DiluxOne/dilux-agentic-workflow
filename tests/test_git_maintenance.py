@@ -108,3 +108,24 @@ def test_c1_what_the_machine_already_passes_to_git_is_kept_and_the_two_keys_win(
     assert got.pop(conftest.COUNT) == "4" and "PATH" not in got
     pairs = [(got.pop(conftest.KEY % n), got.pop(conftest.VALUE % n)) for n in range(4)]
     assert pairs == [("user.name", "machine"), ("gc.auto", "0"), *conftest.OFF] and not got
+
+
+# ── C2: whatever file git reads its configuration from ──────────────────────
+
+@pytest.mark.parametrize("file", ["another", os.devnull, "", None])
+def test_c2_another_global_configuration_turns_nothing_on(file, tmp_path, monkeypatch, trace):
+    """Another file, here one that asks for both; an empty one; and none at all."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    if file is None:
+        monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+    else:
+        if file == "another":
+            file = str(tmp_path / "gitconfig")
+            for key, value in ON.items():
+                git(tmp_path, "config", "--file", file, key, value)
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", file)
+    origin, repo = pushed(tmp_path)
+    assert {"commit", "push", "receive-pack"} <= trace()
+    assert not trace() & CLEANING
+    assert settings(tmp_path) == settings(repo) == settings(origin) == OFF
