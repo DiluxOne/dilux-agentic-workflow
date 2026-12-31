@@ -96,6 +96,8 @@ def verify_findings(root, ticket, text):
     except daw_config.Invalid as why:
         return [(RUNS, "fail", "%s cannot be read (%s), so the test levels cannot be judged"
                  % (daw_config.CONFIG, why))]
+    except ask.CouldNotAsk as why:
+        return [(RUNS, "fail", "whether `tests.levels` is set is not known: %s" % why)]
     if levels is None:
         return [(RUNS, "warn", "the test levels were not checked: `tests.levels` is not set, so "
                                "neither was whether this change removes or skips a test")]
@@ -111,12 +113,12 @@ def _lost_tests(root, ticket, text, levels):
     import daw_change
     import daw_coverage
     import daw_tests
-    local = daw_tests.settings(root)
-    paths = local.get("paths") if local else [p for v in levels.values() for p in v["paths"]]
-    if not paths:
-        return [("warn", "no test paths are declared (`tests.local.paths`, or the `paths` of a "
-                         "level), so whether a test was removed or skipped was not checked")]
     try:
+        local = daw_tests.settings(root)
+        paths = local.get("paths") if local else [p for v in levels.values() for p in v["paths"]]
+        if not paths:
+            return [("warn", "no test paths are declared (`tests.local.paths`, or the `paths` of a "
+                             "level), so whether a test was removed or skipped was not checked")]
         base, against = daw_coverage.merge_base(root)
         if base is None:
             return [("fail", "whether a test was removed or skipped is not known: %s. Run `git "

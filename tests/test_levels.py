@@ -914,6 +914,18 @@ def test_with_levels_the_verdict_says_their_runs_are_not_proven_yet(project):
     assert "`unit`, `e2e`" in runs[0] and "not proven" in runs[0], runs
 
 
+def test_whether_levels_are_set_is_refused_when_it_cannot_be_asked(project, monkeypatch):
+    """The ticket's recorded config is found through git."""
+    import ask
+    import daw_levels
+
+    def unknown(_):
+        raise ask.CouldNotAsk("git symbolic-ref", "it did not finish in time")
+    monkeypatch.setattr(daw_config, "load", unknown)
+    (rule, level, said), = daw_levels.verify_findings(str(project), "FEAT-001", SPEC)
+    assert (rule, level) == ("F-VER-09", "fail") and "did not finish in time" in said
+
+
 def test_levels_nobody_can_read_are_refused(project):
     write(project, LEVELS.replace("unit:", "smoke:"))
     code, runs, lost = verdict(project)
