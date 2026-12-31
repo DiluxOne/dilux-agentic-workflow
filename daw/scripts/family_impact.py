@@ -44,6 +44,7 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt                                            # noqa: E402
 import daw_workspace as _workspace                            # noqa: E402
 import forge                                                  # noqa: E402
@@ -438,4 +439,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("family_impact", main))

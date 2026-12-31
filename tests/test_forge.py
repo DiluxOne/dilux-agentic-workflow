@@ -348,12 +348,20 @@ def _fail(monkeypatch, route, env):
         monkeypatch.setattr(forge, "TIMEOUT", 1)
 
 
+def refused(said, question):
+    """#236: a forge DAW knows that could not be asked is no verdict, and the
+    gate does not pass on it: it names the question and how to go on."""
+    assert said and "nothing was decided" in said and "could not be asked" in said, said
+    assert question in said and "Claim the gate again" in said, said
+    assert "the forge has none" not in said, said
+
+
 @pytest.mark.parametrize("name,env", FAILURES, ids=[n for n, _ in FAILURES])
 def test_c4_a_failing_list_is_no_verdict(fakes, monkeypatch, name, env):
     repo = make_repo(fakes, AZURE)
     _fail(monkeypatch, "LIST", env)
     assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
-    assert gate(repo) is None, f"az {name} was read as a verdict"
+    refused(gate(repo), "az repos pr list")
     assert not os.path.exists(os.path.join(repo, ".daw-sessions", "pr-T-1.json"))
 
 
@@ -373,7 +381,7 @@ def test_c4_a_list_with_an_item_of_the_wrong_shape_is_no_verdict(fakes, monkeypa
     repo = make_repo(fakes, AZURE)
     monkeypatch.setenv("AZ_LIST_OUT", json.dumps([item]))
     assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
-    assert gate(repo) is None, "a PR az described in a shape it never uses was read as none"
+    refused(gate(repo), "az repos pr list")
 
 
 def test_c4_az_not_installed_is_no_verdict(fakes, monkeypatch, tmp_path):
@@ -385,7 +393,7 @@ def test_c4_az_not_installed_is_no_verdict(fakes, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(only_git))
     assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
     assert forge.pr_view(repo, 41) is forge.NO_VERDICT
-    assert gate(repo) is None
+    refused(gate(repo), "`az` is not installed")
     said = sb.awaiting_review(repo, timeout=5)
     assert said and CANNOT in said[0] and "`az` is not installed" in said[0], said
 
@@ -408,11 +416,32 @@ def test_c4_forge_azure_on_a_github_remote_is_no_verdict(fakes, monkeypatch):
     assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
 
 
+def test_236_on_a_host_no_forge_answers_for_the_gate_passes_and_says_so(fakes, monkeypatch, capsys):
+    repo = make_repo(fakes, "https://gitlab.example/acme/checkout.git")
+    monkeypatch.setenv("GH_LIST_RC", "1")
+    assert gate(repo) is None
+    said = capsys.readouterr().err
+    assert "rests on the record alone" in said and "gh pr list" in said, said
+    # `forge: github` (a GitHub Enterprise host) holds the same host to it.
+    write_config(repo, "version: 1\nforge: github\n")
+    refused(gate(repo), "gh pr list")
+
+
+def test_236_the_receipts_pull_request_that_cannot_be_asked_about_is_no_pass(fakes, monkeypatch):
+    # The list answers, and says the branch has none: the receipt's own pull
+    # request is still the one the gate was earned on, and it was not read.
+    repo = make_repo(fakes, AZURE)
+    write_receipt(repo, 41)
+    monkeypatch.setenv("AZ_SHOW_RC", "1")
+    monkeypatch.setenv("AZ_LIST_OUT", "[]")
+    refused(gate(repo), "az repos pr show")
+
+
 def test_c4_an_invalid_config_asks_nothing(fakes, monkeypatch):
     repo = make_repo(fakes, AZURE)
     write_config(repo, "version: 1\nforge: gitlab\n")
     assert forge.pr_list_by_head(repo, "feat/T-1-x") is forge.NO_VERDICT
-    assert gate(repo) is None
+    refused(gate(repo), ".daw/config.yml is invalid")
     said = sb.awaiting_review(repo, timeout=5)
     assert said and CANNOT in said[0], said
     assert calls(fakes, "az") == [] and calls(fakes, "gh") == []
@@ -426,7 +455,7 @@ def test_c4_the_boot_says_it_could_not_look(fakes, monkeypatch, name, env):
     if "SLEEP" in env:
         monkeypatch.setenv("AZ_LIST_SLEEP", env["SLEEP"])
         said = sb.awaiting_review(repo, timeout=1)
-        assert said and "did not answer in 1s" in said[0], said
+        assert said and "did not finish in 1 s" in said[0], said
         return
     _fail(monkeypatch, "LIST", env)
     said = sb.awaiting_review(repo, timeout=5)
@@ -503,7 +532,7 @@ def test_c4_gh_timeouts_keep_their_own_sentence(fakes, monkeypatch):
     repo = make_repo(fakes, GITHUB)
     monkeypatch.setenv("GH_LIST_SLEEP", "3")
     said = sb.awaiting_review(repo, timeout=1)
-    assert said and "did not answer in 1s" in said[0], said
+    assert said and "did not finish in 1 s" in said[0], said
 
 
 def test_c4_no_write_to_the_forge_and_no_policy_bypass():
@@ -962,7 +991,7 @@ def test_a_slow_local_git_is_not_spent_from_the_forges_budget(tmp_path, monkeypa
     FakeCLI(tmp_path, monkeypatch).git(sleep={"remote": 1.5}).add(
         "gh", {"pr list": {"sleep": 3, "out": "[]"}}).add("az", {})
     said = sb.awaiting_review(repo, timeout=1)
-    assert said and "did not answer in 1s" in said[0], said
+    assert said and "did not finish in 1 s" in said[0], said
 
 
 # ── #107: merged_pr_for, a merged pull request of another repository ─────────
@@ -1298,20 +1327,19 @@ def test_c6_github_tree_is_the_tarball_at_that_commit_under_its_top(tmp_path, mo
 
 def test_c6_github_tarball_goes_to_the_file_and_never_through_memory(tmp_path, monkeypatch):
     need_90()
-    real, seen = subprocess.run, []
+    real, seen = forge.ask.gh, []
 
-    def spy(argv, *a, **kw):
-        if os.path.basename(argv[0]) == "gh" and "/tarball/" in " ".join(argv):
+    def spy(cwd, *args, **kw):
+        if "/tarball/" in " ".join(args):
             seen.append(kw)
-        return real(argv, *a, **kw)
+        return real(cwd, *args, **kw)
 
-    monkeypatch.setattr(forge.subprocess, "run", spy)
+    monkeypatch.setattr(forge.ask, "gh", spy)
     got, _dest, why = _gh_tree(tmp_path, monkeypatch, _tar(tmp_path, [
         ("acme-api-bbb/README.md", "# api\n", "file")]))
     assert got is not forge.NO_VERDICT, why
     assert len(seen) == 1, seen
-    assert not seen[0].get("capture_output"), seen[0]
-    assert hasattr(seen[0].get("stdout"), "write"), seen[0]
+    assert hasattr(seen[0].get("to"), "write"), seen[0]
 
 
 def test_c6_an_empty_github_tarball_is_no_verdict(tmp_path, monkeypatch):

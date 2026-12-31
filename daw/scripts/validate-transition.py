@@ -24,7 +24,6 @@ import importlib
 import json
 import os
 import re
-import subprocess
 import sys
 import importlib.util as _ilu
 
@@ -44,6 +43,7 @@ if _branch is None:
 # Where the state is (#102): the one resolver every script and hook asks.
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_state  # noqa: E402
 import daw_worker  # noqa: E402  (no credential in a journal line, #111)
 
@@ -1049,9 +1049,12 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
         return None                     # no ticket names no record; earns no gate either
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import daw_tickets
-    ref = daw_tickets.tracking_ref(root)
     try:
-        rec = daw_tickets.load(root, ticket, ref)
+        ref = daw_tickets.tracking_ref(root)
+        rec = daw_tickets.load(root, ticket, ref) if ref else None
+    except daw_tickets.Failed as why:
+        return ("leaving CLASSIFY with %s: whether it has a ticket record is not known, so it "
+                "does not leave. %s" % (ticket, why))
     except daw_tickets.Invalid as bad:
         return ("leaving CLASSIFY with %s: its ticket record breaks its schema (%s). It is "
                 "written by `daw new` and nothing else." % (ticket, bad))
@@ -2147,18 +2150,9 @@ QUICKFIX_ESCALATE = (
 )
 
 
-def _git(root, *args):
-    """git, or None when it could not answer. A guard is not a place to raise."""
-    try:
-        out = subprocess.run(["git", "-C", root, *args],
-                             capture_output=True, text=True, timeout=10)
-    except Exception:
-        return None
-    return out.stdout.strip() if out.returncode == 0 else None
-
-
 def _branch_insertions(root):
-    """Lines this branch adds over its base, or None when git cannot say.
+    """Lines this branch adds over its base, or None when it has none to
+    compare with. Raises `ask.CouldNotAsk` when git cannot say.
 
     The base is DETECTED, never assumed: hardcoding `main` made the whole ceiling
     fail open on every repo whose trunk is named something else — git errored,
@@ -2166,22 +2160,20 @@ def _branch_insertions(root):
     because each phase commits its own artifacts, so the fix-brief lands on the
     branch before the code does, and counting it spends the budget on paperwork.
     """
-    branch = _git(root, "branch", "--show-current")
+    branch = ask.branch(root)
     if not branch:
         return None                              # detached head: nothing to compare
-    base = _git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-    base = base.split("/", 1)[-1] if base else None
-    if not base:
-        for cand in ("main", "master", "trunk"):
-            if _git(root, "show-ref", "--verify", "--quiet", f"refs/heads/{cand}") is not None:
-                base = cand
-                break
-    if not base or base == branch:
+    named = ask.default_branch(root)
+    if named == branch:
         return None
-    stat = _git(root, "diff", f"{base}...{branch}", "--shortstat",
-                "--", ".", ":(exclude)docs/daw/")
-    if stat is None:
+    # The trunk as it is here: the local branch, else origin's as last fetched.
+    base = next((ref for name in ([named] if named else ["main", "master", "trunk"])
+                 for ref in ("refs/heads/" + name, "refs/remotes/origin/" + name)
+                 if ask.commit(root, ref, timeout=10) is not None), None)
+    if not base or base == "refs/heads/" + branch or ask.head(root) is None:
         return None
+    stat = ask.git(root, "diff", f"{base}...refs/heads/{branch}", "--shortstat",
+                   "--", ".", ":(exclude)docs/daw/", timeout=10).out
     m = re.search(r"(\d+) insertion", stat)
     return int(m.group(1)) if m else 0
 
@@ -2855,18 +2847,15 @@ def _commit_evidence_missing(root, state):
     closeout that refuses until the working directory is pristine is a gate
     nobody can satisfy honestly — which is the one thing worse than no gate.
     """
-    dirty = _git(root, "status", "--porcelain", "--untracked-files=no")
+    dirty = ask.git(root, "status", "--porcelain", "--untracked-files=no", timeout=10).out
     # DAW's own folder is not the agent's work (#102): once the pull request is
     # open, transition.py stops committing it, and what it writes after that
     # stays in the working tree on purpose.
-    dirty = "\n".join(ln for ln in (dirty or "").splitlines()
+    dirty = "\n".join(ln for ln in dirty.splitlines()
                       if not _in_ticket_folder(ln[2:].strip().strip('"')))
     if not dirty:
-        # Clean, or git could not answer: never raise here.
         return _specs_uncommitted(root, state)
-    # `XY PATH`, and _git already stripped the leading space off the first line —
-    # a fixed offset ate a character of the first filename and named a file that
-    # does not exist. Slice past the status columns, then strip what is left.
+    # `XY PATH`: slice past the status columns, then strip what is left.
     names = [ln[2:].strip() for ln in dirty.splitlines() if ln[2:].strip()][:3]
     more = "" if len(dirty.splitlines()) <= 3 else " (and others)"
     return ("the commit gate says this work is committed, and git reports tracked changes "
@@ -2882,12 +2871,10 @@ def _specs_uncommitted(root, state):
     exist on one disk only."""
     if state.get("specs") != "daw":
         return None
-    dirty = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "openspec")
-    if dirty == "":
+    dirty = ask.git(root, "status", "--porcelain", "--untracked-files=all", "--", "openspec",
+                    timeout=10).out
+    if not dirty:
         return None
-    if dirty is None:
-        return ("the commit gate needs git to say whether openspec/ is committed, and it could "
-                "not. Run `git status -- openspec` and claim the gate again.")
     names = [ln[2:].strip() for ln in dirty.splitlines() if ln[2:].strip()]
     return ("the commit gate says this work is committed, and openspec/ is not: %s%s. What DAW "
             "wrote and staged there on the way into CLOSEOUT, the descriptions and the archived "
@@ -2977,11 +2964,13 @@ def _pr_evidence_missing(root, state):
       through `forge.py`). Open or merged is the claim; anything else is not.
     - **Anything else** — the CLI missing, unauthenticated, offline, rate-limited,
       no default remote in a fork, authenticated to an account without access —
-      is NOT a verdict, and this falls back to the model's record. A guard that
-      says "the forge has none" because the network was down asserts a fact it
-      never established, and that is the failure this whole file is about.
+      is NOT a verdict (#236). About a forge DAW knows (`github.com`, Azure
+      DevOps, or the one `forge:` names) the gate refuses, saying that it could
+      not look and why, never that "the forge has none": that would be a fact
+      nobody established. On any other host there is no forge DAW can ask, and
+      this falls back to the model's record, and says so.
     """
-    if not _git(root, "remote"):
+    if not ask.git(root, "remote", timeout=10).line:
         return None                                   # nothing to open a PR against
     # A receipt from the moment the gate was earned makes this check independent
     # of where the repository is standing NOW. Without it, the check resolved
@@ -3000,22 +2989,26 @@ def _pr_evidence_missing(root, state):
         except (OSError, ValueError):
             rec = None
         if isinstance(rec, dict) and rec.get("number"):
-            verdict = _pr_by_number_missing(root, ticket, rec)
+            why = []
+            verdict = _pr_by_number_missing(root, ticket, rec, why)
             if verdict is not _NO_VERDICT:
                 return verdict                        # None (pass) or the refusal
-    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    if not branch or branch == "HEAD":
+            refused = _forge_not_asked(root, why)
+            if refused:
+                return refused
+    branch = ask.branch(root)
+    if not branch:
         return None                                   # detached: not a branch that has a PR
     # The provider asks by head branch (`gh pr list --head`, never `gh pr view
     # <branch>`, which resolved a branch named `123` to PR #123) and normalizes
     # what it hears; what counts is decided here, for every forge alike.
-    prs = _forge_ask("pr_list_by_head", root, branch)
+    why = []
+    prs = _forge_ask("pr_list_by_head", root, branch, why=why)
     if prs is _NO_VERDICT:
         # An error is not an answer. Offline, rate-limited, unauthenticated, a
-        # fork with no default remote, a CLI that is not installed — every one
-        # of those used to be read as "the branch has no pull request", because
-        # the code tested the exit code instead of what it said.
-        return None
+        # fork with no default remote, a CLI that is not installed: none of
+        # those says "the branch has no pull request", and none says it has one.
+        return _forge_not_asked(root, why)
     # A pull request that was closed without merging is not a pull request that
     # was opened for this work in any sense the closeout means. `state` was
     # already being requested from the API and then thrown away.
@@ -3047,23 +3040,43 @@ def _pr_evidence_missing(root, state):
 _NO_VERDICT = object()
 
 
-def _forge_ask(question, root, *args):
+def _forge_ask(question, root, *args, why=None):
     """`forge.<question>(root, *args)`, with its NO_VERDICT read as ours.
 
     `forge.py` picks the provider (`gh` or `az`) and normalizes the answer; a
     forge that cannot be asked, or a module that cannot be loaded, is no
-    verdict, never "no pull request".
+    verdict, never "no pull request". The reason it could not be asked is
+    appended to `why`.
     """
+    why = [] if why is None else why
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
         import forge
-    except ImportError:
-        return _NO_VERDICT
-    try:
-        answer = getattr(forge, question)(root, *args)
-    except Exception:
+        answer = getattr(forge, question)(root, *args, why=why)
+    except Exception as exc:
+        why.append("forge.py could not ask it (%s)" % ask.told(exc))
         return _NO_VERDICT
     return _NO_VERDICT if answer is forge.NO_VERDICT else answer
+
+
+def _forge_not_asked(root, why):
+    """The `pr` gate's refusal when the forge could not be asked, `why` saying
+    so; None when it answered something this cannot read, or when the origin is
+    on a host no forge DAW knows answers for, which is said on stderr."""
+    if not why:
+        return None
+    try:
+        import forge
+        known = forge.known(root)
+    except Exception:
+        known = True                     # not even that is known: closed
+    if known:
+        return ("the pr gate asks the forge whether a pull request was opened for this work, and "
+                "nothing was decided, because the forge could not be asked: %s. Claim the gate "
+                "again when it answers." % why[0].rstrip("."))
+    ask.notice("the pr gate rests on the record alone, because no forge DAW can ask is behind "
+               "this origin (`forge:` in .daw/config.yml names one)", why[0].rstrip("."))
+    return None
 
 
 def _pr_receipt_path(root, ticket):
@@ -3072,17 +3085,18 @@ def _pr_receipt_path(root, ticket):
     return os.path.join(root, ".daw-sessions", "pr-%s.json" % ticket)
 
 
-def _pr_by_number_missing(root, ticket, rec):
+def _pr_by_number_missing(root, ticket, rec, why=None):
     """The receipt's PR, asked about at the forge. Returns None (pass), a
-    refusal, or _NO_VERDICT when the forge cannot answer — the same three states the
-    branch-based check distinguishes, for the same reason.
+    refusal, or _NO_VERDICT when the forge cannot answer (the reason appended to
+    `why`) — the same three states the branch-based check distinguishes, for
+    the same reason.
 
     The forge stays the authority: the receipt only says WHERE to ask. A forged
     receipt naming somebody else's pull request dies on the head check — the
     branch a PR was opened from names the ticket it was opened for, and that is
     the naming convention every branch in this method carries.
     """
-    pr = _forge_ask("pr_view", root, rec.get("number"))
+    pr = _forge_ask("pr_view", root, rec.get("number"), why=why)
     if pr is _NO_VERDICT:
         return _NO_VERDICT
     head = str(pr.get("head") or "")
@@ -3139,7 +3153,10 @@ def gate_evidence_missing(root, state, gates):
     for gate in gates:
         check = GATE_EVIDENCE.get(gate)
         if check is not None:
-            reason = check(root, state)
+            try:
+                reason = check(root, state)
+            except ask.CouldNotAsk as why:
+                reason = "the %s gate is not claimed, because %s." % (gate, why)
             if reason:
                 return reason
     return None
@@ -3698,18 +3715,15 @@ def _journal_prefix_rewritten(state_path):
     """The refusal when a ticket's `journal.jsonl` no longer starts with the
     copy committed at HEAD, or None. Append-only means the committed lines
     stay as they are: a record removed or edited (a `spent` one, say) is a
-    rewritten prefix, whatever it was for."""
+    rewritten prefix, whatever it was for. Raises `ask.CouldNotAsk` when git
+    cannot say what is committed: that is not a journal nobody rewrote."""
     kind, ticket = daw_state.kind_of(state_path)
     if kind != "ticket":
         return None
     root = daw_state.root_of(state_path)
     rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.TICKET_JOURNAL)
-    try:
-        r = subprocess.run(["git", "-C", root, "show", "HEAD:" + rel],
-                           capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0 or not r.stdout:
+    committed = ask.file_at(root, "HEAD", rel, raw=True, timeout=10)
+    if not committed:
         return None                     # not committed yet: nothing to compare
     try:
         with open(journal_path(state_path), "rb") as fh:
@@ -3718,7 +3732,7 @@ def _journal_prefix_rewritten(state_path):
         have = b""
     # Compared without `\r`: a checkout with `core.autocrlf` writes CRLF over
     # the committed LF, and that is git's rendering, not a rewritten record.
-    if have.replace(b"\r\n", b"\n").startswith(r.stdout.replace(b"\r\n", b"\n")):
+    if have.replace(b"\r\n", b"\n").startswith(committed.replace(b"\r\n", b"\n")):
         return None
     return ("`%s` no longer starts with the copy committed on this branch: a record DAW "
             "wrote was removed or changed. The journal is append-only; a person restores it "
@@ -4023,10 +4037,10 @@ def _owner_refusal_one(repo, command, session_id, now, writes_only=False):
             return ("`daw release %s` names no session: a ticket is released by the session "
                     "that owns it, with `--session %s`." % (ticket, session))
         return None
-    _, beat = daw_lease.local_heartbeat(repo, ticket)
+    beat, note = daw_lease.heartbeat_here(repo, ticket)
     now = daw_lease.real_clock() if now is None else now
     return ("this session (%s) does not own the ticket. %s"
-            % (session, daw_lease.refusal(ticket, owner, beat, now)))
+            % (session, daw_lease.refusal(ticket, owner, beat, now, note=note)))
 
 
 def run_scope_denied(root, state_path, state_real, targets, lexicals, tool_name, tool_input):
@@ -4895,10 +4909,10 @@ def parse_family_rows(text):
     return rows
 
 
-def _family_child_merged(root, repo_slug, ticket):
+def _family_child_merged(root, repo_slug, ticket, why=None):
     """Has this repo's child PR merged, asked at the forge?
 
-    True / False / None-for-unknown, the same three answers the pr gate's own
+    True / False / None-for-unknown (the reason appended to `why`), the same three answers the pr gate's own
     checks distinguish — because "gh fell over" and "no PR exists" must never
     read the same: one is retried, the other is the finding.
 
@@ -4921,8 +4935,10 @@ def _family_child_merged(root, repo_slug, ticket):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
         import forge
-        answer = forge.merged_pr_for(repo_slug, ticket, cwd=root)
-    except Exception:
+        answer = forge.merged_pr_for(repo_slug, ticket, cwd=root, why=why)
+    except Exception as exc:
+        if why is not None:
+            why.append(ask.told(exc))
         return None
     if answer is forge.NO_VERDICT:
         return None
@@ -5000,7 +5016,8 @@ def family_index_write_denied(target, root, tool_name, tool_input):
                     % (row["repo"], row["status"]))
         if not row["done"] or row["unverified_reason"]:
             continue
-        merged = _family_child_merged(root, row["repo"], row["ticket"] or "\x00")
+        why = []
+        merged = _family_child_merged(root, row["repo"], row["ticket"] or "\x00", why)
         if merged is True:
             continue
         if merged is False:
@@ -5010,10 +5027,11 @@ def family_index_write_denied(target, root, tool_name, tool_input):
                     "the child's PR first, or record the truth: `dropped: <why>` if that part "
                     "was given up." % (row["repo"], row["ticket"] or "its ticket"))
         return ("the family index marks `%s` as done and the forge could not be asked "
-                "(gh unreachable or unauthenticated). The count never degrades to \"trust "
+                "(%s). The count never degrades to \"trust "
                 "me\" in silence: retry when the forge answers, or assert it on the record "
                 "as `done (unverified: <why>)` — a human's name on the assertion is the "
-                "declared way out." % row["repo"])
+                "declared way out."
+                % (row["repo"], why[0].rstrip(".") if why else "it gave no reason"))
     return None
 
 
@@ -5047,9 +5065,13 @@ def family_split_pause_missing(root, old_state, new_state):
     tier = entry.get("tier") or old_state.get("tier")
     if not ticket:
         return None                     # an unnamed pause is refused elsewhere, with its reason
-    if not os.path.isfile(os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)) \
-            and _split_recorded(root, ticket):
-        return None                     # #107: the record's parts are the split's proof
+    if not os.path.isfile(os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)):
+        try:
+            if _split_recorded(root, ticket):
+                return None             # #107: the record's parts are the split's proof
+        except Exception as why:        # noqa: BLE001 - not known is no split
+            return ("a multirepo split is pausing, and whether the record of %s holds its parts is "
+                    "not known: %s" % (ticket, why))
     reason = _prd_receipt_missing(root, {"ticket": ticket, "tier": tier})
     if reason:
         return ("a multirepo split is pausing on an index the validator never vouched for: "
@@ -5063,14 +5085,14 @@ def _split_recorded(root, ticket):
     """Does `ticket`'s record, at the registry's local tracking ref, hold a
     split (#107): parts that are slugs, in a table `parse` accepts? A ticket
     born in the registry is split by `daw split`, and writes no index file;
-    an index file that exists keeps its receipt path. Offline, as every gate."""
+    an index file that exists keeps its receipt path. Offline, as every gate.
+    Raises `daw_tickets.Failed` when the registry cannot be asked."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_tickets
     try:
-        import daw_tickets
-        rec = daw_tickets.load(root, ticket)
-    except Exception:
-        return False                    # a record that cannot be read proves nothing
-    return daw_tickets.is_split(rec)
+        return daw_tickets.is_split(daw_tickets.load(root, ticket))
+    except daw_tickets.Invalid:
+        return False                    # a record that breaks its schema proves nothing
 
 
 def record_notice(state_path, note):
@@ -5140,17 +5162,14 @@ def source_changed_in_no_source_phase(repo, phase):
     """
     if phase not in NO_SOURCE_PHASES:
         return None
-    try:
-        out = subprocess.run(["git", "-C", repo, "status", "--porcelain"],
-                             capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None                      # no git, or it is not answering: not ours to guess
-    if out.returncode != 0:
-        return None
+    status = ask.git(repo, "status", "--porcelain", timeout=10)
+    if not status.asked:                 # it never blocks, and it does not guess
+        return ("whether product source changed while the phase is %s could not be looked at: %s."
+                % (phase, status.failure))
 
     root = os.path.realpath(repo)
     hits = []
-    for line in out.stdout.splitlines():
+    for line in status.out.splitlines():
         if len(line) < 4:
             continue
         path = line[3:]
@@ -5500,8 +5519,6 @@ def main():
     ap.add_argument("--repo", default=None,
                     help="repo root; relative paths in the event resolve against it")
     args = ap.parse_args()
-    if args.state is None:
-        args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
 
     # Fail CLOSED on anything unexpected. An uncaught exception exits 1, and 1 is
     # not a refusal — every harness reads it as "the hook errored" and lets the
@@ -5509,12 +5526,17 @@ def main():
     # illegal state on disk. If this validator cannot reach a verdict, the answer
     # is no.
     try:
+        if args.state is None:
+            args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
         if args.mode == "post":
             _run_post(args)
         else:
             _run_pre(args)
     except SystemExit:
         raise
+    except ask.CouldNotAsk as why:
+        print(f"DAW FSM: refused, because {why}.", file=sys.stderr)
+        sys.exit(2)
     except Exception as exc:                                  # noqa: BLE001
         print(
             f"DAW FSM: the validator could not reach a verdict ({type(exc).__name__}: {exc}). "

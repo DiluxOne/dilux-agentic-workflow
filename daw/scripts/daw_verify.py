@@ -57,6 +57,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 import daw_config  # noqa: E402  (the one reader of the settings)
 import daw_receipt  # noqa: E402
@@ -335,7 +336,7 @@ def _check_gates(run, root, ticket, state, receipts):
                 reason = vt.GATE_EVIDENCE[gate](root, state)
             except Exception as exc:                     # noqa: BLE001
                 run.add("V2-gate", NO_VERDICT, gate, "its evidence could not be judged (%s)"
-                        % type(exc).__name__)
+                        % ask.told(exc))
                 continue
             if reason:
                 run.add("V2-gate", FAIL, gate, "the state claims it: " + reason)
@@ -369,7 +370,7 @@ def _check_facts(run, root, ticket):
         why = daw_facts.refusal(root, ticket)
     except Exception as exc:                             # noqa: BLE001
         run.add("V6-facts", NO_VERDICT, ticket, "the facts could not be checked again (%s)"
-                % type(exc).__name__)
+                % ask.told(exc))
         return
     if why:
         run.add("V6-facts", FAIL, ticket, why)
@@ -391,7 +392,7 @@ def _check_specs(run, root, ticket, state):
         rows = daw_specs.verify_findings(root, ticket, state)
     except Exception as exc:                             # noqa: BLE001
         run.add("V7-specs", NO_VERDICT, ticket, "the descriptions could not be recomputed (%s)"
-                % type(exc).__name__)
+                % ask.told(exc))
         return
     for verdict, subject, reason in rows:
         run.add("V7-specs", verdict, subject, reason)
@@ -522,7 +523,12 @@ def _check_family(run, root, ticket):
     except daw_tickets.Failed as why:
         run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)
         return
-    if remote == "origin" and daw_tickets._git(root, "remote", "get-url", "origin")[0] != 0:
+    try:
+        there = remote != "origin" or ask.remote_url(root) is not None
+    except ask.CouldNotAsk as why:
+        run.add("V6-family", NO_VERDICT, ticket, "the registry's remote is not known: %s" % why)
+        return
+    if not there:
         run.add("V6-family", PASS, ticket, "no registry remote: not applicable")
         return
     try:
@@ -557,7 +563,11 @@ def verify(root, branch, as_json=False, today=None):
     root = os.path.abspath(root)
     today = today or datetime.date.today()
     run = Run(as_json)
-    branch = branch or daw_state.current_branch(root)
+    try:
+        branch = branch or daw_state.current_branch(root)
+    except ask.CouldNotAsk as why:
+        run.add("V0-no-ticket", NO_VERDICT, "HEAD", "which ticket this is of is not known: %s" % why)
+        return run.finish(None)
     if branch:
         # The validators, and the resolver here, read the ticket from the
         # branch; a CI checkout is detached and names none of its own.

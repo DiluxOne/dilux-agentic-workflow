@@ -23,12 +23,12 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402  (the one clock every record is stamped with)
 import daw_state  # noqa: E402  (where the state is, #102)
 
@@ -254,15 +254,15 @@ _TICKET_FOLDER_WRITE = re.compile(
 
 def staged_ticket_folder_altered(repo):
     """The refusal when the index holds a copy of `daw/tickets/` that is not
-    what DAW wrote (the working tree, which only DAW writes), or None."""
+    what DAW wrote (the working tree, which only DAW writes), or None. Raises
+    `ask.CouldNotAsk` when git cannot say what the commit would hold."""
     def names(*extra):
-        try:
-            r = subprocess.run(["git", "-C", repo or ".", "diff", "--name-only", *extra, "--",
-                                daw_state.TICKETS + "/"],
-                               capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return set()
-        return set(r.stdout.split()) if r.returncode == 0 else set()
+        # Outside a repository `git diff` compares two files, and there is no
+        # commit to hold anything: that is an answer, asked first.
+        return set(ask.git(repo, "diff", "--name-only", *extra, "--", daw_state.TICKETS + "/",
+                           timeout=10).out.split())
+    if ask.toplevel(repo or ".") is None:
+        return None
     altered = sorted(names("--cached") & names())
     if not altered:
         return None
@@ -468,6 +468,9 @@ def count_review_rounds(state_path):
         parked = daw_park.parked_of(root, ticket)
         return (daw_park.describe(ticket, parked) + ". " + daw_park.remedy(ticket, parked)
                 if parked else None)
+    except ask.CouldNotAsk as why:
+        ask.notice("the review rounds of this block were not counted", why)
+        return None
     except Exception:                                         # noqa: BLE001
         return None
 
@@ -730,7 +733,8 @@ def consume_spent_merge(repo):
     Reads the PR number out of the proposal itself — the text the user approved
     names the act — and asks `gh`. No answer, no consumption: a failed or
     still-pending merge leaves the approval standing, and the same command
-    retries without costing another turn.
+    retries without costing another turn. A question nobody could ask is said,
+    and asked again at the next call.
     """
     proposal, seal = _merge_paths(repo)
     try:
@@ -741,16 +745,13 @@ def consume_spent_merge(repo):
     m = re.search(r"#(\d+)", text)
     if not m:
         return
-    try:
-        out = subprocess.run(["gh", "pr", "view", m.group(1), "--json", "state"],
-                             cwd=repo or ".", capture_output=True, text=True, timeout=10,
-                             stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return
-    if out.returncode != 0:
+    out = ask.gh(repo or ".", "pr", "view", m.group(1), "--json", "state", timeout=10)
+    if not out.asked:
+        ask.notice("the approved merge proposal stays, because whether it is merged is not known",
+                   out.failure)
         return
     try:
-        state = json.loads(out.stdout or "{}").get("state")
+        state = json.loads(out.out or "{}").get("state")
     except (ValueError, AttributeError):
         return
     if str(state).upper() != "MERGED":
@@ -778,6 +779,10 @@ def consume_spent_goback(repo):
     try:
         with open(daw_state.state_path(repo or "."), encoding="utf-8") as fh:
             history = (json.load(fh) or {}).get("history") or []
+    except ask.CouldNotAsk as why:
+        ask.notice("the approved go-back proposal stays, because whether it landed is not known",
+                   why)
+        return
     except (OSError, ValueError, AttributeError):
         return
     last = history[-1] if history and isinstance(history[-1], dict) else {}
@@ -807,13 +812,14 @@ def consume_spent_proposal(repo):
     if digest is None:
         return
     try:
-        head = subprocess.run(["git", "-C", repo or ".", "log", "-1", "--format=%B"],
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return                       # no repo, no git, no verdict — leave it be
-    if head.returncode != 0:
+        if ask.head(repo or ".") is None:
+            return                   # no repo or no commit yet: nothing was spent
+        head = ask.git(repo, "log", "-1", "--format=%B", timeout=10).out
+    except ask.CouldNotAsk as why:
+        ask.notice("the approved commit proposal stays, because whether it landed is not known",
+                   why)
         return
-    if hashlib.sha256(head.stdout.strip().encode("utf-8")).hexdigest() != digest:
+    if hashlib.sha256(head.strip().encode("utf-8")).hexdigest() != digest:
         return
     for path in (proposal, seal):    # spent: the next commit is proposed afresh
         try:
@@ -842,9 +848,15 @@ def _pipeline_started(repo, state=None):
     load in every repository the person opens, and DAW stays read-only in one
     with no pipeline, so the timing bookkeeping writes nothing there."""
     root = repo or (daw_state.root_of(state) if state else ".")
-    if not state:
-        state = daw_state.state_path(root)
-    return (os.path.exists(state) or daw_state.resolve(root)[0] != "none"
+    try:
+        if not state:
+            state = daw_state.state_path(root)
+        found = os.path.exists(state) or daw_state.resolve(root)[0] != "none"
+    except ask.CouldNotAsk as why:
+        # Timing only: what is not known to be a pipeline is not timed.
+        ask.notice("this moment is not timed, because the ticket here is not known", why)
+        return False
+    return (found
             or os.path.exists(daw_state.legacy_path(root))
             or os.path.isdir(os.path.join(root, *daw_state.TICKETS.split("/")))
             or os.path.isfile(os.path.join(root, ".daw", "orchestrator.md")))
@@ -978,6 +990,35 @@ def allow(dialect):
 
 _VALIDATOR = None
 
+# The modes that record and never judge: the call goes on whatever they find.
+NEVER_REFUSES = ("subagent", "turn", "stop")
+
+
+def _argument(name, default):
+    """`--name X` or `--name=X` of this command line, before argparse read it."""
+    argv = sys.argv[1:]
+    for i, word in enumerate(argv):
+        if word == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if word.startswith(name + "="):
+            return word[len(name) + 1:]
+    return default
+
+
+def could_not_look(why):
+    """What a mode that judges does when a question it needs cannot be asked:
+    it refuses, and says that it could not look, never that something is wrong
+    with the state. On a tool whose post hook cannot refuse, it says it."""
+    mode, dialect = _argument("--mode", "pre"), _argument("--dialect", "standard")
+    if mode in NEVER_REFUSES:
+        ask.notice("nothing was recorded of this moment", why)
+        sys.exit(0)
+    if mode == "post":
+        reason = ("DAW could not look at this ticket after the last command, so whether its state "
+                  "is right is not known, and nothing was changed: %s." % why)
+        (report_post if dialect in POST_CANNOT_BLOCK else deny)(dialect, reason)
+    deny(dialect, "DAW refused this, because it could not look: %s." % why)
+
 
 def main():
     global _VALIDATOR
@@ -1011,7 +1052,12 @@ def main():
         # Every adapter passes the repository root and lets the resolver say
         # where the state is: the ticket's file on its branch, the CLASSIFY
         # file, an open legacy ticket's, or none (IDLE).
-        args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
+        try:
+            args.state = daw_state.state_path(args.repo or daw_state.find_root() or ".")
+        except ask.CouldNotAsk as why:
+            if args.mode not in NEVER_REFUSES:
+                raise                    # refused below, saying what could not be asked
+            ask.notice("this moment is not timed, because the ticket here is not known", why)
 
     if args.mode == "subagent":
         # Timing and the role's model, separate from the write gate: it
@@ -1294,18 +1340,12 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
+    except ask.CouldNotAsk as why:
+        could_not_look(why)
     except Exception as exc:                                  # noqa: BLE001
-        _argv = sys.argv[1:]
-        if any(a == "--mode" and _argv[i + 1:i + 2] == ["subagent"] for i, a in enumerate(_argv)) \
-                or "--mode=subagent" in _argv:
+        if _argument("--mode", None) == "subagent":
             # The timing hook fails OPEN: it has no verdict to give, and a
             # subagent refused over bookkeeping would be the bigger fault.
             sys.exit(0)
-        _d = "standard"
-        if "--dialect" in sys.argv:
-            try:
-                _d = sys.argv[sys.argv.index("--dialect") + 1]
-            except IndexError:
-                pass
-        deny(_d, f"DAW could not reach a verdict ({type(exc).__name__}: {exc}). Refusing the "
+        deny(_argument("--dialect", "standard"), f"DAW could not reach a verdict ({type(exc).__name__}: {exc}). Refusing the "
                  "write — a state it cannot read is a state it cannot vouch for.")

@@ -49,6 +49,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_lease  # noqa: E402
 import daw_state  # noqa: E402
 import daw_tickets  # noqa: E402
@@ -58,7 +59,7 @@ DROPPED = "dropped"                  # a blocker's own state: it blocks, with it
 # The verdict's state is the first of these that any of its reasons has.
 _ORDER = (REFUSED, BLOCKED, UNKNOWN)
 _BROKEN = re.compile(r"^%s/([^/:]+)\.md\b" % re.escape(daw_tickets.FOLDER))
-_OUTSIDE = 300
+_OUTSIDE = 600                       # a question, why it failed, and how to go on
 
 
 def _o(text):
@@ -169,7 +170,7 @@ class Asker:
         """False only for a repository with no `origin` that never fetched a
         registry: it has none, and so no link."""
         return (remote != daw_lease.REMOTE or daw_lease.has_origin(self.root)
-                or daw_lease._git(self.root, "rev-parse", "--verify", "--quiet", ref)[0] == 0)
+                or ask.commit(self.root, ref) is not None)
 
     def _id_source(self):
         """(where the links are, None) or (None, why it could not be read),
@@ -189,7 +190,7 @@ class Asker:
             return _verdict(ticket)           # born in no registry: it has no record
         try:
             self._load()
-        except (daw_tickets.Failed, daw_tickets.Invalid) as why:
+        except (daw_tickets.Failed, daw_tickets.Invalid, ask.CouldNotAsk) as why:
             return _verdict(ticket, notes=[_said(
                 UNKNOWN, "the ticket registry could not be read, so what blocks it is not "
                 "known: %s" % _o(why))])
@@ -450,8 +451,8 @@ class Asker:
         if clone is None:
             why.append(reason)
             return None
-        slug = forge.slug_of(clone)
-        if slug is None:
+        slug = forge.slug_of(clone, why)
+        if slug is None and not why:
             why.append("the origin of %s names no repository of a forge DAW knows" % repo)
         return slug
 

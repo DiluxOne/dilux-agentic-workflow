@@ -46,6 +46,7 @@ NOT_IN_THE_COMMIT = re.compile(
 NO_SUCH_COMMIT = re.compile(
     r"fatal: (?:invalid object name '|your current branch '.*' does not have any commits yet"
     r"|ambiguous argument '.*': unknown revision)")
+NO_SUCH_OBJECT = re.compile(r"fatal: Not a valid (?:object|commit) name ")
 _NOT_A_REPOSITORY = re.compile(r"fatal: not a git repository \(or any\b")
 # The forges': `gh api` on what is not there, or on a commit it does not know,
 # and Azure DevOps' names for an item and for a version that are not there.
@@ -106,6 +107,18 @@ class Answer:
     def line(self):
         """What it printed, without the blanks around it."""
         return self._read(self._out).strip()
+
+    @property
+    def said(self):
+        """Its own sentence about a known "no", in one line."""
+        return self._read(_said(self._err) or _said(self._out) or "exit %s" % self._code)
+
+    def must(self):
+        """`line` of an exit 0. Anything else raises, a known "no" too: for a
+        step that cannot go on without it."""
+        if not self.yes:
+            raise CouldNotAsk(self.question, self.said)
+        return self.line
 
     @property
     def yes(self):
@@ -262,6 +275,8 @@ def _said(output):
     output = _text(output)
     lines = [l.strip() for l in output.splitlines() if l.strip()]
     said = _first_error(output) or (lines[0] if lines else "")
+    if said.endswith(":"):              # "gpg failed to sign the data:", and what gpg said
+        said = " ".join([said] + lines[lines.index(said) + 1:][:1])
     return _safe(said, WHY_CHARS) or None
 
 
@@ -305,6 +320,12 @@ def notice(what, why):
     if said not in _NOTICED:
         _NOTICED.add(said)
         print(said, file=sys.stderr)
+
+
+def told(exc):
+    """An exception in a sentence: a question's whole text, which says how to
+    go on, and of any other only its type."""
+    return str(exc) if isinstance(exc, CouldNotAsk) else type(exc).__name__
 
 
 def answered(name, main):
@@ -360,6 +381,17 @@ def file_at(root, rev, path, raw=False, timeout=30):
     if commit(root, rev, timeout) is not None:
         git(root, "ls-tree", "--full-tree", rev, "--", path, timeout=timeout).out
     return None
+
+
+def holds(root, rev, path):
+    """Is there a file or a folder at `path` in the commit `rev`, which is here?"""
+    return bool(git(root, "ls-tree", "--full-tree", "--name-only", rev, "--",
+                    path.rstrip("/")).line)
+
+
+def has_commit(root, sha):
+    """Is the commit `sha` in this repository?"""
+    return git(root, "cat-file", "-e", sha + "^{commit}", known=(NO_SUCH_OBJECT,)).yes
 
 
 def default_branch(root):

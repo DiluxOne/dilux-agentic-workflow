@@ -61,6 +61,7 @@ import time
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import block_graph  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_models  # noqa: E402
@@ -173,31 +174,31 @@ def plan(wt, ticket):
 
 # ── Git, in a checkout ───────────────────────────────────────────────────────
 
-def _git(wt, *args):
-    code, out, err = daw_lease._git(wt, "--literal-pathspecs", "-c", "gc.auto=0", *args,
-                                    timeout=300)
-    return code, out, err
+def _git(wt, *args, **how):
+    """git's answer in `wt`; one it could not give stops the blocks."""
+    got = ask.git(wt, "--literal-pathspecs", "-c", "gc.auto=0", *args,
+                  **dict({"timeout": 300}, **how))
+    if not got.asked or not (got.yes or got.code in how.get("no", ())):
+        raise Refused("git %s failed in %s: %s" % (args[0], wt, got.failure or got.said))
+    return got
 
 
 def _must(wt, *args):
-    code, out, err = _git(wt, *args)
-    if code != 0:
-        raise Refused("git %s failed in %s: %s" % (args[0], wt, daw_lease._clean(err, 300)))
-    return out
-
-
-def _output(wt, *args):
-    """What git prints, as bytes: a path or a file need not be UTF-8."""
-    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, stdin=subprocess.DEVNULL,
-                       timeout=300)
-    if r.returncode != 0:
-        raise Refused("git %s failed in %s" % (args[0], wt))
-    return r.stdout
+    """What git printed, of a step the blocks cannot go on without."""
+    return _git(wt, *args, act=True).line
 
 
 def _names(wt, *args):
-    """The paths a `-z` listing of git prints."""
-    return [os.fsdecode(n) for n in _output(wt, *args, "-z").split(b"\0") if n]
+    """The paths a `-z` listing of git prints: they need not be UTF-8."""
+    return [os.fsdecode(n) for n in _git(wt, *args, "-z", raw=True).out.split(b"\0") if n]
+
+
+def _holds(wt, rev, path):
+    """Is `path` in the commit `rev`?"""
+    try:
+        return ask.holds(wt, rev, path)
+    except ask.CouldNotAsk as why:
+        raise Refused("whether `%s` is committed is not known: %s" % (path, why))
 
 
 def _worktrees(wt):
@@ -225,7 +226,10 @@ class _Blocks:
         self.blocks = {b["number"]: b for b in blocks}
         self.order = sorted(self.blocks)
         self.most = limit(wt)
-        self.branch = daw_state.current_branch(wt)
+        try:
+            self.branch = daw_state.current_branch(wt)
+        except ask.CouldNotAsk as why:
+            raise Refused(str(why))
         self.stepwise = not daw_state.is_autopilot((daw_run._state(wt, ticket) or {})
                                                    .get("autonomy"))
         try:
@@ -262,9 +266,15 @@ class _Blocks:
                 continue
             if r["record"] == INTEGRATED:
                 self.done.add(n)
-            elif r["record"] == READY and _COMMIT.fullmatch(str(r.get("commit"))) and _git(
-                    self.wt, "cat-file", "-e", r["commit"] + "^{commit}")[0] == 0:
+            elif r["record"] == READY and _COMMIT.fullmatch(str(r.get("commit"))) \
+                    and self._has(r["commit"]):
                 self.ready[n] = r         # the journal is a committed file: only a commit's name
+
+    def _has(self, commit):
+        try:
+            return ask.has_commit(self.wt, commit)
+        except ask.CouldNotAsk as why:
+            raise Refused("whether a reviewed block is still here is not known: %s" % why)
 
     def _record(self, kind, n, **more):
         rec = dict(more, record=kind, ticket=self.ticket, block=n,
@@ -376,10 +386,10 @@ class _Blocks:
     def _put_back(self, tree, rev, paths):
         """Those paths as `rev` has them, or gone when it has none."""
         for path in paths:
-            if _git(tree, "cat-file", "-e", "%s:%s" % (rev, path))[0] == 0:
+            if _holds(tree, rev, path):
                 _must(tree, "checkout", "--quiet", rev, "--", path)
                 continue
-            _git(tree, "rm", "--quiet", "--cached", "--force", "--ignore-unmatch", "--", path)
+            _must(tree, "rm", "--quiet", "--cached", "--force", "--ignore-unmatch", "--", path)
             full = os.path.join(tree, path.rstrip("/"))
             if os.path.isdir(full) and not os.path.islink(full):
                 shutil.rmtree(full)
@@ -476,7 +486,7 @@ class _Blocks:
         try:
             self._advance()
             return self._loop()
-        except Refused as why:
+        except (Refused, ask.CouldNotAsk) as why:
             self._finish()
             self._broke(why)
             return self.end
@@ -485,7 +495,7 @@ class _Blocks:
             if not self._lost():
                 try:
                     self._save("the runs of its blocks")
-                except Refused as why:
+                except (Refused, ask.CouldNotAsk) as why:
                     self.say("the runs' records stay local: %s" % why)
 
     def _broke(self, why):
@@ -505,9 +515,12 @@ class _Blocks:
         """Refused unless the ticket's checkout is what a block starts from."""
         self._check_clean()
         spec = SPEC % self.ticket
-        if _git(self.wt, "cat-file", "-e", "HEAD:" + spec)[0] != 0:
+        if not _holds(self.wt, "HEAD", spec):
             raise Refused("%s is not committed, and a block's worktree has only what is" % spec)
-        held = daw_lease.state_at(self.wt, "HEAD", self.ticket) or {}
+        try:
+            held = daw_lease.state_at(self.wt, "HEAD", self.ticket) or {}
+        except ask.CouldNotAsk as why:
+            raise Refused("the state committed on %s is not known: %s" % (self.branch, why))
         if held.get("phase") != "CODE":
             raise Refused("the state committed on %s is in %s, not in CODE"
                           % (self.branch, held.get("phase") or "no phase"))
@@ -523,7 +536,7 @@ class _Blocks:
         needed = [".daw/scripts/hook-gate.py", (recipe.get("settings_merge") or {}).get("to")]
         needed += [w.get("to") for w in recipe.get("wiring") or []]
         return [p for p in needed if p and os.path.lexists(os.path.join(self.wt, p))
-                and _git(self.wt, "cat-file", "-e", "HEAD:" + p)[0] != 0]
+                and not _holds(self.wt, "HEAD", p)]
 
     def _check_clean(self):
         dirty = self._changed(self.wt, "HEAD")
@@ -547,7 +560,7 @@ class _Blocks:
                                     "integrated." % (len(self.order), self.ticket))
                 if self.end is None:
                     self._start()
-            except Refused as why:
+            except (Refused, ask.CouldNotAsk) as why:
                 self._broke(why)          # the blocks at work finish first
             if not self.running and self.end is not None:
                 return self.end
@@ -673,11 +686,13 @@ class _Blocks:
         branch's head."""
         tree, head = self.trees[n], _must(self.wt, "rev-parse", "HEAD")
         if self._listed(n):
-            base = _git(self.wt, "merge-base", _git(tree, "rev-parse", "HEAD")[1] or head, head)
-            if os.path.isdir(tree) and base[0] == 0:
-                if n in self.kept:
-                    return base[1]
-                self._hand_on(n, base[1])
+            if os.path.isdir(tree):
+                base = _git(self.wt, "merge-base", _must(tree, "rev-parse", "HEAD"), head,
+                            no=(1,))
+                if base.yes and n in self.kept:
+                    return base.line
+                if base.yes:
+                    self._hand_on(n, base.line)
             self._remove(n)
         if os.path.lexists(tree):
             raise Refused("%s is there and is no worktree of a block: move it away" % tree)
@@ -694,7 +709,7 @@ class _Blocks:
         if not mine:
             return
         _must(tree, "add", "--all", "--", *mine)
-        patch = _output(tree, "diff", "--cached", "--binary", "--no-ext-diff", base)
+        patch = _git(tree, "diff", "--cached", "--binary", "--no-ext-diff", base, raw=True).out
         self._keep(n, "previous.patch", patch.decode("utf-8", "surrogateescape"))
         told = "# The last attempt at block %d was stopped\n" % n
         if os.path.isfile(self._file(n, "feedback.md")):
@@ -707,8 +722,9 @@ class _Blocks:
 
     def _remove(self, n):
         if self._listed(n):
-            _git(self.wt, "worktree", "remove", "--force", self.trees[n])
-            _git(self.wt, "worktree", "prune")
+            if os.path.isdir(self.trees[n]):
+                _must(self.wt, "worktree", "remove", "--force", self.trees[n])
+            _must(self.wt, "worktree", "prune")
 
     # ── Integrating a block ──────────────────────────────────────────────────
 
@@ -765,29 +781,35 @@ class _Blocks:
         if wrong:
             raise Refused("the commit of block %d holds files it does not list (%s)"
                           % (n, ", ".join(wrong[:10])))
-        code, out, err = _git(self.wt, "-c", "merge.ff=true", "merge", "--squash", "--quiet",
-                              ready["commit"])
-        if code != 0:
-            clash = self._clash(ready["commit"])
+        try:
+            merged = _git(self.wt, "-c", "merge.ff=true", "merge", "--squash", "--quiet",
+                          ready["commit"], act=True, no=(1,))
+            clash = [] if merged.yes else self._clash(ready["commit"])
+        except (Refused, ask.CouldNotAsk) as why:
+            self._undo(before)
+            raise Refused("block %d could not be merged: %s" % (n, why))
+        if not merged.yes:
             self._undo(before)
             if clash:
-                said = [l for l in (out + "\n" + err).splitlines() if "CONFLICT" in l]
+                said = [l for l in (merged.out + "\n" + merged.err).splitlines()
+                        if "CONFLICT" in l]
                 return self._reopen(n, "it is in conflict with what is integrated, in %s"
                                     % ", ".join("`%s`" % p for p in clash[:20]), "\n".join(said))
             raise Refused("block %d could not be merged: %s"
-                          % (n, daw_lease._clean(err or out, 300)))
-        if _git(self.wt, "diff", "--cached", "--quiet", "HEAD")[0] != 0:
-            code, out, err = _git(self.wt, "commit", "--quiet", "-m", message)
-            if code != 0:
-                self._undo(before)
-                raise Refused("git refused the commit of block %d: %s"
-                              % (n, daw_lease._clean(err or out, 300)))
-        self._carry_red(n)
-        self._record(INTEGRATED, n, commit=_must(self.wt, "rev-parse", "HEAD"),
+                          % (n, merged.said))
+        try:
+            if not _git(self.wt, "diff", "--cached", "--quiet", "HEAD", no=(1,)).yes:
+                _must(self.wt, "commit", "--quiet", "-m", message)
+            commit = _must(self.wt, "rev-parse", "HEAD")
+            self._carry_red(n)
+        except (Refused, ask.CouldNotAsk) as why:
+            self._undo(before)
+            raise Refused("git refused the commit of block %d: %s" % (n, why))
+        self._record(INTEGRATED, n, commit=commit,
                      verifier=ready.get("verifier"), arch=ready.get("arch"))
         try:
             self._save("block %d integrated" % n)
-        except Refused as why:
+        except (Refused, ask.CouldNotAsk) as why:
             self._undo(before)
             raise Refused("block %d was not integrated: %s" % (n, why))
         self.ready.pop(n)
@@ -806,8 +828,7 @@ class _Blocks:
         name git sets one aside as `name~HEAD`: the name is what clashes."""
         out = set()
         for path in _names(self.wt, "diff", "--name-only", "--diff-filter=U"):
-            if "~" in path and all(_git(self.wt, "cat-file", "-e", "%s:%s" % (rev, path))[0] != 0
-                                   for rev in ("HEAD", commit)):
+            if "~" in path and not any(_holds(self.wt, rev, path) for rev in ("HEAD", commit)):
                 path = path.rsplit("~", 1)[0]
             out.add(path)
         return sorted(out)

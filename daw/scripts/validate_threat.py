@@ -28,6 +28,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402 — same directory, resolved above
 
 STRIDE = ("Spoofing", "Tampering", "Repudiation", "Information Disclosure",
@@ -479,4 +480,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("validate_threat", main))

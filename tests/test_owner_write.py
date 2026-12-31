@@ -240,13 +240,15 @@ def test_a_fetch_that_fails_after_ls_remote_does_not_read_a_stale_owner(tmp_path
     # B's branch and its origin/ ref are both from before A's take: neither
     # names an owner. ls-remote answers with A's tip; the fetch of it fails.
     _, _, b = taken_by_a(tmp_path, b_fresh=False)
-    real = daw_lease._git
+    real = daw_lease.ask.git
 
     def no_fetch(root, *args, **kw):
         if args and args[0] == "fetch":
-            return 128, "", "fatal: the network went away"
+            return daw_lease.ask.Answer("git fetch origin", why="fatal: the network went away",
+                                        how="Try again")
         return real(root, *args, **kw)
 
-    monkeypatch.setattr(daw_lease, "_git", no_fetch)
+    monkeypatch.setattr(daw_lease.ask, "git", no_fetch)
     said = daw_lease.write_refusal(str(b), TICKET, "session-b")
-    assert said and "could not be fetched" in said, said
+    assert said and "`git fetch origin` could not be asked: fatal: the network went away" in said
+    assert "who owns %s now is not known here, so nothing is written" % TICKET in said, said

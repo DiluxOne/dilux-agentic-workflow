@@ -25,9 +25,13 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
 
 STALE_SECONDS = 2 * 60 * 60          # a marker not refreshed in 2h is a dead session
 # The same list `install.sh` writes, and it has to BE the same list: under a
@@ -307,21 +311,13 @@ def awaiting_review(repo, timeout=5):
     # about the network. Under load (a mutation shard runs several suites at
     # once) a local `git remote` took longer than a 1 s forge budget, and the
     # boot said git could not read the remotes when git was only slow (#139).
-    try:
-        remote = subprocess.run(["git", "-C", repo, "remote"], capture_output=True,
-                                text=True, timeout=GIT_TIMEOUT)
-    except Exception:
-        remote = None
-    if remote is None or remote.returncode != 0:
+    remote = ask.git(repo, "remote", timeout=GIT_TIMEOUT)
+    if not remote.asked:
         # "git failed" and "there is no remote" are different answers, and only
-        # one of them is silence. A directory that is not a repository at all is
-        # not a failure worth a line — DAW is simply not the thing to say it.
-        # `exists`, not `isdir`: in a worktree `.git` is a file, and a worktree
-        # is a repository whose git failures are worth the same line.
-        if os.path.exists(os.path.join(repo, ".git")):
-            return [CANNOT + "git could not read this repo's remotes."]
-        return []
-    if not remote.stdout.strip():
+        # one of them is silence. A directory that is not a repository at all
+        # is an answer too: DAW is simply not the thing to say it.
+        return [CANNOT + "git could not read this repo's remotes: %s." % remote.failure]
+    if not remote.line:
         return []                      # no remote: no pull requests to have, and no noise
     # `forge.py` picks the forge (`gh` on GitHub, `az` on Azure DevOps) and says
     # why it could not look, naming the CLI that failed. Every failure of the
@@ -750,6 +746,8 @@ def main():
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import daw_park
             lines += daw_park.boot_lines(repo)
+        except ask.CouldNotAsk as why:
+            lines.append("🔕 DAW: whether the ticket waits on a person is not known: %s." % why)
         except Exception:                                    # noqa: BLE001
             pass
     all_declined = declined_recommendations(repo)
@@ -815,7 +813,9 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except BaseException as exc:                  # noqa: BLE001 — breadth is the point
-        print("⚠️ DAW: the session boot could not run (%s: %s). This is NOT an idle "
+        print("⚠️ DAW: the session boot could not run (%s). This is NOT an idle "
               "pipeline — a ticket may be mid-flight. Read the ticket's state yourself before "
-              "starting anything, and tell the user." % (type(exc).__name__, exc))
+              "starting anything, and tell the user."
+              % (ask.told(exc) if isinstance(exc, ask.CouldNotAsk)
+                 else "%s: %s" % (type(exc).__name__, exc)))
         sys.exit(0)

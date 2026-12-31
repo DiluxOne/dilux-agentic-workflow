@@ -31,7 +31,9 @@ follows a link or a submodule. A searched text that looks like a credential is
 refused before anything is matched, and no searched text is ever printed.
 
 Standard library only, no import from DAW, no network, writes nothing: the
-engine can copy this file alone.
+engine can copy this file alone. That is why it starts `git` by itself, the one
+script beside `ask.py` that does (#236), and keeps its rule: a question that
+could not be asked raises, and never reads as an empty answer.
 
 Exit 0: every fact holds. 1: at least one does not. 2: it could not check
 (the section, the form, a path, a credential, `git`), which is never a pass.
@@ -361,9 +363,40 @@ def git_env():
     return env
 
 
-def git(checkout, args, stdin=None):
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout] + args,
-                          input=stdin, capture_output=True, env=git_env(), timeout=120)
+class CouldNotRead(Exception):
+    """git could not be asked: the question, why, and how to go on."""
+
+
+NO_REPOSITORY = "fatal: not a git repository (or any"
+GIT_SECONDS = 120
+
+
+def git(checkout, args, stdin=None, no=()):
+    """What git prints, as bytes; None for its "no": an exit in `no`, or a
+    folder that is not in a repository. Raises `CouldNotRead` for the rest."""
+    why = None
+    try:
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout] + args,
+                           input=stdin, capture_output=True, env=git_env(), timeout=GIT_SECONDS,
+                           **({"stdin": subprocess.DEVNULL} if stdin is None else {}))
+    except FileNotFoundError:
+        why = "git is not installed"
+    except subprocess.TimeoutExpired:
+        why = "it did not finish in %d s" % GIT_SECONDS
+    except (OSError, subprocess.SubprocessError) as exc:
+        why = "it could not start (%s)" % type(exc).__name__
+    if why is None:
+        if r.returncode == 0:
+            return r.stdout
+        said = r.stderr.decode("utf-8", "replace").strip().splitlines()
+        said = next((l for l in said if l.startswith(("fatal:", "error:"))), "".join(said[:1]))
+        broken = os.path.lexists(os.path.join(checkout, ".git"))
+        if (r.returncode in no and not said) or (said.startswith(NO_REPOSITORY) and not broken):
+            return None
+        why = "".join(c for c in said if c.isprintable())[:300] or "it exited %d" % r.returncode
+    raise CouldNotRead("`git %s` could not be asked: %s. Run it in your own terminal, in %s, until "
+                       "it answers, then try again"
+                       % (" ".join(args[:2]), why.rstrip("."), os.path.abspath(checkout)))
 
 
 def read_head(checkout):
@@ -372,31 +405,33 @@ def read_head(checkout):
         return None, "--checkout is not a directory"
     try:
         top = git(checkout, ["rev-parse", "--show-toplevel"])
-        if top.returncode != 0:
+        if top is None:
             return None, "--checkout is not a git work tree"
         here = os.path.realpath(checkout)
-        if os.path.realpath(top.stdout.decode("utf-8", "surrogateescape").strip()) != here:
+        if os.path.realpath(top.decode("utf-8", "surrogateescape").strip()) != here:
             return None, "--checkout is not the top of its git work tree"
-        head = git(checkout, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-        if head.returncode != 0:
+        head = git(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"], no=(1,))
+        if head is None:
             return None, "the checkout has no HEAD commit"
-        commit = head.stdout.decode("ascii").strip()
-        tree = git(checkout, ["ls-tree", "-r", "-z", "--full-tree", commit])
-        if tree.returncode != 0:
-            return None, "git ls-tree could not list HEAD"
-    except FileNotFoundError:
-        return None, "git is not installed"
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        commit = head.decode("ascii").strip()
+        return commit, read_tree(checkout, commit)
+    except CouldNotRead as why:
+        return None, "git could not read the checkout: %s" % why
+    except (OSError, UnicodeDecodeError):
         return None, "git could not read the checkout"
+
+
+def read_tree(checkout, commit):
+    """{path: (mode, oid)} of a commit's whole tree. Raises `CouldNotRead`."""
     entries = {}
-    for record in tree.stdout.split(b"\x00"):
+    for record in (git(checkout, ["ls-tree", "-r", "-z", "--full-tree", commit]) or b"").split(b"\x00"):
         if not record:
             continue
         meta, _, name = record.partition(b"\t")
         mode, _, rest = meta.partition(b" ")
         _, _, oid = rest.partition(b" ")
         entries[name.decode("utf-8", "surrogateescape")] = (mode.decode(), oid.decode())
-    return commit, entries
+    return entries
 
 
 def read_blobs(checkout, oids):
@@ -404,10 +439,8 @@ def read_blobs(checkout, oids):
     oids = sorted(set(oids))
     if not oids:
         return {}
-    r = git(checkout, ["cat-file", "--batch"], stdin=("\n".join(oids) + "\n").encode())
-    if r.returncode != 0:
-        raise OSError("git cat-file could not read HEAD's blobs")
-    out, pos, blobs = r.stdout, 0, {}
+    out = git(checkout, ["cat-file", "--batch"], stdin=("\n".join(oids) + "\n").encode()) or b""
+    pos, blobs = 0, {}
     for oid in oids:
         nl = out.index(b"\n", pos)
         header = out[pos:nl].split(b" ")
@@ -628,8 +661,9 @@ def run(text_path, checkout, title):
             needed.extend(entries[p][1] for p in files if entries[p][0] in REGULAR)
         try:
             blobs = read_blobs(checkout, needed)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            report.error("E-PATH", None, None, "git could not read the blobs of HEAD")
+        except (OSError, ValueError, CouldNotRead) as exc:
+            report.error("E-PATH", None, None, "git could not read the blobs of HEAD%s"
+                         % (": %s" % exc if isinstance(exc, CouldNotRead) else ""))
             for fact in facts:
                 if fact["state"] == "checking":
                     fact["state"] = "unverified"

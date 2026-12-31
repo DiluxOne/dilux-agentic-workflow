@@ -42,6 +42,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
+
 CONFIG = os.path.join(".daw", "config.yml")
 SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
                       "config.schema.json")
@@ -840,6 +843,12 @@ def build_record(repo, ticket):
         ws = daw_workspace.find(repo)
     except daw_workspace.Invalid as why:
         raise Invalid("AGENTS.md § Repo family: %s" % why)
+    except ask.CouldNotAsk as why:
+        # What this repository declares is not known, so neither is whose
+        # config it takes: an unread workspace, never a repository with none.
+        raise daw_workspace.Unreachable(
+            "which workspace this repository belongs to is not known: `%s` could not be asked: %s"
+            % (why.question, why.why.rstrip(".")), [why.how[:1].lower() + why.how[1:]])
     if ws == daw_workspace.NO_FAMILY:
         workspace, texts = None, level_texts(repo)
     else:
@@ -1027,4 +1036,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("daw config", main))

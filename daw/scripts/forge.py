@@ -31,9 +31,13 @@ import contextvars
 import json
 import os
 import re
-import subprocess
 import sys
 from urllib.parse import unquote
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, `gh` and `az`, #236)
 
 NO_VERDICT = object()
 TIMEOUT = 15
@@ -153,27 +157,30 @@ def _azure_path(url):
     return None
 
 
-def _git(root, *args):
-    try:
-        out = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                             timeout=10, stdin=subprocess.DEVNULL)
-    except Exception:
-        return None
-    return out.stdout.strip() if out.returncode == 0 else None
+def _say(why, reason):
+    """NO_VERDICT, with the reason nothing was answered appended to `why`."""
+    if why is not None:
+        why.append(str(reason))
+    return NO_VERDICT
 
 
-def _configured(root):
+UNKNOWN_FORGE = ".daw/config.yml is invalid, so the forge it names is unknown."
+
+
+def _configured(root, why=None):
     """`forge:` from `.daw/config.yml`: a name, None when unset, or NO_VERDICT
-    when the file is invalid or its reader cannot be loaded."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    when the file is invalid, its reader cannot be loaded, or git cannot say
+    whose config this is."""
     try:
         import daw_config
     except ImportError:
-        return NO_VERDICT
+        return _say(why, "daw_config.py, which reads the config, could not be loaded")
     try:
         return daw_config.forge(root)
     except daw_config.Invalid:
-        return NO_VERDICT
+        return _say(why, UNKNOWN_FORGE)
+    except ask.CouldNotAsk as could_not:
+        return _say(why, could_not)
 
 
 def resolve(root):
@@ -185,20 +192,39 @@ def resolve(root):
         return None
     if chosen:
         return chosen
-    remote = parse_remote(_git(root, "remote", "get-url", "origin"))
+    try:
+        remote = parse_remote(ask.remote_url(root))
+    except ask.CouldNotAsk as why:
+        ask.notice("which forge this repository is on is not known", why)
+        return None
     return remote["provider"] if remote else None
 
 
-def _target(root):
-    """(provider, remote) the questions go to, or None when nothing may be asked.
+def known(root):
+    """Is there a forge DAW can ask behind `root`: the one `forge:` names, or
+    the origin's own host? Then a question it does not answer decides nothing;
+    on any other host there was nobody to ask. True when it cannot be told."""
+    try:
+        return bool(_configured(root)) or parse_remote(ask.remote_url(root)) is not None
+    except ask.CouldNotAsk:
+        return True
+
+
+def _target(root, why=None):
+    """(provider, remote) the questions go to, or None when nothing may be asked
+    (the reason appended to `why`).
 
     Unlike `resolve`, an unknown host goes to `gh`: that is the path every
     remote took before this module, and GitHub Enterprise hosts live there.
     """
-    chosen = _configured(root)
+    chosen = _configured(root, why)
     if chosen is NO_VERDICT:
         return None
-    url = _git(root, "remote", "get-url", "origin")
+    try:
+        url = ask.remote_url(root)
+    except ask.CouldNotAsk as could_not:
+        _say(why, could_not)
+        return None
     remote = parse_remote(url)
     if not chosen:
         chosen = remote["provider"] if remote else "github"
@@ -208,35 +234,34 @@ def _target(root):
     return chosen, remote
 
 
-def slug_of(root):
+def slug_of(root, why=None):
     """The slug of `root`'s own repository on its forge, as `merged_pr_for`
-    takes it, or None when its origin names none this module knows."""
-    target = _target(root)
+    takes it, or None when its origin names none this module knows, or cannot
+    be read (the reason appended to `why`)."""
+    target = _target(root, why)
     return target[1]["slug"] if target and target[1] else None
 
 
 # ── github ───────────────────────────────────────────────────────────────────
 
-def _run(argv, root, timeout):
-    """The finished process, or None when it could not run or finish."""
-    try:
-        # An argv list, never a shell; every value is checked before it gets here.
-        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        return subprocess.run(argv, cwd=root, capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())
-    except Exception:
-        return None
+def _asked(argv, root, timeout, known=()):
+    """`ask.py`'s answer to `argv`, whose first word is `gh` or `az`, in the
+    environment of the question under way. Every value is checked before it
+    gets here."""
+    asker = {"gh": ask.gh, "az": ask.az}[argv[0]]
+    return asker(root, *argv[1:], timeout=timeout, env=_ENV.get(), known=known)
 
 
-def _json(out, empty="null"):
-    """The parsed stdout, or NO_VERDICT. `empty` is what an empty stdout reads
-    as: gh's callers always read it as `[]` / `{}`, and keep doing so."""
-    if out is None or out.returncode != 0:
-        return NO_VERDICT
+def _json(got, empty="null", why=None):
+    """The parsed stdout, or NO_VERDICT, with the reason appended to `why`.
+    `empty` is what an empty stdout reads as: gh's callers always read it as
+    `[]` / `{}`, and keep doing so."""
+    if not got.asked:
+        return _say(why, got.failure)
     try:
-        return json.loads(out.stdout or empty)
+        return json.loads(got.out or empty)
     except ValueError:
-        return NO_VERDICT
+        return _say(why, "`%s` answered something that is not JSON" % got.question)
 
 
 def _gh_state(raw):
@@ -244,56 +269,48 @@ def _gh_state(raw):
     return state if state in STATES else None
 
 
-def _gh_list(root, branch):
+def _gh_list(root, branch, why=None):
     # `gh pr list --head`, never `gh pr view <branch>`: `view` takes a number, a
     # URL or a branch, so a branch named `123` resolved to PR #123, whatever it was.
-    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",
-                      "--json", "number,state"], root, TIMEOUT), "[]")
-    if prs is NO_VERDICT or not isinstance(prs, list) or \
-            not all(isinstance(p, dict) for p in prs):
+    prs = _json(_asked(["gh", "pr", "list", "--head", branch, "--state", "all",
+                        "--json", "number,state"], root, TIMEOUT), "[]", why)
+    if prs is NO_VERDICT:
         return NO_VERDICT
+    if not isinstance(prs, list) or not all(isinstance(p, dict) for p in prs):
+        return _say(why, "`gh pr list` answered something that is not a list of pull requests")
     return [{"number": p.get("number"), "state": _gh_state(p.get("state")), "head": branch}
             for p in prs]
 
 
-def _gh_view(root, number):
+def _gh_view(root, number, why=None):
     # The receipt's number, checked as az's is: `gh pr view` also takes a URL
     # or a branch, and a value starting with `-` would read as a flag. ASCII
     # only: `isdigit()` alone says yes to `²` or an Arabic-Indic digit.
     if not (str(number).isascii() and str(number).isdigit()):
         return NO_VERDICT
-    pr = _json(_run(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
-                    root, TIMEOUT), "{}")
+    pr = _json(_asked(["gh", "pr", "view", str(number), "--json", "state,headRefName"],
+                      root, TIMEOUT), "{}", why)
+    if pr is NO_VERDICT:
+        return NO_VERDICT
     if not isinstance(pr, dict) or not pr.get("state") or not pr.get("headRefName"):
-        return NO_VERDICT               # not the shape `gh pr view` answers with
+        return _say(why, "`gh pr view` answered something that is not a pull request")
     return {"number": number, "state": _gh_state(pr.get("state")),
             "head": str(pr.get("headRefName"))}
 
 
 def _gh_mine(root, limit, timeout):
+    out, why = _gh_call(["gh", "pr", "list", "--author", "@me", "--state", "open",
+                         # Explicit, because gh's default page size is its
+                         # business and not ours. The count the boot prints is
+                         # what the user acts on, so it has to be a count of
+                         # the same thing every time.
+                         "--limit", str(limit),
+                         "--json", "number,title,headRefName,reviewDecision,updatedAt"],
+                        root, timeout)
+    if why:
+        return None, why
     try:
-        out = subprocess.run(["gh", "pr", "list", "--author", "@me", "--state", "open",
-                              # Explicit, because gh's default page size is its
-                              # business and not ours. The count the boot prints is
-                              # what the user acts on, so it has to be a count of
-                              # the same thing every time.
-                              "--limit", str(limit),
-                              "--json", "number,title,headRefName,reviewDecision,updatedAt"],
-                             cwd=root, capture_output=True, text=True, timeout=timeout,
-                             stdin=subprocess.DEVNULL, env=_ENV.get())
-    except FileNotFoundError:
-        return None, "`gh` is not installed."
-    except subprocess.TimeoutExpired:
-        return None, f"the forge did not answer in {timeout}s."
-    except Exception as exc:
-        # A locale that cannot decode the output, a permission error on the
-        # executable: not a timeout, which is a statement about the network.
-        return None, f"{type(exc).__name__} while running gh."
-    if out.returncode != 0:
-        why = (out.stderr or "").strip().splitlines()
-        return None, why[0][:120] if why else f"gh exited {out.returncode}"
-    try:
-        prs = json.loads(out.stdout or "[]")
+        prs = json.loads(out or "[]")
     except ValueError:
         return None, "gh returned something unparseable."
     if not isinstance(prs, list):
@@ -341,35 +358,45 @@ def _az_pr(pr):
             "head": _az_head(pr.get("sourceRefName"))}
 
 
-def _az_list(root, remote, branch):
+# `forge: azure` on a remote that is not Azure's: there is nothing to hand to `az`.
+NOT_AZURE = ("`forge: azure` is set in .daw/config.yml and the origin remote names no Azure DevOps "
+             "repository (its path ends in neither `<org>/<project>/_git/<repo>` nor "
+             "`v3/<org>/<project>/<repo>`).")
+
+
+def _az_list(root, remote, branch, why=None):
     if not remote or remote.get("provider") != "azure":
-        return NO_VERDICT                # `forge: azure` on a remote that is not Azure's
+        return _say(why, NOT_AZURE)
     if not _az_safe(remote["org"], remote["project"], remote["repo"], branch):
-        return NO_VERDICT
+        return _say(why, "the origin remote names an Azure DevOps repository az is not given")
     # `--detect false`: az never infers an organisation from the cwd's config.
-    prs = _json(_run(["az", "repos", "pr", "list", "--org", _az_org(remote),
-                      "--project", remote["project"], "--repository", remote["repo"],
-                      "--source-branch", "refs/heads/" + branch, "--status", "all",
-                      "--top", "100", "--detect", "false", "-o", "json"], root, TIMEOUT))
-    if not isinstance(prs, list):
+    prs = _json(_asked(["az", "repos", "pr", "list", "--org", _az_org(remote),
+                        "--project", remote["project"], "--repository", remote["repo"],
+                        "--source-branch", "refs/heads/" + branch, "--status", "all",
+                        "--top", "100", "--detect", "false", "-o", "json"], root, TIMEOUT),
+                why=why)
+    if prs is NO_VERDICT:
         return NO_VERDICT
-    out = [_az_pr(p) for p in prs]
+    out = [_az_pr(p) for p in prs] if isinstance(prs, list) else [None]
     if any(p is None for p in out):
-        return NO_VERDICT
+        return _say(why, "`az repos pr list` answered something that is not a list of pull "
+                         "requests")
     return out
 
 
-def _az_view(root, remote, number):
+def _az_view(root, remote, number, why=None):
     if not remote or remote.get("provider") != "azure":
-        return NO_VERDICT
+        return _say(why, NOT_AZURE)
     number = str(number)
     if not (number.isascii() and number.isdigit()) or not _az_safe(remote["org"]):
         return NO_VERDICT
-    pr = _json(_run(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
-                     "--detect", "false", "-o", "json"], root, TIMEOUT))
+    pr = _json(_asked(["az", "repos", "pr", "show", "--id", number, "--org", _az_org(remote),
+                       "--detect", "false", "-o", "json"], root, TIMEOUT), why=why)
+    if pr is NO_VERDICT:
+        return NO_VERDICT
     out = _az_pr(pr)
     if out is None:
-        return NO_VERDICT
+        return _say(why, "`az repos pr show` answered something that is not a pull request")
     # An id is unique across the organisation, not the repository: a PR of
     # another repository is not this one's, as `gh pr view` would not find it.
     # Two projects of one organisation may each hold a repository of the same
@@ -384,26 +411,14 @@ def _az_view(root, remote, number):
     return out
 
 
-def _az_call(argv, root, timeout):
-    """`(stdout, None)`, or `(None, why)` naming `az` and the way it failed:
-    a missing CLI, a timeout and a refusal are different sentences."""
-    try:
-        # An argv list, never a shell; every value is checked before it gets here.
-        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        out = subprocess.run(argv, cwd=root, capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())
-    except FileNotFoundError:
-        return None, "`az` is not installed."
-    except subprocess.TimeoutExpired:
-        return None, f"the forge did not answer in {timeout}s."
-    except Exception as exc:
-        return None, f"{type(exc).__name__} while running az."
-    if out.returncode != 0:
-        # The first line, cut short, as for gh. A PAT lives in the environment
-        # `az` reads, never in anything DAW passes, prints or logs.
-        why = (out.stderr or "").strip().splitlines()
-        return None, "az: " + (why[0][:120] if why else f"exited {out.returncode}")
-    return out.stdout, None
+def _az_call(argv, root, timeout, known=()):
+    """`(stdout, None)`, or `(None, why)` naming the question and the way it
+    failed: a missing CLI, a timeout and a refusal are different sentences. A
+    `known` "no" of the forge is `(None, what az said)`."""
+    got = _asked(argv, root, timeout, known)
+    if not got.asked:
+        return None, "az: %s" % got.failure
+    return (got.out, None) if got.yes else (None, got.err)
 
 
 def _az_review(reviewers):
@@ -422,9 +437,7 @@ def _az_review(reviewers):
 
 def _az_mine(root, remote, limit, timeout):
     if not remote or remote.get("provider") != "azure":
-        return None, ("`forge: azure` is set in .daw/config.yml and the origin remote names no "
-                      "Azure DevOps repository (its path ends in neither "
-                      "`<org>/<project>/_git/<repo>` nor `v3/<org>/<project>/<repo>`).")
+        return None, NOT_AZURE
     if not _az_safe(remote["org"], remote["project"], remote["repo"]):
         return None, "the origin remote names an Azure DevOps repository az is not given."
     # "Me" for az is the signed-in account. A PAT-only setup has none, and that
@@ -462,29 +475,32 @@ def _az_mine(root, remote, limit, timeout):
 
 # ── the questions ────────────────────────────────────────────────────────────
 
-def pr_list_by_head(root, branch, env=None):
+def pr_list_by_head(root, branch, env=None, why=None):
     """The PRs whose source branch is `branch`, any state, as
-    `[{"number", "state": OPEN|MERGED|CLOSED|None, "head"}]`, or NO_VERDICT."""
+    `[{"number", "state": OPEN|MERGED|CLOSED|None, "head"}]`, or NO_VERDICT,
+    with the reason it could not be asked appended to `why`."""
     with _using(env):
-        target = _target(root)
+        target = _target(root, why)
         if target is None:
             return NO_VERDICT
         provider, remote = target
         if provider == "azure":
-            return _az_list(root, remote, branch)
-        return _gh_list(root, branch)
+            return _az_list(root, remote, branch, why)
+        return _gh_list(root, branch, why)
 
 
-def pr_view(root, number, env=None):
-    """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT."""
+def pr_view(root, number, env=None, why=None):
+    """PR `number` as `{"number", "state", "head"}`, or NO_VERDICT, with the
+    reason it could not be asked appended to `why`: a number that is not one,
+    or another repository's pull request, is no such reason."""
     with _using(env):
-        target = _target(root)
+        target = _target(root, why)
         if target is None:
             return NO_VERDICT
         provider, remote = target
         if provider == "azure":
-            return _az_view(root, remote, number)
-        return _gh_view(root, number)
+            return _az_view(root, remote, number, why)
+        return _gh_view(root, number, why)
 
 
 # ── a file of another repository (#100) ──────────────────────────────────────
@@ -523,18 +539,13 @@ def _safe_path(path):
             and ".." not in path.split("/"))
 
 
-def _gh_api(argv, cwd):
-    """`(stdout, None)`, `(None, "absent")` on gh's HTTP 404, or `(None, why)`."""
-    out = _run(["gh", "api", *argv], cwd, TIMEOUT)
-    if out is None:
-        return None, "gh could not run or did not answer in %ss" % TIMEOUT
-    if out.returncode != 0:
-        err = out.stderr or ""
-        if "HTTP 404" in err:
-            return None, "absent"
-        why = err.strip().splitlines()
-        return None, "gh: " + (why[0][:120] if why else "exited %d" % out.returncode)
-    return out.stdout, None
+def _gh_api(argv, cwd, *absent):
+    """`(stdout, None)`, `(None, "absent")` on gh's HTTP 404 (or on another
+    `absent` answer of this question), or `(None, why)`."""
+    got = _asked(["gh", "api", *argv], cwd, TIMEOUT, (ask.HTTP_404,) + absent)
+    if not got.asked:
+        return None, str(got.failure)
+    return (got.out, None) if got.yes else (None, "absent")
 
 
 def _gh_head(slug, cwd, why=None):
@@ -606,9 +617,9 @@ def _az_file(slug, path, cwd):
                          "--query-parameters", "path=/%s" % path,
                          "versionDescriptor.version=%s" % branch,
                          "versionDescriptor.versionType=branch", "includeContent=true",
-                         *common], cwd, TIMEOUT)
+                         *common], cwd, TIMEOUT, (ask.AZ_NO_ITEM,))
     if why is not None:
-        if "TF401174" in why:
+        if ask.AZ_NO_ITEM.search(why):
             # The item is not there; the commit it is absent at is the branch's.
             return _az_absent(project, repo, branch, common, cwd)
         return NO_VERDICT
@@ -703,8 +714,8 @@ def _gh_file_at(slug, path, sha, cwd):
     raw, why = _gh_api(["repos/%s" % slug], cwd)
     if raw is None:
         return NO_VERDICT
-    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha), "--jq", ".sha"], cwd)
-    if why == "absent" or (why and "HTTP 422" in why):
+    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha), "--jq", ".sha"], cwd, ask.HTTP_422)
+    if why == "absent":
         return NO_COMMIT
     if raw is None or raw.strip() != sha:
         return NO_VERDICT
@@ -734,11 +745,11 @@ def _az_file_at(slug, path, sha, cwd):
                          "--query-parameters", "path=/%s" % path,
                          "versionDescriptor.version=%s" % sha,
                          "versionDescriptor.versionType=commit", "includeContent=true",
-                         *common], cwd, TIMEOUT)
+                         *common], cwd, TIMEOUT, (ask.AZ_NO_ITEM, ask.AZ_NO_VERSION))
     if why is not None:
-        if "TF401175" in why:
+        if ask.AZ_NO_VERSION.search(why):
             return NO_COMMIT            # the version (this commit) cannot be resolved
-        if "TF401174" in why:
+        if ask.AZ_NO_ITEM.search(why):
             return {"text": None, "sha": sha}
         return NO_VERDICT
     try:
@@ -786,12 +797,6 @@ def file_at_commit(slug, path, sha, cwd=None, env=None):
 _TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Listing up to 1000 merged pull requests takes longer than a single read.
 MERGED_TIMEOUT = 60
-
-
-def _say(why, reason):
-    if why is not None:
-        why.append(reason)
-    return NO_VERDICT
 
 
 def _slug_ok(slug):
@@ -942,14 +947,15 @@ def head_at_default(slug, cwd=None, env=None, why=None):
 def _gh_repos(owner, cwd, why):
     if not _GH_PART.match(owner):
         return _say(why, "`%s` is not a GitHub organisation or user" % owner)
-    out, err = _gh_call(["gh", "api", "orgs/%s/repos" % owner, "--paginate",
-                         "--jq", ".[].name"], cwd, LIST_TIMEOUT)
-    if err:
-        out, err = _gh_call(["gh", "api", "users/%s/repos" % owner, "--paginate",
-                             "--jq", ".[].name"], cwd, LIST_TIMEOUT)
-    if err:
-        return _say(why, "gh could not list %s's repositories (%s)" % (owner, err))
-    names = [n.strip() for n in (out or "").splitlines() if n.strip()]
+    of = lambda kind: _asked(["gh", "api", "%s/%s/repos" % (kind, owner), "--paginate",
+                              "--jq", ".[].name"], cwd, LIST_TIMEOUT, (ask.HTTP_404,))
+    got = of("orgs")
+    if got.asked and not got.yes:        # no such organisation: a user, then
+        got = of("users")
+    if not got.asked or not got.yes:
+        return _say(why, "gh could not list %s's repositories (%s)"
+                    % (owner, got.said if got.asked else got.failure))
+    names = [n.strip() for n in got.out.splitlines() if n.strip()]
     if not all(_gh_repo_ok(n) for n in names):
         return _say(why, "gh listed %s's repositories in a shape it should not" % owner)
     return sorted(set(names))
@@ -1106,18 +1112,15 @@ def _gh_tarball(slug, sha, archive, cwd, why):
     try:
         # Straight to the file, never through memory: a tarball can be as large
         # as MAX_TREE_BYTES, which `tree_at` checks on the file once it is here.
-        # An argv list, never a shell; every value is checked before it gets here.
         with open(archive, "wb") as fh:
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-            out = subprocess.run(["gh", "api", "repos/%s/tarball/%s" % (slug, sha)], cwd=cwd,
-                                 stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT,
-                                 stdin=subprocess.DEVNULL, env=_ENV.get())
-    except Exception as exc:                                  # noqa: BLE001
+            got = ask.gh(cwd, "api", "repos/%s/tarball/%s" % (slug, sha), to=fh,
+                         timeout=TREE_TIMEOUT, env=_ENV.get())
+        empty = got.asked and not os.path.getsize(archive)
+    except OSError as exc:
         return _say(why, "gh could not send %s's tarball (%s)" % (slug, type(exc).__name__))
-    if out.returncode != 0 or not os.path.getsize(archive):
-        err = (out.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+    if not got.asked or empty:
         return _say(why, "gh did not send %s's tarball (%s)"
-                    % (slug, err[0][:120] if err else "exited %d" % out.returncode))
+                    % (slug, "it sent an empty one" if empty else got.failure))
     return "tar"
 
 
@@ -1184,10 +1187,11 @@ def tree_at(slug, sha, dest, cwd=None, env=None, why=None):
 def open_prs_by_me(root, limit=30, timeout=5, env=None):
     """`(prs, None)`, each PR carrying `number`, `title`, `headRefName` and
     `reviewDecision`, or `(None, why)` when the forge could not be asked."""
+    why = []
     with _using(env):
-        target = _target(root)
+        target = _target(root, why)
         if target is None:
-            return None, ".daw/config.yml is invalid, so the forge it names is unknown."
+            return None, why[0]
         provider, remote = target
         if provider == "azure":
             return _az_mine(root, remote, limit, timeout)
@@ -1207,13 +1211,9 @@ _GH_ISSUE_URL = re.compile(r"^https?://\S+/issues/([0-9]+)$")
 
 
 def _gh_call(argv, root, timeout):
-    out = _run(argv, root, timeout)
-    if out is None:
-        return None, "gh could not run or did not answer in %ss." % timeout
-    if out.returncode != 0:
-        why = (out.stderr or "").strip().splitlines()
-        return None, "gh: " + (why[0][:120] if why else "exited %d" % out.returncode)
-    return out.stdout, None
+    """`(stdout, None)`, or `(None, why)` naming the question and the way it failed."""
+    got = _asked(argv, root, timeout)
+    return (got.out, None) if got.asked else (None, "gh: %s" % got.failure)
 
 
 def _number_ok(number):
@@ -1239,9 +1239,10 @@ def _az_item(out, remote):
 
 
 def _az_remote(root):
-    target = _target(root)
+    why = []
+    target = _target(root, why)
     if target is None:
-        return None, ".daw/config.yml is invalid, so the forge it names is unknown."
+        return None, why[0]
     provider, remote = target
     if provider != "azure":
         return None, None

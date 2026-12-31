@@ -146,6 +146,9 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 _GRAPH = os.path.join(os.path.dirname(_HERE), "rules", "transition-graph.json")
 
 JOURNAL = ".daw-journal.jsonl"
@@ -940,4 +943,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("daw", main))

@@ -1202,12 +1202,14 @@ def test_un_pr_cerrado_sin_mergear_no_sostiene_el_gate(tmp_path):
     assert why and "CLOSED" in why
 
 
-def test_un_gh_roto_con_receipt_sigue_sin_ser_un_veredicto(tmp_path):
+def test_un_gh_roto_con_receipt_no_es_un_veredicto_y_el_gate_no_pasa(tmp_path):
     repo, binpath = _pr_repo(tmp_path), _gh_stub(tmp_path)
     os.makedirs(os.path.join(repo, ".daw-sessions"), exist_ok=True)
     with open(os.path.join(repo, ".daw-sessions", "pr-T-1.json"), "w") as fh:
         json.dump({"number": 7, "head": "feat/T-1-x"}, fh)
-    assert _ask_pr(repo, binpath, GH_VIEW_RC="1", GH_LIST_RC="1") is None, \
+    said = _ask_pr(repo, binpath, GH_VIEW_RC="1", GH_LIST_RC="1")
+    assert said and "`gh pr view 7 --json state,headRefName` could not be asked" in said, said
+    assert "nothing was decided" in said and "the forge has none" not in said, \
         "a fallen-over gh was read as a verdict"
 
 

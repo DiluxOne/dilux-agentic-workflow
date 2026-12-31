@@ -36,10 +36,10 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import importlib.util as _ilu                                 # noqa: E402
 
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -49,24 +49,13 @@ _fip = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(_fip)
 
 
-def _run(cmd, cwd=None, timeout=120):
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
-                           timeout=timeout)
-    except FileNotFoundError:
-        # A missing binary (gh on a fresh machine) spoke in raw traceback.
-        return 127, "", "command not found: %s" % cmd[0]
-    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
-
-
 def _fail(msg):
     print("ticket_worktree: " + msg, file=sys.stderr)
     return 2
 
 
 def _toplevel(root):
-    code, out, _ = _run(["git", "-C", root, "rev-parse", "--show-toplevel"])
-    return out if code == 0 else None
+    return ask.toplevel(root)
 
 
 def _wt_path(top, ticket):
@@ -76,11 +65,8 @@ def _wt_path(top, ticket):
 
 def _worktrees(top):
     """[(path, head, branch_or_None)] for every worktree of this repo."""
-    code, out, _ = _run(["git", "-C", top, "worktree", "list", "--porcelain"])
-    if code != 0:
-        return []
     trees, cur = [], {}
-    for ln in out.splitlines() + [""]:
+    for ln in ask.git(top, "worktree", "list", "--porcelain", timeout=120).out.splitlines() + [""]:
         if not ln.strip():
             if cur.get("worktree"):
                 trees.append((cur["worktree"], cur.get("HEAD", ""),
@@ -95,14 +81,12 @@ def _worktrees(top):
 
 
 def _default_ref(top):
-    code, out, _ = _run(["git", "-C", top, "symbolic-ref", "--quiet",
-                         "refs/remotes/origin/HEAD"])
-    if code == 0 and out:
-        return out.replace("refs/remotes/", "", 1)
-    for cand in ("origin/main", "origin/master"):
-        if _run(["git", "-C", top, "rev-parse", "--verify", "--quiet", cand])[0] == 0:
-            return cand
-    return None
+    """`origin/<default>` as it is here, or None when nothing here names it."""
+    name = ask.default_branch(top)
+    if name:
+        return "origin/" + name
+    return next((c for c in ("origin/main", "origin/master")
+                 if ask.commit(top, "refs/remotes/" + c) is not None), None)
 
 
 def _ticket_ok(ticket):
@@ -131,25 +115,27 @@ def open_wt(root, ticket):
         # that does not exist — prune the stale entry and open fresh.
         print("ticket_worktree: el registro apuntaba a %s y el directorio no "
               "está — limpio el registro y lo abro de nuevo." % path)
-        _run(["git", "-C", top, "worktree", "prune"])
+        ask.git(top, "worktree", "prune", act=True, timeout=120).must()
     # Freshness by construction: the new tree starts at the fetched origin
     # default, never at this tree's branch with its half-done work.
-    fcode, _, ferr = _run(["git", "-C", top, "fetch", "--quiet", "origin"], timeout=300)
-    if fcode != 0:
-        # A failed fetch silently certified as "fresh at origin" is a stale
-        # SHA with a freshness stamp. Say it; the user decides.
-        print("⚠ el fetch a origin FALLÓ (%s) — el worktree nace del último "
-              "origin conocido, que puede estar viejo." % (ferr[:120] or "sin red"))
+    if ask.remote_url(top) is None:
+        return _fail("cannot resolve origin's default branch — is there an origin?")
+    fetched = ask.git(top, "fetch", "--quiet", "origin", act=True, timeout=300)
+    if not fetched.asked:
+        # A worktree born from the last origin known here could be behind it,
+        # and its work would start from old code: none is opened.
+        return _fail("nothing was opened: a worktree starts at origin's default branch as it "
+                     "is now, and %s." % fetched.failure)
     ref = _default_ref(top)
     if not ref:
         return _fail("cannot resolve origin's default branch — is there an origin?")
-    code, _, err = _run(["git", "-C", top, "worktree", "add", "--detach", path, ref],
-                        timeout=300)
-    if code != 0:
-        return _fail("git worktree add failed: " + err[:300])
-    code, sha, _ = _run(["git", "-C", path, "rev-parse", "--short", "HEAD"])
+    # Which commit it starts at is known before it is there.
+    sha = ask.commit(top, "refs/remotes/" + ref) or ref
+    added = ask.git(top, "worktree", "add", "--detach", path, ref, act=True, timeout=300)
+    if not added.asked:
+        return _fail("git worktree add failed: %s" % added.failure)
     print("ticket_worktree: worktree para %s en %s (detached en %s @ %s)."
-          % (ticket, path, ref, sha))
+          % (ticket, path, ref, sha[:7]))
     print("Sin estado heredado: el run arranca en IDLE y su propio CLASSIFY "
           "nombra la rama.")
     print("  cd %s   →   trabajá %s ahí" % (path, ticket))
@@ -172,10 +158,21 @@ def list_wt(root):
             phase = st.get("phase") or st.get("state") or "—"
         except (OSError, ValueError):
             pass
+        except ask.CouldNotAsk as why:
+            ticket = phase = "?"
+            ask.notice("the ticket of %s is not known" % path, why)
         where = (branch or "detached").replace("refs/heads/", "")
         print("  · %-40s %-18s ticket: %-12s fase: %s"
               % (path, where, ticket, phase))
     return 0
+
+
+def _forget(top):
+    """git's list without the worktrees that are gone. The one asked about is
+    removed by now, so a list that keeps it is said, and no failure."""
+    pruned = ask.git(top, "worktree", "prune", act=True, timeout=120)
+    if not pruned.asked:
+        ask.notice("the worktree is removed and git still lists it", pruned.failure)
 
 
 def close_wt(root, ticket, drop):
@@ -191,19 +188,20 @@ def close_wt(root, ticket, drop):
 
     # A dirty worktree is NEVER removed — not even dropped. Uncommitted work
     # has no other copy anywhere; naming it is the whole safety.
-    code, out, _ = _run(["git", "-C", path, "status", "--porcelain"])
-    if code != 0 or out:
+    status = ask.git(path, "status", "--porcelain", timeout=120)
+    if not status.asked:
+        return _fail("whether the worktree holds uncommitted work is not known, so it stays: "
+                     "%s." % status.failure)
+    if not status.yes or status.line:
         return _fail("the worktree holds uncommitted work — commit it or clean it "
-                     "by hand first:\n" + (out or "(status failed)"))
+                     "by hand first:\n" + (status.out or "(status failed)"))
 
     if drop:
         print("ticket_worktree: %s descartado — %s" % (ticket, drop))
     else:
         # Same law as every close: done is the forge's word, not anyone's.
-        slug = None
-        code, url, _ = _run(["git", "-C", path, "remote", "get-url", "origin"])
-        if code == 0:
-            slug = _fip._slug_from_url(url)
+        url = ask.remote_url(path) or ""
+        slug = _fip._slug_from_url(url) if url else None
         if slug is None:
             # Claiming "no MERGED pull request at the forge" when NO forge
             # was ever asked is a lie with a confident shape — on a GitLab
@@ -223,10 +221,10 @@ def close_wt(root, ticket, drop):
                          % (ticket, ticket))
         print("ticket_worktree: forge confirms PR #%s merged for %s." % (pr, ticket))
 
-    code, _, err = _run(["git", "-C", top, "worktree", "remove", path], timeout=120)
-    if code != 0:
-        return _fail("git worktree remove failed: " + err[:300])
-    _run(["git", "-C", top, "worktree", "prune"])
+    removed = ask.git(top, "worktree", "remove", path, act=True, timeout=120)
+    if not removed.asked:
+        return _fail("git worktree remove failed: %s" % removed.failure)
+    _forget(top)
     print("ticket_worktree: %s cerrado y el worktree removido. Las ramas locales "
           "quedan como están — borralas cuando quieras." % ticket)
     return 0
@@ -254,4 +252,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("ticket_worktree", main))

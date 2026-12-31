@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "daw", "scripts"))
 import ask  # noqa: E402
+import live  # noqa: E402
 from fakecli import FakeCLI  # noqa: E402
 
 ASKERS = {"git": ask.git, "gh": ask.gh, "az": ask.az}
@@ -73,7 +74,8 @@ def test_c1_one_that_does_not_finish_is_ended_with_all_it_started(cli, tmp_path,
     began = time.monotonic()
     no_answer(ASKERS[name](str(tmp_path), "status", timeout=1), "^it did not finish in 1 s$")
     assert time.monotonic() - began < 20
-    assert not running(int(child.read_text()))
+    pid = int(child.read_text())
+    live.until(lambda: not running(pid), "the end of the child it started")
 
 
 def running(pid):

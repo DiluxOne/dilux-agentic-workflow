@@ -35,7 +35,6 @@ receipts keep paths, line numbers and numbers, never a file's contents.
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -44,6 +43,7 @@ import xml.etree.ElementTree as ET
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 import daw_config  # noqa: E402 — the one reader of the settings
 import daw_receipt  # noqa: E402 — the one receipt writer
@@ -296,26 +296,20 @@ def read_report(root, cov):
 
 # ── The change against its merge base ────────────────────────────────────────
 
-def _git(root, *args, timeout=60):
-    try:
-        out = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return out.stdout if out.returncode == 0 else None
-
-
 def merge_base(root):
     """`(sha, against)`: the merge base of HEAD with `origin/<default>` (the
     default branch from `origin/HEAD`, as the workspace resolves it), else with
-    the local `main` or `master`; `(None, why)` when there is none."""
+    the local `main` or `master`; `(None, why)` when there is none. Raises
+    `ask.CouldNotAsk` when git cannot say: that is not a branch with no base."""
     import daw_workspace  # the one resolution of the default branch
     branch = daw_workspace._default_branch(root)
-    cands = ["origin/%s" % branch] if branch else []
-    cands += [b for b in ("main", "master")
-              if _git(root, "rev-parse", "--verify", "--quiet", "refs/heads/%s" % b) is not None]
-    for ref in cands:
-        sha = (_git(root, "merge-base", "HEAD", ref) or "").strip()
+    cands = (["origin/%s" % branch] if branch else []) + ["main", "master"]
+    here = ask.head(root)
+    for ref in cands if here else []:
+        at = ask.commit(root, "refs/%s/%s" % ("remotes" if "/" in ref else "heads", ref))
+        if at is None:
+            continue
+        sha = ask.git(root, "merge-base", here, at, no=(1,)).line
         if re.match(r"^[0-9a-f]{40}$", sha):
             return sha, ref
     return None, "no merge base with the default branch (no `origin/HEAD`, `main` or `master`)"
@@ -327,10 +321,13 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 def changed_lines(root, base):
     """`{path: {line, ...}}` the working tree adds or changes against `base`
     (`git diff -U0 --no-renames`), plus every line of an untracked file."""
-    out = _git(root, "-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color",
-               "--no-ext-diff", "--no-textconv", base, "--")
-    if out is None:
-        raise NotMeasured("`git diff` against the merge base %s failed" % base[:12])
+    try:
+        out = ask.git(root, "-c", "core.quotePath=false", "diff", "-U0", "--no-renames",
+                      "--no-color", "--no-ext-diff", "--no-textconv", base, "--").out
+        new = ask.git(root, "ls-files", "--others", "--exclude-standard", "-z").out
+    except ask.CouldNotAsk as why:
+        raise NotMeasured("what the change touches against the merge base %s is not known: %s"
+                          % (base[:12], why))
     lines, cur = {}, None
     for row in out.splitlines():
         if row.startswith("+++ "):
@@ -341,7 +338,7 @@ def changed_lines(root, base):
         if m and cur:
             start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
             lines.setdefault(cur, set()).update(range(start, start + count))
-    for rel in (_git(root, "ls-files", "--others", "--exclude-standard", "-z") or "").split("\0"):
+    for rel in new.split("\0"):
         if not rel:
             continue
         try:
@@ -392,7 +389,8 @@ def measure_base(root, ticket, local, cov, base):
     """The merge base's total line coverage, `{sha, line}` or `{sha,
     not_measured}`: cached per merge base in `test-coverage-base.json`, else
     measured by running the command in a temporary worktree at `base`, which is
-    always removed."""
+    always removed. Raises `NotMeasured` when git cannot make the worktree: that
+    says nothing of the merge base, so it is never cached."""
     if base is None:
         return {"sha": None, "not_measured": "there is no merge base"}
     cached = daw_tests.read_named(root, ticket, BASE_RECEIPT)
@@ -403,9 +401,11 @@ def measure_base(root, ticket, local, cov, base):
     tmp = tempfile.mkdtemp(prefix="daw-coverage-base-")
     tree = os.path.join(tmp, "base")
     try:
-        if _git(root, "worktree", "add", "--detach", "--quiet", tree, base,
-                timeout=300) is None:
-            got["not_measured"] = "the merge base %s could not be checked out" % base[:12]
+        made = ask.git(root, "worktree", "add", "--detach", "--quiet", tree, base, act=True,
+                       timeout=300)
+        if not made.asked:
+            raise NotMeasured("the merge base %s could not be checked out: %s"
+                              % (base[:12], made.failure))
         else:
             started = time.time()
             ran = daw_tests.run(tree, local)
@@ -423,13 +423,21 @@ def measure_base(root, ticket, local, cov, base):
                 except NotMeasured as why:
                     got["not_measured"] = str(why)
     finally:
-        _git(root, "worktree", "remove", "--force", tree, timeout=120)
-        shutil.rmtree(tmp, ignore_errors=True)
-        _git(root, "worktree", "prune")
+        _drop_worktree(root, tree, tmp)
     body = dict(got, command=local["command"], report_path=cov["report"],
                 at=daw_receipt.now_iso())
     daw_tests.write_receipt(root, ticket, BASE_RECEIPT, body)
     return got
+
+
+def _drop_worktree(root, tree, tmp):
+    """The temporary worktree gone, whatever git says: the folder goes, and
+    `prune` makes git forget it. Said when it does not."""
+    ask.git(root, "worktree", "remove", "--force", tree, act=True, timeout=120)
+    shutil.rmtree(tmp, ignore_errors=True)
+    pruned = ask.git(root, "worktree", "prune", act=True)
+    if not pruned.asked:
+        ask.notice("the merge base's worktree is gone and git still lists it", pruned.failure)
 
 
 def _fresh(path, rel, started):
@@ -455,7 +463,8 @@ def record(root, ticket, local, cov, started):
         report, sha = read_report(root, cov)
         base, against = merge_base(root)
         change = change_result(report, changed_lines(root, base)) if base else None
-    except NotMeasured as why:
+        before = measure_base(root, ticket, local, cov, base) if base else None
+    except (NotMeasured, ask.CouldNotAsk) as why:
         body.update(result="not-measured", reason=str(why))
         daw_tests.write_receipt(root, ticket, RECEIPT, body)
         return "coverage NOT measured: %s" % why
@@ -468,7 +477,7 @@ def record(root, ticket, local, cov, started):
                 unreported=[m for m in METRICS if m not in CARRIES[cov["format"]]],
                 files={rel: daw_tests.file_digest(root, rel) for rel in sorted(report["files"])},
                 change=dict(change, base=base, against=against),
-                base=measure_base(root, ticket, local, cov, base))
+                base=before)
     daw_tests.write_receipt(root, ticket, RECEIPT, body)
     return "coverage measured: %s" % _numbers(body)
 
@@ -535,10 +544,11 @@ def measured(root, ticket):
 
 
 def base_floor(root, base):
-    """`tests.coverage.floor` in the merge base's `.daw/config.yml`, or None."""
+    """`tests.coverage.floor` in the merge base's `.daw/config.yml`, or None
+    when it sets none."""
     if not base:
         return None
-    text = _git(root, "show", "%s:%s" % (base, daw_config.CONFIG))
+    text = ask.file_at(root, base, daw_config.CONFIG.replace(os.sep, "/"))
     if text is None:
         return None
     try:
@@ -565,7 +575,11 @@ def verify_findings(root, ticket):
     out = []
     floor = cov["floor"]
     change = got.get("change") or {}
-    before = base_floor(root, change.get("base"))
+    try:
+        before = base_floor(root, change.get("base"))
+    except ask.CouldNotAsk as why:
+        return [("fail", "the floor at the merge base is not known, so whether this change lowers "
+                         "it is not either: %s" % why)]
     if before is not None and floor < before:
         out.append(("fail", "`tests.coverage.floor` is %d%% here and %d%% at the merge base: a "
                             "change may not lower its own floor" % (floor, before)))
