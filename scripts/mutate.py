@@ -8597,6 +8597,15 @@ MUTATIONS = [
      edit("tests/test_ask_rule.py",
           '            if (name, function) not in asks:\n',
           '            if False:\n')),
+    # #243: `live.alive` looks twice, and a process may be reaped in between.
+    ("a process reaped between the two looks is alive",
+     edit("tests/live.py",
+          '        return not os.path.exists(STAT % "self")\n',
+          "        return True\n")),
+    ("with no /proc every process is gone",
+     edit("tests/live.py",
+          '        return not os.path.exists(STAT % "self")\n',
+          "        return False\n")),
 ]
 
 

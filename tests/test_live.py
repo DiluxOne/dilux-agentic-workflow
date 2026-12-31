@@ -6,6 +6,8 @@ or never: nothing waits a fixed time. `LIMIT` is lowered where a test has to
 reach it.
 """
 import contextlib
+import errno
+import io
 import json
 import os
 import signal
@@ -25,6 +27,36 @@ def python(code, *args):
 
 # Says it is there, and stays until a signal ends it.
 STAYS = "import signal; print('ready'); signal.pause()"
+
+
+# ── #243: a process reaped between the two looks of `alive` is gone ──────────
+
+@pytest.fixture()
+def proc_folder(tmp_path, monkeypatch):
+    """Stands in for /proc on any machine: only `self` is in it, so a pid that
+    answers the first look, this test's own, is not there at the second."""
+    (tmp_path / "self").mkdir()
+    (tmp_path / "self" / "stat").write_text("1 (python) S 0")
+    monkeypatch.setattr(live, "STAT", str(tmp_path / "%s" / "stat"))
+    return tmp_path
+
+
+def test_243_a_process_reaped_before_its_stat_is_opened_is_gone(proc_folder):
+    assert live.alive(os.getpid()) is False
+
+
+def test_243_a_process_reaped_before_its_stat_is_read_is_gone(proc_folder, monkeypatch):
+    class Reaped(io.StringIO):
+        def read(self, *_):
+            raise ProcessLookupError(errno.ESRCH, "No such process")    # as Linux says it
+
+    monkeypatch.setattr(live, "open", lambda *_, **__: Reaped(), raising=False)
+    assert live.alive(os.getpid()) is False
+
+
+def test_243_with_no_proc_the_first_look_is_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "STAT", str(tmp_path / "no proc" / "%s" / "stat"))
+    assert live.alive(os.getpid()) is True
 
 
 # ── C1: a last line that is half written waits for the next read ─────────────

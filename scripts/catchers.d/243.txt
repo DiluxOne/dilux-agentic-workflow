@@ -1,0 +1,4 @@
+# What catches each fault #243 adds.
+a process reaped between the two looks is alive	test	tests/test_live.py::test_243_a_process_reaped_before_its_stat_is_opened_is_gone
+a process reaped between the two looks is alive	test	tests/test_live.py::test_243_a_process_reaped_before_its_stat_is_read_is_gone
+with no /proc every process is gone	test	tests/test_live.py::test_243_with_no_proc_the_first_look_is_the_answer
