@@ -64,7 +64,8 @@ def test_c2_a_broken_line_that_ends_is_an_error_naming_the_file_and_the_line(tmp
 # ── C3: a program that ends first ends the wait, and the failure shows it ────
 
 def test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output(monkeypatch):
-    says = "import sys; print('to stdout'); print('to stderr', file=sys.stderr); sys.exit(3)"
+    # What it prints is not in its command, which the failure shows too.
+    says = "import sys; print('out' * 3); print('err' * 3, file=sys.stderr); sys.exit(3)"
     with live.start(python(says)) as proc:
         proc.finish()
         # It has ended for certain, so one look is all there is to take.
@@ -76,7 +77,7 @@ def test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output(mo
     said = str(why.value)
     assert "the file nobody writes" in said and "ended first" in said, said
     assert "exit code 3" in said, said
-    assert "to stdout" in said and "to stderr" in said, said
+    assert "outoutout" in said and "errerrerr" in said, said
 
 
 def test_c3_what_the_program_did_last_is_seen_after_it_ended():
