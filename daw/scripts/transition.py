@@ -1109,7 +1109,8 @@ _RESUMED = []           # where a `--resume` under way found the checkout
 
 def _undo_resume_checkout():
     """A refused `--resume` leaves the checkout where it found it: the branch
-    `_resume_checkout` left, when it moved at all (#167)."""
+    `_resume_checkout` left, when it moved at all (#167). Whatever refuses it,
+    this is called once, where the program ends."""
     back = _RESUMED.pop() if _RESUMED else None
     if not back or not back[1]:
         return
@@ -1322,7 +1323,6 @@ def main():
                                          daw_state.kind_of(args.state)[1], args.session)
         if _owned:
             print("daw-transition: " + _owned, file=sys.stderr)
-            _undo_resume_checkout()
             sys.exit(2)
 
     # A run (#110) moves only its own ticket, and only out of its own phase;
@@ -1547,7 +1547,6 @@ def main():
             and vt.forward_edges(old_state, new_state, _appended, graph)
             and not _check_blockers(daw_state.root_of(args.state),
                                     new_state.get("ticket") or old_state.get("ticket"))):
-        _undo_resume_checkout()
         sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header
@@ -1558,7 +1557,6 @@ def main():
         except ask.CouldNotAsk as why:
             print("daw-transition: what %s held when it was paused is not known, so nothing was "
                   "written: %s." % (args.resume, why), file=sys.stderr)
-            _undo_resume_checkout()
             sys.exit(2)
         for _key in ("gates", "block", "autonomy", "title", "tracker", "discovery"):
             if _key in _held:

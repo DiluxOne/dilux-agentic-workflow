@@ -48,6 +48,10 @@ test tests/repro/test_issue_223.py 0.32
 test tests/repro/test_issue_230.py 0.01
 test tests/repro/test_issue_85.py 0.00
 test tests/repro/test_issue_88.py 0.00
+test tests/test_ask.py 0.12
+test tests/test_ask_answers.py 0.02
+test tests/test_ask_guards.py 1.84
+test tests/test_ask_rule.py 0.04
 test tests/test_autonomy_modes.py 0.33
 test tests/test_autonomy_policy.py 0.02
 test tests/test_bare_remote_scoping.py 0.24

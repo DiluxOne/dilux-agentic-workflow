@@ -7,6 +7,7 @@ the pipe, and none at all.
 """
 import os
 import re
+import signal
 import stat
 import sys
 import time
@@ -70,12 +71,16 @@ def test_c1_one_that_is_not_installed_is_could_not_ask(tmp_path, monkeypatch, na
 def test_c1_one_that_does_not_finish_is_ended_with_all_it_started(cli, tmp_path, name):
     # The child holds the pipe: ending the program alone would wait for it.
     child = tmp_path / "child"
-    script(cli, name, "sleep 60 &\necho $! > %s\nwait" % child)
+    script(cli, name, "sleep %d &\necho $! > %s\nwait" % (live.FOREVER, child))
     began = time.monotonic()
     no_answer(ASKERS[name](str(tmp_path), "status", timeout=1), "^it did not finish in 1 s$")
     assert time.monotonic() - began < 20
     pid = int(child.read_text())
-    live.until(lambda: not running(pid), "the end of the child it started")
+    try:
+        live.until(lambda: not running(pid), "the end of the child it started")
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGKILL)
 
 
 def running(pid):

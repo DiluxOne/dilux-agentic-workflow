@@ -1,0 +1,4 @@
+# #236: a script asks git, gh and az through one module, daw/scripts/ask.py, and a question that could not be asked never passes for an answer.
+# One fault for each rule of ask.py, of what a guard, a report and a notice do with it, of the two reports of the issue and of the check that no script starts them by itself (tests/test_mutation_coverage.py, RULES_236).
+mutations +28
+checks source-integrity +1
