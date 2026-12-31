@@ -1,6 +1,6 @@
 # #233: a fault is judged by the check known to catch it. The faults of the kill map's plan,
 # of --changed and of the slices are re-aimed at the rules that take their place, none is
 # removed; these are the new rules', in the list under the same number.
-mutations +72
+mutations +74
 # The suite checks that every script compiles, one check each: scripts/catchers.py is one more.
 checks source-integrity +1

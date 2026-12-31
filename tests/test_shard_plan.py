@@ -241,6 +241,8 @@ def test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it():
     assert mod.JOB_LIMIT_MINUTES == timeout()
     assert sorted(mod.SHARD_TARGETS) == list(mod.SHARD_TARGETS)
     assert mod.SHARD_TARGETS[-1] * 3 <= timeout() * 2, mod.SHARD_TARGETS
+    # A question that hangs at the end of the longest shard is stopped before the job is.
+    assert mod.SHARD_TARGETS[-1] + mod.ANSWER_LIMIT_MINUTES < timeout()
     r = mutate("--plan-shards")
     longest = int(re.search(r"the longest takes about (\d+) of", r.stderr).group(1))
     assert longest <= timeout() * 2 / 3, r.stderr

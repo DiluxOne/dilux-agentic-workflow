@@ -615,3 +615,5 @@ the preflight's loop is written another way, so a unit run without it asserts no
 the run stops asking whether the suite passes before anything is injected	test	tests/test_fault_catchers.py::test_c3_a_suite_already_red_answers_nothing
 the shard timeout goes back under what a shard actually takes	test	tests/test_shard_plan.py::test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it
 a mutation shard's failure stops failing the workflow	test	tests/test_shard_plan.py::test_cover_accepts_the_real_workflow
+#233: a catcher that hangs is waited for until the job is cancelled	test	tests/test_fault_catchers.py::test_c3_a_catcher_that_hangs_answers_nothing_and_the_run_goes_on
+#233: the artifact actions of the mutations are named by a tag that can move	test	tests/test_mutations_workflow.py::test_c10_the_artifact_actions_are_pinned_to_the_commits_verify_uses

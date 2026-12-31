@@ -162,3 +162,19 @@ def test_c10_the_workflow_asks_for_nothing_more_than_reading_the_code():
     for name, job in w["jobs"].items():
         for step in job["steps"]:
             assert "github.base_ref" not in str(step.get("run", "")), "%s writes a branch's name in a command" % name
+
+
+def test_c10_the_artifact_actions_are_pinned_to_the_commits_verify_uses():
+    """A tag can be moved to other code; a commit cannot. What these hand on is what
+    `--join-catchers` reads, so they are the commits `verify.yml` already runs."""
+    def artifact_actions(path):
+        with open(path, encoding="utf-8") as fh:
+            jobs = yaml.safe_load(fh)["jobs"]
+        return [s["uses"] for j in jobs.values() for s in j.get("steps") or []
+                if "-artifact@" in str(s.get("uses"))]
+    mine = artifact_actions(WORKFLOW)
+    assert len(mine) == 3, mine
+    loose = [u for u in mine if not re.fullmatch(r"actions/(up|down)load-artifact@[0-9a-f]{40}", u)]
+    assert not loose, "mutations.yml uses actions not pinned to a commit: %r" % loose
+    verify = artifact_actions(os.path.join(os.path.dirname(WORKFLOW), "verify.yml"))
+    assert set(mine) == set(verify), (mine, verify)

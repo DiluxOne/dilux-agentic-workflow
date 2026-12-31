@@ -488,7 +488,9 @@ goes red the whole suite is asked, as every fault was before: when it catches th
 fault, the run counts it and prints the line to write; when it does not, the fault
 survived. Before its faults, a run asks the catchers it will use of a copy with no
 fault, and refuses to inject anything if one is red there. The whole suite pays the
-same baseline, but only where its answer is used.
+same baseline, but only where its answer is used. What is still running after
+`ANSWER_LIMIT_MINUTES` is stopped and has no answer: the run is red and names it, and
+the other faults of the shard keep theirs.
 
 A fault you add comes with its line, and `--check-anchors` is red without it. This
 finds it and writes it, whatever the number of the fault is:

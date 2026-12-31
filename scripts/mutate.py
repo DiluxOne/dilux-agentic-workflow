@@ -8142,6 +8142,14 @@ MUTATIONS = [
      edit(".github/workflows/mutations.yml",
           '    needs: [plan, mutations, anchors]\n',
           '    needs: [plan, mutations, anchors, load]\n')),
+    ("#233: a catcher that hangs is waited for until the job is cancelled",
+     edit("scripts/mutate.py",
+          'p.communicate(timeout=ANSWER_LIMIT_MINUTES * 60)',
+          'p.communicate()', last=True)),
+    ("#233: the artifact actions of the mutations are named by a tag that can move",
+     edit(".github/workflows/mutations.yml",
+          'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2',
+          'actions/download-artifact@v8')),
     ("#233: a shard may slice another list than the plan's",
      edit("scripts/mutate.py",
           '        if not re.fullmatch(r"\\$\\{\\{\\s*needs\\.%s\\.outputs\\.faults\\s*\\}\\}" % re.escape(src), env):',
@@ -8495,6 +8503,33 @@ def _copy_tree(tmp):
     return repo
 
 
+class NoAnswer(Exception):
+    """What was asked about a fault was still running at its limit."""
+
+
+def _answer(argv, repo, env, what):
+    """ARGV run in REPO, for at most ANSWER_LIMIT_MINUTES. Past it, everything it
+    started is stopped and it is `NoAnswer`, never a red: a kill is a check that
+    looked and said no. Without the limit, one that hangs takes its whole shard
+    with it, cancelled, and no fault of it has an answer."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, cwd=repo, env=env,
+                          start_new_session=True) as p:
+        try:
+            out, err = p.communicate(timeout=ANSWER_LIMIT_MINUTES * 60)
+        except BaseException as exc:
+            # Its whole group: killing the shell alone leaves what it started running.
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise NoAnswer("%s did not answer in %g minutes, and was stopped"
+                               % (what, ANSWER_LIMIT_MINUTES)) from None
+            raise
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
 def _pytest(repo, args):
     """pytest in REPO. A relative PYTHONPATH, where pytest itself may be
     installed, is made absolute first, or from there it points nowhere."""
@@ -8502,9 +8537,10 @@ def _pytest(repo, args):
     if env.get("PYTHONPATH"):
         env["PYTHONPATH"] = os.pathsep.join(os.path.abspath(p) if p else p
                                             for p in env["PYTHONPATH"].split(os.pathsep))
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args],
-                          capture_output=True, text=True, cwd=repo, env=env,
-                          stdin=subprocess.DEVNULL)
+    asked = [a for a in args if not a.startswith("-")]
+    what = "pytest " + asked[0] + (" and %d more" % (len(asked) - 1) if asked[1:] else "")
+    return _answer([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args],
+                   repo, env, what)
 
 
 def _suite(repo, *args, stop=False):
@@ -8512,9 +8548,8 @@ def _suite(repo, *args, stop=False):
     env = {k: v for k, v in os.environ.items() if k != "DAW_STOP_ON_FIRST_FAILURE"}
     if stop:
         env["DAW_STOP_ON_FIRST_FAILURE"] = "1"
-    return subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh"), *args],
-                          capture_output=True, text=True, cwd=repo, env=env,
-                          stdin=subprocess.DEVNULL)
+    return _answer(["bash", os.path.join(repo, "scripts", "verify_install.sh"), *args],
+                   repo, env, " ".join(("verify_install.sh",) + args))
 
 
 def _suite_text():
@@ -8554,32 +8589,46 @@ def catchers_baseline(asked):
     with tempfile.TemporaryDirectory() as tmp:
         repo = _copy_tree(tmp)
         tests = list(dict.fromkeys(c for c in asked if c.kind == "test"))
-        if tests:
-            r = _pytest(repo, ["-rA", "--", *[c.what for c in tests]])
-            said = [ln.split(" ", 1) for ln in r.stdout.splitlines()
-                    if ln.startswith(("PASSED ", "FAILED ", "ERROR "))]
-
-            def about(c, words):
-                return [ln for word, ln in said if word in words
-                        and (ln.split(" - ")[0] == c.what or ln.startswith(c.what + "["))]
-            blamed = [c for c in tests
-                      if about(c, ("FAILED", "ERROR")) or not about(c, ("PASSED",))]
-            if r.returncode != 0 and len(tests) > 1:
-                # One id pytest does not know stops all of them: ask each alone.
-                blamed = [c for c in tests if _alone_is_not_green(repo, c)]
-            elif r.returncode != 0:
-                blamed = tests
-            for c in blamed:
-                one = _pytest(repo, ["-rfEs", "--", c.what])
-                tail = [ln for ln in (one.stdout + one.stderr).splitlines() if ln.strip()][-4:]
-                refused.append((c, "it does not pass with no fault injected: " + " | ".join(tail)))
+        try:
+            refused += _tests_not_green(repo, tests) if tests else []
+        except NoAnswer as exc:
+            refused += [(c, "with no fault injected, %s" % exc) for c in tests]
         for unit in dict.fromkeys(c.unit for c in asked if c.kind == "check"):
-            r = _suite(repo, "--unit", unit)
+            try:
+                r = _suite(repo, "--unit", unit)
+            except NoAnswer as exc:
+                refused += [(c, "with no fault injected, %s" % exc)
+                            for c in dict.fromkeys(c for c in asked if c.unit == unit)]
+                continue
             if r.returncode != 0:
                 said = failure_report(r.stdout) or (r.stdout + r.stderr).splitlines()[-4:]
                 for c in dict.fromkeys(c for c in asked if c.unit == unit):
                     refused.append((c, "unit %s is red with no fault injected: %s"
                                     % (unit, " | ".join(ln.strip() for ln in said[:6]))))
+    return refused
+
+
+def _tests_not_green(repo, tests):
+    """The part of `catchers_baseline` about TESTS, all in one run of pytest."""
+    refused = []
+    r = _pytest(repo, ["-rA", "--", *[c.what for c in tests]])
+    said = [ln.split(" ", 1) for ln in r.stdout.splitlines()
+            if ln.startswith(("PASSED ", "FAILED ", "ERROR "))]
+
+    def about(c, words):
+        return [ln for word, ln in said if word in words
+                and (ln.split(" - ")[0] == c.what or ln.startswith(c.what + "["))]
+    blamed = [c for c in tests
+              if about(c, ("FAILED", "ERROR")) or not about(c, ("PASSED",))]
+    if r.returncode != 0 and len(tests) > 1:
+        # One id pytest does not know stops all of them: ask each alone.
+        blamed = [c for c in tests if _alone_is_not_green(repo, c)]
+    elif r.returncode != 0:
+        blamed = tests
+    for c in blamed:
+        one = _pytest(repo, ["-rfEs", "--", c.what])
+        tail = [ln for ln in (one.stdout + one.stderr).splitlines() if ln.strip()][-4:]
+        refused.append((c, "it does not pass with no fault injected: " + " | ".join(tail)))
     return refused
 
 
@@ -8858,6 +8907,10 @@ JOB_LIMIT_MINUTES = 180
 # GitHub's jobs, or one fault does not fit: two thirds of the limit. The estimate
 # is a mean, and runners spread wide around it (#181, #227).
 SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)
+# How long one question about a fault may take before it has no answer. The dearest
+# one, the whole suite, takes about 15 minutes there and shares the machine with
+# another; and one that hangs at the end of the longest shard still fits the limit.
+ANSWER_LIMIT_MINUTES = 40
 # The default `--jobs` on GitHub's runners: how many faults a shard injects at once.
 RUNNER_JOBS = 2
 # `suite_costs.txt` holds minutes of macOS, twice Linux's, and the shards run on Linux.
@@ -9611,6 +9664,8 @@ def inject(chosen, lines, jobs, whole_suite_is_green):
         started = time.monotonic()
         try:
             return judge(mutate, lines.get(label, []), whole_suite_is_green)
+        except NoAnswer as exc:
+            return Verdict(None, str(exc), [], False, None)
         except Exception as exc:                                  # noqa: BLE001
             return Verdict(None, f"the worker died: {exc.__class__.__name__}: {exc}", [], False, None)
         finally:

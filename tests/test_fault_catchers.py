@@ -212,6 +212,40 @@ def test_c3_the_lines_the_shards_found_are_joined_by_the_same_reader(tmp_path):
     assert r.returncode != 0 and "3.txt:1" in r.stderr, r.stderr
 
 
+def test_c3_a_catcher_that_hangs_answers_nothing_and_the_run_goes_on(tmp_path):
+    """A test, and a unit, still running at the limit. It is no kill, since nothing
+    looked and said no, and the faults beside it keep their answer."""
+    tree = kit.make(tmp_path, [("a breaks", kit.fault("a")), ("c breaks", kit.fault("c")),
+                               ("d breaks", kit.fault("d"))],
+                    [kit.test_line("a breaks", "test_a"), kit.test_line("d breaks", "test_b"),
+                     kit.check_line("c breaks", "beta", "the flag c is broken")])
+
+    def swap(rel, old, new):
+        text = kit.read(tree, rel)
+        assert text.count(old) == 1, (rel, old)
+        kit.write(tree, rel, text.replace(old, new))
+    # What hangs is a child of the unit's shell, which holds its output open.
+    swap("scripts/verify_install.sh", 'echo "beta $SEEN" >> "$KIT_LOG"',
+         'case "$SEEN" in *c=0*) sleep 60 ;; esac')
+    swap("tests/test_flags.py", "def test_b():\n",
+         'def test_b():\n    if "d=0" in flags("test_b"):\n        __import__("time").sleep(60)\n')
+    swap("scripts/mutate.py", "\nANSWER_LIMIT_MINUTES = 40\n", "\nANSWER_LIMIT_MINUTES = 0.2\n")
+    r = kit.run(tree)
+    assert r.returncode == 1 and "1/1 faults caught" in r.stdout, r.stdout + r.stderr
+    said = r.stdout[r.stdout.index("These have no answer:"):]
+    assert "2. c breaks: verify_install.sh --unit beta did not answer in 0.2 minutes" in said, said
+    assert "3. d breaks: pytest tests/test_flags.py::test_b did not answer in 0.2 minutes" in said, said
+    # And with no fault, it is refused by its name before anything is injected.
+    kit.write(tree, "product/flags.txt", "a=1\nb=1\nc=0\nd=0\n")
+    kit.write(tree, "scripts/mutate.py", kit.read(tree, "scripts/mutate.py").replace(
+        '"c=1", "c=0"', '"c=0", "c=2"').replace('"d=1", "d=0"', '"d=0", "d=2"').replace(
+            "\nANSWER_LIMIT_MINUTES = 0.2\n", "\nANSWER_LIMIT_MINUTES = 0.05\n"))
+    r = kit.run(tree)
+    assert r.returncode == 1 and "Injecting" not in r.stdout, r.stdout + r.stderr
+    assert r.stdout.count("with no fault injected, ") == 3, r.stdout
+    assert "beta: the flag c is broken" in r.stdout and "test_flags.py::test_b" in r.stdout, r.stdout
+
+
 def test_c3_no_test_goes_red_for_the_anchor_the_fault_itself_replaced(tmp_path):
     """Four tests asked `--check-anchors` of the tree they ran in. In a mutated copy
     it is red whatever the fault is, so `tests/` caught them all and none survived."""

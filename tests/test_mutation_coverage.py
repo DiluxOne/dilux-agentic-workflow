@@ -1147,7 +1147,8 @@ RULES_233 = {
         "#233: a fault its catchers miss survives without the whole suite being asked",
         "#233: a line that does not work alone is proposed all the same",
         "#233: a test is red in every mutated copy, for the anchor the fault itself replaced",
-        "#233: a fault that survived leaves the run green"),
+        "#233: a fault that survived leaves the run green",
+        "#233: a catcher that hangs is waited for until the job is cancelled"),
     "C4: a catcher already red stops its shard": (
         "#233: a catcher that is red with no fault injected is believed",
         "#233: a test that is skipped passes for a catcher that is green"),
@@ -1176,6 +1177,7 @@ RULES_233 = {
     "C10: no job runs the whole suite per fault, and the load is a job of its own": (
         "#233: a job runs the whole list again to compare the ledger",
         "#233: the coverage waits for the runs of tests/ under load",
+        "#233: the artifact actions of the mutations are named by a tag that can move",
         "the fast layer's 50 runs in CI go back to 5 in each of 10 jobs"),
     "C11: the shards come from what the catchers cost": (
         "a fault is priced at its copy of the tree, and not at what its catchers run",
