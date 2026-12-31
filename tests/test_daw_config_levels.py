@@ -299,11 +299,28 @@ def _with(dotted, **change):
     ("models", {"x_daw_merge": "lower"}, "an object"),
     ("models.names", {"x_daw_levels": ["user", "team"]}, "x-daw-levels"),
     ("editor", {"x_daw_merge": "fixed"}, "`fixed`"),
+    ("suite.none", {"type": "integer"}, "`unasked` needs type: string"),
+    ("suite.command", {"type": None, "x_daw_merge": "unasked", "enum": ["a"]},
+     "`unasked` needs type: string"),
+    ("editor", {"x_daw_merge": "unasked"}, "an array `asks` beside it"),
 ])
 def test_a_key_whose_daw_keywords_do_not_fit_fails_to_load(dotted, change, why):
     with pytest.raises(daw_config.Invalid) as exc:
         daw_config.check_schema(_with(dotted, **change))
     assert "`%s`" % dotted in str(exc.value) and why in str(exc.value), str(exc.value)
+
+
+def test_unasked_fits_only_beside_the_list_that_asks():
+    for change in ({"x_daw_merge": "own"}, {"x_daw_merge": "subset"}):
+        with pytest.raises(daw_config.Invalid) as exc:
+            daw_config.check_schema(_with("suite.asks", **change))
+        assert "`suite.none`" in str(exc.value) and "`superset`" in str(exc.value)
+    # At the top of the file nothing can stand alone: `version` is always there.
+    rules = schema()
+    rules["properties"].update(rules["properties"].pop("suite")["properties"])
+    with pytest.raises(daw_config.Invalid) as exc:
+        daw_config.check_schema(rules)
+    assert "`none`" in str(exc.value) and "`unasked`" in str(exc.value)
 
 
 def _narrowed(levels, how="subset"):
@@ -449,6 +466,25 @@ def test_a_stricter_enum_moves_only_towards_strict():
     effective, _ = resolve(("organization", ORG, {"version": 2, "review": "normal"}),
                            ("repository", REPO, {"version": 2, "review": "strict"}))
     assert effective["review"] == "strict"
+
+
+def test_an_unasked_reason_may_not_cover_what_a_higher_level_asks_for():
+    """Between the repository and a person too: the rule is of any two levels."""
+    asked = ("organization", ORG, {"version": 2, "suite": {"asks": ["src/**"]}})
+    reason = {"version": 2, "suite": {"none": "slow"}}
+    for below in ([("repository", REPO, reason)],
+                  [("repository", REPO, {"version": 2}), ("user", USER, reason)]):
+        with pytest.raises(daw_config.Invalid) as exc:
+            resolve(asked, *below)
+        said = str(exc.value)
+        for part in ("`suite.none`", "`suite.asks`", '"slow"', "src/**", ORG, below[-1][1]):
+            assert part in said, said
+    # Asked by nobody, an empty list included, the reason is all that is left.
+    effective, origin = resolve(
+        ("organization", ORG, {"version": 2, "suite": {"asks": [], "command": "make"}}),
+        ("repository", REPO, reason))
+    assert effective["suite"] == {"none": "slow"}
+    assert [k for k in origin if k.startswith("suite")] == ["suite.none"]
 
 
 def test_an_own_value_is_the_lowest_levels():

@@ -56,7 +56,9 @@ MAX_DEPTH = 4
 # Highest first: a level may only move what the levels above it set.
 LEVELS = ("organization", "repository", "user")
 MERGES = ("lower", "higher", "subset", "superset", "allowed-in", "stricter-enum",
-          "fixed", "own")
+          "unasked", "fixed", "own")
+# The sibling an `unasked` key is held to: the `superset` list that asks.
+ASKS = "asks"
 
 
 class Invalid(ValueError):
@@ -335,6 +337,11 @@ def _check_keys(props, parent, prefix):
         if how == "stricter-enum" and not (isinstance(rule.get("enum"), list) and rule["enum"]):
             raise Invalid("the schema's `%s` uses `stricter-enum`, and `stricter-enum` needs an "
                           "enum, written from the loosest value to the strictest" % dotted)
+        if how == "unasked" and not (parent is not None and rule.get("type") == "string"
+                                     and _asks(props.get(ASKS))):
+            raise Invalid("the schema's `%s` uses `unasked`, and `unasked` needs type: string and "
+                          "an array `%s` beside it in the same mapping, merged as a `superset`"
+                          % (dotted, ASKS))
         if how == "allowed-in" or (how == "subset" and "x-daw-allowed-in" in rule):
             sibling = rule.get("x-daw-allowed-in")
             if not _holds_allowed(props.get(sibling) if isinstance(sibling, str) else None):
@@ -345,6 +352,21 @@ def _check_keys(props, parent, prefix):
         elif "x-daw-allowed-in" in rule:
             raise Invalid("the schema's `%s` has x-daw-allowed-in, which only an `allowed-in` "
                           "or a `subset` key reads" % dotted)
+
+
+def _asks(rule):
+    """Is `rule` the list an `unasked` key is held to?"""
+    return (isinstance(rule, dict) and rule.get("type") == "array"
+            and rule.get("x-daw-merge") == "superset")
+
+
+def _alone(rule):
+    """The key of the mapping `rule` that stands alone in it (`unasked`), or
+    None when it has none."""
+    for key, sub in rule.get("properties", {}).items():
+        if sub.get("x-daw-merge") == "unasked":
+            return key
+    return None
 
 
 def _holds_allowed(rule):
@@ -430,8 +452,24 @@ def _check(value, rule, name, known, item_known=ITEM_KEYWORDS):
             errors.append("`%s` must be a single value, not a mapping" % name)
         else:
             errors += _mapping(value, rule, name + ".", item_known)
+            errors += _not_alone(value, _alone(rule), name)
     elif "properties" in rule:
         errors.append("`%s` must be a mapping" % name)
+    return errors
+
+
+def _not_alone(data, key, name):
+    """The ways a mapping breaks the key that stands alone in it: a reason
+    with nothing in it, or another key beside it in the same file."""
+    if key is None or key not in data:
+        return []
+    errors = []
+    if isinstance(data[key], str) and not data[key].strip():
+        errors.append("`%s.%s` needs its reason: it cannot be empty" % (name, key))
+    beside = sorted(set(data) - {key})
+    if beside:
+        errors.append("`%s.%s` stands alone: take it out, or take out %s"
+                      % (name, key, ", ".join("`%s`" % k for k in beside)))
     return errors
 
 
@@ -545,6 +583,14 @@ def _leaves(data, rule, prefix=""):
                 yield leaf
 
 
+def _moved(dotted, value, mine, theirs, why, what="it"):
+    """The refusal of `value`, which `mine` sets against what `theirs` set."""
+    return Invalid("`%s` in %s (%s) is %s, and %s (%s) set %s to %s: %s; nothing is "
+                   "clamped, so change one of the two files"
+                   % (dotted, mine[1], mine[0], json.dumps(value), theirs[1], theirs[0], what,
+                      json.dumps(theirs[2]), why))
+
+
 def _merge(dotted, rule, value, mine, theirs):
     """Refuse `value`, set at level `mine`, when it moves what `theirs` set
     against the key's `x-daw-merge`. `mine` is (level, path); `theirs` is
@@ -553,10 +599,7 @@ def _merge(dotted, rule, value, mine, theirs):
     before = theirs[2]
 
     def refuse(why):
-        raise Invalid("`%s` in %s (%s) is %s, and %s (%s) set it to %s: %s; nothing is "
-                      "clamped, so change one of the two files"
-                      % (dotted, mine[1], mine[0], json.dumps(value), theirs[1], theirs[0],
-                         json.dumps(before), why))
+        raise _moved(dotted, value, mine, theirs, why)
 
     if how == "fixed":
         refuse("only the organization sets it (`fixed`)")
@@ -581,6 +624,25 @@ def _merge(dotted, rule, value, mine, theirs):
                    % (json.dumps(order[-1]) if isinstance(order[-1], bool) else order[-1],
                       ", ".join(json.dumps(v) if isinstance(v, bool) else str(v)
                                 for v in order)))
+
+
+def _replaced(dotted, rule, value, mine, setter):
+    """The dotted keys of higher files that the mapping `value`, set at level
+    `mine`, takes out: the lower file decides the form of a mapping that holds
+    an `unasked` key, so its reason takes out all the rest, and anything else
+    takes out a higher file's reason. A reason written over a mapping a higher
+    file's `asks` asks for raises `Invalid`."""
+    key = _alone(rule)
+    if key is None:
+        return []
+    alone, asks = "%s.%s" % (dotted, key), "%s.%s" % (dotted, ASKS)
+    if key not in value:
+        return [alone] if alone in setter else []
+    if asks in setter and setter[asks][2]:
+        raise _moved(alone, value[key], mine, setter[asks],
+                     "a lower level may not drop what a higher one asks for (`unasked`)",
+                     "`%s`" % asks)
+    return [k for k in setter if k.startswith(dotted + ".") and k != alone]
 
 
 def _allowed(dotted, rule, setter, schema_defaults):
@@ -635,6 +697,10 @@ def resolve(levels, schema=None):
                 raise Invalid("`%s` in %s cannot be set at the %s level: only %s may set it%s"
                               % (dotted, path, level, ", ".join(allowed) or "no level", above))
             if isinstance(value, dict) and rule.get("x-daw-merge") != "fixed":
+                gone = _replaced(dotted, rule, value, (level, path), setter)
+                for key in gone:
+                    del setter[key], origin[key]
+                effective = _without(effective, gone)
                 continue
             if dotted in setter:
                 _merge(dotted, rule, value, (level, path), setter[dotted])

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/config.schema.json",
   "title": "DAW's settings for one project: .daw/config.yml",
-  "description": "Committed in the project and read by daw/scripts/daw_config.py, the one reader. A project without the file gets the schema's defaults. Written by /daw-init (daw/scripts/daw_init.py). Every key says who may change it, and the reader refuses a schema key that does not: `x-daw-levels` lists the levels whose file may set it (`organization`, the workspace's `.daw/config.yml`, which is the repository's own file until a workspace is found; `repository`, the repository's file when it is not the workspace; `user`, `~/.daw/config.yml`), and `x-daw-merge` says how a lower level may move what a higher one set: `lower` (a number only goes down), `higher` (only up), `subset` (a list only loses items), `superset` (a list only gains items), `allowed-in` (one of the list in the sibling key that `x-daw-allowed-in` names, which only the organization sets, or a repository narrows as a `subset`; a `subset` list may name one too), `stricter-enum` (an enum written loosest first only moves towards its strict end), `fixed` (only the organization sets it) or `own` (the lowest level that sets it wins). A move against its direction is refused, never clamped. docs/INSTALL.md explains the levels.",
+  "description": "Committed in the project and read by daw/scripts/daw_config.py, the one reader. A project without the file gets the schema's defaults. Written by /daw-init (daw/scripts/daw_init.py). Every key says who may change it, and the reader refuses a schema key that does not: `x-daw-levels` lists the levels whose file may set it (`organization`, the workspace's `.daw/config.yml`, which is the repository's own file until a workspace is found; `repository`, the repository's file when it is not the workspace; `user`, `~/.daw/config.yml`), and `x-daw-merge` says how a lower level may move what a higher one set: `lower` (a number only goes down), `higher` (only up), `subset` (a list only loses items), `superset` (a list only gains items), `allowed-in` (one of the list in the sibling key that `x-daw-allowed-in` names, which only the organization sets, or a repository narrows as a `subset`; a `subset` list may name one too), `stricter-enum` (an enum written loosest first only moves towards its strict end), `unasked` (a reason that stands alone in its mapping, and that a lower level may not write while a higher one's `asks`, the `superset` list beside it, is not empty), `fixed` (only the organization sets it) or `own` (the lowest level that sets it wins). A move against its direction is refused, never clamped. docs/INSTALL.md explains the levels.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
@@ -93,6 +93,174 @@
               "maximum": 100,
               "x-daw-levels": ["organization", "repository"],
               "x-daw-merge": "higher"
+            }
+          }
+        },
+        "levels": {
+          "description": "The levels of this project's tests (#250), read by daw/scripts/daw_levels.py: for each, where its tests are, which changed files ask for one and how it runs, or why it is not needed (`none`, alone). Unset: the project declares no level, and nothing changes. No key has a default, so a config that sets none is the same as before.",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "own",
+          "properties": {
+            "unit": {
+              "description": "Tests of one piece alone.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "paths": {
+                  "description": "Globs (`**` is any number of folders) of this level's test files. They count as test files beside `tests.local.paths`: the pre hook lets them be written before the block's red receipt, and `daw test` finds a block's tests in them. Unset, with `asks` set: the level is not set up yet.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "asks": {
+                  "description": "Globs of the files whose change asks for a test of this level. A lower level may only add to it, so a repository never drops what its organization asks for.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "superset"
+                },
+                "command": {
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "select": {
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "ticket": {
+                  "description": "The ticket that sets this level up, when it is not set up yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "blocks": {
+                  "description": "true: a level that is asked for and is not proven is to stop a ticket. false, or unset: it is to be said. Loosest first, so a repository may only make it stricter.",
+                  "enum": [false, true],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "stricter-enum"
+                },
+                "none": {
+                  "description": "Why this project needs no test of this level. It stands alone: no other key beside it in the same file, and never empty. A repository may not write it over a level its organization's `asks` asks for (`unasked`).",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "unasked"
+                }
+              }
+            },
+            "integration": {
+              "description": "Tests of several pieces together, or of one with a real service.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "paths": {
+                  "description": "Globs (`**` is any number of folders) of this level's test files. They count as test files beside `tests.local.paths`: the pre hook lets them be written before the block's red receipt, and `daw test` finds a block's tests in them. Unset, with `asks` set: the level is not set up yet.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "asks": {
+                  "description": "Globs of the files whose change asks for a test of this level. A lower level may only add to it, so a repository never drops what its organization asks for.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "superset"
+                },
+                "command": {
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "select": {
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "ticket": {
+                  "description": "The ticket that sets this level up, when it is not set up yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "blocks": {
+                  "description": "true: a level that is asked for and is not proven is to stop a ticket. false, or unset: it is to be said. Loosest first, so a repository may only make it stricter.",
+                  "enum": [false, true],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "stricter-enum"
+                },
+                "none": {
+                  "description": "Why this project needs no test of this level. It stands alone: no other key beside it in the same file, and never empty. A repository may not write it over a level its organization's `asks` asks for (`unasked`).",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "unasked"
+                }
+              }
+            },
+            "e2e": {
+              "description": "Tests of the whole product, as its user meets it.",
+              "type": "object",
+              "additionalProperties": false,
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "own",
+              "properties": {
+                "paths": {
+                  "description": "Globs (`**` is any number of folders) of this level's test files. They count as test files beside `tests.local.paths`: the pre hook lets them be written before the block's red receipt, and `daw test` finds a block's tests in them. Unset, with `asks` set: the level is not set up yet.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "asks": {
+                  "description": "Globs of the files whose change asks for a test of this level. A lower level may only add to it, so a repository never drops what its organization asks for.",
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "superset"
+                },
+                "command": {
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "select": {
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "ticket": {
+                  "description": "The ticket that sets this level up, when it is not set up yet.",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "own"
+                },
+                "blocks": {
+                  "description": "true: a level that is asked for and is not proven is to stop a ticket. false, or unset: it is to be said. Loosest first, so a repository may only make it stricter.",
+                  "enum": [false, true],
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "stricter-enum"
+                },
+                "none": {
+                  "description": "Why this project needs no test of this level. It stands alone: no other key beside it in the same file, and never empty. A repository may not write it over a level its organization's `asks` asks for (`unasked`).",
+                  "type": "string",
+                  "x-daw-levels": ["organization", "repository"],
+                  "x-daw-merge": "unasked"
+                }
+              }
             }
           }
         }
