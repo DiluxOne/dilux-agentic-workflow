@@ -25,9 +25,8 @@ The two checks that outgrew a shard run in parts, units of their own (#173):
 The units are weighed in minutes, measured on macOS and kept in
 `suite_costs.txt`; a unit with no measured cost takes what its checks cost
 today, and is named on stderr. A test file or a guard with no measured cost
-takes the largest of its kind: that guess may add shards and never refuses the
-plan, which only measured time does (#246). Every weight is a whole number of thousandths
-of a minute: a sum of floats differs between Python versions (3.12 sums with
+takes the largest of its kind: that guess may add shards, and never refuses the
+plan (#246). Every weight is a whole number of thousandths of a minute: a sum of floats differs between Python versions (3.12 sums with
 compensation, 3.11 does not), and a tie the plan breaks one way on one Python
 and the other way on another runs a split the gate refuses.
 
@@ -239,8 +238,7 @@ def unit_weights(table, suite=SUITE, notes=None, guesses=True):
     its items, never less than its checks cost today.
 
     With `guesses` False the test files and guards with no measured cost are
-    left out of the parts: what the parts would weigh by measured time alone,
-    which is what `plan` may refuse for (#246)."""
+    left out of the parts: these are the weights `plan` may refuse for (#246)."""
     notes = [] if notes is None else notes
     costs = read_costs(suite)
     weights = {}
