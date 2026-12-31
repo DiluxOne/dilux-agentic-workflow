@@ -41,6 +41,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402
 
 OLD, NEW = "ddw", "daw"
@@ -351,4 +352,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("migrate_legacy", main))

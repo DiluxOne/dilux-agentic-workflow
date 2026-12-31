@@ -30,6 +30,7 @@ shape `transition.py` uses.
 """
 import argparse
 import calendar
+import functools
 import json
 import os
 import signal
@@ -41,6 +42,7 @@ import time
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
 import daw_branch  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
@@ -53,16 +55,32 @@ REMOTE = "origin"
 NETWORK_TIMEOUT = 180
 
 
-def _git(root, *args, timeout=60, env=None):
-    """(code, stdout, stderr) of git in `root`, never prompting: stdin closed."""
-    try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, env=env or _git_env(), timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, "", "git %s did not finish in %ds" % (args[0] if args else "", timeout)
-    except OSError as exc:
-        return 127, "", str(exc)
-    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+class Refused(Exception):
+    """A take or a release that stops, with the reason."""
+
+
+def _refusing(step):
+    """`step`, stopping with `Refused` at a question git could not be asked:
+    its text names the question and says how to go on."""
+    @functools.wraps(step)
+    def refusing(*args, **kw):
+        try:
+            return step(*args, **kw)
+        except ask.CouldNotAsk as why:
+            raise Refused(str(why)) from None
+    return refusing
+
+
+def _why_not(step):
+    """`step`, which returns None or the reason it did not land, giving a
+    question git could not be asked as that reason."""
+    @functools.wraps(step)
+    def why_not(*args, **kw):
+        try:
+            return step(*args, **kw)
+        except ask.CouldNotAsk as why:
+            return str(why)
+    return why_not
 
 
 def _clean(text, limit=200):
@@ -73,7 +91,9 @@ def _clean(text, limit=200):
 # ── The push ─────────────────────────────────────────────────────────────────
 
 def has_origin(root):
-    return _git(root, "remote", "get-url", REMOTE)[0] == 0
+    """Has the repository a remote `origin`? Raises when git cannot say: that
+    is not a repository with none, whose ticket nobody else can see."""
+    return ask.remote_url(root, REMOTE) is not None
 
 
 def push_argv(branch):
@@ -81,55 +101,70 @@ def push_argv(branch):
     return ["push", REMOTE, "HEAD:refs/heads/" + branch]
 
 
+def _ls_remote(root, *what):
+    """The commit origin names for a ref, or "" when it has none."""
+    said = ask.git(root, "ls-remote", *what, timeout=NETWORK_TIMEOUT).must().split()
+    return said[0] if said else ""
+
+
+def origin_tip(root, branch):
+    """Origin's tip of `branch`, or "" when it has no such branch."""
+    return _ls_remote(root, "--heads", REMOTE, "refs/heads/" + branch)
+
+
 def fetch_branch(root, branch):
-    """Origin's tip of `branch`, fetched into `refs/remotes/origin/<branch>`:
-    (sha or "" when origin has no such branch, None when origin cannot be read)."""
-    code, out, _ = _git(root, "ls-remote", "--heads", REMOTE, "refs/heads/" + branch,
-                        timeout=NETWORK_TIMEOUT)
-    if code != 0:
-        return None
-    tip = out.split()[0] if out.split() else ""
+    """Origin's tip of `branch`, fetched into `refs/remotes/origin/<branch>`, or
+    "" when origin has no such branch. Raises when origin cannot be read, or
+    named a tip the fetch did not bring: what is here is then older than origin."""
+    tip = origin_tip(root, branch)
     if tip:
-        # The tip's object, so its subject and author can be named.
-        _git(root, "fetch", "--quiet", "--no-tags", REMOTE,
-             "+refs/heads/%s:refs/remotes/%s/%s" % (branch, REMOTE, branch),
-             timeout=NETWORK_TIMEOUT)
+        _fetch(root, branch)
     return tip
+
+
+def _fetch(root, branch):
+    ask.git(root, "fetch", "--quiet", "--no-tags", REMOTE,
+            "+refs/heads/%s:refs/remotes/%s/%s" % (branch, REMOTE, branch), act=True,
+            timeout=NETWORK_TIMEOUT).must()
 
 
 def describe(root, sha):
     """`<sha> ("<subject>", by <author>)` of a commit, cleaned for printing."""
-    code, out, _ = _git(root, "log", "-1", "--format=%s%x00%an <%ae>", sha, "--")
-    if code != 0 or "\x00" not in out:
-        return sha[:12]
-    subject, author = out.split("\x00", 1)
+    got = ask.git(root, "log", "-1", "--format=%s%x00%an <%ae>", sha, "--")
+    if not got.asked or "\x00" not in got.out:
+        return "%s (git could not say whose it is)" % sha[:12]
+    subject, author = got.line.split("\x00", 1)
     return '%s ("%s", by %s)' % (sha[:12], _clean(subject), _clean(author))
 
 
+@_why_not
 def push(root, branch, local):
     """Push the ticket branch, whose tip is `local`. None when origin has it (or
     there is no origin to push to: see `no_origin`), else the reason it did not
     land. Never retried, never forced."""
     if not has_origin(root):
         return None
-    code, _, _ = _git(root, *push_argv(branch), timeout=NETWORK_TIMEOUT)
-    if code == 0:
+    pushed = ask.git(root, *push_argv(branch), act=True, no=(1,), timeout=NETWORK_TIMEOUT)
+    if pushed.asked and pushed.yes:
         return None
     # The exit status says the push failed; origin says why it matters.
-    tip = fetch_branch(root, branch)
+    try:
+        tip = origin_tip(root, branch)
+        if tip and tip != local:
+            _fetch(root, branch)         # its object, so its subject and author can be named
+    except ask.CouldNotAsk as why:
+        return ("origin could not be read after the push of %s failed, so DAW cannot tell "
+                "whether it landed: %s" % (branch, why))
     if tip == local:
         return None                      # it landed after all: the failure was elsewhere
-    if tip is None:
-        return ("origin could not be read after the push of %s failed, so DAW cannot tell "
-                "whether it landed. Check the connection to origin and run the step again."
-                % branch)
+    said = pushed.failure or pushed.said
     if not tip:
         return ("origin refused the push of %s (a protection rule or a hook on origin, say). "
                 "The ticket branch and refs/daw/heartbeat/* must accept your pushes "
-                "(docs/INSTALL.md)." % branch)
+                "(docs/INSTALL.md). What git said: %s" % (branch, said))
     return ("origin's %s moved to %s, which this checkout does not have. Another session or "
             "machine wrote the ticket. Fetch it and read its state before going on; nothing "
-            "was retried." % (branch, describe(root, tip)))
+            "was retried. What git said: %s" % (branch, describe(root, tip), said))
 
 
 def no_origin(root):
@@ -208,6 +243,8 @@ def settings(root):
     import daw_config
     try:
         data = daw_config.load(root)
+    except ask.CouldNotAsk:
+        raise                               # whose settings these are is not known
     except Exception:                       # noqa: BLE001 — the reader names it elsewhere
         data = None
     if data is None:
@@ -242,9 +279,9 @@ def _state_rel(ticket):
 
 def state_at(root, rev, ticket):
     """The ticket's `state.json` as `rev` has it, as a dict, or None when `rev`
-    has none or it is not a JSON object."""
-    code, text, _ = _git(root, "show", "%s:%s" % (rev, _state_rel(ticket)))
-    if code != 0:
+    has none or it is not a JSON object. Raises when git cannot say."""
+    text = ask.file_at(root, rev, _state_rel(ticket))
+    if text is None:
         return None
     try:
         data = json.loads(text)
@@ -262,43 +299,36 @@ def owner_at(root, rev, ticket):
 
 def fetch_heartbeat(root, ticket):
     """(sha, commit time) of origin's heartbeat, fetched into the same ref here;
-    ("", None) when origin has none; (None, None) when origin cannot be read."""
+    ("", None) when origin has none. Raises when origin cannot be read."""
     ref = heartbeat_ref(ticket)
-    code, out, _ = _git(root, "ls-remote", REMOTE, ref, timeout=NETWORK_TIMEOUT)
-    if code != 0:
-        return None, None
-    sha = out.split()[0] if out.split() else ""
+    sha = _ls_remote(root, REMOTE, ref)
     if not sha:
-        _git(root, "update-ref", "-d", ref)
+        ask.git(root, "update-ref", "-d", ref, act=True).must()
         return "", None
-    code, _, _ = _git(root, "fetch", "--quiet", "--no-tags", REMOTE, "+%s:%s" % (ref, ref),
-                      timeout=NETWORK_TIMEOUT)
     # A failed fetch leaves whatever an earlier one brought: that is no reading
     # of origin, and a stale beat must not age a live owner.
-    here_sha, when = local_heartbeat(root, ticket)
-    if code != 0 or here_sha != sha:
-        return None, None
-    return sha, when
+    ask.git(root, "fetch", "--quiet", "--no-tags", REMOTE, "+%s:%s" % (ref, ref), act=True,
+            timeout=NETWORK_TIMEOUT).must()
+    return local_heartbeat(root, ticket)
 
 
 def local_heartbeat(root, ticket):
     """(sha, commit time) of the heartbeat as last fetched here, or ("", None)."""
-    code, out, _ = _git(root, "log", "-1", "--format=%H %ct", heartbeat_ref(ticket), "--")
-    if code != 0 or len(out.split()) != 2:
+    sha = ask.commit(root, heartbeat_ref(ticket))
+    if sha is None:
         return "", None
-    sha, when = out.split()
-    return sha, int(when)
+    when = ask.git(root, "log", "-1", "--format=%ct", sha, "--")
+    if not when.must().isdigit():
+        raise ask.CouldNotAsk(when.question, "%s is no commit" % sha[:12])
+    return sha, int(when.line)
 
 
+@_why_not
 def beat(root, ticket, session, now):
     """Move origin's heartbeat one commit on: an empty tree, the previous beat as
     parent, the session in the message, stamped by `now`. None, or the reason."""
     sha, _ = fetch_heartbeat(root, ticket)
-    if sha is None:
-        return "origin could not be read"
-    code, tree, err = _git(root, "mktree")
-    if code != 0:
-        return err or "git mktree failed"
+    tree = ask.git(root, "mktree", act=True).must()
     stamp = "@%d +0000" % int(now)
     env = _git_env(GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
     # Not signed: the heartbeat is no commit of the project, sits on no branch,
@@ -307,26 +337,25 @@ def beat(root, ticket, session, now):
             "daw heartbeat %s session=%s" % (ticket, session)]
     if sha:
         argv[3:3] = ["-p", sha]
-    code, new, err = _git(root, *argv, env=env)
-    if code != 0:
-        return err or "git commit-tree failed"
-    code, _, _ = _git(root, "push", REMOTE, "%s:%s" % (new, heartbeat_ref(ticket)),
-                      timeout=NETWORK_TIMEOUT)
-    if code != 0:
-        return "origin did not take the heartbeat"
-    _git(root, "update-ref", heartbeat_ref(ticket), new)
+    new = ask.git(root, *argv, act=True, env=env).must()
+    pushed = ask.git(root, "push", REMOTE, "%s:%s" % (new, heartbeat_ref(ticket)), act=True,
+                     timeout=NETWORK_TIMEOUT)
+    if not pushed.asked:
+        return "origin did not take the heartbeat: %s" % pushed.why
+    ask.git(root, "update-ref", heartbeat_ref(ticket), new, act=True).must()
     return None
 
 
+@_why_not
 def delete_heartbeat(root, ticket):
-    """Remove `refs/daw/heartbeat/<ID>` from origin and from here."""
+    """Remove `refs/daw/heartbeat/<ID>` from origin and from here. None, or
+    the reason origin still has it."""
     ref = heartbeat_ref(ticket)
-    _git(root, "update-ref", "-d", ref)
-    code, out, _ = _git(root, "ls-remote", REMOTE, ref, timeout=NETWORK_TIMEOUT)
-    if code == 0 and not out.strip():
+    ask.git(root, "update-ref", "-d", ref, act=True).must()
+    if not _ls_remote(root, REMOTE, ref):
         return None
-    code, _, _ = _git(root, "push", REMOTE, ":" + ref, timeout=NETWORK_TIMEOUT)
-    return None if code == 0 else "origin kept %s" % ref
+    gone = ask.git(root, "push", REMOTE, ":" + ref, act=True, timeout=NETWORK_TIMEOUT)
+    return None if gone.asked else "origin kept %s: %s" % (ref, gone.why)
 
 
 # ── Orphans ──────────────────────────────────────────────────────────────────
@@ -396,10 +425,12 @@ def last_heartbeat(owner, heartbeat_time, now):
     return "last heartbeat %s, %s ago" % (iso(heartbeat_time), _age(now - heartbeat_time))
 
 
-def refusal(ticket, owner, heartbeat_time, now, orphan_reason=None):
-    """What a session that is not the owner is told, with its remedies."""
-    lines = ["%s is taken by %s; %s." % (ticket, describe_owner(owner),
-                                        last_heartbeat(owner, heartbeat_time, now))]
+def refusal(ticket, owner, heartbeat_time, now, orphan_reason=None, note=None):
+    """What a session that is not the owner is told, with its remedies. `note`
+    says why the heartbeat could not be read, when it could not."""
+    lines = (["%s is taken by %s." % (ticket, describe_owner(owner)), note + "."] if note else
+             ["%s is taken by %s; %s." % (ticket, describe_owner(owner),
+                                          last_heartbeat(owner, heartbeat_time, now))])
     if orphan_reason:
         lines.append("It is orphaned: %s. Take it over with `daw take --orphan %s`, which "
                      "saves what its worktree left as a checkpoint and records the attempt."
@@ -458,31 +489,28 @@ def session_ok(session):
 # ── Where the ticket is worked: its branch and its worktree ─────────────────
 
 def ticket_branch(root, ticket, remote=True):
-    """The branch that names `ticket`: a local one, else (`remote`) origin's. None."""
-    code, out, _ = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    names = matching_branches(out.splitlines() if code == 0 else [], ticket)
+    """The branch that names `ticket`: a local one, else (`remote`) origin's, or
+    None. Raises when git or origin cannot say which there are."""
+    out = ask.git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").out
+    names = matching_branches(out.splitlines(), ticket)
     if len(names) == 1:
         return names[0]
     if names or not remote:
         return None
-    names = matching_branches(remote_heads(root)[0] or [], ticket)
+    names = matching_branches(remote_heads(root), ticket)
     return names[0] if len(names) == 1 else None
 
 
 def remote_heads(root):
-    """(origin's branch names, None), or (None, git's reason) when origin
-    cannot be read: one `ls-remote --heads` for every ticket of the repository."""
-    code, out, err = _git(root, "ls-remote", "--heads", REMOTE, timeout=NETWORK_TIMEOUT)
-    if code != 0:
-        lines = [l.strip() for l in (err or "").splitlines() if l.strip()]
-        said = [l for l in lines if l.startswith(("fatal:", "error:"))] or lines
-        return None, _clean(said[0] if said else "git ls-remote exited %d" % code, 300)
+    """Origin's branch names: one `ls-remote --heads` for every ticket of the
+    repository. Raises when origin cannot be read."""
     names = []
-    for line in out.splitlines():
+    for line in ask.git(root, "ls-remote", "--heads", REMOTE,
+                        timeout=NETWORK_TIMEOUT).must().splitlines():
         ref = line.split()[-1] if line.split() else ""
         if ref.startswith("refs/heads/"):
             names.append(ref[len("refs/heads/"):])
-    return names, None
+    return names
 
 
 def matching_branches(names, ticket):
@@ -499,8 +527,8 @@ def ticket_ref(root, ticket):
     if branch:
         return "refs/heads/" + branch
     prefix = "refs/remotes/%s/" % REMOTE
-    code, out, _ = _git(root, "for-each-ref", "--format=%(refname)", prefix)
-    names = [ref for ref in (out.splitlines() if code == 0 else [])
+    names = [ref for ref in ask.git(root, "for-each-ref", "--format=%(refname)",
+                                    prefix).out.splitlines()
              if "/" in ref[len(prefix):]
              and daw_branch.ticket_names_branch(ticket, ref[len(prefix):])]
     return names[0] if len(names) == 1 else None
@@ -508,9 +536,8 @@ def ticket_ref(root, ticket):
 
 def ticket_worktree(root, branch):
     """The worktree checked out on `branch`, or None."""
-    code, out, _ = _git(root, "worktree", "list", "--porcelain")
     path = None
-    for line in (out.splitlines() if code == 0 else []):
+    for line in ask.git(root, "worktree", "list", "--porcelain").out.splitlines():
         if line.startswith("worktree "):
             path = line[len("worktree "):]
         elif line == "branch refs/heads/" + branch and path:
@@ -518,33 +545,29 @@ def ticket_worktree(root, branch):
     return None
 
 
-class Refused(Exception):
-    """A take or a release that stops, with the reason."""
-
-
 def _checkout(root, branch, tip):
     """Put `root` on `branch`, from origin's `tip` when there is no local one."""
-    if _git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)[0] == 0:
-        code, _, err = _git(root, "checkout", "--quiet", branch)
+    if ask.commit(root, "refs/heads/" + branch) is not None:
+        done = ask.git(root, "checkout", "--quiet", branch, act=True)
     elif tip:
-        code, _, err = _git(root, "checkout", "--quiet", "--no-track", "-b", branch, tip)
+        done = ask.git(root, "checkout", "--quiet", "--no-track", "-b", branch, tip, act=True)
     else:
         raise Refused("neither this checkout nor origin has the branch %s" % branch)
-    if code != 0:
-        raise Refused("git could not check out %s: %s" % (branch, _clean(err, 300)))
+    if not done.asked:
+        raise Refused("git could not check out %s: %s" % (branch, done.failure))
 
 
 def _catch_up(wt, branch, tip):
     """Bring the worktree's branch up to origin's tip, never over local work."""
-    head = _head(wt)
-    if not tip or head == tip or _git(wt, "merge-base", "--is-ancestor", tip, "HEAD")[0] == 0:
+    under = lambda old, new: ask.git(wt, "merge-base", "--is-ancestor", old, new, no=(1,)).yes
+    if not tip or ask.head(wt) == tip or under(tip, "HEAD"):
         return
-    if _git(wt, "merge-base", "--is-ancestor", "HEAD", tip)[0] == 0:
-        code, _, err = _git(wt, "merge", "--ff-only", "--quiet", tip)
-        if code == 0:
+    if under("HEAD", tip):
+        merged = ask.git(wt, "merge", "--ff-only", "--quiet", tip, act=True)
+        if merged.asked:
             return
         raise Refused("git could not bring %s up to origin's %s: %s"
-                      % (branch, tip[:12], _clean(err, 300)))
+                      % (branch, tip[:12], merged.failure))
     raise Refused("%s here and on origin have diverged (origin is at %s). Settle them first."
                   % (branch, describe(wt, tip)))
 
@@ -553,19 +576,13 @@ def _catch_up(wt, branch, tip):
 
 def owner_on_origin(root, ticket):
     """The ticket's `owner` as origin's branch has it (fetched now), else as
-    `HEAD` has it: with no origin, no branch, or an origin that cannot be read
-    (the push that follows would fail then anyway). False when origin named its
-    tip and the fetch did not bring it: every copy here is older than origin,
-    so none of them says who owns the ticket now."""
+    `HEAD` has it: with no origin, no branch, or no such branch on origin.
+    Raises when origin cannot be read: every copy here may be older than
+    origin, so none of them says who owns the ticket now."""
     branch = daw_state.current_branch(root)
-    tip = fetch_branch(root, branch) if branch and has_origin(root) else None
-    if tip:
-        # The tip ls-remote named, never `refs/remotes/origin/<branch>`, which a
-        # fetch that failed after it leaves where it was.
-        if _git(root, "cat-file", "-e", tip + "^{commit}")[0] != 0:
-            return False
-        return owner_at(root, tip, ticket)
-    return owner_at(root, "HEAD", ticket)
+    tip = fetch_branch(root, branch) if branch and has_origin(root) else ""
+    # The tip ls-remote named, never `refs/remotes/origin/<branch>`.
+    return owner_at(root, tip or "HEAD", ticket)
 
 
 def write_refusal(root, ticket, session, now=None):
@@ -573,10 +590,10 @@ def write_refusal(root, ticket, session, now=None):
     or None (#167). The same rule as `release`: a ticket somebody owns is
     written only by its owner's session, named on the command line; a ticket
     nobody owns is written as before (#104, B1)."""
-    owner = owner_on_origin(root, ticket)
-    if owner is False:
-        return ("origin's branch of %s could not be fetched, so who owns the ticket now is not "
-                "known here and nothing is written: run it again when origin answers." % ticket)
+    try:
+        owner = owner_on_origin(root, ticket)
+    except ask.CouldNotAsk as why:
+        return ("who owns %s now is not known here, so nothing is written: %s" % (ticket, why))
     if owner is None:
         return None
     if session is None or not session_ok(session):
@@ -586,18 +603,23 @@ def write_refusal(root, ticket, session, now=None):
                                     "no session" if session is None
                                     else "a session id that is not one (%s)" % _clean(session)))
     if owner.get("session") != session:
-        _, beat = local_heartbeat(root, ticket)
+        beat, note = heartbeat_here(root, ticket)
         now = real_clock() if now is None else now
         return ("this session (%s) does not own the ticket. %s"
-                % (session, refusal(ticket, owner, beat, now)))
+                % (session, refusal(ticket, owner, beat, now, note=note)))
     return None
 
 
-def _head(root):
-    code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
-    return out if code == 0 else None
+def heartbeat_here(root, ticket):
+    """(commit time, note) of the heartbeat as last fetched here, for a refusal
+    that stands whatever it says: unread, the note says so."""
+    try:
+        return local_heartbeat(root, ticket)[1], None
+    except ask.CouldNotAsk as why:
+        return None, "Its heartbeat could not be read here: %s" % why
 
 
+@_refusing
 def _locate(root, ticket):
     """(worktree, branch, origin's tip) of the ticket, fetched and caught up."""
     if not daw_state.ticket_id_ok(ticket):
@@ -609,8 +631,6 @@ def _locate(root, ticket):
     if branch is None:
         raise Refused("no single branch, here or on origin, names %s" % ticket)
     tip = fetch_branch(root, branch)
-    if tip is None:
-        raise Refused("origin could not be read; check the connection and run it again")
     wt = ticket_worktree(root, branch)
     if wt is None:
         _checkout(root, branch, tip)
@@ -668,39 +688,58 @@ def _put_back(saved):
             pass
 
 
+@_refusing
 def _commit(wt, ticket, message):
-    """Commit the ticket's folder and nothing else. (before, after) heads."""
+    """Commit the ticket's folder and nothing else. (before, after) heads. A
+    commit that cannot be told is taken back: nothing of it stays."""
     rel = _rel(ticket)
-    before = _head(wt)
-    code, _, err = _git(wt, "add", "--", rel)
-    if code == 0:
-        code, _, err = _git(wt, "commit", "--quiet", "--only", "-m", message, "--", rel,
-                            timeout=120)
-    if code != 0:
-        _git(wt, "reset", "--quiet", "--", rel)
-        raise Refused("git could not commit %s's folder: %s" % (ticket, _clean(err, 300)))
-    return before, _head(wt)
+    before = ask.head(wt)
+    done = ask.git(wt, "add", "--", rel, act=True)
+    if done.asked:
+        done = ask.git(wt, "commit", "--quiet", "--only", "-m", message, "--", rel, act=True,
+                       timeout=120)
+    if not done.asked:
+        undo_index(wt, rel)
+        raise Refused("git could not commit %s's folder: %s" % (ticket, done.failure))
+    try:
+        return before, ask.head(wt)
+    except ask.CouldNotAsk:
+        _undo(wt, ticket, before)
+        raise
 
 
-def _undo(wt, ticket, before, after):
-    _git(wt, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)
-    _git(wt, "reset", "--quiet", "--", _rel(ticket))
+def undo_index(wt, rel):
+    """What a refused commit staged under `rel` leaves the index too. Said when
+    git cannot: the person has it to do."""
+    back = ask.git(wt, "reset", "--quiet", "--", rel, act=True)
+    if not back.asked:
+        ask.notice("%s stays staged" % rel, back.failure)
 
 
+def _undo(wt, ticket, before, after=None):
+    """Take DAW's own commit back: `before` is the head it was made on."""
+    if before:
+        moved = ask.git(wt, "update-ref", "-m", "daw: push rejected", "HEAD", before,
+                        *([after] if after else []), act=True)
+        if not moved.asked:
+            ask.notice("DAW's commit of %s stays on the branch" % ticket, moved.failure)
+    undo_index(wt, _rel(ticket))
+
+
+@_refusing
 def checkpoint(wt, ticket, session):
     """Commit what the worktree has uncommitted, left by `session`. The sha, or None."""
-    code, out, _ = _git(wt, "status", "--porcelain", "--untracked-files=all")
-    if code != 0 or not out.strip():
+    if not ask.git(wt, "status", "--porcelain", "--untracked-files=all").line:
         return None
-    code, _, err = _git(wt, "add", "--all")
-    if code == 0:
-        code, _, err = _git(wt, "commit", "--quiet", "-m",
-                            "chore(daw): checkpoint of %s left by %s" % (ticket, session),
-                            timeout=120)
-    if code != 0:
+    done = ask.git(wt, "add", "--all", act=True)
+    if done.asked:
+        done = ask.git(wt, "commit", "--quiet", "-m",
+                       "chore(daw): checkpoint of %s left by %s" % (ticket, session), act=True,
+                       timeout=120)
+    if not done.asked:
         raise Refused("the checkpoint of what %s's worktree left could not be committed: %s"
-                      % (ticket, _clean(err, 300)))
-    return _head(wt)
+                      % (ticket, done.failure))
+    return ask.head(wt)
 
 
 # ── Take, take over, release ────────────────────────────────────────────────
@@ -716,6 +755,7 @@ def spawn_heartbeat(wt, ticket, session):
         pass
 
 
+@_refusing
 def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
          spawn=spawn_heartbeat):
     """`daw take <ID>`: the ticket becomes this session's. Returns the sentence
@@ -741,13 +781,16 @@ def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
             spawn(wt, ticket, session)       # its heartbeat had stopped: start it again
         return "%s is already this session's." % ticket
     if owner:
-        hb_sha, hb_time = fetch_heartbeat(wt, ticket)
-        if hb_sha is None and not local_death(owner, proc, host):
+        try:
+            hb_time = fetch_heartbeat(wt, ticket)[1]
+        except ask.CouldNotAsk as why:
             # Origin's heartbeat could not be read: no heartbeat is not the same
             # as an unread one, and a live owner must not be judged orphaned.
-            raise Refused("origin's heartbeat of %s could not be read, so whether its owner "
-                          "(%s) is still working it is unknown; run it again."
-                          % (ticket, _clean(owner.get("session") or "unknown")))
+            if not local_death(owner, proc, host):
+                raise Refused("origin's heartbeat of %s could not be read, so whether its owner "
+                              "(%s) is still working it is unknown: %s"
+                              % (ticket, _clean(owner.get("session") or "unknown"), why))
+            hb_time = None
         reason = orphaned(owner, hb_time, now, proc, host, cfg["lease-minutes"],
                           cfg["clock-tolerance-minutes"])
         if reason is None:
@@ -779,16 +822,21 @@ def take(root, ticket, session, orphan=False, now=None, proc=None, host=None,
     if why:
         _undo(wt, ticket, before, after)
         _put_back(saved)
-        fetch_branch(wt, branch)
-        winner = owner_at(wt, "refs/remotes/%s/%s" % (REMOTE, branch), ticket)
-        if winner:
+        try:
+            tip = fetch_branch(wt, branch)
+            winner = owner_at(wt, tip, ticket) if tip else None
+        except ask.CouldNotAsk:
+            winner = None                # `why` says what is known of it
+        if winner and winner != owner:
             raise Refused("%s is taken by %s: its push landed first. Nothing of this take "
                           "was kept." % (ticket, describe_owner(winner)))
         raise Refused("the take did not land: " + why)
-    beat(wt, ticket, session, now)
+    silent = beat(wt, ticket, session, now)
     if spawn:
         spawn(wt, ticket, session)
     note = " It was taken over: %s." % previous[1] if previous else ""
+    if silent:
+        note += " Its first heartbeat did not reach origin: %s." % silent.rstrip(".")
     return "%s is this session's (%s, on %s).%s" % (ticket, session, host, note)
 
 
@@ -815,6 +863,7 @@ def stop_heartbeat(root, ticket, proc=None):
             pass
 
 
+@_why_not
 def end(root, ticket):
     """After the release has landed: the heartbeat stops and its ref goes."""
     stop_heartbeat(root, ticket)
@@ -823,6 +872,7 @@ def end(root, ticket):
     return None
 
 
+@_refusing
 def release(root, ticket, session, now=None):
     """`daw release <ID> --session S`: `owner` null on origin, the heartbeat
     gone. Only the owner's session releases a ticket somebody owns, so the
@@ -853,6 +903,7 @@ def release(root, ticket, session, now=None):
     return "%s is released: nobody owns it." % ticket
 
 
+@_why_not
 def release_committed(root, ticket):
     """The closeout's release once the pull request is open (#104, C1): one
     commit of the ticket's committed state with `owner` null and nothing else,
@@ -860,51 +911,43 @@ def release_committed(root, ticket):
     rel = _state_rel(ticket)
     if owner_at(root, "HEAD", ticket) is None:
         return None
-    code, text, err = _git(root, "show", "HEAD:" + rel)
-    if code != 0:
-        return "git could not read the committed state: %s" % _clean(err, 300)
-    state = json.loads(text)
+    state = state_at(root, "HEAD", ticket)
     state["owner"] = None
+    # Asked before anything moves: what cannot be answered stops it here.
+    before, pushes = ask.head(root), has_origin(root)
+    branch = daw_state.current_branch(root) if pushes else None
     blob_file = os.path.join(root, ".daw-sessions", "release-%s.%d.json" % (ticket, os.getpid()))
     index = blob_file + ".index"
     try:
         os.makedirs(os.path.dirname(blob_file), exist_ok=True)
         with open(blob_file, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-        code, blob, err = _git(root, "hash-object", "-w", "--", blob_file)
         env = _git_env(GIT_INDEX_FILE=index)
-        steps = [("read-tree", "HEAD"),
-                 ("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, rel))]
-        for argv in steps:
-            if code != 0:
-                break
-            code, _, err = _git(root, *argv, env=env)
-        tree = ""
-        if code == 0:
-            code, tree, err = _git(root, "write-tree", env=env)
-        before = _head(root)
-        if code == 0:
-            code, after, err = _git(root, "commit-tree", tree, "-p", before, "-m",
-                                    "\U0001f527 chore(daw): release %s" % ticket, timeout=120)
+        blob = ask.git(root, "hash-object", "-w", "--", blob_file, act=True).must()
+        ask.git(root, "read-tree", "HEAD", act=True, env=env).must()
+        ask.git(root, "update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, rel),
+                act=True, env=env).must()
+        tree = ask.git(root, "write-tree", act=True, env=env).must()
+        after = ask.git(root, "commit-tree", tree, "-p", before, "-m",
+                        "\U0001f527 chore(daw): release %s" % ticket, act=True,
+                        timeout=120).must()
+    except ask.CouldNotAsk as why:
+        return "git could not commit the release: %s" % why
     finally:
         for path in (blob_file, index):
             try:
                 os.unlink(path)
             except OSError:
                 pass
-    if code != 0:
-        return "git could not commit the release: %s" % _clean(err, 300)
-    _git(root, "update-ref", "-m", "daw: release", "HEAD", after, before)
-    _git(root, "update-index", "--cacheinfo", "100644,%s,%s" % (blob, rel))
-    if not has_origin(root):
-        return None
-    branch = daw_state.current_branch(root)
-    why = push(root, branch, after) if branch else None
+    ask.git(root, "update-ref", "-m", "daw: release", "HEAD", after, before, act=True).must()
+    staged = ask.git(root, "update-index", "--cacheinfo", "100644,%s,%s" % (blob, rel), act=True)
+    why = None if staged.asked else str(staged.failure)
+    if why is None and branch:
+        why = push(root, branch, after)
+        why = "the push to origin was rejected: " + why if why else None
     if why:
-        _git(root, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)
-        _git(root, "reset", "--quiet", "--", rel)
-        return "the push to origin was rejected: " + why
-    return None
+        _undo(root, ticket, before, after)
+    return why
 
 
 # ── The heartbeat process ────────────────────────────────────────────────────
@@ -919,7 +962,12 @@ def run_heartbeat(root, ticket, session, now=real_clock, proc=None, host=None,
     me = {"pid": os.getpid(), "pid_started": proc.started(os.getpid())}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     _write(path, json.dumps(me))
-    interval = settings(root)["heartbeat-minutes"] * 60
+    try:
+        every = settings(root)["heartbeat-minutes"]
+    except ask.CouldNotAsk as why:
+        every = DEFAULTS["heartbeat-minutes"]
+        ask.notice("the heartbeat of %s beats every %d minutes, the default" % (ticket, every), why)
+    interval = every * 60
     while True:
         waited = 0
         while waited < interval:
@@ -927,11 +975,15 @@ def run_heartbeat(root, ticket, session, now=real_clock, proc=None, host=None,
             waited += poll
             if not _still_mine(path, me):
                 return "its pid file is gone: released"
-        branch = ticket_branch(root, ticket)
-        tip = fetch_branch(root, branch) if branch else None
-        if tip is None:
+        try:
+            branch = ticket_branch(root, ticket)
+            if not branch:
+                continue
+            tip = fetch_branch(root, branch)
+            owner = owner_at(root, tip, ticket) if tip else None
+        except ask.CouldNotAsk as why:
+            ask.notice("the heartbeat of %s waits for its next beat" % ticket, why)
             continue                     # origin unreadable: try again at the next beat
-        owner = owner_at(root, "refs/remotes/%s/%s" % (REMOTE, branch), ticket) if tip else None
         if owner is None or owner.get("session") != session:
             _drop(path)
             return "origin names another owner"
@@ -982,4 +1034,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("daw lease", main))

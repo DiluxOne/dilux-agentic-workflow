@@ -71,6 +71,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_config  # noqa: E402 — same directory, resolved above
 
 HEADER = ("# DAW's settings for this project, validated against daw/config.schema.json.\n"
@@ -474,6 +475,9 @@ def registry_main(repo):
         ws = daw_workspace.find(repo)
     except daw_workspace.Invalid:
         ws = daw_workspace.NO_FAMILY
+    except ask.CouldNotAsk as why:
+        ask.notice("which forge to protect it on is not known, so each one's way is here", why)
+        ws = daw_workspace.NO_FAMILY
     print(registry_protection(forge.resolve(repo) if ws == daw_workspace.NO_FAMILY
                               else ws["provider"]))
     print("")
@@ -561,4 +565,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("daw init", main))

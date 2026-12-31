@@ -42,11 +42,11 @@ _REPO = os.path.dirname(_DAW)                        # <repo>        (the root)
 _VALIDATOR = os.path.join(_HERE, "validate-transition.py")
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_lease  # noqa: E402  (the push, the owner and the lease, #104)
 import daw_receipt  # noqa: E402  (the one clock, and the author)
 import daw_state  # noqa: E402  (where the state is, #102)
 import daw_worker  # noqa: E402  (no credential in what a run writes, #111)
-import subprocess  # noqa: E402
 _DEFAULT_GRAPH = os.path.join(_DAW, "rules", "transition-graph.json")
 
 def _tiers(graph=None):
@@ -90,21 +90,10 @@ def _default_state():
 
 # ── Git: the ticket's branch and DAW's commits (#102) ────────────────────────
 
-_GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+# Every step here returns None, or why it did not happen: a question git could
+# not be asked is that reason too, and what was done before it is taken back.
 
-
-def _git(root, *args, timeout=60):
-    """(code, stdout, stderr) of git in `root`, never prompting: stdin closed."""
-    try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, env=_GIT_ENV, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, "", "git %s did not finish in %ds" % (args[0] if args else "", timeout)
-    except OSError as exc:
-        return 127, "", str(exc)
-    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
-
-
+@daw_lease._why_not
 def signing_blocked(root):
     """Why a signed commit cannot be made here without a prompt, or None.
 
@@ -113,69 +102,71 @@ def signing_blocked(root):
     no terminal prompt and a timeout; if that fails, so would DAW's commit. The
     signing is never turned off: the transition stops instead.
     """
-    code, out, _ = _git(root, "config", "--bool", "commit.gpgsign")
-    if code != 0 or out != "true":
+    if ask.git(root, "config", "--bool", "commit.gpgsign", no=(1,)).line != "true":
         return None
-    code, tree, err = _git(root, "mktree")
-    if code != 0:
-        return "git could not build the empty tree to try the signature (%s)" % (err or code)
-    code, _, err = _git(root, "commit-tree", "-S", "-m", "daw: signing probe", tree, timeout=20)
-    if code == 0:
+    tree = ask.git(root, "mktree", act=True)
+    if not tree.asked:
+        return "git could not build the empty tree to try the signature: %s" % tree.failure
+    signed = ask.git(root, "commit-tree", "-S", "-m", "daw: signing probe", tree.line, act=True,
+                     timeout=20)
+    if signed.asked:
         return None
     return ("this repository signs commits (commit.gpgsign), and signing one now fails without "
             "a prompt DAW can show: %s. Unlock the key (gpg-agent, ssh-agent) or sign from a "
             "terminal that can ask, then run the transition again. DAW never turns signing off."
-            % (err.splitlines()[-1] if err else "exit %d" % code))
+            % str(signed.failure).rstrip("."))
 
 
+@daw_lease._why_not
 def _commit_folder(root, ticket, frm, to):
     """Commit `daw/tickets/<ID>/` and nothing else. None, or git's reason."""
     rel = "%s/%s/" % (daw_state.TICKETS, ticket)
-    code, _, err = _git(root, "add", "--", rel)
-    if code != 0:
-        return err or "git add failed"
-    if _git(root, "diff", "--cached", "--quiet", "HEAD", "--", rel)[0] == 0:
+    done = ask.git(root, "add", "--", rel, act=True)
+    if not done.asked:
+        return str(done.failure)
+    changed = ask.git(root, "diff", "--cached", "--quiet", "HEAD", "--", rel, no=(1,))
+    if changed.asked and changed.yes:
         return None                      # nothing of DAW's changed
     msg = "\U0001f527 chore(daw): %s \u2192 %s (%s)" % (frm, to, ticket)
-    code, _, err = _git(root, "commit", "--only", "-m", msg, "--", rel, timeout=120)
-    if code != 0:
+    done = changed if not changed.asked else ask.git(
+        root, "commit", "--only", "-m", msg, "--", rel, act=True, timeout=120)
+    if not done.asked:
         # The refused state leaves the index too, or a plain commit records it.
-        _git(root, "reset", "--quiet", "--", rel)
-        return err or "git commit failed"
+        daw_lease.undo_index(root, rel)
+        return str(done.failure)
     return None
 
 
-def _head(root):
-    code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
-    return out if code == 0 else None
-
-
+@daw_lease._why_not
 def _commit_and_push(root, ticket, frm, to):
     """Commit the folder and push the ticket branch to origin (#104). None, or
     the reason it did not land; a push origin rejected leaves no commit behind."""
-    before = _head(root)
+    # What the push needs to know is asked before there is a commit to take back.
+    before = ask.head(root)
+    note = daw_lease.no_origin(root)
+    branch = None if note else daw_state.current_branch(root)
     reason = _commit_folder(root, ticket, frm, to)
     if reason:
         return reason
-    after = _head(root)
+    try:
+        after = ask.head(root)
+    except ask.CouldNotAsk:
+        daw_lease._undo(root, ticket, before)
+        raise
     if after is None or after == before:
         return None                      # nothing committed, nothing to push
-    note = daw_lease.no_origin(root)
     if note:
         print(note, file=sys.stderr)
         return None
-    branch = daw_state.current_branch(root)
     reason = daw_lease.push(root, branch, after) if branch else None
     if reason is None:
         return None
     # Rejected: the commit is undone, so the folder is what it held before.
-    rel = "%s/%s/" % (daw_state.TICKETS, ticket)
-    if before:
-        _git(root, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)
-        _git(root, "reset", "--quiet", "--", rel)
+    daw_lease._undo(root, ticket, before, after)
     return "the push to origin was rejected: " + reason
 
 
+@daw_lease._why_not
 def _settle_closed_folders(root):
     """Before switching branches: DAW's uncommitted writes in `daw/tickets/`.
 
@@ -186,13 +177,13 @@ def _settle_closed_folders(root):
     that is not closed keeps its writes, and the switch stops with the reason.
     None, or the reason.
     """
-    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD")[0] != 0:
+    if ask.head(root) is None:
         return None                      # no commit yet: nothing of DAW's to set aside
-    code, out, err = _git(root, "diff", "--name-only", "HEAD", "--", daw_state.TICKETS + "/")
-    if code != 0:
-        return "git could not tell whether DAW's folder is clean: %s" % (err or code)
+    changed = ask.git(root, "diff", "--name-only", "HEAD", "--", daw_state.TICKETS + "/")
+    if not changed.asked:
+        return "git could not tell whether DAW's folder is clean: %s" % changed.failure
     tickets = set()
-    for path in out.splitlines():
+    for path in changed.out.splitlines():
         parts = path.strip().split("/")
         if len(parts) >= 3 and "/".join(parts[:2]) == daw_state.TICKETS:
             tickets.add(parts[2])
@@ -204,51 +195,53 @@ def _settle_closed_folders(root):
                     "committed and would be lost by leaving its branch. Resume and close it "
                     "first." % ticket)
         rel = "%s/%s/" % (daw_state.TICKETS, ticket)
-        code, _, err = _git(root, "checkout", "HEAD", "--", rel)
-        if code != 0:
-            return "git could not set aside %s's closed state: %s" % (ticket, err)
+        back = ask.git(root, "checkout", "HEAD", "--", rel, act=True)
+        if not back.asked:
+            return "git could not set aside %s's closed state: %s" % (ticket, back.failure)
     return None
 
 
 def _default_branch(root):
-    """(remote ref, local name) of the default branch, fetched; (None, None)."""
+    """(remote ref, local name) of the default branch, fetched; (None, None)
+    when origin has none. Raises when it cannot be fetched: a branch would
+    start from a default that may be old."""
     import ticket_worktree
+    there = daw_lease.has_origin(root)   # with none, what is here is all there is
+    fetch = lambda *name: there and ask.git(root, "fetch", "--quiet", "origin", *name, act=True,
+                                            timeout=180).must()
     ref = ticket_worktree._default_ref(root)
     if ref is None:
-        _git(root, "fetch", "--quiet", "origin", timeout=180)
+        fetch()
         ref = ticket_worktree._default_ref(root)
     if ref is None:
         return None, None
     name = ref.split("/", 1)[1]
-    _git(root, "fetch", "--quiet", "origin", name, timeout=180)
+    fetch(name)
     return ref, name
 
 
+@daw_lease._why_not
 def _open_branch(root, branch):
     """Check out the ticket's branch: created from the fetched default when new.
     None, or the reason."""
     settled = _settle_closed_folders(root)
     if settled:
         return settled
-    if _git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)[0] == 0:
-        code, _, err = _git(root, "checkout", "--quiet", branch)
-        return None if code == 0 else "git could not check out %s: %s" % (branch, err)
+    if ask.commit(root, "refs/heads/" + branch) is not None:
+        done = ask.git(root, "checkout", "--quiet", branch, act=True)
+        return None if done.asked else "git could not check out %s: %s" % (branch, done.failure)
     ref, _ = _default_branch(root)
     if ref is None:
         return ("there is no origin/<default> to start %s from: add the remote `origin` and "
                 "fetch it, then run the transition again." % branch)
-    code, _, err = _git(root, "checkout", "--quiet", "--no-track", "-b", branch, ref)
-    return None if code == 0 else "git could not create %s from %s: %s" % (branch, ref, err)
+    done = ask.git(root, "checkout", "--quiet", "--no-track", "-b", branch, ref, act=True)
+    return None if done.asked else "git could not create %s from %s: %s" % (branch, ref,
+                                                                           done.failure)
 
 
 def _ticket_branch(root, ticket):
     """The local branch that names `ticket`, or None."""
-    import daw_branch
-    code, out, _ = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    if code != 0:
-        return None
-    names = [b for b in out.splitlines() if "/" in b and daw_branch.ticket_names_branch(ticket, b)]
-    return names[0] if len(names) == 1 else None
+    return daw_lease.ticket_branch(root, ticket, remote=False)
 
 
 def _commits(old_state, new_state):
@@ -1057,15 +1050,21 @@ def _destination(args, root, kind, old_state, new_state):
         if step == "done" and releasing:
             _end_heartbeat(root, ticket)
         if step == "done" and pausing:
-            # The state stays on the branch; the checkout goes back to the default.
-            _, name = _default_branch(root)
-            if name:
-                code, _, err = _git(root, "checkout", "--quiet", name)
-                if code != 0:
-                    print("daw-transition: the pause is committed on its branch, and the "
-                          "checkout stays there: %s" % err, file=sys.stderr)
+            _back_to_default(root)
         return None
     return args.state, record
+
+
+def _back_to_default(root):
+    """After a pause, whose state stays on the branch: the checkout goes back to
+    the default one. The pause is made by now, so what stops this is said."""
+    try:
+        _, name = _default_branch(root)
+        if name:
+            ask.git(root, "checkout", "--quiet", name, act=True).must()
+    except ask.CouldNotAsk as why:
+        print("daw-transition: the pause is committed on its branch, and the checkout stays "
+              "there: %s" % why, file=sys.stderr)
 
 
 def _end_heartbeat(root, ticket):
@@ -1083,7 +1082,6 @@ def _resume_checkout(args):
     if not daw_state.ticket_id_ok(args.resume):
         print("daw-transition: %r is not a ticket ID." % args.resume, file=sys.stderr)
         sys.exit(2)
-    args.resumed_from = None
     if daw_state.branch_ticket(root) != args.resume:
         branch = _ticket_branch(root, args.resume)
         if branch is None:
@@ -1091,15 +1089,14 @@ def _resume_checkout(args):
                   "resume here." % args.resume, file=sys.stderr)
             sys.exit(2)
         # The branch, or the commit of a detached checkout.
-        left = daw_state.current_branch(root) or _git(root, "rev-parse", "--verify", "--quiet",
-                                                      "HEAD")[1] or None
-        code, _, err = _git(root, "checkout", "--quiet", branch)
-        if code != 0:
-            print("daw-transition: git could not check out %s: %s" % (branch, err),
+        left = ask.branch(root) or ask.head(root)
+        done = ask.git(root, "checkout", "--quiet", branch, act=True)
+        if not done.asked:
+            print("daw-transition: git could not check out %s: %s" % (branch, done.failure),
                   file=sys.stderr)
             sys.exit(2)
         # Where a refused resume puts the checkout back (#167).
-        args.resumed_from = (root, left)
+        _RESUMED.append((root, left))
     path = daw_state.ticket_path(root, args.resume)
     if not os.path.isfile(path):
         print("daw-transition: %s has no state on its branch." % args.resume, file=sys.stderr)
@@ -1107,16 +1104,20 @@ def _resume_checkout(args):
     args.state = path
 
 
-def _undo_resume_checkout(args):
+_RESUMED = []           # where a `--resume` under way found the checkout
+
+
+def _undo_resume_checkout():
     """A refused `--resume` leaves the checkout where it found it: the branch
-    `_resume_checkout` left, when it moved at all (#167)."""
-    back = getattr(args, "resumed_from", None)
+    `_resume_checkout` left, when it moved at all (#167). Whatever refuses it,
+    this is called once, where the program ends."""
+    back = _RESUMED.pop() if _RESUMED else None
     if not back or not back[1]:
         return
-    code, _, err = _git(back[0], "checkout", "--quiet", back[1])
-    if code != 0:
+    done = ask.git(back[0], "checkout", "--quiet", back[1], act=True)
+    if not done.asked:
         print("daw-transition: the checkout stays on the ticket's branch: git could not go "
-              "back to %s: %s" % (back[1], err), file=sys.stderr)
+              "back to %s: %s" % (back[1], done.failure), file=sys.stderr)
 
 
 def _check_blockers(root, ticket):
@@ -1138,15 +1139,13 @@ def _check_blockers(root, ticket):
 
 def _pre_pause_header(root, ticket):
     """The ticket's state as its branch last committed it outside IDLE: what the
-    pause set aside. {} when git has no such version."""
+    pause set aside. {} when git has no such version. Raises when git cannot
+    say: a resume with less than the ticket held would lose its gates."""
     rel = "%s/%s/%s" % (daw_state.TICKETS, ticket, daw_state.STATE_FILE)
-    code, out, _ = _git(root, "log", "--format=%H", "--", rel)
-    for sha in (out.splitlines() if code == 0 else []):
-        code, text, _ = _git(root, "show", "%s:%s" % (sha, rel))
-        try:
-            data = json.loads(text) if code == 0 else None
-        except ValueError:
-            continue
+    if ask.head(root) is None:
+        return {}
+    for sha in ask.git(root, "log", "--format=%H", "--", rel).out.splitlines():
+        data = daw_lease.state_at(root, sha, ticket)
         if isinstance(data, dict) and data.get("phase", "IDLE") != "IDLE":
             return data
     return {}
@@ -1324,7 +1323,6 @@ def main():
                                          daw_state.kind_of(args.state)[1], args.session)
         if _owned:
             print("daw-transition: " + _owned, file=sys.stderr)
-            _undo_resume_checkout(args)
             sys.exit(2)
 
     # A run (#110) moves only its own ticket, and only out of its own phase;
@@ -1492,16 +1490,23 @@ def main():
             sys.exit(2)
         # The ID is a ticket born in the registry (#106): `daw new` wrote its
         # record on `daw/tickets`. Fetched here, once, so the hook's offline
-        # check reads what the remote holds; an unreachable remote leaves the
-        # last fetch to answer, and says so.
+        # check reads what the remote holds; a remote that cannot be read stops
+        # the edge, because what was fetched last may be old.
         if args.to != "FREE" and (args.tier or old_state.get("tier")) != "FREE":
             _root = daw_state.root_of(args.state)
             import daw_tickets
             _fetched = None
             try:
-                daw_tickets.fetch(_root)
-            except daw_tickets.Failed as _why:
+                _remote, _ref = daw_tickets.registry(_root)
+                # With no `origin` there is nothing newer to read than what is here.
+                if _remote != daw_lease.REMOTE or daw_lease.has_origin(_root):
+                    daw_tickets.fetch(_root, _remote, _ref)
+            except daw_tickets.NoClone as _why:
                 _fetched = str(_why)
+            except daw_tickets.Failed as _why:
+                print("daw-transition: whether %s has a ticket record is not known, so it does not "
+                      "leave CLASSIFY and nothing was written: %s" % (_tid, _why), file=sys.stderr)
+                sys.exit(2)
             _probe = dict(old_state, history=list(old_state.get("history") or []))
             _leaving = dict(_probe, ticket=_tid, tier=args.tier or old_state.get("tier"),
                             history=_probe["history"] + [{"from": "CLASSIFY", "to": args.to}])
@@ -1542,13 +1547,17 @@ def main():
             and vt.forward_edges(old_state, new_state, _appended, graph)
             and not _check_blockers(daw_state.root_of(args.state),
                                     new_state.get("ticket") or old_state.get("ticket"))):
-        _undo_resume_checkout(args)
         sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header
     # its branch committed last in the phase it was paused in (C6).
     if args.resume is not None:
-        _held = _pre_pause_header(daw_state.root_of(args.state), args.resume)
+        try:
+            _held = _pre_pause_header(daw_state.root_of(args.state), args.resume)
+        except ask.CouldNotAsk as why:
+            print("daw-transition: what %s held when it was paused is not known, so nothing was "
+                  "written: %s." % (args.resume, why), file=sys.stderr)
+            sys.exit(2)
         for _key in ("gates", "block", "autonomy", "title", "tracker", "discovery"):
             if _key in _held:
                 new_state[_key] = _held[_key]
@@ -1729,8 +1738,14 @@ if __name__ == "__main__":
     # verdict this tool speaks in.
     try:
         main()
-    except SystemExit:
+    except SystemExit as end:
+        if end.code == 2:                # refused, so nothing of it stays
+            _undo_resume_checkout()
         raise
+    except ask.CouldNotAsk as why:
+        print("daw-transition: nothing was written: %s." % why, file=sys.stderr)
+        _undo_resume_checkout()
+        sys.exit(2)
     except Exception as exc:                      # noqa: BLE001 — the point is breadth
         print("daw-transition: could not reach a verdict (%s: %s). Nothing was emitted and "
               "nothing was written." % (type(exc).__name__, exc), file=sys.stderr)

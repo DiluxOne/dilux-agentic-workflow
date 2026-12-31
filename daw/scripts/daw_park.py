@@ -37,6 +37,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_lease  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
@@ -305,15 +306,15 @@ def _where(root, ticket):
     up when there is one, else this checkout as it is."""
     if not daw_state.ticket_id_ok(ticket):
         raise Refused("%r is not a ticket ID" % (ticket,))
-    if daw_lease.has_origin(root):
-        try:
+    try:
+        if daw_lease.has_origin(root):
             wt, branch, _ = daw_lease._locate(root, ticket)
-        except daw_lease.Refused as why:
-            raise Refused(str(why))
-        return wt, branch, True
-    if not os.path.isfile(daw_state.ticket_path(root, ticket)):
-        raise Refused("%s has no state in this checkout" % ticket)
-    return root, daw_state.current_branch(root), False
+            return wt, branch, True
+        if not os.path.isfile(daw_state.ticket_path(root, ticket)):
+            raise Refused("%s has no state in this checkout" % ticket)
+        return root, daw_state.current_branch(root), False
+    except (daw_lease.Refused, ask.CouldNotAsk) as why:
+        raise Refused(str(why))
 
 
 def _save(root, ticket, change, message):
@@ -392,10 +393,13 @@ def park(root, ticket, reason, detail, by=None, needs=None, now=None, digest=Non
         saved.append(_set_parked(wt, ticket, parked))
         return saved
 
+    try:
+        note = daw_lease.no_origin(root)     # asked before there is a park to take back
+    except ask.CouldNotAsk as why:
+        raise Refused(str(why))
     wt = _save(root, ticket, change, "\U0001f527 chore(daw): park %s (%s)" % (ticket, reason))
     if record_row:
         _record_row(wt, ticket, reason)
-    note = daw_lease.no_origin(wt)
     return describe(ticket, parked) + "." + (" " + note if note else "")
 
 

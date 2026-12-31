@@ -39,6 +39,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_blockers  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_state  # noqa: E402
@@ -88,14 +89,23 @@ def clone_of(root, repo):
     name = (repo or "").rsplit("/", 1)[-1]
     if not _SEGMENT.match(name) or name in (".", ".."):
         return None, "`%s` is not a repository name DAW can look for next to this one" % _o(repo)
-    if name == daw_tickets.repo_name(root):
-        return root, None
-    path = os.path.join(os.path.dirname(os.path.abspath(root)), name)
-    if not os.path.isdir(path) or daw_lease._git(path, "rev-parse", "--git-dir")[0] != 0:
-        return None, "there is no clone of %s at %s to read it from" % (_o(repo), _o(path))
-    if not daw_lease.has_origin(path):
-        return None, "the clone of %s at %s has no remote `origin`" % (_o(repo), _o(path))
+    try:
+        if name == daw_tickets.repo_name(root):
+            return root, None
+        path = os.path.join(os.path.dirname(os.path.abspath(root)), name)
+        if not is_clone(path):
+            return None, "there is no clone of %s at %s to read it from" % (_o(repo), _o(path))
+        if not daw_lease.has_origin(path):
+            return None, "the clone of %s at %s has no remote `origin`" % (_o(repo), _o(path))
+    except (daw_tickets.Failed, ask.CouldNotAsk) as why:
+        return None, "whether there is a clone of %s to read it from is not known: %s" % (
+            _o(repo), _o(why))
     return path, None
+
+
+def is_clone(path):
+    """Is `path` a repository of its own? Raises when git cannot say."""
+    return os.path.isdir(path) and ask.git(path, "rev-parse", "--git-dir").yes
 
 
 class _Repos:
@@ -119,9 +129,10 @@ class _Repos:
             path, why = clone_of(self.root, repo)
             names = None
             if path is not None:
-                names, err = daw_lease.remote_heads(path)
-                if names is None:
-                    why = "origin of %s cannot be read: %s" % (_o(repo), _o(err))
+                try:
+                    names = daw_lease.remote_heads(path)
+                except ask.CouldNotAsk as could_not:
+                    why = "origin of %s cannot be read: %s" % (_o(repo), _o(could_not))
                     path = None
             self.seen[repo] = (path, names, why)
         return self.seen[repo]
@@ -138,10 +149,11 @@ def _part(repos, ticket, rec, part):
     if len(found) > 1:
         return _unknown(row, "%d branches on origin name %s (%s): none is picked"
                         % (len(found), _o(ticket), _o(", ".join(sorted(found)))))
-    tip = daw_lease.fetch_branch(clone, found[0])
-    if not tip:
-        return _unknown(row, "origin's %s could not be read" % _o(found[0]))
-    state = daw_lease.state_at(clone, tip, ticket)
+    try:
+        tip = daw_lease.fetch_branch(clone, found[0])
+        state = daw_lease.state_at(clone, tip, ticket) if tip else None
+    except ask.CouldNotAsk as could_not:
+        return _unknown(row, "origin's %s could not be read: %s" % (_o(found[0]), _o(could_not)))
     phase = state.get("phase") if state else None
     if not isinstance(phase, str) or not phase:
         return _unknown(row, "%s on origin has no readable %s/%s/%s"
@@ -157,12 +169,13 @@ def _owner(repos, clone, ticket, holder, row):
     """The owner column: who and when the lease runs out, or orphaned, or
     unknown when origin's heartbeat cannot be read."""
     row["owner"] = {"who": _c(holder.get("who")), "expires_at": None}
-    hb_sha, hb_time = daw_lease.fetch_heartbeat(clone, ticket)
-    if hb_sha is None:
+    try:
+        hb_time = daw_lease.fetch_heartbeat(clone, ticket)[1]
+        cfg = repos.settings(clone)
+    except ask.CouldNotAsk as why:
         row["unknown"] = ("origin's heartbeat of %s could not be read, so whether its owner "
-                          "is still working it is unknown" % _o(ticket))
+                          "is still working it is unknown: %s" % (_o(ticket), _o(why)))
         return
-    cfg = repos.settings(clone)
     lease, tolerance = cfg["lease-minutes"], cfg["clock-tolerance-minutes"]
     expiry = daw_lease.lease_expiry(holder, hb_time, lease, tolerance)
     row["owner"]["expires_at"] = daw_lease.iso(expiry) if expiry is not None else None
@@ -235,16 +248,19 @@ def entry_clone(root, entry):
     anything else is a path. Nothing is cloned."""
     entry = entry.strip()
     bare = _SEGMENT.match(entry) and entry not in (".", "..")
-    if bare and entry == daw_tickets.repo_name(root):
-        return root, None
-    if bare:
-        path = os.path.join(os.path.dirname(os.path.abspath(root)), entry)
-    else:
-        path = os.path.abspath(os.path.expanduser(entry))
-    if not os.path.isdir(path) or daw_lease._git(path, "rev-parse", "--git-dir")[0] != 0:
-        return None, "there is no clone of %s at %s: %s" % (_o(entry), _o(path), _FIX)
-    if not daw_lease.has_origin(path):
-        return None, "the clone of %s at %s has no remote `origin`" % (_o(entry), _o(path))
+    try:
+        if bare and entry == daw_tickets.repo_name(root):
+            return root, None
+        if bare:
+            path = os.path.join(os.path.dirname(os.path.abspath(root)), entry)
+        else:
+            path = os.path.abspath(os.path.expanduser(entry))
+        if not is_clone(path):
+            return None, "there is no clone of %s at %s: %s" % (_o(entry), _o(path), _FIX)
+        if not daw_lease.has_origin(path):
+            return None, "the clone of %s at %s has no remote `origin`" % (_o(entry), _o(path))
+    except (daw_tickets.Failed, ask.CouldNotAsk) as why:
+        return None, "whether there is a clone of %s is not known: %s" % (_o(entry), _o(why))
     return path, None
 
 
@@ -381,7 +397,11 @@ def main(args, out=None, err=None):
         daw_state.find_root() or os.path.abspath("."))
     email = None
     if args.mine:
-        email = daw_lease._git(root, "config", "user.email")[1].strip()
+        try:
+            email = ask.git(root, "config", "user.email", no=(1,)).line
+        except ask.CouldNotAsk as why:
+            print("daw list: --mine compares each owner with your email, and %s" % why, file=err)
+            return 2
         if not email:
             print("daw list: --mine compares each owner with `git config user.email`, and "
                   "this repository has none: set it, or use --owner.", file=err)

@@ -15,14 +15,25 @@ The forge is a PATH shim: a fake `gh` that answers from canned JSON and
 logs every call, so the tests assert both what was answered AND what was
 never asked.
 """
+import base64
 import json
 import os
 import stat
 import subprocess
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "daw/scripts/family_index_pr.py")
+
+
+def _index(ticket="T-1"):
+    """The index as the forge sends it: one row, of `acme/child`."""
+    return base64.b64encode(("| Repo | Ticket | Scope | Depends on | Status |\n"
+                             "|---|---|---|---|---|\n"
+                             "| acme/child | %s | la parte | none | active |\n"
+                             % ticket).encode()).decode()
 
 
 def _fake_gh(tmp_path, view_files, merged_children=None, index_b64=None):
@@ -36,7 +47,7 @@ def _fake_gh(tmp_path, view_files, merged_children=None, index_b64=None):
                  "files": [{"path": p} for p in view_files]},
         # `gh pr list --state merged --json …,state` answers each one's state.
         "merged": [dict({"state": "MERGED"}, **m) for m in merged_children or []],
-        "index_b64": index_b64,
+        "index_b64": index_b64 or _index(),
     }
     (tmp_path / "gh-answers.json").write_text(json.dumps(answers), encoding="utf-8")
     gh = bin_dir / "gh"
@@ -183,16 +194,12 @@ def test_la_pregunta_al_forge_lleva_el_ticket_de_la_fila(tmp_path):
     # forge for the INITIATIVE's id (T-1) refused a genuinely merged child
     # forever. The index is read at the forge (API, not a clone) for the
     # row's own ticket.
-    import base64
     ws = _ws_repo(tmp_path)
-    index = ("| Repo | Ticket | Scope | Depends on | Status |\n"
-             "|---|---|---|---|---|\n"
-             "| acme/child | T-1a | la parte | none | active |\n")
     r, calls = _run(["update-row", "--ticket", "T-1", "--repo-row", "acme/child",
                      "--status", "done", "--root", ws],
                     tmp_path, view_files=[],
                     merged=[{"number": 9, "headRefName": "feat/T-1a-cosa"}],
-                    index_b64=base64.b64encode(index.encode()).decode())
+                    index_b64=_index("T-1a"))
     assert "forge confirms" in r.stdout and "#9" in r.stdout, \
         "the row's own ticket was not what the forge was asked: " + r.stderr[:300]
 
@@ -252,7 +259,6 @@ def test_update_row_de_punta_a_punta_edita_una_fila_y_abre_su_pr(tmp_path):
     # The happy path, end to end against a REAL local origin: the throwaway
     # clone comes from the bare, ONE row changes, the branch lands at the
     # bare, and the PR is asked of the forge.
-    import base64
     bare, ws = _bare_ws(tmp_path)
     index_b64 = base64.b64encode(
         (bare.parent / "ws-seed" / "docs" / "daw" / "prd" / "prd-T-1.md")
@@ -297,8 +303,7 @@ FORGE_ERR = "HTTP 502: the forge is down (fake)"
 def _gh_says(tmp_path, mode):
     """A `gh` for the merged-PR question alone: `fail` exits 1 with
     FORGE_ERR on stderr, `empty` answers `[]`, `notjson` prints `not json`.
-    Every other call (the index read at the forge) fails, so the row keeps
-    the initiative's ticket."""
+    The index is read, and its row is of the initiative's own ticket."""
     bin_dir = tmp_path / ("bin-" + mode)
     bin_dir.mkdir(exist_ok=True)
     gh = bin_dir / "gh"
@@ -310,6 +315,8 @@ if args[:2] == ["pr", "list"]:
     if mode == "fail":
         sys.stderr.write({FORGE_ERR!r} + "\\n"); sys.exit(1)
     print("[]" if mode == "empty" else "not json"); sys.exit(0)
+if args[:1] == ["api"] and "/contents/" in args[1]:
+    print({_index()!r}); sys.exit(0)
 sys.exit(1)
 """, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
@@ -372,6 +379,7 @@ def _ask(fip):
 def test_una_respuesta_que_no_es_lista_tampoco_es_un_no(tmp_path, monkeypatch):
     import importlib.util
     sys.path.insert(0, os.path.join(ROOT, "tests"))
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
     from fakecli import FakeCLI
     spec = importlib.util.spec_from_file_location("fip96", SCRIPT)
     fip = importlib.util.module_from_spec(spec)
@@ -385,6 +393,55 @@ def test_una_respuesta_que_no_es_lista_tampoco_es_un_no(tmp_path, monkeypatch):
     FakeCLI(tmp_path / "ok", monkeypatch).add("gh", {"pr list": {"out": json.dumps(
         [{"number": 3, "headRefName": "feat/T-1-a", "state": "MERGED"}])}})
     assert _ask(fip) == (3, None)
+
+
+# --- #236 C4: an index that cannot be read stops it, before any other question
+
+def _update_done(ws, fake):
+    r = subprocess.run([sys.executable, SCRIPT, "update-row", "--ticket", "T-1", "--repo-row",
+                        "acme/child", "--status", "done", "--root", ws],
+                       capture_output=True, text=True, env=dict(os.environ))
+    assert r.returncode == 2 and "Traceback" not in r.stderr, r.stdout + r.stderr
+    asked = [c[:2] for c in fake.calls("gh")]
+    assert asked == [["api", "repos/acme/ws/contents/docs/daw/prd/prd-T-1.md"]], \
+        "it asked something else, about a ticket nobody named: %s" % asked
+    return r.stderr
+
+
+@pytest.mark.parametrize("answer, why", [
+    ({"rc": 1, "err": "HTTP 502: the forge is down (fake)\n"}, "HTTP 502: the forge is down"),
+    ({"rc": 1}, "it exited 1 and said nothing"),
+    ({"out": "%% not base64 %%"}, "not the text of a file"),
+    ({"out": base64.b64encode(b"\xff\xfe\x00").decode()}, "not the text of a file"),
+    ({"out": ""}, "not the text of a file"),
+])
+def test_c4_an_index_that_cannot_be_read_stops_and_asks_nothing_else(tmp_path, monkeypatch,
+                                                                     answer, why):
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from fakecli import FakeCLI
+    ws = _ws_repo(tmp_path)
+    fake = FakeCLI(tmp_path, monkeypatch).add("gh", {
+        "api": answer, "pr list": {"out": "[]"}, "repo clone": {}})
+    said = _update_done(ws, fake)
+    assert "the workspace's index could not be read" in said and why in said, said
+    assert "`gh api repos/acme/ws/contents/docs/daw/prd/prd-T-1.md" in said, said
+    assert "try again" in said, said
+    assert "MERGED" not in said and "unverified" not in said, \
+        "a question nobody could ask reads as work nobody merged: " + said
+
+
+def test_c4_an_index_or_a_row_that_is_not_there_is_an_answer(tmp_path, monkeypatch):
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from fakecli import FakeCLI
+    ws = _ws_repo(tmp_path)
+    other = base64.b64encode(b"| Repo | Ticket | Status |\n|---|---|---|\n| b | T-2 | active |\n")
+    for n, (answer, why) in enumerate((
+            ({"rc": 1, "err": "gh: Not Found (HTTP 404)\n"}, "has no docs/daw/prd/prd-T-1.md"),
+            ({"out": other.decode()}, "no row for `child` in the index"))):
+        fake = FakeCLI(tmp_path / str(n), monkeypatch).add("gh", {
+            "api": answer, "pr list": {"out": "[]"}})
+        said = _update_done(ws, fake)
+        assert why in said and "could not be" not in said, said
 
 
 # --- #107: an initiative opened before the update keeps today's index flow ---
@@ -432,6 +489,7 @@ def test_107_daw_part_on_a_legacy_initiative_points_to_update_row(tmp_path, monk
     slug parts: `daw part` writes nothing and names the legacy command."""
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     sys.path.insert(0, os.path.join(ROOT, "daw", "scripts"))
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
     from fakecli import FakeCLI
     from registry_seed import seed
     home = tmp_path / "home"

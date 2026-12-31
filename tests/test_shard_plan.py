@@ -198,14 +198,19 @@ def cost(kind, name):
         return float(re.search(r"^%s %s (\S+)$" % (kind, re.escape(name)), fh.read(), re.M).group(1))
 
 
+def largest_cost(kind):
+    """The largest `suite_costs.txt` says of its kind, whichever it is today."""
+    with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
+        return max(float(m) for m in re.findall(r"^%s \S+ (\S+)$" % kind, fh.read(), re.M))
+
+
 def test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest():
     mod = mutate_module()
     costs = mod.Costs()
     assert costs.of(("unit", "gate")) == round(cost("unit", "gate") * 500)
     assert costs.of(("test", "tests/test_park.py")) == round(cost("test", "tests/test_park.py") * 500)
-    for kind, largest in (("test", "tests/test_parallel_blocks.py"), ("unit", "blocked-phase")):
-        name = "tests/test_new.py" if kind == "test" else "new-unit"
-        assert costs.of((kind, name)) == costs.of((kind, largest)), kind
+    for kind, name in (("test", "tests/test_new.py"), ("unit", "new-unit")):
+        assert costs.of((kind, name)) == round(largest_cost(kind) * 500) > 0, kind
     # A part of tests/ costs its files, and the whole suite every unit.
     assert costs.whole > costs.of(("unit", "tests-1")) > costs.of(("test", "tests/test_forge.py")) > 0
 

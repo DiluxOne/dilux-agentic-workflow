@@ -31,6 +31,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
@@ -1136,4 +1137,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("validate_spec", main))

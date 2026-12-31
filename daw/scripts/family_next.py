@@ -31,10 +31,10 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import importlib.util as _ilu                                 # noqa: E402
 
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -155,22 +155,23 @@ def _read_index(root, ticket):
     if not os.path.isdir(os.path.join(ws, ".git")):
         return None, None, ("the workspace clone %s is not there — "
                             "family_impact.py clones it" % ws)
-    subprocess.run(["git", "-C", ws, "fetch", "--quiet", "origin"],
-                   capture_output=True, timeout=120)
-    # The workspace's OWN default branch — a master-default workspace made
-    # a hardcoded origin/main fail every read with a misleading error.
-    hb = subprocess.run(["git", "-C", ws, "symbolic-ref", "--quiet", "--short",
-                         "refs/remotes/origin/HEAD"],
-                        capture_output=True, text=True)
-    default = hb.stdout.strip().rsplit("/", 1)[-1] if hb.returncode == 0 else "main"
-    r = subprocess.run(["git", "-C", ws, "show",
-                        "origin/%s:docs/daw/prd/prd-%s.md" % (default, ticket)],
-                       capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
+    try:
+        # What is here may be older than the index: the next step is never
+        # told from it as if it were today's.
+        if ask.remote_url(ws) is not None:
+            ask.git(ws, "fetch", "--quiet", "origin", act=True, timeout=120).must()
+        # The workspace's OWN default branch — a master-default workspace made
+        # a hardcoded origin/main fail every read with a misleading error.
+        default = ask.default_branch(ws) or "main"
+        text = ask.file_at(ws, "refs/remotes/origin/" + default,
+                           "docs/daw/prd/prd-%s.md" % ticket, timeout=60)
+    except ask.CouldNotAsk as why:
+        return None, None, "the index of %s could not be read: %s" % (slug, why)
+    if text is None:
         return None, None, ("no docs/daw/prd/prd-%s.md at %s's origin/%s — is "
                             "%s the initiative's id, and is its index merged?"
                             % (ticket, slug, default, ticket))
-    return slug, r.stdout, None
+    return slug, text, None
 
 
 def _read_record(root, ticket):
@@ -187,6 +188,8 @@ def _read_record(root, ticket):
         return daw_tickets.load(root, ticket), note
     except daw_tickets.Invalid as why:
         return None, "the ticket record breaks its schema: %s" % why
+    except daw_tickets.Failed as why:
+        return None, "the ticket record could not be read: %s" % why
 
 
 def _record_rows(rec, ticket):
@@ -269,6 +272,9 @@ def main():
     import daw_tickets
     if daw_tickets.is_split(rec):
         return walk_record(root, args.ticket, rec, note)
+    if note:
+        # The index answers below, and a record nobody could read may say more.
+        print("family_next: " + note, file=sys.stderr)
 
     slug, text, err = _read_index(root, args.ticket)
     if err:
@@ -290,11 +296,11 @@ def main():
     # The forge's silence is not a "no merge": offline, every child reads as
     # unmerged and the conductor speaks confident, wrong verdicts. One probe;
     # if the forge cannot answer, neither can this tool.
-    probe, _, perr = _fip._run(["gh", "pr", "list", "--repo", slug,
-                                "--limit", "1", "--json", "number"])
-    if probe != 0:
+    probe = ask.gh(root, "pr", "list", "--repo", slug, "--limit", "1", "--json", "number",
+                   timeout=120)
+    if not probe.asked:
         print("family_next: el forge no contesta (%s) — sin su palabra no hay "
-              "veredicto." % (perr[:120] or "gh falló"), file=sys.stderr)
+              "veredicto." % str(probe.failure).rstrip("."), file=sys.stderr)
         return 2
 
     owner = slug.split("/", 1)[0]
@@ -346,4 +352,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("family_next", main))

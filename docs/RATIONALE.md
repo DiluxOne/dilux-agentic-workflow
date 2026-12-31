@@ -496,8 +496,9 @@ report, judged by `validate_tests.py` as above.
 `pr` went the other way and is now the strongest of the eight: it asks the forge (`gh`, or `az` on
 Azure DevOps), and that is evidence the model cannot produce by writing a file. Three states,
 distinguished rather than blurred — no remote means no pull request is owed; a remote with the
-forge's CLI answering is a verdict; a remote with that CLI missing is not verifiable here and falls
-back to the record, which the skill says out loud. **The cycle is complete; the evidence is not uniform, and the table above is where you
+forge's CLI answering is a verdict; a remote whose forge could not be asked is neither, and the gate
+refuses, saying so. Only an origin on a host no forge DAW knows answers for rests on the record, which
+the gate says out loud. **The cycle is complete; the evidence is not uniform, and the table above is where you
 find out which is which.**
 
 The forge is asked through a provider, `daw/scripts/forge.py`: `gh` on GitHub, `az` on Azure DevOps,
@@ -505,7 +506,11 @@ chosen by the origin remote or by `forge:` in `.daw/config.yml`. A provider only
 `active` is open, `completed` with a merge that succeeded is merged, `abandoned` is closed — and the
 verdict is decided once, in the gate, for both. So is the no-verdict rule: a CLI missing, signed
 out, slow or answering a shape it should not is no verdict on either forge, and so is a state the
-provider cannot map. A failure is never read as "no pull request".
+provider cannot map. A failure is never read as "no pull request", and since #236 it is not read as
+"nothing to object" either. The gate used to pass on the record when `gh` or `az` could not answer, so
+taking the network away was enough to close a ticket with no pull request. It refuses now about a forge
+DAW knows: `github.com`, Azure DevOps, or the one `forge:` names. The cost is that a ticket there does not
+close offline. A state the provider cannot map is an answer, and passes as before.
 
 **The cost.** Six of the eight rest on a receipt over a document the model wrote, and **a complete
 report can be a complete fiction — the receipt will not know.** That is the sentence this section

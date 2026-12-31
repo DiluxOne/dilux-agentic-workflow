@@ -35,6 +35,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 
@@ -449,6 +450,9 @@ def main():
         _croot = daw_receipt.repo_root(args.report)
         measured = daw_coverage.measured(_croot, ticket or daw_coverage.daw_tests.current_ticket(
             _croot))
+    except ask.CouldNotAsk as why:
+        fail("F-VER-03", "which ticket this is of is not known, so neither is what was measured: "
+                         "%s" % why)
     except Exception:                                         # noqa: BLE001
         measured = None
     if measured:
@@ -507,7 +511,7 @@ def main():
         for level, msg in daw_tests.verify_findings(_root, _tk, spec_text):
             {"fail": fail, "warn": warn, "ok": ok}[level]("F-VER-07", msg)
     except Exception as exc:                                  # noqa: BLE001
-        fail("F-VER-07", "the test runs could not be judged (%s)" % type(exc).__name__)
+        fail("F-VER-07", "the test runs could not be judged (%s)" % ask.told(exc))
 
     # F-VER-08 (#155): the coverage DAW measured from the report the command
     # wrote at `daw test green`, against the floor and the merge base.
@@ -518,7 +522,7 @@ def main():
         for level, msg in daw_coverage.verify_findings(_root, _tk):
             {"fail": fail, "warn": warn, "ok": ok}[level]("F-VER-08", msg)
     except Exception as exc:                                  # noqa: BLE001
-        fail("F-VER-08", "the coverage could not be judged (%s)" % type(exc).__name__)
+        fail("F-VER-08", "the coverage could not be judged (%s)" % ask.told(exc))
 
     rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`); the other")
     rows.append("      numbers are the report's. What else is checked is that the verdict is COMPLETE.")
@@ -565,4 +569,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("validate_verify", main))

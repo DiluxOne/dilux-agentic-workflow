@@ -178,8 +178,9 @@ def test_gh_ausente_habla_no_estalla():
     spec = importlib.util.spec_from_file_location("tw", SCRIPT)
     tw = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tw)
-    code, _, err = tw._run(["daw-binario-que-no-existe"])
-    assert code == 127 and "command not found" in err, (code, err)
+    # Since #236 every script asks through ask.py, which answers for all.
+    got = tw.ask.gh(None, "pr", "list", env={"PATH": os.path.dirname(os.path.abspath(__file__))})
+    assert not got.asked and "`gh` is not installed" in got.why, got.why
 
 
 def test_list_muestra_cada_arbol_con_su_ticket_y_fase(tmp_path):

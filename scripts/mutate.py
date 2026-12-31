@@ -268,12 +268,9 @@ MUTATIONS = [
      # longer there. Here the consumption stops checking whether HEAD carries
      # the approved bytes.
      edit("daw/scripts/hook-gate.py",
-          '    if head.returncode != 0:\n'
-          '        return\n'
-          '    if hashlib.sha256(head.stdout.strip().encode("utf-8")).hexdigest() != digest:\n'
-          '        return',
-          '    if head.returncode != 0:\n'
-          '        return')),
+          '    if hashlib.sha256(head.strip().encode("utf-8")).hexdigest() != digest:\n'
+          '        return\n',
+          "")),
     ("the post hook stops asking whether an approved commit has landed",
      edit("daw/scripts/hook-gate.py",
           "        consume_spent_proposal(args.repo)",
@@ -541,7 +538,8 @@ MUTATIONS = [
           "        validate(old_state, new_state, graph, tool_name=tool_name, max_appended=None,")),
     ("the gate's fail-closed wrapper becomes fail-open",
      edit("daw/scripts/hook-gate.py",
-          'deny(_d, f"DAW could not reach a verdict', 'allow(_d) or deny(_d, f"DAW could not reach a verdict')),
+          '        deny(_argument("--dialect", "standard"), f"DAW could not reach a verdict',
+          '        allow(_argument("--dialect", "standard")) or deny("standard", f"DAW could not reach a verdict')),
     ("paths are resolved lexically again (symlinks bypass both guards)",
      edit("daw/scripts/validate-transition.py",
           "    return os.path.realpath(path)", "    return os.path.abspath(path)")),
@@ -1531,8 +1529,8 @@ MUTATIONS = [
           '"_commit": _commit_evidence_missing,')),
     ("an untracked build directory starts blocking the closeout",
      edit("daw/scripts/validate-transition.py",
-          'dirty = _git(root, "status", "--porcelain", "--untracked-files=no")',
-          'dirty = _git(root, "status", "--porcelain")')),
+          'dirty = ask.git(root, "status", "--porcelain", "--untracked-files=no", timeout=10).out',
+          'dirty = ask.git(root, "status", "--porcelain", timeout=10).out')),
     # Anchored on the row's identity \u2014 the tool and the install path \u2014 and not on
     # its date or its verdicts. Pinning the whole row meant recording a run broke
     # the mutation that guards the record, which is a mutation that goes stale
@@ -1815,8 +1813,8 @@ MUTATIONS = [
           '        if norm["state"] == "MERGED"')),
     ("the split's pause takes a record with no split as its proof",
      edit("daw/scripts/validate-transition.py",
-          "    return daw_tickets.is_split(rec)",
-          "    return rec is not None")),
+          '        return daw_tickets.is_split(daw_tickets.load(root, ticket))\n',
+          '        return daw_tickets.load(root, ticket) is not None\n')),
     ("the family walk reads a forge with no verdict as a merge",
      edit("daw/scripts/family_next.py",
           "        if pr is forge.NO_VERDICT:\n"
@@ -1859,8 +1857,8 @@ MUTATIONS = [
           "        pr, forge_err = _merged_child_pr(child_slug, ticket)")),
     ("no AGENTS.md reads as an outage",
      edit("daw/scripts/family_catalog.py",
-          '            if _gh("api", "repos/%s/%s" % (org, name), "--jq", ".name") is not None:',
-          "            if False:")),
+          '            if there is not None and there.asked:\n',
+          '            if False:\n')),
     ("a near-miss ticket satisfies the done-law",
      edit("daw/scripts/daw_branch.py",
           '    return seg == t or seg.startswith(t + "-")',
@@ -1891,8 +1889,8 @@ MUTATIONS = [
           "    if False:")),
     ("a dirty worktree is removed anyway, work and all",
      edit("daw/scripts/ticket_worktree.py",
-          "    if code != 0 or out:",
-          "    if False:")),
+          '    if not status.yes or status.line:\n',
+          '    if False:\n')),
     ("a worktree closes on anyone's word",
      edit("daw/scripts/ticket_worktree.py",
           "        if pr is None:",
@@ -1906,12 +1904,12 @@ MUTATIONS = [
           '            return _fail("refused (%s %s)" % (ticket, ticket))')),
     ("the removal is announced but never performed",
      edit("daw/scripts/ticket_worktree.py",
-          '    code, _, err = _run(["git", "-C", top, "worktree", "remove", path], timeout=120)',
-          '    code, _, err = 0, "", ""')),
+          '    removed = ask.git(top, "worktree", "remove", path, act=True, timeout=120)\n',
+          '    removed = ask.git(top, "worktree", "list", act=True, timeout=120)\n')),
     ("the new worktree starts where the standing tree stands",
      edit("daw/scripts/ticket_worktree.py",
-          '    code, _, err = _run(["git", "-C", top, "worktree", "add", "--detach", path, ref],',
-          '    code, _, err = _run(["git", "-C", top, "worktree", "add", "--detach", path],')),
+          '"worktree", "add", "--detach", path, ref, act=True, timeout=300)',
+          '"worktree", "add", "--detach", path, act=True, timeout=300)')),
     ("the index stops checking the map",
      edit("daw/scripts/validate_prd.py",
           '        mapa_path = daw_receipt.find_family_map(args.prd)',
@@ -1926,8 +1924,8 @@ MUTATIONS = [
           "    if (False\n")),
     ("an unreachable repo vanishes from the sweep's account",
      edit("daw/scripts/family_catalog.py",
-          "            unreachable.append((name, sha))",
-          "            pass")),
+          '                unreachable.append((name, sha if there is None else str(there.failure)))\n',
+          '                pass\n')),
     ("a repo with no family reads as family material",
      edit("daw/scripts/family_catalog.py",
           '        if not fields or "workspace" not in fields:',
@@ -2010,12 +2008,9 @@ MUTATIONS = [
           "            reason = None")),
     ("an unaskable forge reads as merged",
      edit("daw/scripts/validate-transition.py",
-          '        return ("the family index marks `%s` as done and the forge could not be asked "\n'
-          '                "(gh unreachable or unauthenticated). The count never degrades to \\"trust "\n'
-          '                "me\\" in silence: retry when the forge answers, or assert it on the record "\n'
-          '                "as `done (unverified: <why>)` — a human\'s name on the assertion is the "\n'
-          '                "declared way out." % row["repo"])',
-          "        continue")),
+          '        return ("the family index marks `%s` as done and the forge could not be asked "\n',
+          '        continue\n'
+          '        return ("the family index marks `%s` as done and the forge could not be asked "\n')),
     ("the state's refusal becomes a puzzle again",
      edit("daw/scripts/validate-transition.py",
           '            raise Block("Edit to the state with no old_string/new_string." + _HELPER)',
@@ -2616,14 +2611,13 @@ MUTATIONS = [
     ("pull requests are dropped without a word again",
      edit("daw/scripts/session-boot.py", "    if len(prs) > SHOWN:", "    if False:")),
     ("every way gh can fail is reported as a timeout again",
-     edit("daw/scripts/forge.py",
-          "    except subprocess.TimeoutExpired:\n        return None, f\"the forge did not answer in {timeout}s.\"\n"
-          "    except Exception as exc:\n",
-          "    except Exception as exc:\n")),
+     edit("daw/scripts/ask.py",
+          '        return None, None, None, "`%s` is not installed" % argv[0]\n',
+          '        return None, None, None, "it did not finish in %g s" % timeout\n')),
     ("git failing to read the remotes becomes silence again",
      edit("daw/scripts/session-boot.py",
-          '        if os.path.exists(os.path.join(repo, ".git")):\n            return [CANNOT + "git could not read this repo\'s remotes."]',
-          "        if False:\n            return [CANNOT]")),
+          '        return [CANNOT + "git could not read this repo\'s remotes: %s." % remote.failure]\n',
+          '        return []\n')),
     ("the notice about waiting pull requests disappears from the boot",
      edit("daw/scripts/session-boot.py",
           "            lines += awaiting_review(repo)", "            pass")),
@@ -2928,10 +2922,8 @@ MUTATIONS = [
           '    return old_text\n    raise Block(f"tool {tool_name!r} is not supported')),
     ("the pr gate goes back to `gh pr view`, where a branch named 123 is PR #123",
      edit("daw/scripts/forge.py",
-          '    prs = _json(_run(["gh", "pr", "list", "--head", branch, "--state", "all",\n'
-          '                      "--json", "number,state"], root, TIMEOUT), "[]")',
-          '    prs = _json(_run(["gh", "pr", "view", branch,\n'
-          '                      "--json", "number,state"], root, TIMEOUT), "[]")')),
+          '    prs = _json(_asked(["gh", "pr", "list", "--head", branch, "--state", "all",\n',
+          '    prs = _json(_asked(["gh", "pr", "view", branch,\n')),
     ("the tier chain is walked the wrong way, so a child cannot override its parent",
      edit("daw/scripts/validate-transition.py",
           "    for name in reversed(chain):", "    for name in chain:")),
@@ -4703,8 +4695,8 @@ MUTATIONS = [
           "        pass")),
     ("the timing hooks write the journal and last-activity in a repo with no pipeline",
      edit("daw/scripts/hook-gate.py",
-          '    return (os.path.exists(state) or daw_state.resolve(root)[0] != "none"\n',
-          '    return True or (os.path.exists(state) or daw_state.resolve(root)[0] != "none"\n')),
+          '    return (found\n',
+          '    return (True or found\n')),
     ("a turn stops consuming the activity it measured, so one wait is counted twice",
      edit("daw/scripts/hook-gate.py",
           "        os.unlink(_last_activity_path(repo))",
@@ -4778,8 +4770,8 @@ MUTATIONS = [
      "read too",
      edit("daw/scripts/forge.py",
           "    if not (str(number).isascii() and str(number).isdigit()):\n"
-          "        return NO_VERDICT\n    pr = _json(",
-          "    pr = _json(")),
+          "        return NO_VERDICT\n    got = _asked(",
+          "    got = _asked(")),
     ("the receipt's PR number reaches `gh pr view` as any Unicode digit, not ASCII only",
      edit("daw/scripts/forge.py",
           "    if not (str(number).isascii() and str(number).isdigit()):",
@@ -4800,8 +4792,11 @@ MUTATIONS = [
           "    if True:\n        chosen = remote")),
     ("Azure DevOps: an invalid .daw/config.yml reads as no override, and the forge is asked "
      "anyway",
-     edit("daw/scripts/forge.py", "    except daw_config.Invalid:\n        return NO_VERDICT",
-          "    except daw_config.Invalid:\n        return None")),
+     edit("daw/scripts/forge.py",
+          '    except daw_config.Invalid:\n'
+          '        return _say(why, UNKNOWN_FORGE)\n',
+          '    except daw_config.Invalid:\n'
+          '        return None\n')),
     ("Azure DevOps: a GitHub remote is sent to az, which changes GitHub's behaviour",
      edit("daw/scripts/forge.py",
           '        chosen = remote["provider"] if remote else "github"',
@@ -4823,17 +4818,23 @@ MUTATIONS = [
           '    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref',
           "    return ref")),
     ("Azure DevOps: gate: az exits non-zero and its output is still read as the answer",
-     edit("daw/scripts/forge.py", "    if out is None or out.returncode != 0:\n        return NO_VERDICT",
-          "    if out is None:\n        return NO_VERDICT")),
+     edit("daw/scripts/forge.py",
+          '    if not got.asked:\n'
+          '        return _say(why, got.failure)\n'
+          '    try:\n',
+          '    if not got.asked:\n'
+          '        return []\n'
+          '    try:\n')),
     ("Azure DevOps: az cannot run (missing, timed out) and the error escapes as an exception",
      edit("daw/scripts/forge.py",
-          "                              timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())\n"
-          "    except Exception:\n        return None",
-          "                              timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())\n"
-          "    except FileNotFoundError:\n        return None")),
+          '    if not got.asked:\n'
+          '        return _say(why, got.failure)\n'
+          '    try:\n',
+          '    try:\n')),
     ("Azure DevOps: az answers the wrong shape and what parses is kept as the answer",
-     edit("daw/scripts/forge.py", "    if any(p is None for p in out):\n        return NO_VERDICT\n",
-          "    out = [p for p in out if p]\n")),
+     edit("daw/scripts/forge.py",
+          '    out = [_az_pr(p) for p in prs] if isinstance(prs, list) else [None]\n',
+          '    out = [p for p in map(_az_pr, prs if isinstance(prs, list) else []) if p]\n')),
     ("Azure DevOps: a value starting with `-` reaches az, where it reads as a flag",
      edit("daw/scripts/forge.py",
           '    return all(isinstance(v, str) and v and not v.startswith("-") for v in values)',
@@ -4844,8 +4845,8 @@ MUTATIONS = [
           "    if False:")),
     ("Azure DevOps: boot: az exits non-zero and the boot prints nothing, as if no PR were open",
      edit("daw/scripts/forge.py",
-          "    if out.returncode != 0:\n        # The first line, cut short, as for gh.",
-          "    if False:\n        # The first line, cut short, as for gh.")),
+          '        return None, "az: %s" % got.failure\n',
+          '        return "[]", None\n')),
     ("Azure DevOps: boot: votes asking for changes are no longer called out",
      edit("daw/scripts/forge.py", '    if any(r["vote"] <= -5 for r in votes):',
           '    if False:')),
@@ -4910,8 +4911,11 @@ MUTATIONS = [
      edit("daw/scripts/forge.py",
           '        if repo.get("isDisabled") is True:\n            continue\n', "")),
     ("GitHub: the tarball is held in memory before its size cap applies",
-     edit("daw/scripts/forge.py", "stdout=fh, stderr=subprocess.PIPE, timeout=TREE_TIMEOUT",
-          "capture_output=True, timeout=TREE_TIMEOUT")),
+     edit("daw/scripts/forge.py",
+          '(slug, sha), to=fh,\n'
+          '                         timeout',
+          '(slug, sha),\n'
+          '                         timeout')),
     # ── The suite stops depending on the user's global git config (#124) ──
     #
     # Each test that reads its own bare remote back scopes
@@ -4940,9 +4944,19 @@ MUTATIONS = [
     # test_forge.py, test_daw_workspace.py, test_validate_transition.py or
     # test_daw_init.py, with fake gh, az and git on PATH.
     ("any gh error reads as a workspace with no config file",
-     edit("daw/scripts/forge.py", '        if "HTTP 404" in err:\n', "        if True:\n")),
+     edit("daw/scripts/forge.py",
+          '    if not got.asked:\n'
+          '        return None, str(got.failure)\n'
+          '    return (got.out, None) if got.yes else (None, "absent")\n',
+          '    if not got.asked:\n'
+          '        return None, "absent"\n'
+          '    return (got.out, None) if got.yes else (None, "absent")\n')),
     ("any az error reads as a workspace with no config file",
-     edit("daw/scripts/forge.py", '        if "TF401174" in why:\n', "        if why:\n")),
+     edit("daw/scripts/forge.py",
+          '        if ask.AZ_NO_ITEM.search(why):\n'
+          '            # The item',
+          '        if why:\n'
+          '            # The item')),
     ("a path climbing out with `..` is asked of the forge",
      edit("daw/scripts/forge.py",
           '            and ".." not in path.split("/"))', "            and True)")),
@@ -4967,25 +4981,28 @@ MUTATIONS = [
           "    if len(parts) not in (2, 3) or not all(", "    if False and not all(")),
     ("an uncommitted Workspace row chooses where the organization's rules come from",
      edit("daw/scripts/daw_workspace.py",
-          '    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is not None:\n',
-          "    if False:\n")),
+          '    if ask.head(root) is not None:\n'
+          '        return ask.file_at(',
+          '    if False:\n'
+          '        return ask.file_at(')),
     ("the workspace reads itself as a member of its own family",
      edit("daw/scripts/daw_workspace.py",
           "    own = _own_slug(root)\n",
           "    return False\n    own = _own_slug(root)\n")),
     ("an untracked family map makes a member read as the workspace, dropping its rules",
      edit("daw/scripts/daw_workspace.py",
-          '        listed = _git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS)\n'
-          '        return bool((listed or "").strip())\n',
-          "        return any(os.path.isfile(os.path.join(root, name)) for name in FAMILY_MAPS)\n")),
+          '    if ask.head(root) is not None:\n'
+          '        return bool(',
+          '    if False:\n'
+          '        return bool(')),
     ("an unreachable workspace reads as one with no config",
      edit("daw/scripts/daw_workspace.py",
           "    raise Unreachable(reason, _remedies(ws, sibling))\n",
           '    return {"text": None, "sha": None, "how": "unreachable"}\n')),
     ("a sibling clone that cannot be fetched is read stale",
      edit("daw/scripts/daw_workspace.py",
-          '    if _git(clone, "fetch", "--quiet", "origin", timeout=60) is None:\n',
-          "    if False:\n")),
+          '"fetch", "--quiet", "origin", act=True, timeout=60).must()\n',
+          '"fetch", "--quiet", "origin", act=True, timeout=60)\n')),
     ("the family scripts hand an Azure DevOps workspace to gh",
      edit("daw/scripts/daw_workspace.py",
           '    if ws and ws.get("provider") == "azure":\n', "    if False:\n")),
@@ -5076,10 +5093,8 @@ MUTATIONS = [
           "    altered = []\n")),
     ("a signature that needs a prompt no longer stops the transition",
      edit("daw/scripts/transition.py",
-          "    code, out, _ = _git(root, \"config\", \"--bool\", \"commit.gpgsign\")\n"
-          "    if code != 0 or out != \"true\":\n",
-          "    code, out, _ = _git(root, \"config\", \"--bool\", \"commit.gpgsign\")\n"
-          "    if True:\n")),
+          '    if ask.git(root, "config", "--bool", "commit.gpgsign", no=(1,)).line != "true":\n',
+          '    if True:\n')),
     ("DAW keeps committing to the branch after the pull request opens",
      edit("daw/scripts/transition.py",
           "    return not (held(old_state) or held(new_state))",
@@ -5094,11 +5109,12 @@ MUTATIONS = [
           "        if False:\n            raise Corrupt(\"%s breaks daw/state.schema.json")),
     ("the resolver matches a ticket's folder by substring of the branch",
      edit("daw/scripts/daw_state.py",
-          "        if (ticket_id_ok(name) and daw_branch.ticket_names_branch(name, branch)",
-          "        if (ticket_id_ok(name) and name in branch")),
+          '(n for n in names if daw_branch.ticket_names_branch(n, branch))',
+          '(n for n in names if n in branch)')),
     ("a refused DAW commit leaves the rejected state staged",
      edit("daw/scripts/transition.py",
-          "        _git(root, \"reset\", \"--quiet\", \"--\", rel)\n", "")),
+          '        daw_lease.undo_index(root, rel)\n',
+          "")),
     ("a ticket closed past its pull request keeps the next ticket from leaving CLASSIFY",
      edit("daw/scripts/transition.py",
           "    settled = _settle_closed_folders(root)\n    if settled:\n        return settled\n", "")),
@@ -5112,8 +5128,8 @@ MUTATIONS = [
           "        erased = None\n        if erased:\n")),
     ("DAW's commit takes the whole index, not only its folder",
      edit("daw/scripts/transition.py",
-          "    code, _, err = _git(root, \"commit\", \"--only\", \"-m\", msg, \"--\", rel, timeout=120)",
-          "    code, _, err = _git(root, \"commit\", \"-m\", msg, timeout=120)")),
+          'root, "commit", "--only", "-m", msg, "--", rel, act=True',
+          'root, "commit", "-m", msg, act=True')),
     # #106: tickets are born in the registry. One fault per rule, each killed
     # by tests/test_daw_new.py, test_ticket_registry_gate.py or
     # test_ticket_record_hook.py (C10).
@@ -5131,12 +5147,13 @@ MUTATIONS = [
           "        if False:\n            break")),
     ("daw new forces its push over another clone's record",
      edit("daw/scripts/daw_tickets.py",
-          "    code, out, err = _git(root, \"push\", \"--porcelain\", remote,",
-          "    code, out, err = _git(root, \"push\", \"--force\", \"--porcelain\", remote,")),
+          '    got = ask.git(root, "push", "--porcelain", remote,',
+          '    got = ask.git(root, "push", "--force", "--porcelain", remote,')),
     ("daw new reads an unreachable origin as an empty registry",
      edit("daw/scripts/daw_tickets.py",
-          "    if code == 2:\n        return False\n    raise Failed(",
-          "    if code != 0:\n        return False\n    raise Failed(")),
+          '        return ask.git(root, "ls-remote", "--exit-code", remote, REF, no=(2,), timeout=TIMEOUT).yes\n',
+          '        got = ask.git(root, "ls-remote", "--exit-code", remote, REF, no=(2,), timeout=TIMEOUT)\n'
+          '        return got.asked and got.yes\n')),
     ("daw new opens the issue before it knows the record has somewhere to go",
      edit("daw/scripts/daw_tickets.py",
           "    tip = ensure(root, remote, ref)          # reachable, or Failed: before any issue opens\n",
@@ -5204,8 +5221,8 @@ MUTATIONS = [
           "            reason = None\n")),
     ("transition.py judges the registry without fetching it",
      edit("daw/scripts/transition.py",
-          "                daw_tickets.fetch(_root)\n",
-          "                pass\n")),
+          '                    daw_tickets.fetch(_root, _remote, _ref)\n',
+          '                    pass\n')),
     ("transition.py lets an ID with no record leave CLASSIFY",
      edit("daw/scripts/transition.py",
           "            if _reason:\n                print(\"daw-transition: %s%s\" % (",
@@ -5295,9 +5312,10 @@ MUTATIONS = [
           "        pass\n")),
     ("a rewritten prefix of a ticket's journal is not refused",
      edit("daw/scripts/validate-transition.py",
-          "    if have.replace(b\"\\r\\n\", b\"\\n\").startswith(r.stdout.replace(b\"\\r\\n\", b\"\\n\")):\n"
-          "        return None\n",
-          "    if True:\n        return None\n")),
+          '.startswith(committed.replace(b"\\r\\n", b"\\n")):\n'
+          '        return None\n',
+          '.startswith(b""):\n'
+          '        return None\n')),
     ("the pre hook never asks the ticket's proof",
      edit("daw/scripts/validate-transition.py",
           "    _check_ticket_proof(state_path)\n    phase = disk.get(\"phase\", IDLE)\n",
@@ -5514,8 +5532,9 @@ MUTATIONS = [
           "    if True:\n        return None")),
     ("a rejected push leaves its local commit behind",
      edit("daw/scripts/transition.py",
-          '        _git(root, "update-ref", "-m", "daw: push rejected", "HEAD", before, after)\n',
-          "")),
+          '    daw_lease._undo(root, ticket, before, after)\n'
+          '    return "the push',
+          '    return "the push')),
     ("the lease ignores the clock tolerance",
      edit("daw/scripts/daw_lease.py",
           "    return since + (lease_minutes + tolerance_minutes) * 60\n",
@@ -5538,8 +5557,8 @@ MUTATIONS = [
           "        if False:\n            saved.append(_journal(")),
     ("the release leaves the heartbeat ref on origin",
      edit("daw/scripts/daw_lease.py",
-          '    code, _, _ = _git(root, "push", REMOTE, ":" + ref, timeout=NETWORK_TIMEOUT)\n',
-          "    code = 0\n")),
+          '    gone = ask.git(root, "push", REMOTE, ":" + ref, act=True, timeout=NETWORK_TIMEOUT)\n',
+          '    gone = ask.git(root, "remote", act=True)\n')),
     ("the hooks let a session that is not the owner move the ticket",
      edit("daw/scripts/hook-gate.py",
           "            if _owner:\n                deny(args.dialect, \"DAW blocked this command: \" + _owner)\n",
@@ -5558,12 +5577,16 @@ MUTATIONS = [
           "    return None\n")),
     ("an unread heartbeat is taken as none, and a live owner as orphaned",
      edit("daw/scripts/daw_lease.py",
-          "        if hb_sha is None and not local_death(owner, proc, host):\n",
-          "        if False:\n")),
+          '            if not local_death(owner, proc, host):\n'
+          '                raise Refused("origin\'s heartbeat',
+          '            if False:\n'
+          '                raise Refused("origin\'s heartbeat')),
     ("a failed fetch of the heartbeat reads the stale ref an earlier one left",
      edit("daw/scripts/daw_lease.py",
-          "    if code != 0 or here_sha != sha:\n        return None, None\n",
-          "")),
+          '"+%s:%s" % (ref, ref), act=True,\n'
+          '            timeout=NETWORK_TIMEOUT).must()\n',
+          '"+%s:%s" % (ref, ref), act=True,\n'
+          '            timeout=NETWORK_TIMEOUT)\n')),
     ("the hooks read the owner only from a local ticket branch",
      edit("daw/scripts/daw_lease.py",
           '    if branch:\n        return "refs/heads/" + branch\n    prefix = ',
@@ -5590,20 +5613,25 @@ MUTATIONS = [
           "        return (")),
     ("the owner of a write is read from HEAD instead of origin's branch",
      edit("daw/scripts/daw_lease.py",
-          "    tip = fetch_branch(root, branch) if branch and has_origin(root) else None\n",
-          "    tip = None\n")),
+          '    tip = fetch_branch(root, branch) if branch and has_origin(root) else ""\n',
+          '    tip = ""\n')),
     ("a write reads the owner off a stale ref when the fetch of origin's tip fails",
      edit("daw/scripts/daw_lease.py",
-          '        if _git(root, "cat-file", "-e", tip + "^{commit}")[0] != 0:\n            return False\n',
-          '        if False:\n            return False\n')),
+          '    tip = fetch_branch(root, branch) if branch and has_origin(root) else ""\n',
+          '    try:\n'
+          '        tip = fetch_branch(root, branch) if branch and has_origin(root) else ""\n'
+          '    except ask.CouldNotAsk:\n'
+          '        tip = "refs/remotes/%s/%s" % (REMOTE, branch)\n')),
     ("a refused resume leaves the ticket's branch checked out",
      edit("daw/scripts/transition.py",
-          "            _undo_resume_checkout(args)\n",
-          "            pass\n")),
+          '        if end.code == 2:                # refused, so nothing of it stays\n',
+          '        if False:                        # refused, so nothing of it stays\n')),
     ("a write names another session's id and passes",
      edit("daw/scripts/daw_lease.py",
-          '    if owner.get("session") != session:\n        _, beat = local_heartbeat(root, ticket)',
-          '    if False:\n        _, beat = local_heartbeat(root, ticket)')),
+          '    if owner.get("session") != session:\n'
+          '        beat, note',
+          '    if False:\n'
+          '        beat, note')),
     ("the hooks let transition.py name another session",
      edit("daw/scripts/validate-transition.py",
           '        named = _lease_args(command.split())[1].get("--session")\n',
@@ -5677,8 +5705,10 @@ MUTATIONS = [
           '    raw, why = _gh_api(["repos/%s/commits/%s" % (slug, sha)')),
     ("gh's no-such-commit reads as no verdict",
      edit("daw/scripts/forge.py",
-          '    if why == "absent" or (why and "HTTP 422" in why):\n        return NO_COMMIT',
-          '    if why == "absent" or (why and "HTTP 422" in why):\n        return NO_VERDICT')),
+          '    if why == "absent":\n'
+          '        return NO_COMMIT\n',
+          '    if why == "absent":\n'
+          '        return NO_VERDICT\n')),
     ("verify lets a legacy ticket pass where the config forbids it",
      edit("daw/scripts/daw_verify.py",
           '        run.add("V5-legacy", PASS if allowed is True else FAIL, daw_state.LEGACY_STATE,',
@@ -5726,28 +5756,44 @@ MUTATIONS = [
           "")),
     ("a forge question drops the env it was handed",
      edit("daw/scripts/forge.py",
-          "    with _using(env):\n        target = _target(root)\n        if target is None:\n"
-          "            return NO_VERDICT\n        provider, remote = target\n"
-          "        if provider == \"azure\":\n            return _az_list(",
-          "    with _using(None):\n        target = _target(root)\n        if target is None:\n"
-          "            return NO_VERDICT\n        provider, remote = target\n"
-          "        if provider == \"azure\":\n            return _az_list(")),
+          '    with _using(env):\n'
+          '        target = _target(root, why)\n'
+          '        if target is None:\n'
+          '            return NO_VERDICT\n'
+          '        provider, remote = target\n'
+          '        if provider == "azure":\n'
+          '            return _az_list(',
+          '    with _using(None):\n'
+          '        target = _target(root, why)\n'
+          '        if target is None:\n'
+          '            return NO_VERDICT\n'
+          '        provider, remote = target\n'
+          '        if provider == "azure":\n'
+          '            return _az_list(')),
     ("gh runs outside the worker's environment",
      edit("daw/scripts/forge.py",
-          "                              timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())",
-          "                              timeout=timeout, stdin=subprocess.DEVNULL)")),
+          'env=_ENV.get(), known=known)',
+          'env=_ENV.get() if argv[0] == "az" else None, known=known)')),
     ("the boot's gh runs outside the worker's environment",
      edit("daw/scripts/forge.py",
-          "                             stdin=subprocess.DEVNULL, env=_ENV.get())\n"
-          "    except FileNotFoundError:\n        return None, \"`gh` is not installed.\"",
-          "                             stdin=subprocess.DEVNULL)\n"
-          "    except FileNotFoundError:\n        return None, \"`gh` is not installed.\"")),
+          '    with _using(env):\n'
+          '        target = _target(root, why)\n'
+          '        if target is None:\n'
+          '            return None, why[0]\n'
+          '        provider, remote = target\n'
+          '        if provider == "azure":\n'
+          '            return _az_mine(',
+          '    with _using(None):\n'
+          '        target = _target(root, why)\n'
+          '        if target is None:\n'
+          '            return None, why[0]\n'
+          '        provider, remote = target\n'
+          '        if provider == "azure":\n'
+          '            return _az_mine(')),
     ("az runs outside the worker's environment",
      edit("daw/scripts/forge.py",
-          "                             timeout=timeout, stdin=subprocess.DEVNULL, env=_ENV.get())\n"
-          "    except FileNotFoundError:\n        return None, \"`az` is not installed.\"",
-          "                             timeout=timeout, stdin=subprocess.DEVNULL)\n"
-          "    except FileNotFoundError:\n        return None, \"`az` is not installed.\"")),
+          'env=_ENV.get(), known=known)',
+          'env=_ENV.get() if argv[0] == "gh" else None, known=known)')),
     ("redact leaves the credential in the text",
      edit("daw/scripts/daw_worker.py",
           "                text = text.replace(form, REDACTED % var)\n", "")),
@@ -5801,8 +5847,9 @@ MUTATIONS = [
           "    printf '%s\\n' \"$PYTEST_OUT\" | grep -E '^(FAILED|ERROR) ' | sed 's/^/      /'\n",
           "")),
     ("the boot's local `git remote` spends the forge's network budget again",
-     edit("daw/scripts/session-boot.py", "text=True, timeout=GIT_TIMEOUT)\n",
-          "text=True, timeout=timeout)\n")),
+     edit("daw/scripts/session-boot.py",
+          '    remote = ask.git(repo, "remote", timeout=GIT_TIMEOUT)\n',
+          '    remote = ask.git(repo, "remote", timeout=timeout)\n')),
     ("the fast layer's flake check exits green with a test that failed one run in N",
      edit("scripts/mutate.py", "'daw-flake-fast-<n>.log')}\")\n    return 1\n",
           "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
@@ -5821,9 +5868,12 @@ MUTATIONS = [
           '    return [n for n in names if "/" in n and ticket in n]\n')),
     ("daw list takes a heartbeat it cannot read as orphaned",
      edit("daw/scripts/daw_list.py",
-          "    if hb_sha is None:\n        row[\"unknown\"] = (",
-          "    if hb_sha is None:\n        row[\"orphaned\"] = True\n        return\n"
-          "        row[\"unknown\"] = (")),
+          '    except ask.CouldNotAsk as why:\n'
+          '        row["unknown"] = (',
+          '    except ask.CouldNotAsk as why:\n'
+          '        row["orphaned"] = True\n'
+          '        return\n'
+          '        row["unknown"] = (')),
     ("daw list drops a part whose repository is missing",
      edit("daw/scripts/daw_list.py",
           "            listed.append(_part(repos, ticket, rec, part))\n",
@@ -5945,8 +5995,8 @@ MUTATIONS = [
           "            if re.search(text, line):\n")),
     ("check_facts: a checkout below the top of its repository reads the whole repository",
      edit("daw/scripts/check_facts.py",
-          '        if os.path.realpath(top.stdout.decode("utf-8", "surrogateescape").strip()) != here:\n',
-          "        if False:\n")),
+          '        if os.path.realpath(top.decode("utf-8", "surrogateescape").strip()) != here:\n',
+          '        if False:\n')),
     ("check_facts: a crash exits 1, read as a refuted fact",
      edit("daw/scripts/check_facts.py",
           '        sys.stderr.write("check_facts: could not check (%s)\\n" % type(exc).__name__)\n        return 2\n',
@@ -6536,8 +6586,8 @@ MUTATIONS = [
           "        if notes is not None:\n            files[notes_path(ticket)] = notes\n", "")),
     ("the registry listing counts the notes as records",
      edit("daw/scripts/daw_tickets.py",
-          '    code, out, err = _git(root, "ls-tree", "--name-only", tip, FOLDER + "/")\n',
-          '    code, out, err = _git(root, "ls-tree", "-r", "--name-only", tip, FOLDER + "/")\n')),
+          'ask.git(root, "ls-tree", "--name-only", tip, FOLDER',
+          'ask.git(root, "ls-tree", "-r", "--name-only", tip, FOLDER')),
     ("daw explore writes a proposal inside a ticket",
      edit("daw/scripts/daw_explore.py",
           "    inside = active_ticket(root)\n    if inside:\n        raise Refused(",
@@ -6780,10 +6830,13 @@ MUTATIONS = [
      edit("daw/scripts/daw_blocks.py", "        self.kept.discard(n)\n", "        self.kept.add(n)\n")),
     ("#118 conflict: the merge that failed is left in the ticket's checkout",
      edit("daw/scripts/daw_blocks.py",
-          '            clash = self._clash(ready["commit"])\n            self._undo(before)\n',
-          '            clash = self._clash(ready["commit"])\n')),
+          '        if not merged.yes:\n'
+          '            self._undo(before)\n',
+          '        if not merged.yes:\n')),
     ("#118 conflict: what the last attempt did is lost with its worktree",
-     edit("daw/scripts/daw_blocks.py", "                self._hand_on(n, base[1])\n", "")),
+     edit("daw/scripts/daw_blocks.py",
+          '                    self._hand_on(n, base.line)\n',
+          '                    pass\n')),
     ("#118 counters: a failed attempt is no round of its block",
      edit("daw/scripts/daw_blocks.py",
           "        if daw_park.record_round(self.wt, self.ticket, n, line, digest=digest):\n",
@@ -6861,12 +6914,18 @@ MUTATIONS = [
      edit("daw/scripts/daw_change.py", "                    out[i:j + 1] = [True] * (j + 1 - i)\n", "")),
     ("#207: a commit git cannot read is a capability with no description",
      edit("daw/scripts/daw_specs.py",
-          "    if code != 0:\n        raise SpecsUnknown(\"git cannot read the commit",
-          "    if code != 0:\n        return None\n        raise SpecsUnknown(\"git cannot read the commit")),
+          '    _commit_at(root, base, "read the commit %s, where the descriptions are read" % base)\n',
+          '    try:\n'
+          '        _commit_at(root, base, "read the commit %s, where the descriptions are read" % base)\n'
+          '    except SpecsUnknown:\n'
+          '        return None\n')),
     ("#207: a blob git lost is a capability with no description",
      edit("daw/scripts/daw_specs.py",
-          "    code, out, why = _git(root, \"cat-file\", \"blob\", sha)\n    if code != 0:\n",
-          "    code, out, why = _git(root, \"cat-file\", \"blob\", sha)\n    if code != 0:\n        return None\n")),
+          '    return _git(root, "read %s at %s" % (rel, base), "cat-file", "blob", sha).out\n',
+          '    try:\n'
+          '        return _git(root, "read %s at %s" % (rel, base), "cat-file", "blob", sha).out\n'
+          '    except SpecsUnknown:\n'
+          '        return None\n')),
     ("#207: the step writes over a description somebody edited",
      edit("daw/scripts/daw_specs.py", "        if text not in (before[cap], after[cap]):\n",
           "        if False:\n")),
@@ -6875,8 +6934,10 @@ MUTATIONS = [
           "        if False:\n")),
     ("#207: the step runs where git ignores openspec/",
      edit("daw/scripts/daw_specs.py",
-          "    if code == 0:\n        raise SpecsRefused(\"git ignores",
-          "    if False:\n        raise SpecsRefused(\"git ignores")),
+          '    if got.yes:\n'
+          '        raise SpecsRefused("git ignores',
+          '    if False:\n'
+          '        raise SpecsRefused("git ignores')),
     ("#207: a run after a cut one is undone to the half-done tree",
      edit("daw/scripts/daw_specs.py",
           "    resumed = done or place != change or os.path.lexists(_receipt_path(root, ticket))\n",
@@ -6965,7 +7026,8 @@ MUTATIONS = [
           "            reason = None\n")),
     ("#207: the commit gate does not see a new file of openspec/",
      edit("daw/scripts/validate-transition.py",
-          "\"--untracked-files=all\", \"--\", \"openspec\")", "\"--untracked-files=no\", \"--\", \"openspec\")")),
+          '"--untracked-files=all", "--", "openspec"',
+          '"--untracked-files=no", "--", "openspec"')),
     ("#207: the commit gate asks for openspec/ of a ticket classified before",
      edit("daw/scripts/validate-transition.py",
           "    if state.get(\"specs\") != \"daw\":\n        return None\n", "")),
@@ -7002,8 +7064,9 @@ MUTATIONS = [
      edit("daw/scripts/transition.py", "        return daw_specs.approval_line(root, ticket, new_state)\n",
           "        return None\n")),
     ("#208: a commit git cannot read is recorded as what was approved",
-     edit("daw/scripts/daw_specs.py", "    if code != 0:\n        raise SpecsUnknown(\"git cannot read HEAD",
-          "    if False:\n        raise SpecsUnknown(\"git cannot read HEAD")),
+     edit("daw/scripts/daw_specs.py",
+          '    commit = _commit_at(root, "HEAD", "read HEAD, the commit the change is approved against")\n',
+          '    commit = "HEAD"\n')),
     ("#208: an approval that leaves a requirement out is taken",
      edit("daw/scripts/daw_specs.py", "        if not (isinstance(held, dict)\n",
           "        if False and not (isinstance(held, dict)\n")),
@@ -7038,8 +7101,9 @@ MUTATIONS = [
      edit("daw/scripts/daw_specs.py", "    if len(heads) > 1:\n",
           "    if False:\n")),
     ("#208: a merge older than what the branch took is taken",
-     edit("daw/scripts/daw_specs.py", "    if code == 1:\n        raise SpecsRefused(\"the open merge brings",
-          "    if False:\n        raise SpecsRefused(\"the open merge brings")),
+     edit("daw/scripts/daw_specs.py",
+          '    if not _git(root, "compare the open merge with',
+          '    if False and not _git(root, "compare the open merge with')),
     ("#208: daw specs apply writes over an edit nobody committed",
      edit("daw/scripts/daw_specs.py", "not staged if merging else text != _at_commit(root, \"HEAD\", rel)):\n",
           "not staged if merging else False):\n")),
@@ -7068,8 +7132,9 @@ MUTATIONS = [
      edit("daw/scripts/daw_specs.py", "        left = undo()\n        if isinstance(exc, (OSError, SpecsUnknown)):\n            raise SpecsUnknown(\"%s%s\" % (exc, \"; and DAW \" + left if left else \"\"))\n        raise\n    done[\"written\"] = paths\n",
           "        left = None\n        if isinstance(exc, (OSError, SpecsUnknown)):\n            raise SpecsUnknown(\"%s%s\" % (exc, \"; and DAW \" + left if left else \"\"))\n        raise\n    done[\"written\"] = paths\n")),
     ("#208: going back drops what the default branch brought",
-     edit("daw/scripts/daw_specs.py", "    base = daw_coverage.merge_base(root)[0] or body[\"base\"]\n",
-          "    base = body[\"base\"]\n")),
+     edit("daw/scripts/daw_specs.py",
+          '    base = _merge_base(root)[0] or body["base"]\n',
+          '    base = body["base"]\n')),
     ("#208: a refused daw specs apply exits 0",
      edit("daw/scripts/daw.py", "        print(\"daw specs apply: nothing was written: %s\" % daw_specs.shown(str(why)),\n              file=sys.stderr)\n        return 2\n",
           "        print(\"daw specs apply: nothing was written: %s\" % daw_specs.shown(str(why)),\n              file=sys.stderr)\n        return 0\n")),
@@ -7762,20 +7827,20 @@ MUTATIONS = [
           'return list(self.records[by]["parts"])')),
     ("#154 merged: an unsplit ticket's repository is never found on the forge",
      edit("daw/scripts/daw_blockers.py",
-          "        slug = forge.slug_of(clone)\n",
-          "        slug = None\n")),
+          '        slug = forge.slug_of(clone, why)\n',
+          '        slug = None\n')),
     ("#154 registry: one that cannot be fetched holds no links",
      edit("daw/scripts/daw_blockers.py",
-          "        except (daw_tickets.Failed, daw_tickets.Invalid) as why:\n"
-          "            return _verdict(ticket, notes=[_said(\n"
-          '                UNKNOWN, "the ticket registry',
-          "        except (daw_tickets.Failed, daw_tickets.Invalid) as why:\n"
-          "            return _verdict(ticket, notes=[_said(\n"
-          '                CLEAR, "the ticket registry')),
+          '        except (daw_tickets.Failed, daw_tickets.Invalid, ask.CouldNotAsk) as why:\n'
+          '            return _verdict(ticket, notes=[_said(\n'
+          '                UNKNOWN,',
+          '        except (daw_tickets.Failed, daw_tickets.Invalid, ask.CouldNotAsk) as why:\n'
+          '            return _verdict(ticket, notes=[_said(\n'
+          '                CLEAR,')),
     ("#154 registry: a repository with no origin that fetched one before has none",
      edit("daw/scripts/daw_blockers.py",
-          '                or daw_lease._git(self.root, "rev-parse", "--verify", "--quiet", ref)[0] == 0)\n',
-          "                )\n")),
+          '                or ask.commit(self.root, ref) is not None)\n',
+          '                )\n')),
     ("#154 record: another write of the record loses its links",
      edit("daw/scripts/daw_tickets.py",
           '    if rec.get("blocked-by"):\n',
@@ -8015,9 +8080,8 @@ MUTATIONS = [
           '    if (_kind != "legacy"\n')),
     ("#154 move: a refused resume leaves the checkout on the ticket's branch",
      edit("daw/scripts/transition.py",
-          'new_state.get("ticket") or old_state.get("ticket"))):\n'
-          "        _undo_resume_checkout(args)\n",
-          'new_state.get("ticket") or old_state.get("ticket"))):\n')),
+          '        _RESUMED.append((root, left))\n',
+          '        _RESUMED.append((root, None))\n')),
     # ── #233: a fault is judged by what is known to catch it ─────────────────
     #
     # tests/test_fault_catchers.py, test_fault_select.py, test_shard_plan.py,
@@ -8279,7 +8343,8 @@ MUTATIONS = [
           '    lines.append(\'developer_instructions = "\')\n')),
     ("the QUICK-FIX budget counts the documents its own phases commit",
      edit("daw/scripts/validate-transition.py",
-          '                "--", ".", ":(exclude)docs/daw/")\n', '                "--", ".")\n')),
+          '"--", ".", ":(exclude)docs/daw/", timeout=10).out\n',
+          '"--", ".", timeout=10).out\n')),
     ("the last unit of the suite is pinned to more checks than it runs",
      edit_re("scripts/totals.d/base.txt", r"^checks ran-in-full \d+$", "checks ran-in-full 9",
              "the ran-in-full unit's pin in totals.d/base.txt")),
@@ -8383,6 +8448,155 @@ MUTATIONS = [
      edit("tests/fixtures/fake_tool.py",
           '            sys.exit("block %s was held for %s seconds and no test let it go" % (block, held))\n',
           "            break\n")),
+    # #236: how a script asks git and the forges, and what it does when it could
+    # not. One fault for each rule: what ask.py takes for an answer, that a guard
+    # refuses, that a notice does not, the two reports of the issue and the check
+    # that nothing else starts them, killed by the tests RULES_236 names.
+    ("#236 ask: a value of a question nobody could ask reads as empty",
+     edit("daw/scripts/ask.py",
+          '        if self.failure is not None:\n'
+          '            raise self.failure\n'
+          '        return value\n',
+          '        if self.failure is not None:\n'
+          '            return value or ""\n'
+          '        return value\n')),
+    ("#236 ask: a complaint beside an exit the caller named is still a no",
+     edit("daw/scripts/ask.py",
+          '        return opts["act"] or said is None\n',
+          '        return True\n')),
+    ("#236 ask: a sentence that only quotes a known no is one",
+     edit("daw/scripts/ask.py",
+          '    return any(known.match(said) for known in opts["known"])\n',
+          '    return any(known.search(_text(err)) for known in opts["known"])\n')),
+    ("#236 ask: what the program started outlives the limit",
+     edit("daw/scripts/ask.py",
+          '            os.killpg(proc.pid, signal.SIGKILL)\n',
+          '            proc.kill()\n')),
+    ("#236 ask: git may stop to ask a person",
+     edit("daw/scripts/ask.py",
+          '               GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")\n',
+          '               GH_PROMPT_DISABLED="1")\n')),
+    ("#236 ask: a reason carries the credentials of a URL",
+     edit("daw/scripts/ask.py",
+          '    text = _USER_OF_URL.sub(r"\\1", daw_worker.scrub(str(text)))\n',
+          '    text = daw_worker.scrub(str(text))\n')),
+    ("#236 ask: a command goes on past a question nobody caught",
+     edit("daw/scripts/ask.py",
+          '        print("%s: %s." % (name, why), file=sys.stderr)\n'
+          '        return 2\n',
+          '        print("%s: %s." % (name, why), file=sys.stderr)\n'
+          '        return 0\n')),
+    ("#236 answers: a folder that is not a repository is a failure",
+     edit("daw/scripts/ask.py",
+          '        return not _holds_a_repository(where)\n',
+          '        return False\n')),
+    ("#236 answers: a broken repository is one that is not there",
+     edit("daw/scripts/ask.py",
+          '        return not _holds_a_repository(where)\n',
+          '        return True\n')),
+    ("#236 answers: a detached HEAD cannot be asked about",
+     edit("daw/scripts/ask.py",
+          '"symbolic-ref", "--quiet", "--short", "HEAD", no=(1,), timeout=10)',
+          '"symbolic-ref", "--quiet", "--short", "HEAD", timeout=10)')),
+    ("#236 answers: a commit git cannot read has no such file",
+     edit("daw/scripts/ask.py",
+          '    if commit(root, rev, timeout) is not None:\n',
+          '    if False:\n')),
+    ("#236 guards: the hook lets through what it could not look at",
+     edit("daw/scripts/hook-gate.py",
+          '    deny(dialect, "DAW refused this, because it could not look: %s." % why)\n',
+          '    allow(dialect)\n')),
+    ("#236 guards: after a command, a question that failed is no finding",
+     edit("daw/scripts/hook-gate.py",
+          '        (report_post if dialect in POST_CANNOT_BLOCK else deny)(dialect, reason)\n',
+          '        allow(dialect)\n')),
+    ("#236 guards: a gate whose evidence could not be asked for is claimed",
+     edit("daw/scripts/validate-transition.py",
+          '                reason = "the %s gate is not claimed, because %s." % (gate, why)\n',
+          '                reason = None\n')),
+    ("#236 guards: the pr gate passes when its forge could not be asked",
+     edit("daw/scripts/validate-transition.py",
+          '    if known:\n'
+          '        return ("the pr gate asks',
+          '    if False:\n'
+          '        return ("the pr gate asks')),
+    ("#236 guards: the pr gate says nothing where no forge can be asked",
+     edit("daw/scripts/validate-transition.py",
+          '    ask.notice("the pr gate rests on the record alone',
+          '    (lambda *_: None)("the pr gate rests on the record alone')),
+    ("#236 guards: a receipt whose number the forge has nothing under locks the ticket",
+     edit("daw/scripts/forge.py",
+          'root, TIMEOUT, (ask.GH_NO_PR,))\n',
+          'root, TIMEOUT)\n')),
+    ("#236 guards: a hook waits for git longer than its tool waits for the hook",
+     edit("daw/scripts/hook-gate.py",
+          '    if ask.toplevel(repo or ".", timeout=10) is None:\n',
+          '    if ask.toplevel(repo or ".") is None:\n')),
+    ("#236 guards: a run commits what it could not search for credentials",
+     edit("daw/scripts/daw_run.py",
+          '    except ask.CouldNotAsk as why:\n'
+          '        raise Refused("which files the run changed',
+          '    except ask.CouldNotAsk as why:\n'
+          '        return []\n'
+          '        raise Refused("which files the run changed')),
+    ("#236 guards: a clone nobody could look at is written",
+     edit("daw/scripts/family_catalog.py",
+          '                  % (r["name"], why))\n'
+          '            continue\n',
+          '                  % (r["name"], why))\n'
+          '            head, default, mid_ticket = "", "", False\n')),
+    ("#236 guards: a broken git stops a repository with no ticket",
+     edit("daw/scripts/daw_state.py",
+          '    if names and branch is None:\n',
+          '    if branch is None:\n')),
+    ("#236 notices: a hook that only records refuses",
+     edit("daw/scripts/hook-gate.py",
+          'NEVER_REFUSES = ("subagent", "turn", "stop")\n',
+          'NEVER_REFUSES = ()\n')),
+    ("#236 notices: one that could not look says nothing",
+     edit("daw/scripts/ask.py",
+          '        print(said, file=sys.stderr)\n',
+          '        pass\n')),
+    ("#236 index: a row nobody could read is of the initiative's own ticket",
+     edit("daw/scripts/family_index_pr.py",
+          '    if not got.asked:\n'
+          '        return None, unread % got.failure\n',
+          '    if not got.asked:\n'
+          '        return ticket, None\n')),
+    ("#236 family: a clone whose fetch failed is a plain one",
+     edit("daw/scripts/family_impact.py",
+          '        return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest\n',
+          '        return sha, files, "clone at %s" % dest\n')),
+    ("#236 family: the ticket's repository is fetched whatever git said",
+     edit("daw/scripts/family_impact.py",
+          '        if stale:\n'
+          '            return NOT_CURRENT % stale\n',
+          "")),
+    ("#236 blockers: a part git cannot read hides another that is open",
+     edit("daw/scripts/daw_blockers.py",
+          '        except ask.CouldNotAsk as could_not:  # of this part alone: the others still count\n',
+          '        except ZeroDivisionError as could_not:\n')),
+    ("#236 family: a record nobody could read is not said",
+     edit("daw/scripts/family_next.py",
+          '    if note:\n'
+          '        # The index answers below, and a record nobody could read may say more.\n',
+          '    if False:\n')),
+    ("#236 check: a script may start git by itself",
+     edit("tests/test_ask_rule.py",
+          '            if program is not None and program not in USE:\n',
+          '            if program is not None:\n')),
+    ("#236 check: a program that cannot be read passes",
+     edit("tests/test_ask_rule.py",
+          '            if program is not None and program not in USE:\n',
+          '            if program not in USE:\n')),
+    ("#236 check: an exception whose call is gone passes",
+     edit("tests/test_ask_rule.py",
+          '"EXCEPTIONS" % e[:2] for e in exceptions if e[:2] not in needed]\n',
+          '"EXCEPTIONS" % e[:2] for e in exceptions if False]\n')),
+    ("#236 check: a function that asks and says nothing of itself passes",
+     edit("tests/test_ask_rule.py",
+          '            if (name, function) not in asks:\n',
+          '            if False:\n')),
     # #243: `live.alive` looks twice, and a process may be reaped in between.
     ("a process reaped between the two looks is alive",
      edit("tests/live.py",

@@ -35,6 +35,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 import check_facts  # noqa: E402 — the one checker (#150)
 import daw_receipt  # noqa: E402
@@ -79,18 +80,10 @@ def run_at(spec_path, root, commit):
         head, entries = real(checkout)
         if head is None:
             return head, entries
-        tree = check_facts.git(checkout, ["ls-tree", "-r", "-z", "--full-tree", commit])
-        if tree.returncode != 0:
-            return None, "git ls-tree could not list %s" % commit[:12]
-        entries = {}
-        for item in tree.stdout.split(b"\x00"):
-            if not item:
-                continue
-            meta, _, name = item.partition(b"\t")
-            mode, _, rest = meta.partition(b" ")
-            _, _, oid = rest.partition(b" ")
-            entries[name.decode("utf-8", "surrogateescape")] = (mode.decode(), oid.decode())
-        return commit, entries
+        try:
+            return commit, check_facts.read_tree(checkout, commit)
+        except check_facts.CouldNotRead as why:
+            return None, "git could not list %s: %s" % (commit[:12], why)
 
     check_facts.read_head = read_commit
     try:
@@ -162,7 +155,10 @@ def stale_facts(root, ticket):
     listed = [s for s in data.get("stale") or [] if isinstance(s, dict) and s.get("id")]
     if data.get("none") or not data["facts"]:
         return listed            # a Spec that states no fact has none to go stale
-    base, why = merge_base(root)
+    try:
+        base, why = merge_base(root)
+    except ask.CouldNotAsk as could_not:
+        raise CannotCheck("the facts could not be checked again: %s" % could_not)
     if base is None:
         raise CannotCheck("the facts could not be checked again: %s" % why)
     if base == data.get("base"):
@@ -176,7 +172,11 @@ def stale_facts(root, ticket):
     if form or report.commit is None:
         raise CannotCheck("the facts could not be checked again: check_facts cannot read %s "
                           "at the merge base %s (%s)" % (spec, base[:12], "; ".join(
-                              e["code"] for e in (form or report.errors)) or "no commit"))
+                              # Of its own errors, only what git said: the
+                              # others may quote a text the Spec searches for.
+                              "%s, %s" % (e["code"], e["message"].rstrip("."))
+                              if e["code"] == "E-PATH" and e["id"] is None else e["code"]
+                              for e in (form or report.errors)) or "no commit"))
     # Every fact held at approval (F-SPEC-21 refuses a receipt otherwise), so
     # every one of the sealed Spec's facts that does not hold at the new base
     # is stale: read from a new run, never from the record's own states.

@@ -1128,6 +1128,94 @@ def test_234_c8_every_rule_has_a_mutation_and_the_test_that_kills_it():
         assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
 
 
+# ── #236 C7: every rule of asking has a fault, and names the test that kills it ──
+#
+# The faults of scripts/mutate.py that start with `#236 `: what ask.py takes for
+# an answer and for a failure, what each kind of step does when it could not
+# ask, the two reports of the issue, and the check that nothing else starts git
+# or a forge's CLI.
+RULES_236 = {
+    "ask: a value of a question nobody could ask reads as empty":
+        "test_c1_one_that_fails_is_could_not_ask_with_what_it_said",
+    "ask: a complaint beside an exit the caller named is still a no":
+        "test_c1_a_no_with_a_complaint_is_a_failure_unless_it_is_an_act",
+    "ask: a sentence that only quotes a known no is one":
+        "test_c1_a_text_that_only_quotes_a_known_no_is_a_failure",
+    "ask: what the program started outlives the limit":
+        "test_c1_one_that_does_not_finish_is_ended_with_all_it_started",
+    "ask: git may stop to ask a person":
+        "test_c1_nothing_asked_can_prompt",
+    "ask: a reason carries the credentials of a URL":
+        "test_c1_the_reason_is_one_short_line_with_no_credential",
+    "ask: a command goes on past a question nobody caught":
+        "test_c1_a_command_ends_with_2_and_one_line",
+    "answers: a folder that is not a repository is a failure":
+        "test_c2_a_folder_that_is_not_a_repository_is_an_answer",
+    "answers: a broken repository is one that is not there":
+        "test_c2_a_broken_repository_is_not_one_that_is_not_there",
+    "answers: a detached HEAD cannot be asked about":
+        "test_c2_no_remote_a_detached_head_and_no_file_are_answers",
+    "answers: a commit git cannot read has no such file":
+        "test_c2_a_commit_git_cannot_read_is_not_a_file_that_is_not_there",
+    "guards: the hook lets through what it could not look at":
+        "test_c3_each_question_that_fails_refuses_the_step",
+    "guards: after a command, a question that failed is no finding":
+        "test_after_a_command_it_says_it_could_not_look_never_that_the_state_is_corrupt",
+    "guards: a gate whose evidence could not be asked for is claimed":
+        "test_c3_each_question_that_fails_refuses_the_step",
+    "guards: the pr gate passes when its forge could not be asked":
+        "test_c4_a_failing_list_is_no_verdict",
+    "guards: the pr gate says nothing where no forge can be asked":
+        "test_236_on_a_host_no_forge_answers_for_the_gate_passes_and_says_so",
+    "guards: a receipt whose number the forge has nothing under locks the ticket":
+        "test_236_a_receipt_whose_number_the_forge_has_nothing_under_asks_by_the_branch",
+    "guards: a hook waits for git longer than its tool waits for the hook":
+        "test_a_hooks_own_guards_wait_no_longer_than_ten_seconds_for_git",
+    "guards: a run commits what it could not search for credentials":
+        "test_c3_each_question_that_fails_refuses_the_step",
+    "guards: a clone nobody could look at is written":
+        "test_c3_each_question_that_fails_refuses_the_step",
+    "guards: a broken git stops a repository with no ticket":
+        "test_a_repository_that_does_not_use_daw_is_not_stopped_by_a_broken_git",
+    "notices: a hook that only records refuses":
+        "test_a_hook_that_only_records_goes_on_and_says_it_on_stderr",
+    "notices: one that could not look says nothing":
+        "test_c1_a_notice_is_said_once_per_reason",
+    "index: a row nobody could read is of the initiative's own ticket":
+        "test_c4_an_index_that_cannot_be_read_stops_and_asks_nothing_else",
+    "family: a clone whose fetch failed is a plain one":
+        "test_c5_a_sibling_whose_fetch_failed_is_an_old_copy_and_says_why",
+    "family: the ticket's repository is fetched whatever git said":
+        "test_c5_the_tickets_repository_whose_fetch_failed_is_not_fetched_nor_merged",
+    "blockers: a part git cannot read hides another that is open":
+        "test_236_a_part_git_cannot_read_hides_no_other_part_that_is_open",
+    "family: a record nobody could read is not said":
+        "test_236_a_record_that_could_not_be_read_is_said_before_the_index_answers",
+    "check: a script may start git by itself":
+        "test_c6_each_way_to_start_one_is_refused_naming_file_line_and_what_to_use",
+    "check: a program that cannot be read passes":
+        "test_c6_each_way_to_start_one_is_refused_naming_file_line_and_what_to_use",
+    "check: an exception whose call is gone passes":
+        "test_c6_an_exception_covers_its_function_and_one_nobody_needs_is_refused",
+    "check: a function that asks and says nothing of itself passes":
+        "test_c6_a_function_that_asks_and_is_not_listed_is_refused",
+}
+
+
+def test_c7_every_rule_of_asking_has_a_mutation_and_the_test_that_kills_it():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    mine = {name[len("#236 "):] for name in listed if name.startswith("#236 ")}
+    assert mine == set(RULES_236), "only in one of the two lists: %s" % (mine ^ set(RULES_236))
+    source = "".join(_source(f) for f in (
+        "test_ask.py", "test_ask_answers.py", "test_ask_guards.py", "test_ask_rule.py",
+        "test_forge.py", "test_family_index_pr.py", "test_family_impact.py",
+        "test_family_next.py", "test_ticket_blockers.py"))
+    for name, test in RULES_236.items():
+        assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
+
+
 # #233: a fault is judged by the check known to catch it. Each rule, by the
 # criterion it belongs to, with its faults in scripts/mutate.py. What catches
 # each is its line in scripts/catchers.d/, which `mutate.py` runs to say so.

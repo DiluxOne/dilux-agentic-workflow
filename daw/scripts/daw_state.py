@@ -16,12 +16,12 @@ Standard library only, like every script the hooks run.
 import json
 import os
 import re
-import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
 import daw_branch  # noqa: E402  (the one answer to "does this branch name this ticket")
 
 # The legacy state file: open tickets started before #102 keep it (docs/LEGACY-STATE.md).
@@ -329,13 +329,11 @@ _BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$")
 
 
 def current_branch(root):
-    try:
-        out = subprocess.run(["git", "-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"],
-                             capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode == 0 and out.stdout.strip():
-        return out.stdout.strip()
+    """The branch checked out here, or None on a detached HEAD and outside a
+    repository. Raises `ask.CouldNotAsk` when git cannot say."""
+    branch = ask.branch(root)
+    if branch:
+        return branch
     named = os.environ.get(DETACHED_BRANCH_ENV) or ""
     return named if _BRANCH_NAME.match(named) and ".." not in named else None
 
@@ -366,20 +364,27 @@ def branch_ticket(root, branch=None):
     The ID is matched whole (`daw_branch.ticket_names_branch`, #120): a branch
     `feat/FEAT-0071-x` does not name FEAT-007. When two folders match, the
     longest ID wins, so `FEAT-007a` is not read as `FEAT-007`.
+
+    git is asked for the branch only when a folder is there to match it with: in
+    a repository with no ticket, one that cannot answer stops nothing.
     """
-    branch = branch if branch is not None else current_branch(root)
-    if not branch or "/" not in branch:
-        return None
     base = os.path.join(root, *TICKETS.split("/"))
     try:
         names = sorted(os.listdir(base), key=len, reverse=True)
     except OSError:
         return None
-    for name in names:
-        if (ticket_id_ok(name) and daw_branch.ticket_names_branch(name, branch)
-                and os.path.isfile(ticket_path(root, name))):
-            return name
-    return None
+    names = [n for n in names if ticket_id_ok(n) and os.path.isfile(ticket_path(root, n))]
+    return _named(names, root, branch)
+
+
+def _named(names, root, branch):
+    """The first of `names` the branch names (the current one when None is
+    given), or None: git is asked only when there is a name to match."""
+    if names and branch is None:
+        branch = current_branch(root)
+    if not names or not branch or "/" not in branch:
+        return None
+    return next((n for n in names if daw_branch.ticket_names_branch(n, branch)), None)
 
 
 def journal_tickets(root):
@@ -408,15 +413,10 @@ def erased_ticket(root, branch=None):
     It resolves to its own (missing) path so the erase check runs on it, as
     the Spec's threat model says, instead of reading as a fresh IDLE.
     """
-    branch = branch if branch is not None else current_branch(root)
-    if not branch or "/" not in branch:
-        return None
-    for name in sorted(journal_tickets(root), key=len, reverse=True):
-        if (daw_branch.ticket_names_branch(name, branch)
-                and not os.path.isfile(ticket_path(root, name))
-                and not closed_in_journal(root, name)):
-            return name
-    return None
+    names = sorted((n for n in journal_tickets(root)
+                    if not os.path.isfile(ticket_path(root, n))
+                    and not closed_in_journal(root, n)), key=len, reverse=True)
+    return _named(names, root, branch)
 
 
 def closed_in_journal(root, ticket):

@@ -90,10 +90,10 @@ import datetime
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import forge                                                  # noqa: E402
 
 BEGIN = "<!-- BEGIN DAW CATALOG -->"
@@ -134,24 +134,19 @@ def _now_iso():
         "%Y-%m-%dT%H:%M:%SZ")
 
 
-def _gh(*args, timeout=30):
-    """gh, or None when it could not answer — never an exception to the caller."""
-    try:
-        out = subprocess.run(["gh", *args], capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
-    except Exception:
-        return None
-    return out.stdout if out.returncode == 0 else None
+UNFETCHED = "gh could not fetch AGENTS.md: "
 
 
 def fetch_remote(slug):
     """(text, sha) of a repo's AGENTS.md at its default branch, or (None, why)."""
-    raw = _gh("api", f"repos/{slug}/contents/AGENTS.md",
-              "--jq", "{sha: .sha, content: .content}")
-    if raw is None:
-        return None, "gh could not fetch AGENTS.md"
+    got = ask.gh(None, "api", f"repos/{slug}/contents/AGENTS.md",
+                 "--jq", "{sha: .sha, content: .content}", known=(ask.HTTP_404,), timeout=30)
+    if not got.asked:
+        return None, UNFETCHED + got.why.replace("|", "/")      # it may land in a table's cell
+    if not got.yes:
+        return None, "it is not at the forge, or has no AGENTS.md"
     try:
-        data = json.loads(raw)
+        data = json.loads(got.out)
         import base64
         return base64.b64decode(data["content"]).decode("utf-8"), data["sha"]
     except Exception:
@@ -179,10 +174,13 @@ def candidate_repos(owner, explicit, prior_names):
     if listed is None:
         # The paginated listing failed; the flat call is better than nothing,
         # but its 200-repo page is a known cap — say so where it happens.
-        raw = _gh("repo", "list", owner, "--limit", "200", "--json", "name",
-                  "--jq", ".[].name")
-        if raw:
-            page = [n.strip() for n in raw.splitlines() if n.strip()]
+        flat = ask.gh(None, "repo", "list", owner, "--limit", "200", "--json", "name",
+                      "--jq", ".[].name", timeout=30)
+        if not flat.asked:
+            print("  ⚠ only the repositories this catalog already names are looked at: %s; "
+                  "%s" % (err, flat.failure), file=sys.stderr)
+        else:
+            page = [n.strip() for n in flat.out.splitlines() if n.strip()]
             names.update(page)
             if len(page) >= 200:
                 print("  ⚠ la lista plana de %s tocó su tope de 200 — puede "
@@ -315,32 +313,13 @@ def write_members(root, local, ws_slug, push=False):
         # mode was written: the sync committed onto a child pipeline's branch
         # while it was running. Skip and say so; the sync lands on the next
         # run, once that repo is back on its default branch.
-        head = subprocess.run(["git", "-C", clone, "branch", "--show-current"],
-                              capture_output=True, text=True).stdout.strip()
-        default = subprocess.run(
-            ["git", "-C", clone, "symbolic-ref", "--quiet", "--short",
-             "refs/remotes/origin/HEAD"], capture_output=True, text=True
-        ).stdout.strip().split("/")[-1]
-        if not default:
-            # No origin to ask. `main` as a guess skipped every clone whose
-            # git initialises `master` — measured in CI, where the runner's
-            # git does exactly that and the sync silently stamped nobody. A
-            # repo with ONE branch is standing on its default by definition;
-            # only with several is there a work branch to protect.
-            branches = [b.strip() for b in subprocess.run(
-                ["git", "-C", clone, "branch", "--format=%(refname:short)"],
-                capture_output=True, text=True).stdout.splitlines() if b.strip()]
-            default = (head if len(branches) <= 1
-                       else "main" if "main" in branches
-                       else "master" if "master" in branches else head)
-        mid_ticket = False
         try:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            import daw_state
-            st = json.load(open(daw_state.state_path(clone), encoding="utf-8"))
-            mid_ticket = (st or {}).get("phase", "IDLE") != "IDLE"
-        except (OSError, ValueError):
-            pass
+            head, default = _standing(clone)
+            mid_ticket = _mid_ticket(clone)
+        except ask.CouldNotAsk as why:
+            print("  ⚠ %s: left as it was, because whether somebody works there is not known: %s."
+                  % (r["name"], why))
+            continue
         if head not in ("", default) or mid_ticket:
             print("  ⏸ %s: mid-ticket (rama %s%s) — salteado; sincroniza cuando "
                   "vuelva a %s" % (r["name"], head or "?",
@@ -361,27 +340,72 @@ def write_members(root, local, ws_slug, push=False):
             new_text = text.rstrip(chr(10)) + 2 * chr(10) + section
         if new_text == text:
             continue
+        before = _bytes(agents)
         with open(agents, "w", encoding="utf-8") as fh:
             fh.write(new_text)
-        subprocess.run(["git", "-C", clone, "add", "AGENTS.md"], capture_output=True)
-        c = subprocess.run(["git", "-C", clone, "commit", "-m",
-                            "docs: sección Repo family sincronizada desde %s" % ws_name],
-                           capture_output=True, text=True)
-        if c.returncode == 0:
+        done = ask.git(clone, "add", "AGENTS.md", act=True)
+        if done.asked:
+            done = ask.git(clone, "commit", "-m",
+                           "docs: sección Repo family sincronizada desde %s" % ws_name, act=True,
+                           timeout=120)
+        if done.asked:
             changed += 1
             if push:
-                pu = subprocess.run(["git", "-C", clone, "push"], capture_output=True,
-                                    text=True, timeout=60)
+                pu = ask.git(clone, "push", act=True)
                 print("  ✓ %s: sección escrita, commiteada%s" % (
-                    r["name"], " y pusheada" if pu.returncode == 0
-                    else " — PUSH FALLÓ, corré: git -C %s push" % clone))
+                    r["name"], " y pusheada" if pu.asked
+                    else " — PUSH FALLÓ (%s), corré: git -C %s push" % (pu.why, clone)))
             else:
                 print("  ✓ %s: sección escrita y commiteada — push pendiente: "
                       "git -C %s push" % (r["name"], clone))
         else:
-            print("  ⚠ %s: no se pudo commitear (%s)" % (r["name"], c.stderr.strip()[:80]))
+            # Not committed: the file and the index go back to what they were.
+            if before is None:
+                os.unlink(agents)
+            else:
+                with open(agents, "wb") as fh:
+                    fh.write(before)
+            back = ask.git(clone, "reset", "--quiet", "--", "AGENTS.md", act=True)
+            print("  ⚠ %s: no se pudo commitear (%s)%s"
+                  % (r["name"], str(done.failure).rstrip("."), "" if back.asked else
+                     "; AGENTS.md quedó en su índice (%s)" % back.why))
     print("family_catalog: %d miembro(s) sincronizados desde el mapa de familia." % changed)
     return changed
+
+
+def _bytes(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _standing(clone):
+    """(the branch checked out, or "", and the clone's default one)."""
+    head = ask.branch(clone) or ""
+    default = ask.default_branch(clone)
+    if default:
+        return head, default
+    # No origin to ask. `main` as a guess skipped every clone whose
+    # git initialises `master` — measured in CI, where the runner's
+    # git does exactly that and the sync silently stamped nobody. A
+    # repo with ONE branch is standing on its default by definition;
+    # only with several is there a work branch to protect.
+    branches = [b.strip() for b in ask.git(
+        clone, "branch", "--format=%(refname:short)").out.splitlines() if b.strip()]
+    return head, (head if len(branches) <= 1 else "main" if "main" in branches
+                  else "master" if "master" in branches else head)
+
+
+def _mid_ticket(clone):
+    """Is a DAW ticket in progress in this clone?"""
+    import daw_state
+    try:
+        with open(daw_state.state_path(clone), encoding="utf-8") as fh:
+            return (json.load(fh) or {}).get("phase", "IDLE") != "IDLE"
+    except (OSError, ValueError):
+        return False
 
 
 def _org_repos(org):
@@ -490,11 +514,14 @@ def sweep_repo(slug):
     facts["sha"], facts["default_branch"] = head["sha"][:7], head["branch"]
     if len(slug.split("/")) == 2:
         # GitHub's own fields, best-effort; Azure DevOps has no such fields.
-        meta = _gh("api", "repos/%s" % slug, "--jq", "{language, description}")
+        meta = ask.gh(None, "api", "repos/%s" % slug, "--jq", "{language, description}",
+                      timeout=30)
         try:
-            facts.update({k: v for k, v in json.loads(meta or "{}").items()
+            facts.update({k: v for k, v in json.loads(meta.out or "{}").items()
                           if k in ("language", "description")})
-        except Exception:                                     # noqa: BLE001
+        except ask.CouldNotAsk as could_not:
+            ask.notice("the language and the description of %s are left empty" % slug, could_not)
+        except (ValueError, AttributeError):
             pass
     tmp = tempfile.mkdtemp(prefix="daw-sweep-")
     try:
@@ -780,22 +807,25 @@ _ADD_DELETE = ("added", "removed", "renamed")
 
 
 def _forge_head_sha(slug):
-    raw = _gh("api", "repos/%s/commits?per_page=1" % slug, "--jq", ".[0].sha",
-              timeout=30)
-    return (raw or "").strip() or None
+    """(the short name of the commit it is on, None), or (None, why)."""
+    got = ask.gh(None, "api", "repos/%s/commits?per_page=1" % slug, "--jq", ".[0].sha",
+                 timeout=30)
+    if not got.asked:
+        return None, str(got.failure)
+    return got.line or None, None if got.line else "the forge named no commit"
 
 
 def _diff_files(slug, base, head):
     """(files, why). files is [(path, status)]; why is set when the comparison
     could not be trusted — and an untrusted comparison is treated as stale, not
     as clean: the failure of a freshness check must never read as fresh."""
-    raw = _gh("api", "repos/%s/compare/%s...%s" % (slug, base, head),
-              "--jq", "{n: .files | length, total: .total_commits, "
-                      "f: [.files[] | {p: .filename, s: .status}]}", timeout=60)
-    if raw is None:
-        return [], "the forge could not compare %s...%s" % (base, head)
+    got = ask.gh(None, "api", "repos/%s/compare/%s...%s" % (slug, base, head),
+                 "--jq", "{n: .files | length, total: .total_commits, "
+                         "f: [.files[] | {p: .filename, s: .status}]}", timeout=60)
+    if not got.asked:
+        return [], "the forge could not compare %s...%s (%s)" % (base, head, got.why)
     try:
-        data = json.loads(raw)
+        data = json.loads(got.out)
     except ValueError:
         return [], "the forge's comparison was unreadable"
     files = [(e["p"], e["s"]) for e in data.get("f") or []]
@@ -843,9 +873,9 @@ def stale(store_dir, owner=None):
         name = cells[0].strip().rsplit("/", 1)[-1]
         slug = cells[0].strip() if "/" in cells[0] else "%s/%s" % (owner or "?", name)
         was = cells[1].strip() if len(cells) > 1 else ""
-        head = _forge_head_sha(slug)
+        head, silent = _forge_head_sha(slug)
         if not head:
-            verdicts.append((name, "stale", "the forge did not answer — an "
+            verdicts.append((name, "stale", "the forge did not answer (" + silent + ") — an "
                                             "unanswered freshness check is not "
                                             "freshness"))
             continue
@@ -937,10 +967,12 @@ def bootstrap(org, write=False):
         if text is None:
             # "The repo has no AGENTS.md" and "the forge fell over" must
             # never read the same: one is a standalone, the other a retry.
-            if _gh("api", "repos/%s/%s" % (org, name), "--jq", ".name") is not None:
+            there = None if sha.startswith(UNFETCHED) else ask.gh(
+                None, "api", "repos/%s/%s" % (org, name), "--jq", ".name", timeout=30)
+            if there is not None and there.asked:
                 standalone.append(name)
             else:
-                unreachable.append((name, sha))
+                unreachable.append((name, sha if there is None else str(there.failure)))
             continue
         fields = family_section(text)
         if not fields or "workspace" not in fields:
@@ -985,10 +1017,9 @@ def bootstrap(org, write=False):
     for ws in sorted(families):
         members = families[ws]
         tmp = tempfile.mkdtemp(prefix="daw-bootstrap-")
-        r = subprocess.run(["gh", "repo", "clone", ws, tmp, "--", "--depth", "5"],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            print("  ✗ %s: clone falló — %s" % (ws, (r.stderr or "")[:150]))
+        got = ask.gh(None, "repo", "clone", ws, tmp, "--", "--depth", "5", act=True, timeout=300)
+        if not got.asked:
+            print("  ✗ %s: clone falló — %s" % (ws, got.failure))
             continue
         existing = next((n for n in ("daw-family.md", "familia.md")
                          if os.path.isfile(os.path.join(tmp, n))), None)
@@ -1012,24 +1043,23 @@ def bootstrap(org, write=False):
             fh.write(_seed_map(members[0]["family"], ws,
                                [m for m in members if m["name"] != ws_short]))
         branch = "chore/daw-family-bootstrap"
-        for cmd in (["git", "-C", tmp, "checkout", "-b", branch],
-                    ["git", "-C", tmp, "add", "daw-family.md"],
-                    ["git", "-C", tmp, "commit", "-m",
-                     "docs: daw-family.md — mapa semilla del bootstrap"],
-                    ["git", "-C", tmp, "push", "-u", "origin", branch]):
-            c = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-            if c.returncode != 0:
-                print("  ✗ %s: %s falló — %s" % (ws, " ".join(cmd[3:4]),
-                                                 (c.stderr or "")[:150]))
+        for step in (("checkout", "-b", branch), ("add", "daw-family.md"),
+                     ("commit", "-m", "docs: daw-family.md — mapa semilla del bootstrap"),
+                     ("push", "-u", "origin", branch)):
+            done = ask.git(tmp, *step, act=True, timeout=300)
+            if not done.asked:
+                print("  ✗ %s: %s falló — %s" % (ws, step[0], done.failure))
                 break
         else:
-            pr = subprocess.run(["gh", "pr", "create", "--repo", ws, "--head", branch,
-                                 "--title", "🗺️ daw-family.md: mapa semilla",
-                                 "--body", "Seed map from the org bootstrap. "
-                                 "Documents only — mergeable by the one-approve "
-                                 "leash (family_index_pr.py merge)."],
-                                capture_output=True, text=True, cwd=tmp, timeout=300)
-            m2 = re.search(r"/pull/(\d+)", (pr.stdout or "") + (pr.stderr or ""))
+            pr = ask.gh(tmp, "pr", "create", "--repo", ws, "--head", branch,
+                        "--title", "🗺️ daw-family.md: mapa semilla",
+                        "--body", "Seed map from the org bootstrap. "
+                        "Documents only — mergeable by the one-approve "
+                        "leash (family_index_pr.py merge).", act=True, timeout=300)
+            if not pr.asked:
+                print("  ✗ %s: la rama %s quedó pusheada y sin PR — %s" % (ws, branch, pr.failure))
+                continue
+            m2 = re.search(r"/pull/(\d+)", pr.out + pr.err)
             print("  ✓ %s: PR #%s abierto — con tu 'aprobado': family_index_pr.py "
                   "merge --pr %s --repo %s" % (ws, m2.group(1) if m2 else "?",
                                                m2.group(1) if m2 else "?", ws))
@@ -1161,6 +1191,9 @@ def main():
             if name in prior_rows(current):
                 rows.append({"name": name, "provides": "(unreachable: %s)" % sha,
                              "consumed by": "", "consumes": "", "sha": "?"})
+            elif sha.startswith(UNFETCHED):
+                print("  ⚠ %s: left out, because whether it is of this family is not known: %s"
+                      % (name, sha), file=sys.stderr)
             continue
         fields = family_section(text)
         member = fields and ws_name in re.sub(r"\s*\(.*\)$", "",
@@ -1217,4 +1250,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("family_catalog", main))

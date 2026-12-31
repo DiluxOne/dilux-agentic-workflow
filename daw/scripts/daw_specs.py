@@ -36,13 +36,13 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import unicodedata
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 import daw_change  # noqa: E402 — the one parser, and the one answer to "where is it"
 import daw_coverage  # noqa: E402 — the one merge base with the default branch
@@ -442,17 +442,23 @@ def _conflicts(ticket, texts, change, approved):
 
 # ── The descriptions at a commit ─────────────────────────────────────────────
 
-def _git(root, *args, data=None, timeout=60):
-    """(code, stdout as bytes, why) of git in `root`; never a prompt, never a shell."""
+def _git(root, cannot, *args, **how):
+    """git's answer in `root`, as bytes. One it could not give is `SpecsUnknown`:
+    what git `cannot` do, then the question, why, and how to go on."""
+    got = ask.git(root, *args, raw=True, **how)
+    if not got.asked:
+        raise SpecsUnknown("git cannot %s (%s)" % (cannot, str(got.failure).rstrip(".")))
+    if not got.yes and got.code not in how.get("no", ()):
+        raise SpecsUnknown("git cannot %s (%s)" % (cannot, got.said))
+    return got
+
+
+def _merge_base(root):
+    """`daw_coverage.merge_base`, or `SpecsUnknown`."""
     try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=timeout,
-                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
-                           **({"input": data} if data is not None
-                              else {"stdin": subprocess.DEVNULL}))
-    except (OSError, subprocess.SubprocessError) as exc:
-        return 127, b"", type(exc).__name__
-    err = r.stderr.decode("utf-8", "replace").strip()
-    return r.returncode, r.stdout, err.splitlines()[-1] if err else "exit %d" % r.returncode
+        return daw_coverage.merge_base(root)
+    except ask.CouldNotAsk as why:
+        raise SpecsUnknown("git cannot say where the branch left the default one (%s)" % why)
 
 
 def _text(data, rel):
@@ -488,22 +494,22 @@ def _blob_at(root, base, rel):
     not there. Raises as `_at_commit` does."""
     if not isinstance(base, str) or not base or base.startswith("-"):
         raise SpecsUnknown("%r names no commit to read the descriptions at" % (base,))
-    code, _, why = _git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
-    if code != 0:
-        raise SpecsUnknown("git cannot read the commit %s, where the descriptions are read (%s)"
-                           % (base, why))
-    code, out, why = _git(root, _LITERAL, "ls-tree", "-z", base, "--", rel)
-    if code != 0:
-        raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
+    _commit_at(root, base, "read the commit %s, where the descriptions are read" % base)
+    out = _git(root, "read %s at %s" % (rel, base), _LITERAL, "ls-tree", "-z", base, "--", rel).out
     if not out:
         return None
     mode, kind, sha = out.split(b"\t", 1)[0].decode("ascii").split(" ")
     if kind != "blob" or mode == "120000":
         raise SpecsRefused("%s is not a file at %s" % (rel, base))
-    code, out, why = _git(root, "cat-file", "blob", sha)
-    if code != 0:
-        raise SpecsUnknown("git cannot read %s at %s (%s)" % (rel, base, why))
-    return out
+    return _git(root, "read %s at %s" % (rel, base), "cat-file", "blob", sha).out
+
+
+def _commit_at(root, name, cannot):
+    """The commit `name` stands for; one that names none is `SpecsUnknown`."""
+    got = _git(root, cannot, "rev-parse", "--verify", "--quiet", name + "^{commit}", no=(1,))
+    if not got.yes:
+        raise SpecsUnknown("git cannot %s (it names no commit here)" % cannot)
+    return got.out.decode("ascii").strip()
 
 
 def _parsed(root, ticket):
@@ -523,10 +529,8 @@ def _parsed(root, ticket):
 
 def _listed_at(root, commit, *folder):
     """The names the tree of `commit` has in `openspec/changes/`, or in a folder of it."""
-    code, out, why = _git(root, "ls-tree", "-z", "--name-only", commit, "--",
-                          "/".join(daw_change.CHANGES + folder + ("",)))
-    if code != 0:
-        raise SpecsUnknown("git cannot list the changes at %s (%s)" % (commit, why))
+    out = _git(root, "list the changes at %s" % commit, "ls-tree", "-z", "--name-only", commit,
+               "--", "/".join(daw_change.CHANGES + folder + ("",))).out
     return [os.fsdecode(path).rsplit("/", 1)[-1] for path in out.split(b"\0") if path]
 
 
@@ -542,14 +546,12 @@ def _archived_here(root, ticket, base):
     For a `base` older than today's (a receipt's own, asked about after the
     branch took the default branch), the tree of the last commit that wrote the
     ticket's receipt: what arrived after it is not what the ticket rested on."""
-    code, out, _ = _git(root, "rev-parse", "--verify", "--quiet", "%s^{commit}" % base)
-    if code == 0 and out.decode("ascii").strip() not in (daw_coverage.merge_base(root)[0],
-                                                         _merge_head(root)):
-        code, out, why = _git(root, _LITERAL, "log", "-1", "--format=%H", "--",
-                              _rel(root, _receipt_path(root, ticket)))
-        if code != 0:
-            raise SpecsUnknown("git cannot read the history of the receipt %s (%s)"
-                               % (RECEIPT, why))
+    got = _git(root, "read the commit %s" % base, "rev-parse", "--verify", "--quiet",
+               "%s^{commit}" % base, no=(1,))
+    if got.yes and got.out.decode("ascii").strip() not in (_merge_base(root)[0],
+                                                           _merge_head(root)):
+        out = _git(root, "read the history of the receipt %s" % RECEIPT, _LITERAL, "log", "-1",
+                   "--format=%H", "--", _rel(root, _receipt_path(root, ticket))).out
         if out.strip():
             return _archived_at(root, out.decode("ascii").strip())
     try:
@@ -649,11 +651,7 @@ def approval_line(root, ticket, state):
     None for a ticket the step is not for, and for a fix with no change."""
     if not applies(state) or (state.get("tier") in FIXES and _change_named(root, ticket) is None):
         return None
-    code, out, why = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-    if code != 0:
-        raise SpecsUnknown("git cannot read HEAD, the commit the change is approved against (%s)"
-                           % why)
-    commit = out.decode("ascii").strip()
+    commit = _commit_at(root, "HEAD", "read HEAD, the commit the change is approved against")
     name, change = _parsed(root, ticket)
     return {"record": APPROVED, "ticket": ticket, "change": name,
             "change_sha256": _approval_digest(root, name), "commit": commit,
@@ -679,9 +677,8 @@ def _approved(root, ticket, change):
         return held
     receipt = _rel(root, os.path.join(daw_state.receipts_dir(root, ticket),
                                       "prd-validated-" + sealed[:12]))
-    code, out, why = _git(root, _LITERAL, "log", "--format=%H", "--", receipt)
-    if code != 0:
-        raise SpecsUnknown("git cannot say when ticket %s was approved (%s)" % (ticket, why))
+    out = _git(root, "say when ticket %s was approved" % ticket, _LITERAL, "log", "--format=%H",
+               "--", receipt).out
     commits = out.decode("ascii").split()
     return _digests(_texts_at(root, change, commits[-1]), change) if commits else None
 
@@ -828,9 +825,8 @@ def _move(root, src, dst):
 
 def _index_entries(root, rels):
     """What the index holds under `rels`: [(mode, sha, stage, path from the top)]."""
-    code, out, why = _git(root, _LITERAL, "ls-files", "-s", "-z", "--full-name", "--", *rels)
-    if code != 0:
-        raise SpecsUnknown("git cannot read its index (%s)" % why)
+    out = _git(root, "read its index", _LITERAL, "ls-files", "-s", "-z", "--full-name", "--",
+               *rels).out
     entries = []
     for line in out.split(b"\0"):
         if line:
@@ -844,9 +840,7 @@ def _stage(root, rels):
     already or is on disk is named: git refuses a path that is neither."""
     rels = [r for r in rels if os.path.lexists(_full(root, r)) or _index_entries(root, [r])]
     if rels:
-        code, _, why = _git(root, _LITERAL, "add", "-A", "--", *rels)
-        if code != 0:
-            raise SpecsUnknown("git could not stage %s (%s)" % (", ".join(rels), why))
+        _git(root, "stage %s" % ", ".join(rels), _LITERAL, "add", "-A", "--", *rels, act=True)
 
 
 def _index_as(root, rels, entries):
@@ -855,10 +849,8 @@ def _index_as(root, rels, entries):
     lines += [mode + b" " + sha + b" " + stage + b"\t" + path
               for mode, sha, stage, path in entries]
     if lines:
-        code, _, why = _git(root, "update-index", "-z", "--index-info",
-                            data=b"\0".join(lines) + b"\0")
-        if code != 0:
-            raise SpecsUnknown("git could not put its index back (%s)" % why)
+        _git(root, "put its index back", "update-index", "-z", "--index-info", act=True,
+             data=b"\0".join(lines) + b"\0")
 
 
 def _bytes(path):
@@ -1082,13 +1074,11 @@ def _tested(root, parsed):
 
 
 def _not_ignored(root, rels):
-    code, out, why = _git(root, "check-ignore", "-z", "--stdin",
-                          data=b"\0".join(os.fsencode(r) for r in rels) + b"\0")
-    if code not in (0, 1):
-        raise SpecsUnknown("git cannot say whether openspec/ is ignored (%s)" % why)
-    if code == 0:
+    got = _git(root, "say whether openspec/ is ignored", "check-ignore", "-z", "--stdin",
+               no=(1,), data=b"\0".join(os.fsencode(r) for r in rels) + b"\0")
+    if got.yes:
         raise SpecsRefused("git ignores %s, so the ticket's commit could not carry it. Take it "
-                           "out of .gitignore" % os.fsdecode(out.split(b"\0")[0]))
+                           "out of .gitignore" % os.fsdecode(got.out.split(b"\0")[0]))
 
 
 def _in_index(root, rel):
@@ -1099,9 +1089,8 @@ def _in_index(root, rel):
         return None
     if len(entries) > 1 or entries[0][2] != b"0":
         return False
-    code, out, why = _git(root, "cat-file", "blob", entries[0][1].decode("ascii"))
-    if code != 0:
-        raise SpecsUnknown("git cannot read %s in its index (%s)" % (rel, why))
+    out = _git(root, "read %s in its index" % rel, "cat-file", "blob",
+               entries[0][1].decode("ascii")).out
     return _text(out, "%s in the index" % rel)
 
 
@@ -1115,10 +1104,8 @@ def _not_by_hand(root, ticket, base, against, own):
     diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--relative", "-z")
     for args in (diff + (base,), diff + ("--cached", base),
                  ("ls-files", "--others", "--exclude-standard", "-z")):
-        code, out, why = _git(root, _LITERAL, *args, "--", SPECS)
-        if code != 0:
-            raise SpecsUnknown("git cannot say which descriptions differ from %s (%s)"
-                               % (base[:12], why))
+        out = _git(root, "say which descriptions differ from %s" % base[:12], _LITERAL, *args,
+                   "--", SPECS).out
         listed |= {os.fsdecode(path) for path in out.split(b"\0") if path}
     for rel in sorted(listed):
         _no_symlink(root, rel)
@@ -1180,7 +1167,7 @@ def run_step(root, ticket, state):
     """
     if not applies(state):
         return _nothing
-    base, against = daw_coverage.merge_base(root)
+    base, against = _merge_base(root)
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
@@ -1248,8 +1235,9 @@ def run_step(root, ticket, state):
 
 def _way_back(root, rel, known, base):
     """The command that gives `rel` one of the `known` texts, or nothing."""
-    code, out, _ = _git(root, _LITERAL, "log", "-n", "50", "--format=%H", "--", rel)
-    for commit in [base] + (out.decode("ascii").split() if code == 0 else []):
+    out = _git(root, "read the history of %s" % rel, _LITERAL, "log", "-n", "50", "--format=%H",
+               "--", rel).out
+    for commit in [base] + out.decode("ascii").split():
         text = _at_commit(root, commit, rel)
         if _digest(text) in known:
             return " (`%s`)" % (
@@ -1292,7 +1280,7 @@ def revert_step(root, ticket, state):
                            "what it did cannot be taken back. Restore it from the ticket's last "
                            "commit" % RECEIPT)
     caps = {rel: _DESCRIPTION.match(rel).group(1) for rel in body["specs"]}
-    base = daw_coverage.merge_base(root)[0] or body["base"]
+    base = _merge_base(root)[0] or body["base"]
     before = _before(root, ticket, list(caps.values()), base)
     try:
         after = apply_change(before, _parsed(root, ticket)[1])
@@ -1373,9 +1361,7 @@ def try_change(root, ticket):
 
 def _merge_head(root):
     """The commit an open merge brings, or None with no merge open."""
-    code, out, why = _git(root, "rev-parse", "--git-path", "MERGE_HEAD")
-    if code != 0:
-        raise SpecsUnknown("git cannot say whether a merge is open (%s)" % why)
+    out = _git(root, "say whether a merge is open", "rev-parse", "--git-path", "MERGE_HEAD").out
     held = _bytes(os.path.join(root, os.fsdecode(out).rstrip("\n")))
     if held is None:
         return None
@@ -1392,17 +1378,15 @@ def _merge_head(root):
 def _base_now(root):
     """(commit, what it is, whether a merge is open): where the descriptions
     this branch rests on are read today."""
-    base, against = daw_coverage.merge_base(root)
+    base, against = _merge_base(root)
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
     head = _merge_head(root)
     if head is None:
         return base, against, False
-    code, _, why = _git(root, "merge-base", "--is-ancestor", base, head)
-    if code not in (0, 1):
-        raise SpecsUnknown("git cannot compare the open merge with %s (%s)" % (against, why))
-    if code == 1:
+    if not _git(root, "compare the open merge with %s" % against, "merge-base", "--is-ancestor",
+                base, head, no=(1,)).yes:
         raise SpecsRefused("the open merge brings %s, which does not have what this branch took "
                            "from %s already (%s), so its descriptions are older than the branch's. "
                            "Finish or abort that merge, and take the default branch"
@@ -1427,10 +1411,13 @@ def _last_entry(state):
 
 def _ticket_here(root):
     """(ticket, its state) of the branch, as `ticket_state` reads it."""
-    kind, path, _ = daw_state.resolve(root)
-    if kind == "legacy":
-        return (daw_state._read_json(path) or {}).get("ticket"), {}
-    ticket = daw_state.branch_ticket(root)
+    try:
+        kind, path, _ = daw_state.resolve(root)
+        if kind == "legacy":
+            return (daw_state._read_json(path) or {}).get("ticket"), {}
+        ticket = daw_state.branch_ticket(root)
+    except ask.CouldNotAsk as why:
+        raise SpecsUnknown("which ticket this branch is of is not known (%s)" % why)
     if ticket is None:
         raise SpecsRefused("this branch names no ticket with a folder in %s/. In a rebase, run it "
                            "when the rebase ends" % daw_state.TICKETS)
@@ -1447,18 +1434,14 @@ def _change_named(root, ticket):
 
 def _as_staged(root, rel):
     """Is the file on disk the one the index holds, with no conflict on it?"""
-    code, out, why = _git(root, _LITERAL, "status", "--porcelain", "-z", "--no-renames",
-                          "--untracked-files=all", "--", rel)
-    if code != 0:
-        raise SpecsUnknown("git cannot say whether %s has changes (%s)" % (rel, why))
+    out = _git(root, "say whether %s has changes" % rel, _LITERAL, "status", "--porcelain", "-z",
+               "--no-renames", "--untracked-files=all", "--", rel).out
     return not out or out[1:2] == b" "
 
 
 def _in_conflict(root):
     """The descriptions git left in conflict."""
-    code, out, why = _git(root, "ls-files", "-u", "-z", "--", SPECS)
-    if code != 0:
-        raise SpecsUnknown("git cannot say what is in conflict (%s)" % why)
+    out = _git(root, "say what is in conflict", "ls-files", "-u", "-z", "--", SPECS).out
     paths = (os.fsdecode(line.split(b"\t", 1)[1]) for line in out.split(b"\0") if line)
     return {rel for rel in paths if _DESCRIPTION.match(rel)}
 
@@ -1667,7 +1650,7 @@ def _judge(root, ticket, state, fail):
             fail(subject, reason)
         if edited:
             return None                  # there is no change left to recompute with
-    base, against = daw_coverage.merge_base(root)
+    base, against = _merge_base(root)
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
@@ -1734,10 +1717,8 @@ def _edited(root, change, body):
 def _files_sealed(root, change, places, sealed):
     """`{path: text}` of the change in the newest commit where it seals to `sealed`."""
     places = sorted(places)
-    code, out, why = _git(root, _LITERAL, "log", "-n", str(COMMITS_READ), "--format=%H", "--",
-                          *places)
-    if code != 0:
-        raise SpecsUnknown("git cannot read the history of %s (%s)" % (change, why))
+    out = _git(root, "read the history of %s" % change, _LITERAL, "log", "-n", str(COMMITS_READ),
+               "--format=%H", "--", *places).out
     for commit in out.decode("ascii").split():
         for place in places:
             files = _files_at(root, commit, place, change)
@@ -1751,9 +1732,8 @@ def _files_at(root, commit, place, change):
     """What `daw_receipt.change_files` gives, of a commit's tree: the files under
     `place` as (the open path, the text), in its order. Nothing for a tree it
     would refuse, which no receipt was ever made of."""
-    code, out, why = _git(root, "ls-tree", "-r", "-l", "-z", commit, "--", place + "/")
-    if code != 0:
-        raise SpecsUnknown("git cannot read %s at %s (%s)" % (place, commit, why))
+    cannot = "read %s at %s" % (place, commit)
+    out = _git(root, cannot, "ls-tree", "-r", "-l", "-z", commit, "--", place + "/").out
     found, total = [], 0
     for line in filter(None, out.split(b"\0")):
         meta, path = line.split(b"\t", 1)
@@ -1764,13 +1744,15 @@ def _files_at(root, commit, place, change):
         found.append((change + os.fsdecode(path)[len(place):], sha))
     if not found or len(found) > daw_receipt.SEAL_MAX_FILES or total > daw_receipt.SEAL_MAX_BYTES:
         return []
-    code, out, why = _git(root, "cat-file", "--batch", data=b"\n".join(s for _, s in found) + b"\n")
+    out = _git(root, cannot, "cat-file", "--batch",
+               data=b"\n".join(s for _, s in found) + b"\n").out
     files, at = [], 0
     for path, sha in found:
         end = out.find(b"\n", at)
         head = out[at:end].split()
-        if code != 0 or end < 0 or len(head) != 3:
-            raise SpecsUnknown("git cannot read %s at %s (%s)" % (path, commit, why))
+        if end < 0 or len(head) != 3:
+            raise SpecsUnknown("git cannot read %s at %s (its answer is cut short)"
+                               % (path, commit))
         at = end + 1 + int(head[2])
         try:
             text = out[end + 1:at].decode("utf-8")
@@ -1823,9 +1805,7 @@ def _changed(root, base):
     paths = set()
     for args in (("diff-index", "-r", "--name-only", "--relative", "-z", base),
                  ("ls-files", "--others", "--exclude-standard", "-z")):
-        code, out, why = _git(root, _LITERAL, *args, "--", SPECS)
-        if code != 0:
-            raise SpecsUnknown("git cannot compare %s with %s (%s)" % (SPECS, base, why))
+        out = _git(root, "compare %s with %s" % (SPECS, base), _LITERAL, *args, "--", SPECS).out
         paths.update(os.fsdecode(path) for path in out.split(b"\0"))
     return {m.group(1) for m in map(_DESCRIPTION.match, paths) if m}
 
@@ -1883,9 +1863,8 @@ def _descriptions(root, ticket, change, parsed, body, base, fail):
 
 def _described_at(root, commit):
     """The capabilities the tree of `commit` describes, in a regular file."""
-    code, out, why = _git(root, _LITERAL, "ls-tree", "-r", "-z", commit, "--", SPECS + "/")
-    if code != 0:
-        raise SpecsUnknown("git cannot list %s at %s (%s)" % (SPECS, commit, why))
+    out = _git(root, "list %s at %s" % (SPECS, commit), _LITERAL, "ls-tree", "-r", "-z", commit,
+               "--", SPECS + "/").out
     entries = (line.split(b"\t", 1) for line in out.split(b"\0") if line)
     paths = (os.fsdecode(path) for meta, path in entries if meta.startswith(b"100"))
     return {m.group(1) for m in map(_DESCRIPTION.match, paths) if m}
@@ -1983,7 +1962,7 @@ def _why_not(root, ticket, capability, own, body, base, text):
 
 def _left_open(root, ticket):
     """The changes open at today's base that nobody archived since."""
-    base = daw_coverage.merge_base(root)[0]
+    base = _merge_base(root)[0]
     own = _change_named(root, ticket) or ""
     return [name for name in (_listed_at(root, base) if base else ())
             if daw_change.CHANGE_NAME.match(name) and name != daw_change.ARCHIVE

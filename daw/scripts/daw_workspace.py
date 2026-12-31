@@ -25,11 +25,11 @@ older copy: when both fail it raises `Unreachable` with the remedies.
 """
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ask  # noqa: E402  (the one place that starts git, #236)
 import forge  # noqa: E402
 
 NO_FAMILY = "no-family"
@@ -58,19 +58,11 @@ class Unreachable(Exception):
         return "%s. To fix it: %s." % (self.reason, "; or ".join(self.remedies))
 
 
-def _git(root, *args, timeout=30):
-    try:
-        out = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                             timeout=timeout, stdin=subprocess.DEVNULL)
-    except Exception:
-        return None
-    return out.stdout if out.returncode == 0 else None
-
-
 def agents_text(root):
-    """The committed AGENTS.md; the working tree's only when there is no commit."""
-    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is not None:
-        return _git(root, "show", "HEAD:AGENTS.md") or ""
+    """The committed AGENTS.md; the working tree's only when there is no commit.
+    Raises `ask.CouldNotAsk`: one git cannot read is not one with no family."""
+    if ask.head(root) is not None:
+        return ask.file_at(root, "HEAD", "AGENTS.md") or ""
     try:
         with open(os.path.join(root, "AGENTS.md"), encoding="utf-8") as fh:
             return fh.read()
@@ -116,7 +108,7 @@ def declared(text):
 
 
 def _own_slug(root):
-    remote = forge.parse_remote((_git(root, "remote", "get-url", "origin") or "").strip())
+    remote = forge.parse_remote(ask.remote_url(root))
     return remote["slug"] if remote else None
 
 
@@ -124,9 +116,9 @@ def holds_map(root):
     """The COMMITTED tree holds the family map; the working tree only when there
     is no commit. An untracked `familia.md` must not turn a member into the
     workspace, which would drop the workspace's rules (#100)."""
-    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is not None:
-        listed = _git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS)
-        return bool((listed or "").strip())
+    if ask.head(root) is not None:
+        return bool(ask.git(root, "ls-tree", "--name-only", "HEAD", "--", *FAMILY_MAPS,
+                            timeout=30).line)
     return any(os.path.isfile(os.path.join(root, name)) for name in FAMILY_MAPS)
 
 
@@ -143,7 +135,8 @@ def is_workspace(root, ws):
 
 
 def find(root):
-    """`{"provider", "slug"}`, `NO_FAMILY`, or raises `Invalid`."""
+    """`{"provider", "slug"}`, `NO_FAMILY`, or raises `Invalid`, or
+    `ask.CouldNotAsk` when git cannot say what this repository declares."""
     ws = declared(agents_text(root))
     if ws is None or is_workspace(root, ws):
         return NO_FAMILY
@@ -167,34 +160,25 @@ def _remedies(ws, sibling):
 
 
 def _default_branch(clone):
-    ref = (_git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "").strip()
-    if ref.startswith("origin/"):
-        return ref[len("origin/"):]
-    for name in ("main", "master"):
-        if _git(clone, "rev-parse", "--verify", "--quiet", "origin/%s" % name) is not None:
-            return name
-    return None
+    name = ask.default_branch(clone)
+    if name:
+        return name
+    return next((n for n in ("main", "master")
+                 if ask.commit(clone, "refs/remotes/origin/" + n) is not None), None)
 
 
 def _from_clone(clone):
-    """`{"text", "sha"}` at `origin/<default>` of `clone`, after a fetch, or None."""
-    if _git(clone, "fetch", "--quiet", "origin", timeout=60) is None:
-        return None
-    branch = _default_branch(clone)
-    if not branch:
-        return None
-    sha = (_git(clone, "rev-parse", "origin/%s" % branch) or "").strip()
-    if not re.match(r"^[0-9a-f]{40}$", sha):
-        return None
-    listed = _git(clone, "ls-tree", "--name-only", sha, CONFIG_PATH)
-    if listed is None:
-        return None
-    if not listed.strip():
-        return {"text": None, "sha": sha}
-    text = _git(clone, "show", "%s:%s" % (sha, CONFIG_PATH))
-    if text is None:
-        return None
-    return {"text": text, "sha": sha}
+    """`({"text", "sha"}, None)` at `origin/<default>` of `clone`, after a
+    fetch, or `(None, why)`."""
+    try:
+        ask.git(clone, "fetch", "--quiet", "origin", act=True, timeout=60).must()
+        branch = _default_branch(clone)
+        sha = ask.commit(clone, "refs/remotes/origin/%s" % branch) if branch else None
+        if not re.match(r"^[0-9a-f]{40}$", sha or ""):
+            return None, "it names no default branch of origin"
+        return {"text": ask.file_at(clone, sha, CONFIG_PATH), "sha": sha}, None
+    except ask.CouldNotAsk as why:
+        return None, str(why)
 
 
 def read_config(root, ws):
@@ -207,11 +191,12 @@ def read_config(root, ws):
         return {"text": got["text"], "sha": got["sha"], "how": "forge"}
     sibling = os.path.join(os.path.dirname(root), ws["slug"].rsplit("/", 1)[-1])
     if os.path.isdir(os.path.join(sibling, ".git")):
-        got = _from_clone(sibling)
+        got, why = _from_clone(sibling)
         if got is not None:
             return {"text": got["text"], "sha": got["sha"], "how": "clone at %s" % sibling}
         reason = ("the workspace %s did not answer through the forge, and the sibling clone "
-                  "at %s could not be fetched or read" % (ws["slug"], sibling))
+                  "at %s could not be fetched or read (%s)"
+                  % (ws["slug"], sibling, why.rstrip(".")))
     else:
         reason = ("the workspace %s did not answer through the forge, and there is no "
                   "clone of it at %s" % (ws["slug"], sibling))

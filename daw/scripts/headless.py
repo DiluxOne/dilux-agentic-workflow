@@ -37,6 +37,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 FIELDS = ("argv", "prompt", "prompt_args", "permission_args", "full_access_args",
           "model_arg", "hooks_headless", "hooks_needs", "source")
@@ -132,7 +133,10 @@ def timeout_minutes(root):
     try:
         import daw_config
         data = daw_config.load(root)
-    except Exception:                                         # noqa: BLE001
+    except Exception as why:                                  # noqa: BLE001
+        if isinstance(why, ask.CouldNotAsk):
+            ask.notice("the run's time limit could not be read, so it is the default, %d minutes"
+                       % TIMEOUT_DEFAULT, why)
         return TIMEOUT_DEFAULT
     value = ((data or {}).get("run") or {}).get("timeout-minutes")
     if isinstance(value, int) and not isinstance(value, bool) and value >= 1:

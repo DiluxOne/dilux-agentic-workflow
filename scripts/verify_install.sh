@@ -2822,6 +2822,10 @@ if a[:2] == ["pr", "view"]:
                                 {"path": "app/main.py"}]})); sys.exit(0)
 if a[:2] == ["pr", "list"]:
     print("[]"); sys.exit(0)
+if a[:1] == ["api"] and "/contents/" in a[1]:
+    import base64
+    print(base64.b64encode(b"| Repo | Ticket | Status |\n|---|---|---|\n"
+                           b"| acme/child | T-1 | active |\n").decode()); sys.exit(0)
 print("{}"); sys.exit(0)
 LSHGH
 chmod +x "$LSH/bin/gh"
@@ -2861,6 +2865,10 @@ if a[:2] == ["pr", "list"]:
     print(json.dumps([{"number": 44, "headRefName": "feat/T-11-otra-cosa", "state": "MERGED"},
                       {"number": 45, "headRefName": "chore/T-1-row-api", "state": "MERGED"}]))
     sys.exit(0)
+if a[:1] == ["api"] and "/contents/" in a[1]:
+    import base64
+    print(base64.b64encode(b"| Repo | Ticket | Status |\n|---|---|---|\n"
+                           b"| acme/child | T-1 | active |\n").decode()); sys.exit(0)
 print("{}"); sys.exit(0)
 WLAWGH
 chmod +x "$WLAW/bin/gh"
@@ -2965,6 +2973,8 @@ if a[:1] == ["api"] and arg.endswith("/repos"):
 if a[:1] == ["api"] and "/contents/AGENTS.md" in arg:
     t = REPOS.get(arg.split("repos/")[1].split("/contents")[0].split("/")[-1])
     if t is None or t == "NOFILE":
+        if t:                            # what gh says of a file that is not there
+            sys.stderr.write("gh: Not Found (HTTP 404)\n")
         sys.exit(1)
     print(json.dumps({"sha": "abc",
                       "content": base64.b64encode(t.encode()).decode()}))
@@ -3321,7 +3331,9 @@ PYPAUSE
 # file, and it shipped untested. Worse, its first version read ANY `gh` failure
 # as "the branch has no pull request": offline, rate-limited, a fork with no
 # default remote — each one refused a closeout while asserting a fact it never
-# established. Driven against a stub `gh` on PATH, which is the only way to
+# established. Its second passed on all of them, so taking the network away closed
+# a ticket with no pull request (#236): it refuses now, saying that it could not
+# look and why, never that the forge has none. Driven against a stub `gh` on PATH, which is the only way to
 # exercise a guard that talks to a network service.
 PRT="$WORK/prgate"; mkdir -p "$PRT/bin"
 cat > "$PRT/bin/gh" <<'GHEOF'
@@ -3347,6 +3359,9 @@ def ask(out="[]", rc="0", err=""):
     old = os.environ.copy()
     os.environ.clear(); os.environ.update(env)
     try:
+        # Each time by the branch: the receipt of an earlier pass asks by number.
+        if os.path.exists(m._pr_receipt_path(repo, "T-1")):
+            os.unlink(m._pr_receipt_path(repo, "T-1"))
         return m._pr_evidence_missing(repo, {"ticket": "T-1"})
     finally:
         os.environ.clear(); os.environ.update(old)
@@ -3365,9 +3380,13 @@ for rc, err in (("1", "error connecting to api.github.com"),
                 ("1", "no default remote repository"),
                 ("1", "API rate limit exceeded"),
                 ("4", "gh auth login")):
-    assert ask("", rc, err) is None, (
+    said = ask("", rc, err)
+    assert said, f"gh failing with {err!r} closes the ticket on the model's word"
+    assert "the forge has none" not in said, (
         f"gh failing with {err!r} is read as 'the forge has none' — a refusal asserting a fact "
         "the guard never established")
+    assert "could not be asked" in said and err in said and "again" in said, (
+        f"gh failing with {err!r} is refused without saying what failed and how to go on: {said}")
 PYPR
 
 # Through the GATE TABLE, not through the function. The checks above call
@@ -3454,7 +3473,7 @@ try:
     said = m.awaiting_review(repo, timeout=1)
 finally:
     os.environ.clear(); os.environ.update(old)
-assert said and "did not answer in 1s" in said[0], f"a timeout reported: {said!r}"
+assert said and "did not finish in 1 s" in said[0], f"a timeout reported: {said!r}"
 # A shape nobody expected must not take the boot down with it: the phase line is
 # the one thing that has to survive, and `pr.get` on a string raises.
 for weird in ('{"not": "a list"}', '["just a string"]', 'null'):
@@ -10880,32 +10899,36 @@ PYEOF
 # is the only thing that catches a state written with sed or jq.
 fi
 if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 7"
-suite_tests 1/7
+section "The fast layer over the enforcement core, part 1 of 8"
+suite_tests 1/8
 fi
 if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 7"
-suite_tests 2/7
+section "The fast layer over the enforcement core, part 2 of 8"
+suite_tests 2/8
 fi
 if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 7"
-suite_tests 3/7
+section "The fast layer over the enforcement core, part 3 of 8"
+suite_tests 3/8
 fi
 if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 7"
-suite_tests 4/7
+section "The fast layer over the enforcement core, part 4 of 8"
+suite_tests 4/8
 fi
 if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 7"
-suite_tests 5/7
+section "The fast layer over the enforcement core, part 5 of 8"
+suite_tests 5/8
 fi
 if unit tests-6; then
-section "The fast layer over the enforcement core, part 6 of 7"
-suite_tests 6/7
+section "The fast layer over the enforcement core, part 6 of 8"
+suite_tests 6/8
 fi
 if unit tests-7; then
-section "The fast layer over the enforcement core, part 7 of 7"
-suite_tests 7/7
+section "The fast layer over the enforcement core, part 7 of 8"
+suite_tests 7/8
+fi
+if unit tests-8; then
+section "The fast layer over the enforcement core, part 8 of 8"
+suite_tests 8/8
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"

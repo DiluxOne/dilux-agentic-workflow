@@ -294,14 +294,14 @@ def current(root):
     inside = active_ticket(root)
     if inside:
         ticket = inside[0]
-        text = None
+        text, stale = None, ""
         if daw_tickets._ID.match(ticket):
             try:
                 daw_tickets.fetch(root)
-            except daw_tickets.Failed:
-                pass                             # offline: the last copy fetched here
+            except daw_tickets.Failed as why:    # what this clone fetched last, said to be so
+                stale = "daw explore: these may be old, the registry could not be fetched: %s\n" % why
             text = daw_tickets.load_notes(root, ticket)
-        return ("daw explore: inside %s, in %s: it only reads here, and writes nothing.\n%s"
+        return stale + ("daw explore: inside %s, in %s: it only reads here, and writes nothing.\n%s"
                 % (ticket, inside[1], text or "%s has no notes from /daw-explore.\n" % ticket)
                 ).rstrip("\n")
     entries = load(root)

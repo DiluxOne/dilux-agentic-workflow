@@ -23,9 +23,13 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime, timezone
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
 
 JOURNAL = ".daw-journal.jsonl"
 SESSIONS = ".daw-sessions"
@@ -82,13 +86,11 @@ def now_iso():
 
 
 def _git_config(key, cwd):
-    try:
-        r = subprocess.run(["git", "config", "--get", key], cwd=cwd or None,
-                           capture_output=True, text=True, timeout=2,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    got = ask.git(cwd or ".", "config", "--get", key, no=(1,), timeout=2)
+    if not got.asked:
+        ask.notice("who does this could not be read, so it is recorded as `unknown`", got.failure)
         return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return got.line
 
 
 def author(cwd=None):
@@ -96,7 +98,7 @@ def author(cwd=None):
 
     Self-declared, so it is recorded and never trusted: no rule reads it. Two
     seconds at most, and `unknown` when either half is missing or git cannot
-    answer, because naming the author must never cost a transition.
+    answer, which it says: naming the author must never cost a transition.
     """
     name = _git_config("user.name", cwd)
     email = _git_config("user.email", cwd)
@@ -224,7 +226,7 @@ def ticket_what(repo):
     import daw_state  # same directory; the one answer to "where is the state"
     try:
         path = daw_state.state_path(repo)
-    except (OSError, ValueError):
+    except (OSError, ValueError, ask.CouldNotAsk):
         return WHAT_UNKNOWN
     if not os.path.lexists(path):
         return None

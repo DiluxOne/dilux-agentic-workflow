@@ -46,13 +46,13 @@ Standard library only, like every script the hooks run.
 """
 import os
 import secrets
-import subprocess
 import sys
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_blockers  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_models  # noqa: E402
@@ -179,18 +179,18 @@ def approver(env):
 
 # ── Credentials ──────────────────────────────────────────────────────────────
 
-def _git_lines(wt, *args):
-    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=60)
-    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
-
-
 def scrub_changes(wt, env):
     """Every file the run changed (tracked and changed, or new and not
     ignored), rewritten with its credentials replaced. `[(path, variables)]`
-    of the files it rewrote."""
-    names = set(_git_lines(wt, "diff", "--name-only", "HEAD"))
-    names.update(_git_lines(wt, "ls-files", "--others", "--exclude-standard"))
+    of the files it rewrote. Raises `Refused` when git cannot say which those
+    are: a credential in one of them could then be anywhere."""
+    try:
+        listed = [ask.git(wt, *args, "-z").out for args in (
+            ("diff", "--name-only", "HEAD"), ("ls-files", "--others", "--exclude-standard"))]
+    except ask.CouldNotAsk as why:
+        raise Refused("which files the run changed is not known, so whether it left a credential "
+                      "in one is not either, and nothing of it is committed: %s" % why)
+    names = {name for out in listed for name in out.split("\0") if name}
     found = []
     for name in sorted(names):
         path = os.path.join(wt, name)
@@ -281,7 +281,11 @@ def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
     if until is not None and until not in PHASES:
         raise Refused("--until takes a phase (%s), not %r" % (", ".join(PHASES), until))
     chosen = check_tool(root, tool, env)
-    if not daw_lease.has_origin(root) or daw_lease.ticket_branch(root, ticket) is None:
+    try:
+        branch = daw_lease.ticket_branch(root, ticket) if daw_lease.has_origin(root) else None
+    except ask.CouldNotAsk as why:
+        raise Refused("whether %s has a branch is not known: %s" % (ticket, why))
+    if branch is None:
         raise Refused("%s has no branch here or on origin: %s" % (ticket, CLASSIFY_FIRST))
     waits = daw_blockers.blocked(root, ticket, env)
     if waits["state"] != daw_blockers.CLEAR:
@@ -336,9 +340,11 @@ def _end(root, wt, ticket, session, lost, say):
 
 def _lost(wt, ticket, session):
     """The owner origin names when it is not this session, else None."""
-    owner = daw_lease.owner_on_origin(wt, ticket)
-    if owner is False:
-        return None                       # origin did not answer: not a loss
+    try:
+        owner = daw_lease.owner_on_origin(wt, ticket)
+    except ask.CouldNotAsk as why:        # not known is not a loss
+        ask.notice("whether %s is still this run's is not known" % ticket, why)
+        return None
     if owner is None or owner.get("session") != session:
         return owner or {"who": "nobody", "session": "none", "host": "-"}
     return None

@@ -37,16 +37,17 @@ and both check it: the header against `daw/ticket-record.schema.json` (through
 
 Standard library only, like every script the hooks run.
 """
+import contextlib
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
 
 BRANCH = "daw/tickets"
 REF = "refs/heads/" + BRANCH
@@ -192,12 +193,14 @@ def notes_path(ticket):
 
 def load_notes(root, ticket, ref=None):
     """The notes of `ticket` at the registry's tracking ref (or `ref`), as
-    text, or None when it has none. Data for DEFINE, never a record."""
+    text, or None when it has none. Data for DEFINE, never a record. Raises
+    `Failed` when git cannot say."""
     ref = ref or tracking_ref(root)
     if not ref or not _ID.match(ticket or ""):
         return None
-    code, text, _ = _git(root, "cat-file", "-p", "%s:%s" % (ref, notes_path(ticket)))
-    return (text + "\n") if code == 0 else None
+    with _or_failed("the notes of %s could not be read" % ticket):
+        text = ask.file_at(root, ref, notes_path(ticket), timeout=TIMEOUT)
+    return None if text is None else text.strip() + "\n"
 
 
 def _check_id(ticket, tier, where):
@@ -443,27 +446,14 @@ def parse(text, where="the record"):
 
 # ── Git ──────────────────────────────────────────────────────────────────────
 
-def _git(root, *args, env=None, stdin=None, timeout=TIMEOUT):
-    """(code, stdout, stderr), never prompting."""
-    e = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    if env:
-        e.update(env)
+@contextlib.contextmanager
+def _or_failed(cannot):
+    """A question that cannot be asked stops what is under way with `Failed`:
+    `cannot`, then the question, why, and how to go on."""
     try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                           input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
-                           env=e, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, "", "git %s did not finish in %ds" % (args[0], timeout)
-    except OSError as exc:
-        return 127, "", str(exc)
-    return r.returncode, r.stdout.strip(), r.stderr.strip()
-
-
-def _reason(err, code):
-    """git's own sentence: its first `fatal:`/`error:` line, else its first line."""
-    lines = [l.strip() for l in (err or "").splitlines() if l.strip()]
-    said = [l for l in lines if l.startswith(("fatal:", "error:"))] or lines
-    return said[0][:300] if said else "git exited %d" % code
+        yield
+    except ask.CouldNotAsk as why:
+        raise Failed("%s: %s" % (cannot, why)) from None
 
 
 def _workspace_clone(root):
@@ -471,14 +461,16 @@ def _workspace_clone(root):
     a repository in no family. Raises `Failed` when it cannot be named."""
     import daw_workspace
     try:
-        ws = daw_workspace.find(root)
+        with _or_failed("which workspace this repository belongs to is not known"):
+            ws = daw_workspace.find(root)
     except daw_workspace.Invalid as why:
         raise Failed("AGENTS.md § Repo family: %s" % why)
     if ws == daw_workspace.NO_FAMILY:
         return None
     sibling = os.path.join(os.path.dirname(os.path.abspath(root)), ws["slug"].rsplit("/", 1)[-1])
-    code, url, err = _git(sibling, "remote", "get-url", "origin")
-    if code != 0 or not url:
+    with _or_failed("the clone of the workspace %s could not name its remote" % ws["slug"]):
+        url = ask.remote_url(sibling) if os.path.isdir(sibling) else None
+    if not url:
         raise NoClone("the ticket registry is the workspace %s's branch `%s`, and there is no "
                      "clone of the workspace at %s to name its remote: clone it there"
                      % (ws["slug"], BRANCH, sibling))
@@ -504,22 +496,20 @@ def issue_home(root):
 
 
 def tracking_ref(root):
-    """The local ref the registry is read from, offline, or None."""
+    """The local ref the registry is read from, offline, or None when there is
+    no clone of the workspace to read it in. Raises `Failed` when it cannot be
+    named: that is not a registry with nothing in it."""
     try:
         return registry(root)[1]
-    except Failed:
+    except NoClone:
         return None
 
 
 def probe(root, remote):
     """True when the branch exists on `remote`, False when it does not; raises
     `Failed` when the remote cannot be reached."""
-    code, _, err = _git(root, "ls-remote", "--exit-code", remote, REF)
-    if code == 0:
-        return True
-    if code == 2:
-        return False
-    raise Failed("the registry's remote `%s` cannot be reached: %s" % (remote, _reason(err, code)))
+    with _or_failed("the registry's remote `%s` cannot be reached" % remote):
+        return ask.git(root, "ls-remote", "--exit-code", remote, REF, no=(2,), timeout=TIMEOUT).yes
 
 
 def fetch(root, remote=None, ref=None):
@@ -529,24 +519,30 @@ def fetch(root, remote=None, ref=None):
         remote, ref = registry(root)
     if not probe(root, remote):
         return None
-    code, _, err = _git(root, "fetch", "--quiet", "--no-tags", remote, "+%s:%s" % (REF, ref),
-                        timeout=180)
-    if code != 0:
-        raise Failed("the registry branch could not be fetched from `%s`: %s"
-                     % (remote, _reason(err, code)))
-    code, sha, err = _git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
-    if code != 0:
+    with _or_failed("the registry branch could not be fetched from `%s`" % remote):
+        ask.git(root, "fetch", "--quiet", "--no-tags", remote, "+%s:%s" % (REF, ref), act=True,
+                timeout=180).must()
+        sha = ask.commit(root, ref + "^{commit}")
+    if sha is None:
         raise Failed("the registry branch was fetched and %s names no commit" % ref)
     return sha
+
+
+def _refresh(root, remote, ref):
+    """The local ref the gates read, after a push that landed: the record is
+    there whatever this says, so a fetch that fails is said, and no failure."""
+    try:
+        fetch(root, remote, ref)
+    except Failed as why:
+        ask.notice("the record was written, and this clone's copy of the registry is older", why)
 
 
 def names_at(root, tip):
     """The record file names at `tip` (`FEAT-001.md`, …)."""
     if not tip:
         return []
-    code, out, err = _git(root, "ls-tree", "--name-only", tip, FOLDER + "/")
-    if code != 0:
-        raise Failed("git could not list the registry at %s: %s" % (tip, _reason(err, code)))
+    with _or_failed("git could not list the registry at %s" % tip):
+        out = ask.git(root, "ls-tree", "--name-only", tip, FOLDER + "/", timeout=TIMEOUT).out
     return [os.path.basename(p) for p in out.splitlines() if p.endswith(".md")
             and os.path.basename(p) != "README.md"]
 
@@ -560,7 +556,8 @@ def next_id(prefix, names):
 
 def load(root, ticket, ref=None):
     """The record of `ticket` at the registry's tracking ref (or `ref`), parsed:
-    None when it has none. Raises `Invalid` for a record that breaks the schema."""
+    None when it has none. Raises `Invalid` for a record that breaks the
+    schema, `Failed` when git cannot say what the registry holds."""
     ref = ref or tracking_ref(root)
     if not ref:
         return None
@@ -568,10 +565,9 @@ def load(root, ticket, ref=None):
     if not daw_state.ticket_id_ok(ticket):
         return None
     path = "%s/%s.md" % (FOLDER, ticket)
-    code, text, _ = _git(root, "cat-file", "-p", "%s:%s" % (ref, path))
-    if code != 0:
-        return None
-    return parse(text + "\n", path)
+    with _or_failed("the record of %s could not be read" % ticket):
+        text = ask.file_at(root, ref, path, timeout=TIMEOUT)
+    return None if text is None else parse(text.strip() + "\n", path)
 
 
 def load_all(root, tip, broken=None):
@@ -580,9 +576,8 @@ def load_all(root, tip, broken=None):
     or, given a list `broken`, appends that reason to it and skips the record."""
     if not tip:
         return {}
-    code, out, err = _git(root, "ls-tree", tip, FOLDER + "/")
-    if code != 0:
-        raise Failed("git could not list the registry at %s: %s" % (tip, _reason(err, code)))
+    with _or_failed("git could not list the registry at %s" % tip):
+        out = ask.git(root, "ls-tree", tip, FOLDER + "/", timeout=TIMEOUT).out
     blobs = []
     for line in out.splitlines():
         meta, _, path = line.partition("\t")
@@ -593,16 +588,10 @@ def load_all(root, tip, broken=None):
             blobs.append((parts[2], path))
     if not blobs:
         return {}
-    try:
-        r = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
-                           input="".join(sha + "\n" for sha, _ in blobs).encode("ascii"),
-                           timeout=TIMEOUT)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise Failed("git could not read the registry's records: %s" % exc)
-    if r.returncode != 0:
-        raise Failed("git could not read the registry's records: %s"
-                     % _reason(r.stderr.decode("utf-8", "replace"), r.returncode))
-    data, at, records = r.stdout, 0, {}
+    with _or_failed("git could not read the registry's records"):
+        data = ask.git(root, "cat-file", "--batch", data="".join(sha + "\n" for sha, _ in blobs),
+                       raw=True, timeout=TIMEOUT).out
+    at, records = 0, {}
     for sha, path in blobs:
         end = data.index(b"\n", at)
         size = int(data[at:end].split()[2])
@@ -631,16 +620,18 @@ def _one(body, path):
 
 
 def _author(root):
-    code, out, err = _git(root, "var", "GIT_AUTHOR_IDENT")
-    if code != 0 or ">" not in out:
-        raise Failed("git has no identity to write the record as (set user.name and "
-                     "user.email): %s" % _reason(err, code))
+    none = "git has no identity to write the record as (set user.name and user.email)"
+    with _or_failed(none):
+        out = ask.git(root, "var", "GIT_AUTHOR_IDENT", timeout=TIMEOUT).line
+    if ">" not in out:
+        raise Failed(none)
     return out[:out.index(">") + 1]
 
 
 def _signs(root):
-    code, out, _ = _git(root, "config", "--bool", "commit.gpgsign")
-    return code == 0 and out == "true"
+    with _or_failed("whether commits are signed here is not known"):
+        return ask.git(root, "config", "--bool", "commit.gpgsign", no=(1,),
+                       timeout=TIMEOUT).line == "true"
 
 
 def _commit(root, tip, files, message):
@@ -649,49 +640,46 @@ def _commit(root, tip, files, message):
     fd, index = tempfile.mkstemp(prefix="daw-registry-index-")
     os.close(fd)
     os.unlink(index)
-    env = {"GIT_INDEX_FILE": index}
+    act = {"act": True, "timeout": TIMEOUT}
+    apart = dict(act, env=dict(os.environ, GIT_INDEX_FILE=index))
+    signs = _signs(root)
     try:
-        code, _, err = (_git(root, "read-tree", tip, env=env) if tip
-                        else _git(root, "read-tree", "--empty", env=env))
-        if code != 0:
-            raise Failed("git could not read the registry's tree: %s" % _reason(err, code))
+        with _or_failed("git could not read the registry's tree"):
+            ask.git(root, "read-tree", tip or "--empty", **apart).must()
         for path, text in files.items():
-            code, blob, err = _git(root, "hash-object", "-w", "--stdin", stdin=text)
-            if code != 0:
-                raise Failed("git could not store %s: %s" % (path, _reason(err, code)))
-            code, _, err = _git(root, "update-index", "--add", "--cacheinfo",
-                                "100644,%s,%s" % (blob, path), env=env)
-            if code != 0:
-                raise Failed("git could not stage %s: %s" % (path, _reason(err, code)))
-        code, tree, err = _git(root, "write-tree", env=env)
-        if code != 0:
-            raise Failed("git could not write the registry's tree: %s" % _reason(err, code))
+            with _or_failed("git could not store %s" % path):
+                blob = ask.git(root, "hash-object", "-w", "--stdin", data=text, **act).must()
+                ask.git(root, "update-index", "--add", "--cacheinfo",
+                        "100644,%s,%s" % (blob, path), **apart).must()
+        with _or_failed("git could not write the registry's tree"):
+            tree = ask.git(root, "write-tree", **apart).must()
     finally:
         if os.path.exists(index):
             os.unlink(index)
     argv = ["commit-tree", tree, "-m", message]
     if tip:
         argv += ["-p", tip]
-    if _signs(root):
+    if signs:
         argv.insert(1, "-S")
-    code, sha, err = _git(root, *argv)
-    if code != 0:
-        raise Failed("git could not make the record's commit: %s" % _reason(err, code))
-    return sha
+    with _or_failed("git could not make the record's commit"):
+        return ask.git(root, *argv, **act).must()
 
 
 def _push(root, remote, sha):
     """None when it landed, "moved" when the tip moved under it, or git's reason.
     Never forced."""
-    code, out, err = _git(root, "push", "--porcelain", remote, "%s:%s" % (sha, REF),
-                          timeout=180)
-    if code == 0:
+    # Exit 1 is the remote's answer, a refusal; any other is no answer at all.
+    got = ask.git(root, "push", "--porcelain", remote, "%s:%s" % (sha, REF), act=True, no=(1,),
+                  timeout=180)
+    if not got.asked:
+        return str(got.failure)
+    if got.yes:
         return None
-    said = (out + "\n" + err).lower()
+    said = (got.out + "\n" + got.err).lower()
     if any(m in said for m in _MOVED):
         return "moved"
-    lines = [l for l in out.splitlines() if l.startswith("!")]
-    return lines[0].split("\t")[-1].strip() if lines else _reason(err, code)
+    lines = [l for l in got.out.splitlines() if l.startswith("!")]
+    return lines[0].split("\t")[-1].strip() if lines else got.said
 
 
 def ensure(root, remote, ref):
@@ -717,7 +705,8 @@ def id_source(root):
     import daw_config
     import daw_workspace
     try:
-        effective = daw_config.build_record(root, "new")["effective"] or {}
+        with _or_failed("the config cannot be read"):
+            effective = daw_config.build_record(root, "new")["effective"] or {}
     except (daw_config.Invalid, daw_workspace.Unreachable) as why:
         raise Failed("the config cannot be read: %s" % why)
     tickets = effective.get("tickets") or {}
@@ -726,13 +715,14 @@ def id_source(root):
 
 def repo_name(root):
     """This repository's row in the table: its name on the forge, else the
-    origin URL's last segment."""
+    origin URL's last segment. Raises `Failed` when git cannot say its origin."""
     import forge
-    code, url, _ = _git(root, "remote", "get-url", "origin")
-    remote = forge.parse_remote(url) if code == 0 else None
+    with _or_failed("the name of this repository is not known"):
+        url = (ask.remote_url(root) if os.path.isdir(root) else None) or ""
+    remote = forge.parse_remote(url)
     if remote:
         return remote["repo"]
-    name = re.split(r"[/:\\]", url.rstrip("/"))[-1] if code == 0 and url else ""
+    name = re.split(r"[/:\\]", url.rstrip("/"))[-1]
     name = name[:-4] if name.lower().endswith(".git") else name
     if not name:
         name = os.path.basename(os.path.abspath(root))
@@ -869,10 +859,7 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
         sha = _commit(root, tip, files, "daw: %s %s" % (ticket, title))
         last = _push(root, remote, sha)
         if last is None:
-            try:
-                fetch(root, remote, ref)         # the local ref the gate reads, best effort:
-            except Failed:                       # the record landed, whatever this says
-                pass
+            _refresh(root, remote, ref)
             return {"id": ticket, "path": path, "issue": url}
         if last != "moved":
             break
@@ -917,10 +904,7 @@ def set_parked(root, ticket, repo, reason):
                        else "daw: %s unparked" % ticket)
             last = _push(root, remote, _commit(root, tip, {path: text}, message))
             if last is None:
-                try:
-                    fetch(root, remote, ref)
-                except Failed:
-                    pass
+                _refresh(root, remote, ref)
                 return None
             if last != "moved":
                 break
@@ -936,8 +920,8 @@ def inside_checkout(root, path):
     pushes the file's text to the registry branch, which every clone reads,
     so a path out of the checkout (a key in the home, a file of another
     project) is refused before it is read."""
-    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
-    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
+    with _or_failed("where this checkout ends is not known"):
+        top = os.path.realpath(ask.toplevel(root) or root)
     where = os.path.realpath(path)
     return os.path.commonpath([top, where]) == top and where != top
 
@@ -949,19 +933,18 @@ def unpublished(root, path):
     every clone. `.daw-work/`, ignored too, is the pipeline's scratch, where
     `/daw-explore` keeps its notes, and stays taken."""
     where = os.path.realpath(path)
-    for flag in ("--absolute-git-dir", "--git-common-dir"):
-        code, gd, _ = _git(root, "rev-parse", "--path-format=absolute", flag)
-        gd = os.path.realpath(gd.strip()) if code == 0 and gd.strip() else None
-        if gd and os.path.commonpath([gd, where]) == gd:
-            return "it is in the repository's .git directory"
-    code, top, _ = _git(root, "rev-parse", "--show-toplevel")
-    top = os.path.realpath(top.strip() if code == 0 and top.strip() else root)
-    rel = os.path.relpath(where, top)
-    if rel.split(os.sep, 1)[0] == ".daw-work":
-        return None
-    code, _, _ = _git(root, "check-ignore", "-q", "--no-index", "--", where)
-    if code == 0:
-        return "it is ignored by git, so the repository keeps it unpublished"
+    with _or_failed("whether the repository publishes %s is not known" % path):
+        for flag in ("--absolute-git-dir", "--git-common-dir"):
+            gd = ask.git(root, "rev-parse", "--path-format=absolute", flag, timeout=TIMEOUT).line
+            gd = os.path.realpath(gd) if gd else None
+            if gd and os.path.commonpath([gd, where]) == gd:
+                return "it is in the repository's .git directory"
+        rel = os.path.relpath(where, os.path.realpath(ask.toplevel(root) or root))
+        if rel.split(os.sep, 1)[0] == ".daw-work":
+            return None
+        if ask.git(root, "check-ignore", "-q", "--no-index", "--", where, no=(1,),
+                   timeout=TIMEOUT).yes:
+            return "it is ignored by git, so the repository keeps it unpublished"
     return None
 
 
@@ -1013,7 +996,11 @@ def main_notes(root, ticket, out=None, err=None):
     except Failed as why:                    # offline: what this clone fetched last
         print("daw notes: the registry could not be fetched (%s); reading the last copy "
               "fetched here" % why, file=err)
-    text = load_notes(root, ticket, ref)
+    try:
+        text = load_notes(root, ticket, ref)
+    except Failed as why:
+        print("daw notes: %s" % why, file=err)
+        return 2
     if text is None:
         out.write("daw notes: %s has no notes on `%s`.\n" % (ticket, BRANCH))
         return 1
@@ -1055,10 +1042,7 @@ def _rewrite(root, ticket, change, message):
         sha = _commit(root, tip, {path: text}, message)
         last = _push(root, remote, sha)
         if last is None:
-            try:
-                fetch(root, remote, ref)   # the local ref the gates read, best effort
-            except Failed:
-                pass
+            _refresh(root, remote, ref)
             return new
         if last != "moved":
             break
@@ -1145,7 +1129,7 @@ def legacy_index(root, ticket):
     homes = [root]
     try:
         ws = _workspace_clone(root)
-    except Failed:
+    except NoClone:
         ws = None
     if ws is not None:
         homes.append(ws[0])

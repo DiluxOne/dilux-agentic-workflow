@@ -242,6 +242,8 @@ if a[:1] == ["api"] and "/contents/AGENTS.md" in arg:
     name = arg.split("repos/")[1].split("/contents")[0].split("/")[-1]
     c = d["contents"].get(name)
     if c is None or c == "NOFILE":
+        if c:                            # what gh says of a file that is not there
+            sys.stderr.write("gh: Not Found (HTTP 404)\\n")
         sys.exit(1)
     print(json.dumps({{"sha": "abc123", "content": c}})); sys.exit(0)
 if a[:1] == ["api"] and arg.startswith("repos/"):

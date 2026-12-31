@@ -46,6 +46,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 
 import check_facts  # noqa: E402 — the one parser of the facts section (#150)
 import daw_receipt  # noqa: E402 — the one receipt writer
@@ -256,4 +257,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ask.answered("impact_scan", main))

@@ -261,15 +261,18 @@ def test_c3_an_unread_heartbeat_is_not_an_old_one(tmp_path, env, monkeypatch, fa
     assert daw_lease.beat(str(a), TICKET, "session-a", clock() - 5 * HOUR) is None
     assert daw_lease.fetch_heartbeat(str(b), TICKET)[1] == clock() - 5 * HOUR
     assert daw_lease.beat(str(a), TICKET, "session-a", clock() - 120) is None
-    real = daw_lease._git
+    ask = daw_lease.ask
+    real = ask.git
 
     def broken(root, *args, **kw):
         if args and args[0] == failing and any("refs/daw/heartbeat" in x for x in args):
-            return 1, "", "fatal: unable to access origin"
+            return ask.Answer("git %s origin" % failing, why="fatal: unable to access origin",
+                              how="Try again")
         return real(root, *args, **kw)
 
-    monkeypatch.setattr(daw_lease, "_git", broken)
-    assert daw_lease.fetch_heartbeat(str(b), TICKET) == (None, None)
+    monkeypatch.setattr(ask, "git", broken)
+    with pytest.raises(ask.CouldNotAsk, match="unable to access origin"):
+        daw_lease.fetch_heartbeat(str(b), TICKET)
     live(b, "session-b")
     with pytest.raises(daw_lease.Refused, match="heartbeat of FEAT-007 could not be read"):
         daw_lease.take(str(b), TICKET, "session-b", orphan=True, now=clock(), proc=Procs(),
