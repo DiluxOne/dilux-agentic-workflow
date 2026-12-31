@@ -158,6 +158,19 @@ def test_c3_a_suite_already_red_answers_nothing(tmp_path):
     assert "does not pass on an UNMUTATED copy" in r.stdout and "0/0 faults caught" in r.stdout, r.stdout
 
 
+
+def test_c3_a_line_that_does_not_work_alone_is_not_proposed(tmp_path):
+    # test_b goes red only after test_a ran: alone it says nothing of the fault.
+    tree = kit.make(tmp_path, [("d breaks", kit.fault("d"))])
+    kit.write(tree, "tests/test_flags.py", kit.TESTS.replace(
+        'def test_b():\n', 'def test_b():\n    assert "d=1" in flags("x") or not SEEN\n').replace(
+        'def test_a():\n', 'SEEN = []\n\n\ndef test_a():\n    SEEN.append(1)\n'))
+    r = kit.run(tree)
+    assert r.returncode == 0 and "1/1 faults caught" in r.stdout, r.stdout
+    assert "no single check of it goes red alone" in r.stdout and "The line to write" not in r.stdout
+    r = kit.run(tree, "--write-catchers", "--issue", "7")
+    assert r.returncode == 1 and "no single check of it goes red alone" in r.stdout, r.stdout
+
 def test_c3_the_whole_suites_baseline_is_paid_only_where_its_answer_is_used(tmp_path):
     faults = [("a breaks", kit.fault("a")), ("b breaks", kit.fault("b"))]
     tree = kit.make(tmp_path, faults, [kit.test_line("a breaks", "test_a")])

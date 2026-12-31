@@ -1,0 +1,49 @@
+# What catches each fault #233 adds or re-aims.
+a change no fault says anything about dies red instead of saying it injects nothing	test	tests/test_fault_select.py::test_c6_a_selection_is_what_the_run_and_the_plan_take
+the runs of tests/ under load take every shared runner at once	test	tests/test_pre_pr.py::test_the_mutation_matrices_run_a_limited_number_of_shards_at_once
+a fault with no line is priced as if something were known to catch it	test	tests/test_shard_plan.py::test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest
+a shard's target leaves no margin under its timeout again	test	tests/test_shard_plan.py::test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it
+a fault is priced at its copy of the tree, and not at what its catchers run	test	tests/test_shard_plan.py::test_a_shard_pays_the_baseline_of_each_catcher_once
+the required ledger gate waits for the shards again, and is skipped, so passes, when one fails	test	tests/test_mutations_workflow.py::test_c10_no_job_runs_the_whole_suite_once_per_fault
+a selection that names a fault past the end of the list drops it in silence	test	tests/test_fault_select.py::test_c6_a_selection_is_what_the_run_and_the_plan_take
+a change to how a fault is judged narrows the mutation run instead of running it whole	test	tests/test_fault_select.py::test_c7_a_base_with_no_lines_at_all_selects_the_whole_list
+a change that names no fault reports it as a run instead of saying it injected nothing	test	tests/test_fault_select.py::test_c6_a_selection_is_what_the_run_and_the_plan_take
+the ledger goes back to being compared only when somebody asks for it	test	tests/test_mutations_workflow.py::test_c10_no_job_runs_the_whole_suite_once_per_fault
+the runs of tests/ under load get a limit that a round of them does not fit under	test	tests/test_mutate_baseline.py::test_214_the_jobs_times_the_runs_of_each_are_50_and_one_fits_its_limit
+the plan goes back to a 90-minute limit the workflow no longer has	test	tests/test_shard_plan.py::test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it
+the plan prices its Linux shards in macOS minutes	test	tests/test_shard_plan.py::test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest
+the plan aims a shard at its whole limit, not two thirds of it	test	tests/test_shard_plan.py::test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it
+the plan forgets the baselines a shard pays	test	tests/test_shard_plan.py::test_a_shard_pays_the_baseline_of_each_catcher_once
+a line whose catcher stayed green beside a red one is not named	test	tests/test_fault_catchers.py::test_c1_a_fault_may_name_several_catchers_and_one_red_is_a_kill
+a line whose catcher stayed green beside a red one undoes the kill	test	tests/test_fault_catchers.py::test_c1_a_fault_may_name_several_catchers_and_one_red_is_a_kill
+a catcher with no measured cost is planned as free	test	tests/test_shard_plan.py::test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest
+the fast layer's 50 runs in CI go back to 5 in each of 10 jobs	test	tests/test_mutate_baseline.py::test_214_the_jobs_times_the_runs_of_each_are_50_and_one_fits_its_limit
+#233: every fault pays for the whole suite again, whatever its lines say	test	tests/test_fault_catchers.py::test_c1_only_the_test_the_line_names_runs_in_the_mutated_copy
+#233: a check counts as red because another check of its unit is	test	tests/test_fault_catchers.py::test_c2_another_check_going_red_is_not_the_one_the_line_names
+#233: the unit of a catcher stops at another check's red	test	tests/test_fault_catchers.py::test_c2_the_unit_does_not_stop_at_another_checks_red
+#233: a shared helper going red for any label is the one a line names	test	tests/test_fault_catchers.py::test_c2_a_shared_helpers_text_is_compared_as_it_is_printed
+#233: --unit runs every unit of the suite	test	tests/test_fault_catchers.py::test_c2_only_the_unit_of_the_check_runs
+#233: a fault its catchers miss survives without the whole suite being asked	test	tests/test_fault_catchers.py::test_c3_the_whole_suite_catches_it_and_the_run_prints_the_line_to_write
+#233: a line that does not work alone is proposed all the same	test	tests/test_fault_catchers.py::test_c3_a_line_that_does_not_work_alone_is_not_proposed
+#233: a fault that survived leaves the run green	test	tests/test_fault_catchers.py::test_c3_what_nothing_catches_survived_and_the_run_is_red
+#233: a catcher that is red with no fault injected is believed	test	tests/test_fault_catchers.py::test_c4_a_test_already_red_stops_its_shard_before_anything_is_injected
+#233: a test that is skipped passes for a catcher that is green	test	tests/test_fault_catchers.py::test_c4_a_test_that_does_not_run_catches_nothing
+#233: a fault a change adds needs no line	test	tests/test_fault_catchers.py::test_c5_a_fault_the_change_adds_with_no_line_is_red_and_says_the_command
+#233: a fault the base already had with no line is asked for one	test	tests/test_fault_catchers.py::test_c5_a_fault_the_change_adds_with_no_line_is_red_and_says_the_command
+#233: a line may name a fault the list does not have	test	tests/test_fault_catchers.py::test_c1_a_line_that_says_nothing_usable_is_refused_with_its_place
+#233: a line may name a test the tree does not have	test	tests/test_fault_catchers.py::test_c1_a_line_that_says_nothing_usable_is_refused_with_its_place
+#233: two faults may share a description, and a line could mean either	test	tests/test_fault_catchers.py::test_c5_two_faults_with_one_description_are_refused
+#233: a touched test file selects none of the faults it catches	test	tests/test_fault_select.py::test_c6_a_test_file_selects_the_faults_it_catches
+#233: a touched unit selects none of the faults it catches	test	tests/test_fault_select.py::test_c6_a_unit_selects_what_it_catches_and_the_shared_code_every_units
+#233: the code every unit of the suite shares is no unit's	test	tests/test_fault_select.py::test_c6_a_unit_selects_what_it_catches_and_the_shared_code_every_units
+#233: a fault the change adds or alters is not selected	test	tests/test_fault_select.py::test_c6_a_changed_fault_a_changed_line_and_a_changed_helper_are_selected
+#233: adding a fault selects every one that breaks mutate.py	test	tests/test_fault_select.py::test_c6_adding_a_fault_and_its_line_selects_exactly_that_one
+#233: a change to the reader of the lines is not one to how a fault is judged	test	tests/test_fault_select.py::test_c7_a_base_with_no_lines_at_all_selects_the_whole_list
+#233: a push to main starts the whole list again	test	tests/test_mutations_workflow.py::test_c8_a_push_does_not_start_it_and_the_schedule_and_a_person_do
+#233: the weekly run measures nothing	test	tests/test_mutations_workflow.py::test_c8_the_schedule_and_a_person_run_the_whole_list
+#233: a check no line names and the ledger does not carry is not said	test	tests/test_check_ledger.py::test_c9_a_check_in_neither_is_red_and_named
+#233: a check a line names may stay in the ledger	test	tests/test_check_ledger.py::test_c9_a_check_in_both_is_red_and_named
+#233: the coverage waits for the runs of tests/ under load	test	tests/test_mutations_workflow.py::test_c10_the_runs_under_load_are_50_in_a_job_of_their_own
+#233: a shard may slice another list than the plan's	test	tests/test_shard_plan.py::test_cover_refuses_a_shard_that_is_not_handed_the_plans_selection
+#233: the faults of one catcher are scattered over the shards	test	tests/test_shard_plan.py::test_the_faults_of_one_catcher_sit_together
+#233: a plan of more jobs than GitHub starts is handed to it	test	tests/test_shard_plan.py::test_a_plan_past_the_matrix_limit_is_refused

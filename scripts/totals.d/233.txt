@@ -1,0 +1,4 @@
+# #233: a fault is judged by the check known to catch it. The faults of the kill map's plan,
+# of --changed and of the slices are re-aimed at the rules that take their place, none is
+# removed; these are the new rules', in the list under the same number.
+mutations +29

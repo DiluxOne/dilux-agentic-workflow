@@ -3,11 +3,11 @@ the first failure (DiluxOne/.github#552).
 
 The commands are read from the workflows themselves, so a step added to
 verify.yml or mutations.yml and not to the Makefile fails here. What CI alone
-runs is named and left out: the mutation slice of the change (`mutations`, one
-full run of the suite per fault: over two hours on one machine for a change to
-the validators, longer than an autopilot run, #78; CI runs it in as many
-shards as `mutate.py --plan-shards` computes, required before a merge), and the kill map with its ledger (2.5 hours on one
-machine; mutations.yml says why).
+runs is named and left out: the shards that inject the faults the change selects
+(`mutations`: the whole list for a change to how they are judged, longer than an
+autopilot run, #78; as many as `mutate.py --plan-shards` computes, required
+before a merge), the runs of tests/ under load (`load`), and what joins the
+lines a whole run found (`catchers`, never on a pull request).
 """
 import os
 import re
@@ -21,7 +21,7 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
-CI_ONLY_JOBS = {"mutations", "kill-map", "kill-map-ledger"}
+CI_ONLY_JOBS = {"mutations", "load", "catchers"}
 COMMAND = re.compile(r"^(python3|bash) ((?:scripts|evals)/\S+)(.*)$")
 
 if not shutil.which("make"):
@@ -138,11 +138,12 @@ def workflow(name):
 
 # The organisation's runners are shared by every repository: one run of about
 # 370 shards once held 363 of them at once and kept other repositories queued
-# (#192). 50 + 100 caps a run at 150 shards, at about 2 h 20 min a run.
+# (#192). 50 + 25 caps a run at 75 jobs: the shards of the list, and the runs of
+# tests/ under load, a job of their own (#233).
 def test_the_mutation_matrices_run_a_limited_number_of_shards_at_once():
     jobs = workflow("mutations.yml")["jobs"]
     assert jobs["mutations"]["strategy"].get("max-parallel") == 50, jobs["mutations"]["strategy"]
-    assert jobs["kill-map"]["strategy"].get("max-parallel") == 100, jobs["kill-map"]["strategy"]
+    assert jobs["load"]["strategy"].get("max-parallel") == 25, jobs["load"]["strategy"]
 
 
 # Each of the three facts above has its fault in mutate.py, and the tests above
@@ -150,7 +151,7 @@ def test_the_mutation_matrices_run_a_limited_number_of_shards_at_once():
 QUEUE_AND_LIMIT_FAULTS = {
     "the mutations matrix goes back to taking every shared runner at once":
         "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
-    "the kill-map matrix goes back to taking every shared runner at once":
+    "the runs of tests/ under load take every shared runner at once":
         "test_the_mutation_matrices_run_a_limited_number_of_shards_at_once",
     "the merge queue goes back to running the mutations its pull request ran":
         "test_the_merge_queue_runs_the_suites_but_not_the_mutations",
@@ -195,12 +196,14 @@ def test_the_docs_say_where_the_mutations_run_and_their_limit():
     start = text.index("### 5. CI")
     section = text[start:text.index("\n### ", start + 1)]
     section = " ".join(section.split())
-    for words in ("runs on pull requests, on `main` and weekly, not in the merge queue",
-                  "at most 50 `mutations` shards and 100 `kill-map` shards run at once"):
+    for words in ("`mutations.yml` runs on pull requests",
+                  "once a week and by hand, the whole list; never on a push to `main`, nor in the "
+                  "merge queue",
+                  "at most 50 `mutations` shards and 25 `load` jobs run at once"):
         assert words in section, "docs/DEVELOPMENT.md, section 5, does not say: %s" % words
     jobs = workflow("mutations.yml")["jobs"]
     assert (jobs["mutations"]["strategy"]["max-parallel"],
-            jobs["kill-map"]["strategy"]["max-parallel"]) == (50, 100)
+            jobs["load"]["strategy"]["max-parallel"]) == (50, 25)
 
 
 def test_the_first_failure_stops_it(tmp_path):

@@ -439,7 +439,7 @@ assert len(_text_probes) == len(set(_text_probes)), \
     "two text mutations inject the same edit — one fault counted twice in the list this file pins"
 
 # ── guard: already-red-suite ──
-# The same fabricated measurement one layer down: `run_one` reads a non-zero
+# The same fabricated measurement one layer down: `mutate.py` reads a non-zero
 # exit as "the suite caught the fault", and a suite that was ALREADY red — a
 # tool the preflight refuses over, a signing config this machine cannot satisfy,
 # a half-applied edit — makes every fault report as caught without one check
@@ -474,6 +474,9 @@ open(_redmut, "w", encoding="utf-8").write(
     + 'MUTATIONS = [\n    ("a fault whose anchor this copy is certain to have",\n'
     + '     edit("scripts/mutate.py", "def baseline():", "def baseline_():")),'
     + _mtext[_end:])
+# …and with none of the lines, which name faults that list no longer has: this
+# fault is one nothing is known to catch, so the whole suite is what answers.
+shutil.rmtree(os.path.join(red, "scripts/catchers.d"), ignore_errors=True)
 redsuite = os.path.join(red, "scripts/verify_install.sh")
 redtext = open(redsuite, encoding="utf-8").read()
 open(redsuite, "w", encoding="utf-8").write(
@@ -536,7 +539,8 @@ twice = real.replace("jobs:\n", "jobs:\n  second:\n    needs: plan\n    runs-on:
                      "    strategy:\n      matrix:\n"
                      "        shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}\n"
                      "    steps:\n      - run: python3 scripts/mutate.py --shard "
-                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}\n", 1)
+                     "${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }} --faults \"$FAULTS\"\n"
+                     "        env:\n          FAULTS: ${{ needs.plan.outputs.faults }}\n", 1)
 r = cover(twice, "twice.yml")
 assert r.returncode != 0 and "more than once" in r.stdout, \
     "the same mutations injected by two jobs still read as each exactly once: " + r.stdout[-200:]
@@ -559,71 +563,46 @@ _mut = importlib.util.module_from_spec(_mspec); _mspec.loader.exec_module(_mut)
 _past_end = "%d/%d" % (len(_mut.MUTATIONS) + 1, len(_mut.MUTATIONS) + 1)
 
 # A shard has to FIT in its timeout, and that is arithmetic nobody was doing.
-# One fault is one full run of the suite, so the slice count is what keeps a
-# shard under the ceiling — and both sides of it grew. Three consecutive runs
-# of the mutation job died at exactly 45:00 and reported "cancelled", which is
-# the shape this repository already named as not an answer: the coverage number
-# CI publishes was unobtainable, on the pull request that carried the growth,
-# and every check on the branch was green. The budget below is measured, not
-# guessed: `shard_plan`'s minutes a run for each job, two for `mutations` and
-# the measured figure of `scripts/kill_map_minutes.txt` for `kill-map` (#181).
-# A shard also pays for one unmutated baseline.
-import math
+# Three consecutive runs of the mutation job died at exactly 45:00 and reported
+# "cancelled", which is the shape this repository already named as not an answer:
+# the coverage number CI publishes was unobtainable, on the pull request that
+# carried the growth, and every check on the branch was green. The estimate is
+# `shard_plan`'s, the function that printed the count: what each fault's catchers
+# cost in `scripts/suite_costs.txt`, and the baselines they need (#233).
 import yaml
 _wf = yaml.safe_load(open(os.path.join(src, ".github/workflows/mutations.yml"), encoding="utf-8"))
-# Of EVERY job that shards the list, not of one named by hand. The arithmetic
-# was asked of `mutations` and of nothing else, so `kill-map` — which pays the
-# whole suite per fault instead of asking tests/ first — sat at twenty-eight
-# runs against a ceiling of forty-five for as long as it existed, and the check
-# written to catch exactly that was looking one job over. Measured before the
-# ceiling moved: the slowest shard took thirty-eight of its forty-five minutes.
+# Of EVERY job that takes a slice of the list, not of one named by hand: asked of
+# `mutations` alone, the other one sat at twenty-eight runs against a ceiling of
+# forty-five for as long as it existed.
 _sharded = {name: job for name, job in _wf["jobs"].items()
-            if "shard" in job.get("strategy", {}).get("matrix", {})}
-assert len(_sharded) > 1, (
-    "only %d job shards the list; this check was written because asking it of one job by name "
-    "is how the other one went unmeasured" % len(_sharded))
-# The count is the plan's (#130): the matrix reads `<job>-shards` from the plan
-# job, and the arithmetic asks `shard_plan`, the function that printed it.
-_plan = _mut.shard_plan(len(_mut.MUTATIONS))
+            if any("--shard " in str(st.get("run", "")) for st in job.get("steps", []))}
+assert _sharded, "no job injects the list any more"
+_slowest = max(_s.minutes() for _s in
+               _mut.shard_plan(list(range(1, len(_mut.MUTATIONS) + 1)), _mut.read_catchers()))
 for _name, _job in sorted(_sharded.items()):
-    _which = re.search(r"outputs\.([\w-]+)-shards", str(_job["strategy"]["matrix"]["shard"]))
-    assert _which and _which.group(1) in _plan, (
-        "`%s` shards the list from %r, which is not a plan job's output: its count cannot be "
-        "checked against its timeout" % (_name, _job["strategy"]["matrix"]["shard"]))
-    _shards = _plan[_which.group(1)]
     _ceiling = int(_job["timeout-minutes"])
-    _per_shard = math.ceil(len(_mut.MUTATIONS) / _shards)
-    # Each job's own estimate (#181): `kill-map` from its measured figure and
-    # the floor, `mutations` at its two minutes a run.
-    _minutes = _mut.shard_minutes(_which.group(1), _per_shard)
-    assert _minutes < _ceiling, (
-        "in `%s`, a shard injects %d faults (%d over %d shards, plus the baseline), "
-        "which is about %d minutes against a timeout of %d. It will be killed and reported as "
-        "cancelled. Add shards — never fewer faults." % (_name, _per_shard, len(_mut.MUTATIONS),
-                                                         _shards, _minutes, _ceiling))
+    assert _slowest < _ceiling, (
+        "in `%s`, the longest shard of the %d faults takes about %d minutes against a timeout of "
+        "%d. It will be killed and reported as cancelled. Add shards — never fewer faults."
+        % (_name, len(_mut.MUTATIONS), _slowest, _ceiling))
 
-# And no job that measures the list may be conditional. `--cover` already refuses
-# a conditional `mutations` job — a job that does not run is not coverage — and
-# the two jobs that produce and compare `docs/CHECKS-THAT-CANNOT-FAIL.md` carried
-# `if: github.event_name == 'workflow_dispatch'` for seventeen pull requests
-# under the argument that the suite does not change on every push. It changes on
-# almost every push here: a new `bad` and a new fault are half of what lands. The
-# book went untouched from PR #7 to PR #25, and the only job that could have said
-# so was the one switched off.
-#
-# `always()` is the one condition allowed, and only on the gate that reads the
-# shards (#130): it is what makes the gate run, and fail, when a shard failed,
-# instead of being skipped — a skipped required check reads as passed. It is
-# unconditional in effect; anything else is a job that may not run.
-for _name in ("kill-map", "kill-map-ledger"):
+# And no job that measures the list, or compares its ledger, may be conditional.
+# `--cover` already refuses a conditional `mutations` job — a job that does not
+# run is not coverage — and what compares `docs/CHECKS-THAT-CANNOT-FAIL.md`
+# carried `if: github.event_name == 'workflow_dispatch'` for seventeen pull
+# requests under the argument that the suite does not change on every push. It
+# changes on almost every push here. The book went untouched from PR #7 to PR
+# #25, and the only job that could have said so was the one switched off. Nor may
+# it need another: a job one of whose `needs` failed is skipped, and a skipped
+# required check reads as passed.
+for _name in ("mutations", "kill-map-ledger"):
     _cond = _wf["jobs"][_name].get("if")
-    if _name == "kill-map-ledger" and _cond is not None and \
-            re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", str(_cond).strip()):
-        _cond = None
     assert _cond is None, (
-        "`%s` runs only when `%s`. The book it produces is an expectation the CI compares, and a "
-        "comparison that happens on request is one nobody makes: it is how the file aged eighteen "
-        "pull requests without a single red." % (_name, _cond))
+        "`%s` runs only when `%s`. The book is an expectation the CI compares, and a comparison "
+        "that happens on request is one nobody makes: it is how the file aged eighteen pull "
+        "requests without a single red." % (_name, _cond))
+assert "needs" not in _wf["jobs"]["kill-map-ledger"], \
+    "the ledger's comparison waits on another job, and is skipped when that one fails"
 for argv in (["--only", "999999"], ["--only"], ["--shard", _past_end]):
     # With a timeout, and it is load-bearing. Each of these is supposed to be
     # refused in milliseconds, from the arguments alone. Take the guard away and

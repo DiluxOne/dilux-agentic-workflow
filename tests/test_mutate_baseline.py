@@ -147,145 +147,69 @@ def test_c3_fast_layer_on_a_green_copy_says_every_run_passed(tmp_path):
     assert "3/3" in out, out
 
 
-# ── The 50 runs in CI, split across shards, inside the job's time limit (#214) ──
+# ── The 50 runs in CI, in a job of their own (#214, #233) ───────────────────────
 
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "mutations.yml")
 
 # Measured, not estimated, in shard 8 of
 # https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52661625959:
-# its faults took 42 minutes, and the second round of tests/ ended 13 minutes
-# after the first. A round is two runs, the default --jobs on a 4-core runner.
-SHARD_MINUTES = 42
+# the second round of tests/ ended 13 minutes after the first. A round is two
+# runs, the default --jobs on GitHub's runners.
 ROUND_MINUTES = 13
 RUNS_A_ROUND = 2
-# The job's limit, and what a shard leaves free of it.
-LIMIT_MINUTES = 75
 SPARE_MINUTES = 15
 
 
-def _flake_step(path=WORKFLOW):
-    """`(step, job)`: the one step of the mutations job that runs the fast layer."""
+def _load_job(path=WORKFLOW):
+    """`(jobs, runs of each, the job)`: the one job that runs the fast layer."""
     import yaml
     with open(path, encoding="utf-8") as fh:
-        job = yaml.safe_load(fh)["jobs"]["mutations"]
-    steps = [s for s in job["steps"] if "--fast-layer" in str(s.get("run", ""))]
-    assert len(steps) == 1, "the mutations job has %d --fast-layer steps, not one" % len(steps)
-    return steps[0], job
+        jobs = yaml.safe_load(fh)["jobs"]
+    under = [j for j in jobs.values() if any("--fast-layer" in str(s.get("run", ""))
+                                             for s in j["steps"])]
+    assert len(under) == 1, "%d jobs run the fast layer, not one" % len(under)
+    text = "\n".join(str(s.get("run", "")) for s in under[0]["steps"])
+    runs = re.findall(r"--flake-check\s+(\d+)", text)
+    assert len(runs) == 1 and "--jobs" not in text, text
+    (entries,) = under[0]["strategy"]["matrix"].values()
+    return len(entries), int(runs[0]), under[0]
 
 
-def _split(step):
-    """`(shards, runs of each shard)` as the step says them."""
-    runs = re.findall(r"--flake-check\s+(\d+)", step["run"])
-    assert len(runs) == 1, step["run"]
-    cond = str(step.get("if", ""))
-    shards = re.findall(r"matrix\.shard\s*<=\s*(\d+)", cond)
-    assert len(shards) == 1, "the step runs in every shard, not a few: if: %r" % cond
-    return int(shards[0]), int(runs[0])
+def _check_fits_the_limit(runs, job):
+    """2 runs are one round, and what is left of the limit is for a slow runner."""
+    total = -(-runs // RUNS_A_ROUND) * ROUND_MINUTES
+    assert total <= job["timeout-minutes"] - SPARE_MINUTES, (
+        "%d runs of tests/ take %d minutes, of a limit of %d" % (runs, total, job["timeout-minutes"]))
 
 
-def _check_fifty_runs(step):
-    shards, runs = _split(step)
-    assert shards * runs == 50, "%d shards of %d runs are not 50 runs" % (shards, runs)
-
-
-def _shard_minutes(runs):
-    """A shard's faults, then its runs of tests/, a round at a time."""
-    return SHARD_MINUTES + -(-runs // RUNS_A_ROUND) * ROUND_MINUTES
-
-
-def _check_fits_the_limit(step):
-    """2 runs in a shard are one round: 42 + 13 = 55 of the 75 minutes."""
-    assert "--jobs" not in step["run"], "the step sets how many run at a time: %s" % step["run"]
-    _, runs = _split(step)
-    total = _shard_minutes(runs)
-    assert total <= LIMIT_MINUTES - SPARE_MINUTES, (
-        "a shard with %d runs of tests/ takes %d minutes" % (runs, total))
-
-
-def _old_split(step):
-    """The step as it was until #214: 5 runs in each of the first 10 shards."""
-    return dict(step, **{
-        "if": "github.event_name == 'pull_request' && matrix.shard <= 10",
-        "run": re.sub(r"--flake-check\s+\d+", "--flake-check 5", step["run"])})
-
-
-def test_214_c1_the_shards_times_the_runs_of_each_are_50():
-    step, _ = _flake_step()
-    _check_fifty_runs(step)
-
-
-def test_214_c1_a_step_with_no_shard_condition_is_refused():
-    """50 runs in every shard, the fault this list held before #214."""
-    step, _ = _flake_step()
-    with pytest.raises(AssertionError, match="runs in every shard"):
-        _check_fifty_runs(dict(step, **{"if": "github.event_name == 'pull_request'"}))
-
-
-def test_214_c2_a_shard_and_its_runs_leave_15_of_the_75_minutes_free():
-    step, _ = _flake_step()
-    _check_fits_the_limit(step)
+def test_214_the_jobs_times_the_runs_of_each_are_50_and_one_fits_its_limit():
+    jobs, runs, job = _load_job()
+    assert jobs * runs == 50, "%d jobs of %d runs are not 50 runs" % (jobs, runs)
+    _check_fits_the_limit(runs, job)
     assert _mutate().RUNNER_JOBS == RUNS_A_ROUND, "mutate.py's default --jobs in CI moved"
 
 
-def test_214_c3_the_old_split_fails_the_sum_and_only_the_sum():
-    """Three rounds: 42 + 3 * 13 = 81 minutes, though its runs still add up to 50."""
-    step = _old_split(_flake_step()[0])
-    assert _split(step) == (10, 5)
-    _check_fifty_runs(step)
-    with pytest.raises(AssertionError, match="5 runs of tests/ takes 81 minutes"):
-        _check_fits_the_limit(step)
+OLD_SPLIT_FAULT = "the fast layer's 50 runs in CI go back to 5 in each of 10 jobs"
 
 
-def _check_condition(step, job, planned):
-    """Pull requests alone, shards the plan has, and the job's limit unmoved."""
-    shards, _ = _split(step)
-    # The whole condition: an `||` beside these two would run the step elsewhere.
-    assert step["if"] == ("github.event_name == 'pull_request' && matrix.shard <= %d" % shards), (
-        "the step does not run only on pull requests: if: %r" % step["if"])
-    assert 1 <= shards <= planned, "the plan has %d shards, not %d" % (planned, shards)
-    assert job["timeout-minutes"] == LIMIT_MINUTES, "the job's time limit moved"
-
-
-def test_214_c4_only_on_pull_requests_in_shards_the_plan_has_inside_75_minutes():
-    step, job = _flake_step()
-    mutate = _mutate()
-    planned = mutate.shard_plan(len(mutate.MUTATIONS))["mutations"]
-    _check_condition(step, job, planned)
-    shards, _ = _split(step)
-    everywhere = dict(step, **{"if": "matrix.shard <= %d" % shards})
-    either = dict(step, **{"if": step["if"] + " || always()"})
-    longer = dict(job, **{"timeout-minutes": 90})
-    for refused, args in (("only on pull requests", (everywhere, job, planned)),
-                          ("only on pull requests", (either, job, planned)),
-                          ("the plan has", (step, job, shards - 1)),
-                          ("limit moved", (step, longer, planned))):
-        with pytest.raises(AssertionError, match=refused):
-            _check_condition(*args)
-
-
-OLD_SPLIT_FAULT = "the fast layer's 50 runs in CI go back to 5 in each of the first 10 shards"
-
-
-def test_214_c5_the_fault_that_puts_the_old_split_back_applies_and_is_caught(tmp_path):
-    step, _ = _flake_step()
-    if _split(step) == (10, 5):
+def test_214_the_fault_that_puts_the_old_split_back_applies_and_is_caught(tmp_path):
+    jobs, runs, job = _load_job()
+    if (jobs, runs) == (10, 5):
         # The fault is in this tree already, so its anchors are gone, and a red
-        # for that would be the fault catching itself: C2's test catches it.
+        # for that would be the fault catching itself: the test above catches it.
         # What is left to ask is asked of the tree as it is, never skipped,
         # because "Test first" takes a skipped test for a broken run.
-        with pytest.raises(AssertionError, match="takes 81 minutes"):
-            _check_fits_the_limit(step)
+        with pytest.raises(AssertionError, match="take 39 minutes"):
+            _check_fits_the_limit(runs, job)
         return
-    mutate = _mutate()
-    faults = [fault for label, fault in mutate.MUTATIONS if label == OLD_SPLIT_FAULT]
+    faults = [fault for label, fault in _mutate().MUTATIONS if label == OLD_SPLIT_FAULT]
     assert len(faults) == 1, "%d faults put the old split back, not one" % len(faults)
-    problems = [mutate._probe_problem(probe, {}) for probe in faults[0].probes]
-    assert problems == [None, None]
     copy = tmp_path / ".github" / "workflows" / "mutations.yml"
     copy.parent.mkdir(parents=True)
     shutil.copy(WORKFLOW, str(copy))
     assert faults[0](str(tmp_path)) is None
-    mutated, _ = _flake_step(str(copy))
-    assert _split(mutated) == (10, 5)
-    with pytest.raises(AssertionError, match="takes 81 minutes"):
-        _check_fits_the_limit(mutated)
+    jobs, runs, job = _load_job(str(copy))
+    assert (jobs, runs) == (10, 5)
+    # Its runs still add up to 50; what they no longer do is fit.
+    with pytest.raises(AssertionError, match="take 39 minutes"):
+        _check_fits_the_limit(runs, job)

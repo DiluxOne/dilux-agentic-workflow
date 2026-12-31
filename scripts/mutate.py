@@ -469,14 +469,13 @@ MUTATIONS = [
      edit("daw/rules/define.instructions.md",
           "**And aim for balance.**",
           "**And that is enough.**")),
-    # Measured on a workflow-only dependency bump: --changed named 3 mutations,
-    # and 21 of 24 shards died red for holding none of them — the guard against
-    # measuring nothing refused shards whose empty slice WAS the answer.
-    ("a shard whose slice holds none of the diff's mutations dies red instead of answering empty",
+    # Measured on a workflow-only dependency bump: 21 of 24 shards died red for
+    # holding none of the faults the diff named — the guard against measuring
+    # nothing refused shards whose empty selection WAS the answer.
+    ("a change no fault says anything about dies red instead of saying it injects nothing",
      edit("scripts/mutate.py",
-          "    if not chosen and touched and wanted is not None:",
-          "    if False:",
-          last=True)),
+          '"The list is unchanged and the weekly run on main still measures it whole.")\n        return 0\n',
+          '"The list is unchanged and the weekly run on main still measures it whole.")\n        return 1\n', last=True)),
     ("an ADR can order the implementation around again",
      edit("daw/scripts/validate_adr.py", "    if offenders:", "    if False:")),
     ("one option is a decision again",
@@ -2140,8 +2139,9 @@ MUTATIONS = [
     # copy is invisible now, because the copy no longer checks. So what gets
     # mutated is the CALL, and the suite asserts the call is there and is first.
     ("mutate.py stops verifying its anchors before it starts injecting",
-     edit("scripts/mutate.py", "    if check_anchors() != 0:\n        return 1",
-          "    if False:\n        return 1", last=True)),
+     edit("scripts/mutate.py",
+          '    if check_anchors(args.base) != 0:\n        return 1',
+          '    if False:\n        return 1', last=True)),
     # The ceiling was a number in four documents and a comparison in none of
     # them, so one of the three stops that hold under `minimal` was unreachable.
     # ── Going back, and what going back costs ────────────────────────────────
@@ -2848,18 +2848,18 @@ MUTATIONS = [
           'key=lambda kv: -kv[1], default=("none", 0))')),
     ("a mutation shard's failure stops failing the workflow",
      edit(".github/workflows/mutations.yml",
-          '      - run: |\n        if [ "${{ github.event_name }}" = "pull_request" ]; then'.replace(
-              "        if", "          if"),
-          '      - continue-on-error: true\n        run: |\n'
-          '          if [ "${{ github.event_name }}" = "pull_request" ]; then')),
+          '      - run: python3 scripts/mutate.py --shard',
+          '      - continue-on-error: true\n        run: python3 scripts/mutate.py --shard')),
     # The organisation's runners are shared by every repository: a run holds at
-    # most 50 mutations shards and 100 kill-map shards at once, and the merge
+    # most 50 mutations shards and 25 jobs of tests/ under load, and the merge
     # queue does not run the mutations its pull request already ran (#192).
     # tests/test_pre_pr.py.
     ("the mutations matrix goes back to taking every shared runner at once",
      edit(".github/workflows/mutations.yml", "      max-parallel: 50\n", "")),
-    ("the kill-map matrix goes back to taking every shared runner at once",
-     edit(".github/workflows/mutations.yml", "      max-parallel: 100\n", "")),
+    ("the runs of tests/ under load take every shared runner at once",
+     edit(".github/workflows/mutations.yml",
+          '      max-parallel: 25\n',
+          '')),
     ("the merge queue goes back to running the mutations its pull request ran",
      edit(".github/workflows/mutations.yml", "  workflow_dispatch:\n\npermissions:",
           "  merge_group:\n    types: [checks_requested]\n  workflow_dispatch:\n\npermissions:")),
@@ -2985,20 +2985,23 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'json.dumps(list(range(1, n + 1)), separators=(",", ":"))',
           'json.dumps(list(range(1, n)), separators=(",", ":"))', last=True)),
-    # #178: every kill-map shard ran to its 75 minutes, a whole run of the
-    # suite priced at the fast layer's two minutes.
-    ("a whole run of the suite is priced at the fast layer's two minutes again",
-     edit("scripts/mutate.py", "WHOLE_SUITE_MINUTES = 15", "WHOLE_SUITE_MINUTES = 2", last=True)),
+    # #178: every shard ran to its 75 minutes, a whole run of the suite priced
+    # at two. A fault with no line is what pays one since #233.
+    ("a fault with no line is priced as if something were known to catch it",
+     edit("scripts/mutate.py",
+          '        self.whole = sum(self.of(("unit", u)) for u, _ in table)\n',
+          '        self.whole = self.of(("unit", "gate"))\n', last=True)),
     # …and 13 of its 116 shards still ran past their limit at a target of 88%
     # of it: an estimate with no margin under the timeout is cancelled by the
     # spread. 158 is that share of 180.
-    ("the kill map's shard target leaves no margin under its timeout again",
-     edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
-          '"kill-map": 158}', last=True)),
-    ("the kill map's shards are sized by the mutations job's arithmetic",
+    ("a shard's target leaves no margin under its timeout again",
      edit("scripts/mutate.py",
-          '    if job == "kill-map":\n        return (target - KILL_MAP_BASELINE_MINUTES)',
-          '    if False:\n        return (target - KILL_MAP_BASELINE_MINUTES)', last=True)),
+          'SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)',
+          'SHARD_TARGETS = (30, 158)', last=True)),
+    ("a fault is priced at its copy of the tree, and not at what its catchers run",
+     edit("scripts/mutate.py",
+          '        cost = self.costs.fault + sum(self.costs.whole if k is None else self.costs.of(k)',
+          '        cost = self.costs.fault + sum(self.costs.whole if k is None else 0', last=True)),
     ("`--shard` goes back to a written count",
      edit(".github/workflows/mutations.yml",
           "--shard ${{ matrix.shard }}/${{ needs.plan.outputs.mutations-count }}",
@@ -3014,11 +3017,10 @@ MUTATIONS = [
      edit(".github/workflows/mutations.yml",
           "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n",
           "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")),
-    ("the required ledger gate is skipped, so passes, when a kill-map shard fails",
+    ("the required ledger gate waits for the shards again, and is skipped, so passes, when one fails",
      edit(".github/workflows/mutations.yml",
-          "    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n",
-          "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")),
-
+          '    name: does the ledger still describe the suite?\n',
+          '    name: does the ledger still describe the suite?\n    needs: mutations\n')),
     ("the helper cannot claim a gate in the phase that owns it",
      edit("daw/scripts/transition.py", "    if args.claim:", "    if False:")),
     ("--gate on the closing edge is silently dropped again",
@@ -3032,11 +3034,10 @@ MUTATIONS = [
           "    except Exception as exc:\n        raise\n    except BaseException as exc:")),
 
     # ── The last batch the audit named ──────────────────────────────────────
-    ("a selection that matches no mutation reports success again",
+    ("a selection that names a fault past the end of the list drops it in silence",
      edit("scripts/mutate.py",
-          '        raise SystemExit("the selection matched no mutation — nothing was injected, and a run "',
-          '        pass\n    if False:\n        raise SystemExit("the selection matched no mutation — nothing was injected, and a run "',
-          last=True)),
+          '    _in_the_list(numbers)\n    return sorted(set(numbers))',
+          '    return sorted(n for n in set(numbers) if n <= len(MUTATIONS))', last=True)),
     ("install.sh looks for the manifest in one place again, so upgrades re-ask",
      edit("install.sh",
           'for rel in (".daw-installed.json", os.path.join(".daw", ".installed.json")):',
@@ -3309,7 +3310,9 @@ MUTATIONS = [
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*)\\b\",",
           "    lows = [m for m in re.finditer(r\"\\b(?:low|informational|informativ\\w*|clean)\\b\",")),
     ("the run stops asking whether the suite passes before anything is injected",
-     edit("scripts/mutate.py", "    if baseline() != 0:", "    if False:", last=True)),
+     edit("scripts/mutate.py",
+          '                answer.append(baseline() == 0)',
+          '                answer.append(True)', last=True)),
     ("the mutation job goes back to running the suite on a machine its preflight refuses",
      edit(".github/workflows/mutations.yml",
           "          npm install -g @anthropic-ai/claude-code\n", "")),
@@ -4245,18 +4248,16 @@ MUTATIONS = [
           "tools: Read, Write, Grep, Glob, Bash")),
     ("the runner stops asking the suite to stop early, and pays a full pass per fault",
      edit("scripts/mutate.py",
-          '        if not want_all_failures:\n'
-          '            env["DAW_STOP_ON_FIRST_FAILURE"] = "1"\n',
-          '        if False:\n            pass\n', last=True)),
-    ("a diff touching the suite itself narrows the mutation run instead of running it whole",
+          '    if stop:\n        env["DAW_STOP_ON_FIRST_FAILURE"] = "1"\n',
+          '    if False:\n        env["DAW_STOP_ON_FIRST_FAILURE"] = "1"\n', last=True)),
+    ("a change to how a fault is judged narrows the mutation run instead of running it whole",
      edit("scripts/mutate.py",
-          '    if files & {"scripts/verify_install.sh", "scripts/mutate.py"}:\n'
-          "        return set(range(1, len(MUTATIONS) + 1))\n", "", last=True)),
-    ("a diff that names no fault reports it as a run instead of saying it injected nothing",
+          '        return everything\n',
+          '        pass\n', last=True)),
+    ("a change that names no fault reports it as a run instead of saying it injected nothing",
      edit("scripts/mutate.py",
-          '        print("Nothing in this diff is named by a mutation, so this run injects nothing. "',
-          '        (lambda *a: None)("Nothing in this diff is named by a mutation, so this run injects nothing. "',
-          last=True)),
+          '        print("No fault can answer differently after this change, so this run injects nothing. "',
+          '        (lambda *a: None)("No fault can answer differently after this change, so this run injects nothing. "', last=True)),
     ("the empty-selection probe goes back to killing one process and orphaning its tree",
      edit("scripts/verify_install.sh", "                            start_new_session=True)", "                            )")),
     ("a router stops marking which half of its Blocked line the hook actually refuses",
@@ -4313,7 +4314,9 @@ MUTATIONS = [
     # planned at twenty-four minutes, which is over two thirds of 30. The kill
     # map's own limit has its faults beside its plan's, below.
     ("the shard timeout goes back under what a shard actually takes",
-     edit(".github/workflows/mutations.yml", "    timeout-minutes: 75", "    timeout-minutes: 30", last=True)),
+     edit(".github/workflows/mutations.yml",
+          '    timeout-minutes: 180',
+          '    timeout-minutes: 30')),
     # It used to be `\bdos\b` against `dos\b`, and nothing kills it:
     # `_entry_after` already requires the match to BE the label, so the boundary
     # became redundant when the position guard arrived. A fault no check can see
@@ -4458,45 +4461,47 @@ MUTATIONS = [
      edit("install.sh",
           '  echo "  DAW is installing into: $TARGET"',
           '  echo "  DAW: $TARGET"')),
-    ("the kill map goes back to running only when somebody asks for it",
+    ("the ledger goes back to being compared only when somebody asks for it",
      edit(".github/workflows/mutations.yml",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }})\n"
-          "    needs: [anchors, plan]",
-          "    name: which checks can never fail? (shard ${{ matrix.shard }})\n"
-          "    if: github.event_name == 'workflow_dispatch'\n"
-          "    needs: [anchors, plan]")),
-    ("the kill map's shard goes back to a ceiling it does not fit under",
+          '    name: does the ledger still describe the suite?\n    runs-on',
+          "    name: does the ledger still describe the suite?\n    if: github.event_name == 'workflow_dispatch'\n    runs-on")),
+    ("the runs of tests/ under load get a limit that a round of them does not fit under",
      edit(".github/workflows/mutations.yml",
-          "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 180",
-          "    # parts and names in its log every shard that took more (#181).\n"
-          "    timeout-minutes: 90")),
+          '    timeout-minutes: 45',
+          '    timeout-minutes: 12')),
     # …and the other half: the limit is written in two places, and each one put
     # back alone is a fault (#227).
-    ("the plan goes back to a 90-minute kill map the workflow no longer has",
-     edit("scripts/mutate.py", "KILL_MAP_LIMIT_MINUTES = 180", "KILL_MAP_LIMIT_MINUTES = 90", last=True)),
-    # The kill-map plan reads its own measured minutes and aims at two thirds
-    # of the job's limit, a baseline included (#181); the ledger names a shard
-    # past two thirds without failing for it. tests/test_kill_map_plan.py.
-    ("the kill-map plan goes back to the mutations job's two minutes",
-     edit("scripts/mutate.py", '    if job == "kill-map":\n        return kill_map_minutes',
-          '    if False:\n        return kill_map_minutes', last=True)),
-    ("the kill-map plan aims at the whole limit, not two thirds of it",
-     edit("scripts/mutate.py", '"kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}',
-          '"kill-map": KILL_MAP_LIMIT_MINUTES}', last=True)),
-    ("the plan forgets the baseline a kill-map shard pays",
-     edit("scripts/mutate.py", "        per_shard = int(target / minutes + 1e-9) - 1\n",
-          "        per_shard = int(target / minutes + 1e-9)\n", last=True)),
-    ("a slow kill-map shard is not named",
-     edit("scripts/kill_map_ledger.py", '        print("::warning::" + line)\n        print(line)\n',
-          "        pass\n")),
-    ("a slow kill-map shard fails the ledger",
-     edit("scripts/kill_map_ledger.py", "    slow_shards(parts, *_plan_constants())\n",
-          "    if slow_shards(parts, *_plan_constants()):\n        return 1\n")),
-    ("the plan falls back to a constant when the measured figure is missing",
-     edit("scripts/mutate.py", '    except OSError as exc:\n        raise SystemExit("%s: cannot read the kill-map',
-          '    except OSError as exc:\n        return 2.0, ""\n        raise SystemExit("%s: cannot read the kill-map',
-          last=True)),
+    ("the plan goes back to a 90-minute limit the workflow no longer has",
+     edit("scripts/mutate.py",
+          'JOB_LIMIT_MINUTES = 180',
+          'JOB_LIMIT_MINUTES = 90', last=True)),
+    # What a shard costs is read from the measured minutes of what its faults'
+    # catchers run, baselines included, and aims at two thirds of the job's limit
+    # at most (#181, #233). tests/test_shard_plan.py.
+    ("the plan prices its Linux shards in macOS minutes",
+     edit("scripts/mutate.py",
+          'MACOS_TO_LINUX = 2',
+          'MACOS_TO_LINUX = 1', last=True)),
+    ("the plan aims a shard at its whole limit, not two thirds of it",
+     edit("scripts/mutate.py",
+          'SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)',
+          'SHARD_TARGETS = (30, JOB_LIMIT_MINUTES)', last=True)),
+    ("the plan forgets the baselines a shard pays",
+     edit("scripts/mutate.py",
+          '        new = set(keys) - self.baselines\n',
+          '        new = set()\n', last=True)),
+    ("a line whose catcher stayed green beside a red one is not named",
+     edit("scripts/mutate.py",
+          '        for c in v.stale:\n',
+          '        for c in []:\n', last=True)),
+    ("a line whose catcher stayed green beside a red one undoes the kill",
+     edit("scripts/mutate.py",
+          '        if red:\n            return Verdict(True',
+          '        if red and not green:\n            return Verdict(True', last=True)),
+    ("a catcher with no measured cost is planned as free",
+     edit("scripts/mutate.py",
+          '                macos = self.shards.item_cost(kind, name, self.costs, self.notes)',
+          '                macos = self.costs[kind].get(name, 0)', last=True)),
     ("the installer pasted from a URL goes back to not finding itself",
      edit("install.sh",
           'if ! { [ -f "$SELF/.claude-plugin/plugin.json" ]',
@@ -5802,12 +5807,12 @@ MUTATIONS = [
      edit("scripts/mutate.py", "'daw-flake-fast-<n>.log')}\")\n    return 1\n",
           "'daw-flake-fast-<n>.log')}\")\n    return 0\n", last=True)),
     # Still 50 runs, in three rounds that do not fit the shard's 75 minutes (#214).
-    ("the fast layer's 50 runs in CI go back to 5 in each of the first 10 shards",
-     multi(edit(".github/workflows/mutations.yml",
-                "if: github.event_name == 'pull_request' && matrix.shard <= 25\n",
-                "if: github.event_name == 'pull_request' && matrix.shard <= 10\n"),
-           edit(".github/workflows/mutations.yml",
-                "--flake-check 2 --fast-layer\n", "--flake-check 5 --fast-layer\n"))),
+    ("the fast layer's 50 runs in CI go back to 5 in each of 10 jobs",
+     multi(
+         edit(".github/workflows/mutations.yml",
+              "        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]\n",
+              "        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n"),
+         edit(".github/workflows/mutations.yml", "--flake-check 2 --fast-layer\n", "--flake-check 5 --fast-layer\n"))),
     # #108: `daw list` only reads. One fault per rule, each killed by
     # tests/test_daw_list.py (C6); the lease's tolerance is #104's fault above.
     ("daw list matches a ticket's branch by a substring of its ID",
@@ -8013,6 +8018,127 @@ MUTATIONS = [
           'new_state.get("ticket") or old_state.get("ticket"))):\n'
           "        _undo_resume_checkout(args)\n",
           'new_state.get("ticket") or old_state.get("ticket"))):\n')),
+    # ── #233: a fault is judged by what is known to catch it ─────────────────
+    #
+    # tests/test_fault_catchers.py, test_fault_select.py, test_shard_plan.py,
+    # test_mutations_workflow.py and test_check_ledger.py; each one's line is in
+    # scripts/catchers.d/233.txt.
+    ("#233: every fault pays for the whole suite again, whatever its lines say",
+     edit("scripts/mutate.py",
+          '        red, green = ask(repo, asked)\n',
+          '        red, green = [], []\n', last=True)),
+    ("#233: a check counts as red because another check of its unit is",
+     edit("scripts/mutate.py",
+          '            hit = any(lines.says(c.what, r, c.unit, _suite_text()) for r in printed[c.unit])',
+          '            hit = bool(printed[c.unit])', last=True)),
+    ("#233: the unit of a catcher stops at another check's red",
+     edit("scripts/mutate.py",
+          '    env = {k: v for k, v in os.environ.items() if k != "DAW_STOP_ON_FIRST_FAILURE"}',
+          '    env = dict(os.environ)', last=True)),
+    ("#233: a shared helper going red for any label is the one a line names",
+     edit("scripts/catchers.py",
+          '        return first == text\n',
+          '        return first == text or satisfies(text, first)\n')),
+    ("#233: --unit runs every unit of the suite",
+     edit("scripts/verify_install.sh",
+          '  RUN_UNITS="$ONLY_UNIT"   #',
+          '  RUN_UNITS="$UNIT_IDS"   #')),
+    ("#233: a fault its catchers miss survives without the whole suite being asked",
+     edit("scripts/mutate.py",
+          '        caught, found = ask_whole_suite(repo)\n',
+          '        caught, found = False, None\n', last=True)),
+    ("#233: a line that does not work alone is proposed all the same",
+     edit("scripts/mutate.py",
+          '        if found is not None and not ask(repo, [found])[0]:',
+          '        if False:', last=True)),
+    ("#233: a fault that survived leaves the run green",
+     edit("scripts/mutate.py",
+          '    return 1 if (survived or broken) else 0\n',
+          '    return 1 if broken else 0\n', last=True)),
+    ("#233: a catcher that is red with no fault injected is believed",
+     edit("scripts/mutate.py",
+          '    refused = catchers_baseline(asked)\n',
+          '    refused = []\n', last=True)),
+    ("#233: a test that is skipped passes for a catcher that is green",
+     edit("scripts/mutate.py",
+          'if about(c, ("FAILED", "ERROR")) or not about(c, ("PASSED",))]',
+          'if about(c, ("FAILED", "ERROR"))]', last=True)),
+    ("#233: a fault a change adds needs no line",
+     edit("scripts/mutate.py",
+          '            if label not in before and not lines.get(label)]',
+          '            if False]', last=True)),
+    ("#233: a fault the base already had with no line is asked for one",
+     edit("scripts/mutate.py",
+          '            if label not in before and not lines.get(label)]',
+          '            if not lines.get(label)]', last=True)),
+    ("#233: a line may name a fault the list does not have",
+     edit("scripts/catchers.py",
+          '        if label not in labels:\n',
+          '        if False:\n')),
+    ("#233: a line may name a test the tree does not have",
+     edit("scripts/catchers.py",
+          '        if not re.search(r"^\\s*(?:async\\s+)?%s %s\\b" % (word, name), text, re.M):',
+          '        if False:')),
+    ("#233: two faults may share a description, and a line could mean either",
+     edit("scripts/mutate.py",
+          '        if label in said:\n',
+          '        if False:\n', last=True)),
+    ("#233: a touched test file selects none of the faults it catches",
+     edit("scripts/mutate.py",
+          '                or any(k[1] in (touched if k[0] == "test" else moved)',
+          '                or any(k[1] in (() if k[0] == "test" else moved)', last=True)),
+    ("#233: a touched unit selects none of the faults it catches",
+     edit("scripts/mutate.py",
+          '                or any(k[1] in (touched if k[0] == "test" else moved)',
+          '                or any(k[1] in (touched if k[0] == "test" else ())', last=True)),
+    ("#233: the code every unit of the suite shares is no unit's",
+     edit("scripts/mutate.py",
+          '    moved = set(units_now) if None in moved else moved\n',
+          '', last=True)),
+    ("#233: a fault the change adds or alters is not selected",
+     edit("scripts/mutate.py",
+          '        if (entries_now.get(label) != entries_then.get(label)\n',
+          '        if (False\n', last=True)),
+    ("#233: adding a fault selects every one that breaks mutate.py",
+     edit("scripts/mutate.py",
+          '        touched.discard("scripts/mutate.py")\n',
+          '        pass\n', last=True)),
+    ("#233: a change to the reader of the lines is not one to how a fault is judged",
+     edit("scripts/mutate.py",
+          '    return out, sorted((n, ast.dump(t)) for n, t in _names(catchers_text or "").items())',
+          '    return out, []', last=True)),
+    ("#233: a push to main starts the whole list again",
+     edit(".github/workflows/mutations.yml",
+          '  pull_request:\n  schedule:\n',
+          '  pull_request:\n  push:\n    branches: [main]\n  schedule:\n')),
+    ("#233: the weekly run measures nothing",
+     edit(".github/workflows/mutations.yml",
+          '          faults=all\n',
+          '          faults=\n')),
+    ("#233: a check no line names and the ledger does not carry is not said",
+     edit("scripts/kill_map_ledger.py",
+          '[keyed[k] for k in set(keyed) - caught - set(ledger)]',
+          '[]')),
+    ("#233: a check a line names may stay in the ledger",
+     edit("scripts/kill_map_ledger.py",
+          '         set(ledger) & caught, "A fault',
+          '         set(), "A fault')),
+    ("#233: the coverage waits for the runs of tests/ under load",
+     edit(".github/workflows/mutations.yml",
+          '    needs: [plan, mutations, anchors]\n',
+          '    needs: [plan, mutations, anchors, load]\n')),
+    ("#233: a shard may slice another list than the plan's",
+     edit("scripts/mutate.py",
+          '        if not re.fullmatch(r"\\$\\{\\{\\s*needs\\.%s\\.outputs\\.faults\\s*\\}\\}" % re.escape(src), env):',
+          '        if False:', last=True)),
+    ("#233: the faults of one catcher are scattered over the shards",
+     edit("scripts/mutate.py",
+          '    known = sorted((f for f in faults if lines_of(f)), key=lambda f: (_keys(lines_of(f)), f))',
+          '    known = sorted(f for f in faults if lines_of(f))', last=True)),
+    ("#233: a plan of more jobs than GitHub starts is handed to it",
+     edit("scripts/mutate.py",
+          '        if len(shards) <= MAX_SHARDS:\n',
+          '        if True:\n', last=True)),
 ]
 
 
@@ -9138,9 +9264,11 @@ def check_catchers(base):
     before = listed(_git("show", base + ":scripts/mutate.py") or "")
     bare = [(i, label) for i, (label, _) in enumerate(MUTATIONS, 1)
             if label not in before and not lines.get(label)]
-    return ["%d. %s\n       a fault this change adds, with no line in scripts/catchers.d/ that says "
-            "what catches it. Write it with:\n       %s" % (i, label, _write_command([i]))
-            for i, label in bare]
+    if not bare:
+        return []
+    return ["%d. %s" % fault for fault in bare] + [
+        "These %d fault(s) this change adds have no line in scripts/catchers.d/. Write them with:\n  %s"
+        % (len(bare), _write_command([i for i, _ in bare]))]
 
 
 def write_catchers(issue, numbers, lines, jobs):
