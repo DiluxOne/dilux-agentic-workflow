@@ -102,14 +102,22 @@ def _fix_steps(spec_text):
     kept, because the report names a step by its number (`Step 2`) and the
     text after it is a path and a sentence, both free to be reworded.
     """
+    return list(dict.fromkeys(n for n, _ in _fix_step_texts(spec_text)))
+
+
+def _fix_step_texts(spec_text):
+    """`[(number, text)]` of the same steps, each with the lines under it: what
+    F-VER-10 reads for a test the fix-plan asks to remove or to skip."""
     steps = []
     for m in re.finditer(r"^[ \t]*#{2,4}\s+(?:solution|soluci[oó]n)\b.*$",
                          spec_text, re.MULTILINE | re.IGNORECASE):
         rest = spec_text[m.end():]
         nxt = re.search(r"^[ \t]*#{1,4}\s", rest, re.MULTILINE)
         body = rest[:nxt.start()] if nxt else rest
-        steps += re.findall(r"^[ \t]*(\d+)[.)]\s+\S", body, re.MULTILINE)
-    return list(dict.fromkeys(steps))
+        found = list(re.finditer(r"^[ \t]*(\d+)[.)]\s+\S", body, re.MULTILINE))
+        ends = [m.start() for m in found[1:]] + [len(body)]
+        steps += [(m.group(1), body[m.end() - 1:end]) for m, end in zip(found, ends)]
+    return steps
 
 
 def _fix_tests(spec_text):
@@ -524,8 +532,22 @@ def main():
     except Exception as exc:                                  # noqa: BLE001
         fail("F-VER-08", "the coverage could not be judged (%s)" % ask.told(exc))
 
-    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`); the other")
-    rows.append("      numbers are the report's. What else is checked is that the verdict is COMPLETE.")
+    # F-VER-10 (#252): the tests that were there at the merge base and are gone,
+    # or skipped, now.
+    try:
+        import daw_levels  # same directory
+        _root = daw_receipt.repo_root(args.report)
+        import daw_tests
+        _tk = ticket or daw_tests.current_ticket(_root)
+        for rule, level, msg in daw_levels.verify_findings(_root, _tk, spec_text):
+            {"fail": fail, "warn": warn, "pass": ok}[level](rule, msg)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("F-VER-10", "the test levels, and the tests removed or skipped, could not be judged "
+                         "(%s)" % ask.told(exc))
+
+    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`), and F-VER-10 on")
+    rows.append("      the test files against the merge base; the other numbers are the report's. What")
+    rows.append("      else is checked is that the verdict is COMPLETE.")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"
     out = [f"/daw-verify-module {args.report} — {result}", "─" * 64]
