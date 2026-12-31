@@ -153,11 +153,19 @@ def origin_state(origin):
     return json.loads(git(origin, "show", "%s:%s" % (BRANCH, STATE)))
 
 
-def journal(repo):
-    path = repo / JOURNAL
+def whole_records(path):
+    """The records of a file of one JSON per line, while its writer may still
+    be at work: a last line with no line break is not whole yet, so it waits
+    for the next read. A broken line that ends in one is corrupt, and raises."""
     if not path.exists():
         return []
-    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    # Cut as bytes: the write may have stopped inside a character.
+    whole = path.read_bytes().rpartition(b"\n")[0]
+    return [json.loads(l) for l in whole.split(b"\n") if l.strip()]
+
+
+def journal(repo):
+    return whole_records(repo / JOURNAL)
 
 
 def runs(repo):
@@ -170,6 +178,24 @@ def starts(tmp_path):
     if not pids.exists():
         return 0
     return sum(1 for l in pids.read_text().splitlines() if l.startswith("tool "))
+
+
+def test_whole_records_leaves_out_only_a_last_line_with_no_line_break(tmp_path):
+    path = tmp_path / "records.jsonl"
+    assert whole_records(path) == [], "a file nobody wrote yet holds no record"
+    path.write_bytes(b'{"n": 1}\n\n{"n": 2}\n')
+    assert whole_records(path) == [{"n": 1}, {"n": 2}]
+    # Cut inside a character, whole but for its line break, and the only line.
+    path.write_bytes(b'{"n": 1}\n{"n": "\xc3')
+    assert whole_records(path) == [{"n": 1}]
+    path.write_bytes(b'{"n": 1}\n{"n": 2}')
+    assert whole_records(path) == [{"n": 1}]
+    path.write_bytes(b'{"n": 1}')
+    assert whole_records(path) == []
+    # A broken line that ends in a line break is a corrupt journal: it is heard.
+    path.write_bytes(b'{"n": 1}\n{"n": \n{"n": 3}\n')
+    with pytest.raises(json.JSONDecodeError):
+        whole_records(path)
 
 
 # ── C1: a run takes the ticket, runs its phase, journals it and releases ─────
