@@ -11,6 +11,7 @@ a question of its own fail.
 No model and no network: the forge is a stand-in.
 """
 import atexit
+import base64
 import contextlib
 import importlib.util
 import io
@@ -656,6 +657,56 @@ def bootstrapped(world):
     return None if "abierto" in out.getvalue() else out.getvalue()
 
 
+INDEX = ("| Repo | Ticket | Scope | Depends on | Status |\n|---|---|---|---|---|\n"
+         "| acme/child | T-1a | a part | none | active |\n")
+
+
+def indexed(top):
+    """The workspace of an initiative, its index on origin's default branch."""
+    origin = lease_of.make_origin(top)
+    root = lease_of.clone(top, origin, "repo")
+    (root / "docs" / "daw" / "prd").mkdir(parents=True)
+    (root / "docs" / "daw" / "prd" / "prd-T-1.md").write_text(INDEX)
+    (root / "daw-family.md").write_text("# f\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "the index")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "remote", "set-url", "origin", "https://github.com/acme/ws.git")
+
+
+def indexed_here(top):
+    """The same, with an origin its clone can be brought up to date from."""
+    indexed(top)
+    git(top / "repo", "remote", "set-url", "origin", str(top / "origin.git"))
+
+
+def index(*argv):
+    """`family_index_pr.py`, on a forge that says yes to everything."""
+    def step(world):
+        folder = world / "bin"
+        folder.mkdir()
+        (folder / "content").write_text(base64.b64encode(INDEX.encode()).decode())
+        (folder / "gh").write_text("""#!/bin/sh
+case "$1 $2" in
+ api*) cat "%(bin)s/content";;
+ "pr list") echo '[{"number": 9, "headRefName": "feat/T-1a-x", "state": "MERGED"}]';;
+ "pr view") echo '{"state": "OPEN", "files": [{"path": "docs/daw/prd/prd-T-1.md"}]}';;
+ "pr create") echo https://github.com/acme/ws/pull/77;;
+ "repo clone") git clone -q "%(origin)s" "$4";;
+esac
+""" % {"bin": folder, "origin": world / "origin.git"})
+        (folder / "gh").chmod(0o755)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
+            said = script("family_index_pr", *argv, "--root", world / "repo", cwd=world)
+        if said and "chore/T-1-row-child" in git(world / "origin.git", "branch"):
+            # Its branch is there with no pull request: it must be the last step's.
+            assert "gh pr create" in said, said
+            git(world / "origin.git", "branch", "-q", "-D", "chore/T-1-row-child")
+        return said
+    return step
+
+
 def specs_step(world):
     return refusal(lambda: daw_specs.run_step(str(world / "repo"), specs_of.TICKET,
                                               specs_of.STATE), daw_specs.SpecsUnknown)
@@ -889,6 +940,10 @@ STEPS = [
     ("a worktree closed", in_define, merged, None),
     ("the members' sections", family, members, ("nothing",)),
     ("a family's first map", in_define, bootstrapped, ()),
+    ("the index, published", in_define, index("publish", "--ticket", TICKET), ()),
+    ("the index, merged", indexed_here, index("merge", "--pr", "7", "--repo", "acme/ws"), ()),
+    ("a row of the index", indexed, index("update-row", "--ticket", "T-1", "--repo-row",
+                                          "acme/child", "--status", "done"), ()),
     ("the descriptions, into CLOSEOUT", closing, specs_step, ()),
     ("the descriptions, taken back", closing, specs_back, None),
     ("the descriptions, undone", closing, specs_undone, None),

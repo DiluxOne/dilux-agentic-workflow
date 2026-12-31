@@ -33,14 +33,15 @@ travels as a branch and lands as a squash-merged PR — the audit trail is the
 forge's, same as everything else in this method.
 """
 import argparse
+import base64
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask                                                    # noqa: E402
 import importlib.util as _ilu                                 # noqa: E402
 
 _spec = _ilu.spec_from_file_location(
@@ -102,16 +103,6 @@ STATUS_OK = re.compile(
     re.IGNORECASE)
 
 
-def _run(cmd, cwd=None, timeout=120):
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
-                           timeout=timeout)
-    except FileNotFoundError:
-        # A missing binary (gh on a fresh machine) spoke in raw traceback.
-        return 127, "", "command not found: %s" % cmd[0]
-    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
-
-
 def _fail(msg):
     print("family_index_pr: " + msg, file=sys.stderr)
     return 2
@@ -121,11 +112,9 @@ def _ws_slug(root):
     """The workspace this repo belongs to — its own remote when the repo IS
     the workspace (the family map on disk), the family section's slug otherwise."""
     if _ws_map(root):
-        code, out, _ = _run(["git", "-C", root, "remote", "get-url", "origin"])
-        if code == 0:
-            slug = _slug_from_url(out)
-            if slug:
-                return slug
+        slug = _slug_from_url(ask.remote_url(root))
+        if slug:
+            return slug
     try:
         agents = open(os.path.join(root, "AGENTS.md"), encoding="utf-8").read()
     except OSError:
@@ -145,25 +134,32 @@ def _ws_slug(root):
     return ws["slug"] if ws else None
 
 
+def _opened(created):
+    """`(number, None)` of the pull request `gh pr create` opened, or of the one
+    it says is there already, or `(None, why)`."""
+    if not created.asked and "already exists" not in created.why:
+        return None, "gh pr create failed: %s" % created.failure
+    m = re.search(r"/pull/(\d+)", created.out + created.err if created.asked else created.why)
+    return m.group(1) if m else "?", None
+
+
 def publish(root, ticket):
     """Push the current branch and open the index PR. One stop, not four."""
-    code, branch, _ = _run(["git", "-C", root, "branch", "--show-current"])
-    if code != 0 or not branch or branch in ("main", "master"):
+    branch = ask.branch(root)
+    if not branch or branch in ("main", "master"):
         return _fail("publish runs on the ticket branch, not on %r — the index "
                      "travels as a branch and lands as a PR, like everything." % branch)
-    code, _, err = _run(["git", "-C", root, "push", "-u", "origin", branch], timeout=300)
-    if code != 0:
-        return _fail("push failed: " + err[:300])
+    pushed = ask.git(root, "push", "-u", "origin", branch, act=True, timeout=300)
+    if not pushed.asked:
+        return _fail("push failed: %s" % pushed.failure)
     title = "\U0001F4DD %s: multirepo index" % (ticket or branch)
-    code, out, err = _run(["gh", "pr", "create", "--fill", "--title", title,
-                           "--body", "Multirepo index for %s. Documents only — "
-                           "mergeable by the one-approve leash "
-                           "(family_index_pr.py merge)." % (ticket or branch)],
-                          cwd=root, timeout=300)
-    if code != 0 and "already exists" not in err:
-        return _fail("gh pr create failed: " + (err or out)[:300])
-    m = re.search(r"/pull/(\d+)", out + err)
-    pr = m.group(1) if m else "?"
+    pr, why = _opened(ask.gh(root, "pr", "create", "--fill", "--title", title,
+                             "--body", "Multirepo index for %s. Documents only — "
+                             "mergeable by the one-approve leash "
+                             "(family_index_pr.py merge)." % (ticket or branch),
+                             act=True, timeout=300))
+    if why:
+        return _fail(why)
     print("family_index_pr: PR #%s abierto para la rama %s." % (pr, branch))
     print("Con el 'aprobado' del usuario EN PANTALLA, mergear con: "
           "family_index_pr.py merge --pr %s" % pr)
@@ -172,11 +168,11 @@ def publish(root, ticket):
 
 def _leash(slug, pr):
     """Every file the PR touches must be index territory. Returns error or None."""
-    code, out, err = _run(["gh", "pr", "view", str(pr), "--repo", slug,
-                           "--json", "files,state,baseRefName"])
-    if code != 0:
-        return "gh pr view failed: " + err[:300]
-    data = json.loads(out or "{}")
+    got = ask.gh(None, "pr", "view", str(pr), "--repo", slug,
+                 "--json", "files,state,baseRefName", timeout=120)
+    if not got.asked:
+        return "gh pr view failed: %s" % got.failure
+    data = json.loads(got.out or "{}")
     if data.get("state") not in ("OPEN",):
         return "PR #%s is %s — only an open PR can be merged" % (pr, data.get("state"))
     files = [f.get("path", "") for f in data.get("files", [])]
@@ -198,28 +194,29 @@ def merge(root, pr, slug=None):
     reason = _leash(slug, pr)
     if reason:
         return _fail(reason)
-    code, out, err = _run(["gh", "pr", "merge", str(pr), "--repo", slug,
-                           "--squash", "--delete-branch"], timeout=300)
-    if code != 0:
-        return _fail("gh pr merge failed: " + (err or out)[:300])
+    done = ask.gh(None, "pr", "merge", str(pr), "--repo", slug, "--squash", "--delete-branch",
+                  act=True, timeout=300)
+    if not done.asked:
+        return _fail("gh pr merge failed: %s" % done.failure)
     print("family_index_pr: PR #%s mergeado (squash) en %s." % (pr, slug))
     if _ws_map(root):
-        code1, br, _ = _run(["git", "-C", root, "symbolic-ref", "--quiet", "--short",
-                             "refs/remotes/origin/HEAD"])
-        default = br.rsplit("/", 1)[-1] if code1 == 0 and br else "main"
-        c1, _, _ = _run(["git", "-C", root, "checkout", default])
-        c2, _, err2 = _run(["git", "-C", root, "pull", "--ff-only", "origin", default],
-                           timeout=300)
-        if c1 == 0 and c2 == 0:
-            print("El clon local del workspace quedó en %s, actualizado." % default)
-        else:
-            # The merge at the forge HAPPENED; claiming the local clone is
-            # current when the pull failed is the lie that surfaces one
-            # session later as a stale index read.
-            print("⚠ Mergeado en el forge, pero el clon local NO se pudo "
-                  "actualizar (%s) — corré el pull a mano."
-                  % ((err2 or "checkout falló")[:150]))
+        _catch_up(root)
     return 0
+
+
+def _catch_up(root):
+    """The workspace's own clone on its default branch, as it is after the merge."""
+    try:
+        default = ask.default_branch(root) or "main"
+        ask.git(root, "checkout", default, act=True, timeout=120).must()
+        ask.git(root, "pull", "--ff-only", "origin", default, act=True, timeout=300).must()
+        print("El clon local del workspace quedó en %s, actualizado." % default)
+    except ask.CouldNotAsk as why:
+        # The merge at the forge HAPPENED; claiming the local clone is
+        # current when the pull failed is the lie that surfaces one
+        # session later as a stale index read.
+        print("⚠ Mergeado en el forge, pero el clon local NO se pudo "
+              "actualizar (%s) — corré el pull a mano." % str(why).rstrip("."))
 
 
 def _merged_child_pr(child_slug, ticket):
@@ -247,6 +244,36 @@ def _unasked(child_slug, ticket, error):
             % (child_slug, ticket, error))
 
 
+def _row_ticket(slug, ticket, short):
+    """`(the ticket the row of `short` is of, None)`, from the index as the
+    forge has it, or `(None, why)`. A sub-ticket's row (T-1a) merges under a
+    branch naming T-1a: an index nobody could read says nothing about it, so
+    no other ticket is asked about in its place."""
+    path = "docs/daw/prd/prd-%s.md" % ticket
+    # An API read, not a clone: no clone happens before the forge says yes.
+    got = ask.gh(None, "api", "repos/%s/contents/%s" % (slug, path), "--jq", ".content",
+                 known=(ask.HTTP_404,), timeout=120)
+    unread = "the workspace's index could not be read, so nothing was asked and nothing changed: %s"
+    if not got.asked:
+        return None, unread % got.failure
+    if not got.yes:
+        return None, ("the workspace has no %s — is %s the initiative's id?" % (path, ticket))
+    try:
+        text = base64.b64decode("".join(got.out.split()), validate=True).decode("utf-8")
+    except (ValueError, UnicodeError):
+        text = ""
+    if not text:
+        return None, unread % ask.CouldNotAsk(got.question, "it answered something that is not the "
+                                              "text of a file", "Look at what it prints, then try "
+                                              "again")
+    row = _row_pattern(short).search(text)
+    if not row:
+        return None, ("no row for `%s` in the index — rows: run `--validate` on the "
+                      "index to see them." % short)
+    cells = [c.strip() for c in row.group(1).strip("|").split("|")]
+    return (re.sub(r"[`*]", "", cells[1]).strip() if len(cells) >= 2 else "") or ticket, None
+
+
 def update_row(root, ticket, row_repo, status):
     """Edit ONE row of the index in a throwaway clone, and publish the PR."""
     if not STATUS_OK.match(status.strip()):
@@ -266,26 +293,11 @@ def update_row(root, ticket, row_repo, status):
     # `done` is not yours to write — same law as the family write gate,
     # enforced HERE because a throwaway clone has no hooks watching it.
     if status.strip().lower() == "done":
-        # The forge question must carry the ROW's OWN ticket: a sub-ticket
-        # row (T-1a) merges under a branch naming T-1a, and asking for the
-        # initiative's id refuses a genuinely merged child forever. Read the
-        # index at the forge (an API read, not a clone — the law that no
-        # clone happens before the forge says yes stands).
-        row_ticket = ticket
-        rcode, rout, _ = _run(["gh", "api",
-                               "repos/%s/contents/docs/daw/prd/prd-%s.md" % (slug, ticket),
-                               "--jq", ".content"])
-        if rcode == 0 and rout:
-            try:
-                import base64
-                m0 = _row_pattern(short).search(
-                    base64.b64decode(rout).decode("utf-8"))
-                if m0:
-                    cells = [c.strip() for c in m0.group(1).strip("|").split("|")]
-                    if len(cells) >= 2:
-                        row_ticket = re.sub(r"[`*]", "", cells[1]).strip() or ticket
-            except Exception:
-                pass
+        # The forge question must carry the ROW's OWN ticket: asking for the
+        # initiative's id refuses a genuinely merged child forever.
+        row_ticket, why = _row_ticket(slug, ticket, short)
+        if why:
+            return _fail(why)
         child_slug = row_repo if "/" in row_repo else "%s/%s" % (owner, short)
         pr, forge_err = _merged_child_pr(child_slug, row_ticket)
         if forge_err:
@@ -298,10 +310,9 @@ def update_row(root, ticket, row_repo, status):
         print("family_index_pr: forge confirms %s PR #%s merged." % (child_slug, pr))
 
     tmp = tempfile.mkdtemp(prefix="daw-index-")
-    code, _, err = _run(["gh", "repo", "clone", slug, tmp, "--", "--depth", "5"],
-                        timeout=300)
-    if code != 0:
-        return _fail("clone of %s failed: %s" % (slug, err[:200]))
+    cloned = ask.gh(None, "repo", "clone", slug, tmp, "--", "--depth", "5", act=True, timeout=300)
+    if not cloned.asked:
+        return _fail("clone of %s failed: %s" % (slug, cloned.failure))
     index = os.path.join(tmp, "docs", "daw", "prd", "prd-%s.md" % ticket)
     try:
         text = open(index, encoding="utf-8").read()
@@ -319,26 +330,21 @@ def update_row(root, ticket, row_repo, status):
     with open(index, "w", encoding="utf-8") as fh:
         fh.write(new_text)
     branch = "chore/%s-row-%s" % (ticket, short)
-    for cmd in (["git", "-C", tmp, "checkout", "-b", branch],
-                ["git", "-C", tmp, "add", "-A"],
-                ["git", "-C", tmp, "commit", "-m",
-                 "docs(index): %s -> %s (%s)" % (short, status.strip(), ticket)],
-                ["git", "-C", tmp, "push", "-u", "origin", branch]):
-        code, _, err = _run(cmd, timeout=300)
-        if code != 0:
-            return _fail("%s failed: %s" % (" ".join(cmd[3:5]), err[:200]))
-    code, out, err = _run(["gh", "pr", "create", "--repo", slug, "--head", branch,
-                           "--title", "\U0001F4C7 %s: %s → %s" %
-                           (ticket, short, status.strip()),
-                           "--body", "Index row update. Documents only — mergeable "
-                           "by the one-approve leash."],
-                          cwd=tmp, timeout=300)
-    if code != 0 and "already exists" not in err:
+    for step in (("checkout", "-b", branch), ("add", "-A"),
+                 ("commit", "-m", "docs(index): %s -> %s (%s)" % (short, status.strip(), ticket)),
+                 ("push", "-u", "origin", branch)):
+        done = ask.git(tmp, *step, act=True, timeout=300)
+        if not done.asked:
+            return _fail("%s failed: %s" % (" ".join(step[:2]), done.failure))
+    pr_n, why = _opened(ask.gh(tmp, "pr", "create", "--repo", slug, "--head", branch,
+                               "--title", "\U0001F4C7 %s: %s → %s" %
+                               (ticket, short, status.strip()),
+                               "--body", "Index row update. Documents only — mergeable "
+                               "by the one-approve leash.", act=True, timeout=300))
+    if why:
         # Claiming a PR that was never opened leaves the row's update
         # stranded on a branch nobody will find.
-        return _fail("gh pr create failed: " + (err or out)[:300])
-    m2 = re.search(r"/pull/(\d+)", out + err)
-    pr_n = m2.group(1) if m2 else "?"
+        return _fail(why)
     print("family_index_pr: PR #%s abierto en %s (%s → %s)."
           % (pr_n, slug, short, status.strip()))
     print("Con el 'aprobado' del usuario EN PANTALLA: "
@@ -371,4 +377,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(ask.answered("family_index_pr", main))

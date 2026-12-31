@@ -82,6 +82,7 @@ ASKS = _kinds(
         "daw_verify.py": "_check_family",
         "daw_workspace.py": "agents_text _own_slug holds_map _default_branch _from_clone",
         "family_catalog.py": "write_members _standing bootstrap",
+        "family_index_pr.py": "_ws_slug publish _leash merge _row_ticket update_row",
         "hook-gate.py": "staged_ticket_folder_altered",
         "ticket_worktree.py": "_toplevel _worktrees _default_ref open_wt close_wt",
         "transition.py": "signing_blocked _commit_folder _commit_and_push _settle_closed_folders "
@@ -108,6 +109,7 @@ ASKS = _kinds(
         "daw_coverage.py": "_drop_worktree",
         "daw_lease.py": "local_heartbeat beat delete_heartbeat undo_index _undo",
         "daw_receipt.py": "_git_config",
+        "family_index_pr.py": "_catch_up",
         "hook-gate.py": "consume_spent_merge consume_spent_proposal",
         "ticket_worktree.py": "_forget",
         "transition.py": "_back_to_default _undo_resume_checkout",
