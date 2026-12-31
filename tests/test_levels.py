@@ -463,3 +463,362 @@ def test_init_writes_no_level_through_a_symlink_or_under_a_ticket(repo, tmp_path
     r = init(repo, "--levels", "yes")
     assert r.returncode == 1 and "CODE" in r.stderr
     assert not (repo / ".daw" / "config.yml").exists()
+
+
+# ── #251: a test says its level, and F-SPEC-27 judges it ─────────────────────
+#
+# The validator runs as a subprocess, the way the skill runs it, on a Spec of
+# this repository's `docs/`. No network, no model.
+
+VALIDATOR = os.path.join(SCRIPTS, "validate_spec.py")
+DECLARED = """\
+version: 2
+tests:
+  levels:
+    unit:
+      paths: ["tests/**"]
+    e2e:
+      paths: ["e2e/**"]
+      asks: ["src/web/**"]
+"""
+PRD = """# PRD FEAT-001
+
+## Functional Requirements
+- FR-01: El sistema debe exponer una entrada.
+
+## Acceptance Criteria
+- AC-01 (FR-01): WHEN un usuario la llama, THE sistema SHALL responder.
+"""
+SPEC_HEAD = """# Spec FEAT-001: Demo
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Tier | FEATURE |
+
+## Coverage: PRD → blocks
+| Requirement | Covered by |
+|---|---|
+| FR-01 | Block 1 |
+
+## Facts about the code
+None — nothing here rests on existing code.
+"""
+SPEC_BLOCK = """
+## Block {n} — part {n}
+
+**Depends on:** {after}
+
+**Files**
+{files}
+
+**Logic**
+Implements FR-01.
+
+**Error handling**
+- None — this block has no failure of its own.
+
+**Required tests**
+{tests}
+
+**Completion criterion**
+Its tests pass.
+"""
+PLAN = """# Fix-plan FEAT-001: Demo
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-001 |
+| Tier | FIX |
+
+## Problem
+It fails.
+
+## Root cause
+A missing guard.
+
+## Solution — steps
+{steps}
+
+## Dependencies between steps
+None.
+
+## Facts about the code
+None — the example's code is not here.
+
+## Error handling
+- the value is missing — the guard refuses it.
+
+## Tests
+{tests}
+
+## Rollback plan
+- Steps: trivial: revert the commit
+"""
+UNIT = "`tests/test_a.py::test_a` (unit)"
+WEB = "`e2e/web.spec.js::opens` (e2e)"
+
+
+def a_spec(*blocks):
+    """The text of a Spec with a block for each `(files, tests)`."""
+    return SPEC_HEAD + "".join(SPEC_BLOCK.format(
+        n=n, after=n - 1 or "none", files="\n".join("- `%s` — what it does" % f for f in files),
+        tests="\n".join("- [ ] %s — validates AC-01" % t for t in tests))
+        for n, (files, tests) in enumerate(blocks, 1))
+
+
+def a_plan(steps, tests):
+    return PLAN.format(steps="\n".join("%d. %s" % s for s in enumerate(steps, 1)),
+                       tests="\n".join("- [ ] %s — the regression test: missing" % t
+                                       for t in tests))
+
+
+def judged(repo, text, *extra, tier="FEATURE"):
+    """`validate_spec.py` over `text`, as the Spec or the fix-plan of FEAT-001."""
+    docs = repo / "docs" / "daw"
+    for folder in ("specs", "prd"):
+        (docs / folder).mkdir(parents=True, exist_ok=True)
+    (docs / "prd" / "prd-FEAT-001.md").write_text(PRD, encoding="utf-8")
+    path = docs / "specs" / ("spec-FEAT-001.md" if tier == "FEATURE" else "fix-FEAT-001.md")
+    path.write_text(text, encoding="utf-8")
+    return subprocess.run([sys.executable, VALIDATOR, str(path), "--tier", tier, *extra],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def rows(r, mark):
+    """The rows of F-SPEC-27 that carry `mark`."""
+    return [ln.strip() for ln in r.stdout.splitlines()
+            if ln.strip().startswith(mark) and "F-SPEC-27" in ln]
+
+
+def refused(r):
+    """The one refusal of F-SPEC-27, which is the only one of the Spec."""
+    every = [ln for ln in r.stdout.splitlines() if ln.strip().startswith("❌")]
+    assert r.returncode == 2 and len(every) == 1 and rows(r, "❌"), r.stdout + r.stderr
+    assert not receipts(r_repo(r)), "a refused Spec earned a receipt"
+    return rows(r, "❌")[0]
+
+
+def passed(r):
+    assert r.returncode == 0 and not rows(r, "❌"), r.stdout + r.stderr
+    return r
+
+
+def r_repo(r):
+    """The repository of a run, from the Spec it was handed."""
+    return r.args[2].split(os.sep + "docs" + os.sep)[0]
+
+
+def receipts(repo):
+    folder = os.path.join(str(repo), ".daw-sessions")
+    names = os.listdir(folder) if os.path.isdir(folder) else []
+    return {n: open(os.path.join(folder, n), encoding="utf-8").read()
+            for n in names if n.startswith("spec-validated-")}
+
+
+# ── C1: a file that asks for a level no test has ─────────────────────────────
+
+def test_c1_a_path_that_asks_for_e2e_with_only_a_unit_test_is_refused(repo):
+    write(repo, DECLARED)
+    said = refused(judged(repo, a_spec((["src/web/page.js", "tests/test_a.py"], [UNIT]))))
+    assert "`src/web/page.js`" in said and "`e2e`" in said, said
+    assert "`tests/test_a.py`" not in said and "`unit`" not in said, said
+
+
+def test_c1_a_test_of_the_level_anywhere_in_the_spec_is_enough(repo):
+    """An e2e test arrives when the whole path exists, in a later block."""
+    write(repo, DECLARED)
+    r = passed(judged(repo, a_spec((["src/web/page.js", "tests/test_a.py"], [UNIT]),
+                                   (["src/api.py", "e2e/web.spec.js"], [WEB]))))
+    assert rows(r, "✅") and not rows(r, "⚠️"), r.stdout
+
+
+def test_c1_a_fix_plan_that_changes_an_asked_file_is_held_to_it_too(repo):
+    write(repo, DECLARED)
+    steps = ["`load()` in `src/web/page.js:41` — add the guard.", "`src/api.py:9` — use it."]
+    said = refused(judged(repo, a_plan(steps, [UNIT]), tier="FIX"))
+    assert "`src/web/page.js`" in said and "`e2e`" in said, said
+    passed(judged(repo, a_plan(steps, [UNIT, WEB]), tier="FIX"))
+
+
+@pytest.mark.parametrize("written", ["./src//web/page.js", "src/api/../web/page.js"])
+def test_c1_another_spelling_of_the_path_asks_the_same(repo, written):
+    write(repo, DECLARED)
+    said = refused(judged(repo, a_spec(([written], [UNIT, "`tests/test_a.py::test_b` (unit)"]))))
+    assert "`src/web/page.js`" in said, said
+
+
+@pytest.mark.parametrize("step", ["`config.load` reads it: `src/web/page.js` — add it.",
+                                  "`t.replace(/a/,\"b\")` in `src/web/page.js:4-9`.",
+                                  "For `see src/a`, `/pages` and `https://x.y/z`:\n   - `src/web/page.js`"])
+def test_a_step_changes_the_path_it_names_first(repo, step):
+    write(repo, DECLARED)
+    said = refused(judged(repo, a_plan([step, "`Makefile` — nothing."], [UNIT]), tier="FIX"))
+    assert "`src/web/page.js`" in said, said
+
+
+def test_a_test_file_asks_for_nothing(repo):
+    """The unit test beside the page is no change to the page, whichever
+    setting says that it is a test."""
+    write(repo, DECLARED.replace('["tests/**"]', '["src/**/*.test.js"]'))
+    beside = a_spec((["src/web/page.test.js"], ["`src/web/page.test.js::renders` (unit)"]))
+    passed(judged(repo, beside))
+    write(repo, DECLARED.replace('    unit:\n      paths: ["tests/**"]\n', "").replace(
+        "  levels:", "  local:\n    command: \"make test\"\n    paths: [\"src/**/*.test.js\"]\n"
+        "  levels:"))
+    passed(judged(repo, beside))
+
+
+# ── The mark and `daw_levels.tests_of`, its one reader ───────────────────────
+
+def marks(text):
+    import daw_levels
+    return [(t["block"], t["test"], t["file"], t["levels"]) for t in daw_levels.tests_of(text)]
+
+
+@pytest.mark.parametrize("after,levels", [
+    (" (e2e) — validates AC-01", ["e2e"]),
+    ("(integration)", ["integration"]),
+    (" ( unit )", ["unit"]),
+    (" (unit) (see the notes)", ["unit"]),
+    ("", []),
+    (" — an (e2e) test", []),
+    (" (end to end)", []),
+    (" (e2e, slow)", []),
+    (" (E2E)", []),
+    (" ()", []),
+    (" (e2e", []),
+    (" (unit) (e2e)", ["unit", "e2e"]),
+    (" (unit, e2e)", ["unit", "e2e"]),
+    (" (unit/e2e)", ["unit", "e2e"]),
+    (" (e2e) (e2e)", ["e2e", "e2e"]),
+])
+def test_the_mark_is_what_stands_right_after_the_name(after, levels):
+    for text, block in ((a_spec((["src/a.py"], ["`tests/a.py::test_a`" + after])), 1),
+                        (a_plan(["`src/a.py` — it."], ["`tests/a.py::test_a`" + after]), None)):
+        assert marks(text) == [(block, "tests/a.py::test_a", "tests/a.py", levels)], after
+
+
+def test_the_tests_of_a_spec_are_those_daw_test_runs(repo):
+    """One entry a bullet, with the same name `daw test` and VERIFY read."""
+    import daw_tests
+    import validate_verify
+    text = a_spec((["src/a.py"], ["`./tests/a.py::test_a` (unit), not `b::c` (e2e)",
+                                  "`test_b`\n      (unit)", "test_c (unit)"]),
+                  (["src/b.py"], ["`test_d` (e2e)", "`::test_e` (e2e)"]))
+    assert marks(text) == [
+        (1, "./tests/a.py::test_a", "tests/a.py", ["unit"]), (1, "test_b", None, ["unit"]),
+        (1, "test_c", None, []), (2, "test_d", None, ["e2e"]), (2, "::test_e", None, ["e2e"])]
+    assert [t for b in daw_tests.blocks(text) for t in b["tests"]] == [m[1] for m in marks(text)]
+    assert validate_verify._promised_tests(text) == [
+        "test_a", "test_b", "test_c", "test_d", "test_e"]
+
+
+def test_a_fix_plan_names_each_test_whole(repo):
+    text = a_plan(["`src/a.py` — it."], [
+        "`load()` keeps it: `a.js::keeps it` (unit), `b.js::opens` (e2e)",
+        "**Regression** of `load()` (unit)", "no name (unit)"])
+    assert marks(text) == [(None, "a.js::keeps it", "a.js", ["unit"]),
+                           (None, "b.js::opens", "b.js", ["e2e"]),
+                           (None, "load()", None, ["unit"]), (None, "no", None, [])]
+
+
+# ── The other branches of F-SPEC-27 ──────────────────────────────────────────
+
+@pytest.mark.parametrize("test,said", [
+    ("`tests/test_a.py::test_a`", "no level"),
+    ("tests/test_a.py::test_a (unit)", "no level"),
+    ("`tests/test_a.py::test_a` (unit, e2e)", "2 levels (unit, e2e)"),
+])
+def test_a_test_with_no_level_or_two_is_refused(repo, test, said):
+    write(repo, DECLARED)
+    r = refused(judged(repo, a_spec((["src/a.py", "tests/test_a.py"], [UNIT, test]))))
+    assert "Block 1: `tests/test_a.py::test_a` has %s" % said in r, r
+    assert "`<file>::<name>` (unit)" in r, "it does not say the form to write"
+    r = refused(judged(repo, a_plan(["`src/a.py` — it."], [UNIT, test]), tier="FIX"))
+    assert "`tests/test_a.py::test_a` has %s" % said in r, r
+
+
+def test_a_fix_plan_with_no_test_to_read_is_refused(repo):
+    """Its tests are in a part no rule of the levels reads."""
+    write(repo, DECLARED)
+    text = a_plan(["`src/a.py` — it."], [UNIT]).replace("## Tests", "**Required tests**")
+    r = judged(repo, text, tier="FIX")
+    assert r.returncode == 2, r.stdout
+    assert "no test can be read under `## Tests`" in rows(r, "❌")[0], r.stdout
+
+
+@pytest.mark.parametrize("files,test,why", [
+    ([], "`tests/web.py::test_a` (e2e)", "its file is not"),
+    ([], "`e2e/../tests/web.py::test_a` (e2e)", "its file is not"),
+    (["tests/test_a.py"], "`test_a` (e2e)", "none its block lists is"),
+])
+def test_a_test_outside_its_levels_paths_is_refused(repo, files, test, why):
+    write(repo, DECLARED)
+    r = refused(judged(repo, a_spec((["src/a.py"] + files, [test]))))
+    assert test.split(" ")[0] in r and why in r, r
+    assert "`tests.levels.e2e.paths` (e2e/**)" in r, r
+
+
+def test_a_bare_name_is_in_a_file_of_its_block(repo):
+    write(repo, DECLARED)
+    # A fix-plan has no block to look in.
+    r = refused(judged(repo, a_plan(["`e2e/a.spec.js` — it."], ["`opens` (e2e)"]), tier="FIX"))
+    assert "`opens` is marked (e2e) and it names no file" in r and "`<file>::<name>`" in r, r
+    passed(judged(repo, a_spec((["src/a.py", "./e2e/a.spec.js"], ["`opens` (e2e)"]))))
+
+
+@pytest.mark.parametrize("level", ["", '    unit:\n      none: "generated code"\n'])
+def test_a_level_with_no_paths_holds_its_tests_to_none(repo, level):
+    """Not declared, or declared as not needed: the mark is still owed."""
+    write(repo, DECLARED.replace('    unit:\n      paths: ["tests/**"]\n', level))
+    assert "no level" in refused(judged(repo, a_spec(
+        (["src/a.py"], ["`anywhere/a.py::test_a`"]))))
+    passed(judged(repo, a_spec((["src/a.py"], ["`anywhere/a.py::test_a` (unit)"]))))
+
+
+def test_with_no_levels_the_rule_is_one_row_and_the_receipt_is_todays(repo):
+    r = passed(judged(repo, a_spec((["src/web/page.js"], ["`test_a`", "`test_b` (e2e)"]))))
+    assert len(rows(r, "·")) == 1 and "`tests.levels`" in rows(r, "·")[0], r.stdout
+    assert not rows(r, "✅") and not rows(r, "⚠️"), r.stdout
+    assert list(receipts(repo).values()) == [
+        "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\ndepends: 1\n"]
+
+
+def test_a_setting_that_cannot_be_read_is_never_no_setting(repo):
+    write(repo, DECLARED.replace('["e2e/**"]', "e2e"))
+    r = refused(judged(repo, a_spec((["src/a.py"], [UNIT]))))
+    assert "`tests.levels.e2e.paths` must be an array" in r, r
+
+
+def test_the_receipt_says_how_many_tests_were_judged(repo):
+    """And `--check`, which `daw verify` compares field by field, says the same."""
+    write(repo, DECLARED)
+    text = a_spec((["src/a.py", "tests/test_a.py", "e2e/web.spec.js"], [UNIT, WEB]))
+    passed(judged(repo, text))
+    assert list(receipts(repo).values()) == [
+        "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\ndepends: 1\nlevels: 2\n"]
+    journal = (repo / ".daw-journal.jsonl").read_text()
+    assert json.loads(journal.splitlines()[-1])["levels"] == "2", journal
+    r = passed(judged(repo, text, "--check"))
+    line = next(ln for ln in r.stdout.splitlines() if ln.startswith("Receipt-check: "))
+    assert json.loads(line.split(": ", 1)[1])["levels"] == "2", line
+    # Its own receipt has the line, so the Spec is still held to the rule.
+    r = judged(repo, a_spec((["src/a.py"], ["`tests/a.py::test_a`"])))
+    assert r.returncode == 2 and "no level" in rows(r, "❌")[0], r.stdout
+
+
+def test_a_spec_approved_before_is_not_asked_for_the_mark(repo):
+    text = a_spec((["src/web/page.js"], ["`tests/a.py::test_a`"]))
+    passed(judged(repo, text))
+    before = receipts(repo)
+    write(repo, DECLARED)
+    for extra in ((), ("--check",)):
+        r = passed(judged(repo, text, *extra))
+        assert len(rows(r, "·")) == 1 and "approved before" in rows(r, "·")[0], r.stdout
+    assert receipts(repo) == before, "its receipt is not the one it had"
+    # Another ticket's receipt says nothing about this one.
+    folder = repo / ".daw-sessions"
+    for name, body in before.items():
+        (folder / name).write_text(body.replace("FEAT-001", "FEAT-002"))
+    assert judged(repo, text).returncode == 2

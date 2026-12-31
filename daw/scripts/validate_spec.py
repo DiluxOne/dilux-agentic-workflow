@@ -32,6 +32,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
+import daw_config  # noqa: E402 — the one reader of the settings
+import daw_levels  # noqa: E402 — the one reader of the test levels and their mark (#251)
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the one reader of a ticket's FR/NFR/AC
 import daw_park  # noqa: E402 — the counters and the limits (#109)
@@ -583,6 +585,105 @@ def _order_rules(text, fail, ok, rows):
     return len(blocks)
 
 
+STEP = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.MULTILINE)
+LINE_NUMBER = re.compile(r"(?::\d+(?:[-,]\d+)*)+$")
+
+
+def _changed_files(text, blocks):
+    """The files the Spec changes, each once and normalised: the first token of
+    each **Files** bullet, or, in a fix-plan, the path each numbered step names
+    first, without its line. A name with no folder (`loader.ts`, but
+    `config.load` too) is that path only when the step names none with one."""
+    files = [f for b in blocks for f in b["files"]]
+    if not blocks:
+        for step in STEP.split(_section_body(text, ("solution", "soluci")))[1:]:
+            named = [LINE_NUMBER.sub("", t.strip()) for t in re.findall(r"`([^`]+)`", step)]
+            named = [t for t in named if not re.search(r"""\s|://|^/|\w\(|["']""", t)]
+            files += ([t for t in named if "/" in t]
+                      or [t for t in named if re.search(r"\w\.\w{1,5}$", t)])[:1]
+    return list(dict.fromkeys(block_graph.normal(f) for f in files))
+
+
+def _level_rules(text, repo, name, fail, ok, rows):
+    """F-SPEC-27 (#251): with `tests.levels` set, each test says its one level
+    and is in that level's paths, and a changed file that asks for a level has
+    a test of it. Returns the receipt's `levels:` value, how many tests were
+    judged, or None when the rule does not apply."""
+    import daw_tests  # same directory; it reads the blocks with this module's parsing
+    try:
+        levels = daw_levels.settings(repo)
+        if levels is None:
+            rows.append("  ·  F-SPEC-27 does not apply: the project declares no `tests.levels`")
+            return None
+        local = daw_tests.settings(repo) or {}
+    except daw_config.Invalid as why:
+        fail("F-SPEC-27", "the project's test levels cannot be read, so no test was judged by "
+                          "its level: %s" % why)
+        return None
+    if daw_receipt.approved_before_levels(repo, name):
+        rows.append("  ·  F-SPEC-27 does not apply: the Spec was approved before its tests "
+                    "had to say their level (#251)")
+        return None
+    tests, blocks = daw_levels.tests_of(text), daw_tests.blocks(text)
+    where = {}
+    for b in blocks:
+        where.setdefault(b["number"], []).extend(b["files"])
+
+    def under(file, paths):
+        return daw_tests.is_test_file(block_graph.normal(file), paths)
+
+    def said(t):
+        return "%s`%s`" % ("" if t["block"] is None else "Block %d: " % t["block"], t["test"])
+
+    unmarked = ["%s has %s" % (said(t), "%d levels (%s)" % (len(t["levels"]), ", ".join(
+        t["levels"])) if t["levels"] else "no level") for t in tests if len(t["levels"]) != 1]
+    if not tests:
+        unmarked = ["no test can be read under %s" % ("**Required tests**" if blocks
+                                                       else "`## Tests`")]
+    if unmarked:
+        fail("F-SPEC-27", "%s. Each test says its one level in parentheses, right after its name "
+                          "in backticks: `` `<file>::<name>` (unit) ``, or (integration), or (e2e)"
+             % "; ".join(unmarked))
+
+    outside = []
+    for t in tests:
+        level = t["levels"][0] if len(t["levels"]) == 1 else None
+        paths = levels[level]["paths"] if level in levels else []
+        if not paths:
+            continue
+        if t["file"]:
+            why = None if under(t["file"], paths) else "its file is not"
+        elif t["block"] is None:
+            why = "it names no file (write it whole, `<file>::<name>`), so nothing says it is"
+        else:
+            why = None if any(under(f, paths) for f in where[t["block"]]) else (
+                "it names no file, and none its block lists is")
+        if why:
+            outside.append("%s is marked (%s) and %s under `tests.levels.%s.paths` (%s)"
+                           % (said(t), level, why, level, ", ".join(paths)))
+    if outside:
+        fail("F-SPEC-27", "%s. Move the test, or mark the level it is of" % "; ".join(outside))
+
+    # A test file is no change to what its level asks for: a unit test beside
+    # the page is not the page.
+    test_paths = (local.get("paths") or []) + [p for v in levels.values() for p in v["paths"]]
+    changed = [f for f in _changed_files(text, blocks) if not under(f, test_paths)]
+    marked = {level for t in tests for level in t["levels"]}
+    untested = []
+    for level, given in levels.items():
+        for f in changed:
+            if given["paths"] and level not in marked and under(f, given["asks"]):
+                untested.append("`%s` asks for a test of the level `%s` "
+                                "(`tests.levels.%s.asks`)" % (f, level, level))
+    if untested:
+        fail("F-SPEC-27", "%s, and no test of the Spec is marked with it" % "; ".join(untested))
+
+    if not (unmarked or outside or untested):
+        ok("F-SPEC-27", "every test says its one level and is in its paths (%d), and every file "
+                        "that asks for a level has a test of it" % len(tests))
+    return len(tests)
+
+
 def _plan_tests(text):
     """The tests a fix-plan names whole, `<file>::<name>`, in backticks or
     not: it has no block, so nothing else says which file a test is in."""
@@ -935,6 +1036,10 @@ def main():
     verdict("F-SPEC-16", untested_errors, "every documented error is named by a test",
             "documented error that appears in no test")
 
+    # F-SPEC-27 (#251): the level of each test, where the project declares its
+    # levels. With none declared the receipt stays today's.
+    levels_value = _level_rules(text, repo, os.path.basename(args.spec), fail, ok, rows)
+
     # F-SPEC-11: the ordering. A new FEATURE spec says it block by block, in a
     # line code reads (#118); a fix-plan, whose unit is a step, and a spec
     # approved before #118 say it once, in prose, for the whole document.
@@ -1101,7 +1206,8 @@ def main():
         change = daw_receipt.openspec_change(text)
         print(daw_receipt.receipt_line(args.spec, "spec", sealed, args.tier,
                                        openspec=change, facts=facts_value,
-                                       tests=tests_value, depends=depends_value))
+                                       tests=tests_value, depends=depends_value,
+                                       levels=levels_value))
         if change:
             print(f"Seals: {change} — editing it after approval drops the approval")
         # The facts as approved, and the merge base they were found at (#152):
