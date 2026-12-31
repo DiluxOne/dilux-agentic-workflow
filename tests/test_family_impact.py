@@ -11,9 +11,11 @@ actually leans on:
     whatever directory the validator was invoked from — a PASS whose receipt
     the gate never finds is a PASS that never happened.
 """
+import functools
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -62,30 +64,33 @@ def test_el_recibo_cae_en_el_repo_del_veredicto_no_en_el_cwd(tmp_path):
     assert not stray, "the receipt leaked into the invoker's cwd: %s" % stray
 
 
+def _clone_of(tmp_path, name, files):
+    """A clone `name`, with an origin of its own that holds `files`."""
+    seed = tmp_path / (name + "-seed")
+    seed.mkdir()
+    for rel, txt in files.items():
+        p = seed / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(txt, encoding="utf-8")
+    for cmd in (["git", "-C", str(seed), "init", "-q", "-b", "main", "."],
+                ["git", "-C", str(seed), "-c", "user.email=t@t",
+                 "-c", "user.name=t", "-c", "commit.gpgsign=false", "add", "-A"],
+                ["git", "-C", str(seed), "-c", "user.email=t@t",
+                 "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                 "commit", "-qm", "seed"]):
+        subprocess.run(cmd, check=True, capture_output=True)
+    bare = tmp_path / (name + ".git")
+    subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(bare)],
+                   check=True)
+    clone = tmp_path / name
+    subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
+    return clone
+
+
 def test_gather_lee_el_mapa_y_los_seams_en_origin(tmp_path):
     # gather() end to end over REAL local origins: standing repo + workspace
     # sibling, map and seams read at origin, each member recorded at a SHA.
-    def mk(name, files):
-        seed = tmp_path / (name + "-seed")
-        seed.mkdir()
-        for rel, txt in files.items():
-            p = seed / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(txt, encoding="utf-8")
-        for cmd in (["git", "-C", str(seed), "init", "-q", "-b", "main", "."],
-                    ["git", "-C", str(seed), "-c", "user.email=t@t",
-                     "-c", "user.name=t", "-c", "commit.gpgsign=false", "add", "-A"],
-                    ["git", "-C", str(seed), "-c", "user.email=t@t",
-                     "-c", "user.name=t", "-c", "commit.gpgsign=false",
-                     "commit", "-qm", "seed"]):
-            subprocess.run(cmd, check=True, capture_output=True)
-        bare = tmp_path / (name + ".git")
-        subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(bare)],
-                       check=True)
-        clone = tmp_path / name
-        subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
-        return clone
-
+    mk = functools.partial(_clone_of, tmp_path)
     fam = ("## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n"
            "| Workspace | acme/ws |\n| Provides | api |\n| Consumed by | none |\n"
            "| Consumes | none |\n")
@@ -383,3 +388,87 @@ def test_c5_a_forge_that_cannot_be_asked_is_no_verdict_naming_the_repo(
     assert any(p.startswith("beta: ") for p in data["problems"]), data["problems"]
     assert "⚠ beta: unreachable" in r.stdout, r.stdout
     assert not list(siblings.iterdir()), list(siblings.iterdir())
+
+
+# ── #236 C5: a fetch that failed is said, never "fetched" nor a plain clone ──
+
+SECTION = ("## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n| Workspace | acme/ws |\n"
+       "| Provides | %s |\n| Consumed by | none |\n| Consumes | none |\n")
+CLONES_MAP = ("# F\n\n| Repo | What it does | Provides |\n|---|---|---|\n| alpha | api | REST |\n"
+              "| beta | x | y |\n")
+
+
+@pytest.fixture
+def clones(tmp_path, monkeypatch):
+    """The ticket's repository `alpha`, its workspace `ws` and its sibling
+    `beta`, each a clone, and a forge that answers nothing."""
+    FakeCLI(tmp_path, monkeypatch).add("gh", {})
+    _clone_of(tmp_path, "ws", {"AGENTS.md": "# ws\n\n" + SECTION % "none", "daw-family.md": CLONES_MAP})
+    _clone_of(tmp_path, "beta", {"AGENTS.md": "# beta\n\n" + SECTION % "an old seam"})
+    return _clone_of(tmp_path, "alpha", {"AGENTS.md": "# alpha\n\n" + SECTION % "api"})
+
+
+def _gathered(alpha, tmp_path):
+    r = subprocess.run([sys.executable, SCRIPT, "--ticket", "T-1", "--root", str(alpha),
+                        "--siblings", str(tmp_path)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout, json.loads((alpha / ".daw-work" / "impact-data-T-1.json").read_text())
+
+
+def _gone(tmp_path, name):
+    shutil.rmtree(tmp_path / (name + ".git"))
+
+
+def test_c5_a_sibling_whose_fetch_failed_is_an_old_copy_and_says_why(clones, tmp_path):
+    _gone(tmp_path, "beta")
+    out, data = _gathered(clones, tmp_path)
+    alpha, beta = data["members"]
+    assert beta["state"].startswith("old copy at %s, could not be brought up to date: `git fetch "
+                                    "--quiet origin` could not be asked: " % (tmp_path / "beta"))
+    assert beta["provides"] == "an old seam" and beta["sha"], "a labelled copy is still read"
+    assert ["beta: " + beta["state"]] == data["problems"], data["problems"]
+    assert "⚠ beta: old copy at" in out and "(clone at %s)" % (tmp_path / "beta") not in out, out
+    # The ones that were fetched say what they said.
+    assert alpha["state"] == "clone at %s" % (tmp_path / "alpha")
+    assert data["workspace_read"]["how"] == "clone at %s" % (tmp_path / "ws")
+    assert data["standing_repo"]["freshness"] == "fetched and fast-forwarded to origin/main"
+
+
+def test_c5_the_workspace_whose_fetch_failed_is_one_too(clones, tmp_path):
+    _gone(tmp_path, "ws")
+    _, data = _gathered(clones, tmp_path)
+    assert data["workspace_read"]["how"].startswith("old copy at %s, " % (tmp_path / "ws"))
+    assert [p for p in data["problems"] if p.startswith("acme/ws: old copy at ")], data["problems"]
+
+
+def test_c5_the_tickets_repository_whose_fetch_failed_is_not_fetched_nor_merged(clones, tmp_path):
+    # What was fetched before is newer than the branch: nothing of it is merged.
+    git = ["git", "-C", str(clones), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "newer"], check=True)
+    subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    subprocess.run(git + ["reset", "-q", "--hard", "HEAD~1"], check=True)
+    head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    _gone(tmp_path, "alpha")
+    out, data = _gathered(clones, tmp_path)
+    said = data["standing_repo"]["freshness"]
+    assert said.startswith("could not be brought up to date with origin: `git fetch --quiet origin` "
+                           "could not be asked: "), said
+    assert "fetched" not in said and "standing repo: could not be brought" in out, out
+    assert "alpha (the ticket's repository): " + said in data["problems"], data["problems"]
+    assert subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout == head, "it merged what an earlier fetch left"
+
+
+def test_c5_with_no_origin_there_is_nothing_to_bring_up_to_date(clones, tmp_path):
+    subprocess.run(["git", "-C", str(clones), "remote", "remove", "origin"], check=True)
+    _, data = _gathered(clones, tmp_path)
+    assert data["standing_repo"]["freshness"] == (
+        "it has no remote `origin`: there is nothing to bring up to date")
+
+
+def test_c5_a_clone_that_cannot_be_read_is_unreachable_not_empty(clones, tmp_path):
+    (tmp_path / "beta" / ".git" / "HEAD").unlink()
+    _, data = _gathered(clones, tmp_path)
+    beta = data["members"][1]
+    assert beta["sha"] is None and beta["state"].startswith("unreachable: "), beta
+    assert "not a git repository" in beta["state"], beta

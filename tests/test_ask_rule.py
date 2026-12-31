@@ -97,6 +97,7 @@ ASKS = _kinds(
         "daw_lease.py": "describe",
         "daw_list.py": "is_clone main",
         "family_catalog.py": "fetch_remote candidate_repos sweep_repo _forge_head_sha _diff_files",
+        "family_impact.py": "_fetch _default_branch _read_clone _standing_repo_freshness",
         "family_next.py": "_read_index main",
         "forge.py": "resolve known _target _gh_list _gh_view _gh_mine _az_list _az_view _az_mine "
                     "_gh_head _gh_file _az_file _az_default_branch _az_ref _gh_file_at "

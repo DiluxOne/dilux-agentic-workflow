@@ -39,7 +39,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -61,36 +60,33 @@ def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _git(cwd, *args, ok_codes=(0,)):
-    """Run git in `cwd`; return (code, stdout). Never raises on git failure —
-    an unreachable remote is a FACT to record, not a crash."""
-    try:
-        r = subprocess.run(["git", "-C", cwd, *args],
-                           capture_output=True, text=True, timeout=60)
-        return r.returncode, (r.stdout or "").strip() or (r.stderr or "").strip()
-    except Exception as exc:                                  # noqa: BLE001
-        return 1, str(exc)
+# What a report says of a clone whose fetch failed: what was read there may be
+# older than the repository, and a reader has to know which claims rest on it.
+OLD_COPY = "old copy at %s, could not be brought up to date: %s"
+NOT_CURRENT = "could not be brought up to date with origin: %s"
+
+
+def _fetch(clone):
+    """None, or why origin could not be fetched: an unreachable remote is a
+    FACT to record, not a crash, and never a clone that is up to date."""
+    got = ask.git(clone, "fetch", "--quiet", "origin", act=True, timeout=60)
+    return None if got.asked else str(got.failure)
 
 
 def _default_branch(clone):
     """The remote's default branch, from origin/HEAD; 'main' as the guess of
     last resort (a fresh `gh repo clone` always sets origin/HEAD)."""
-    code, out = _git(clone, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-    if code == 0 and out.startswith("refs/remotes/origin/"):
-        return out.rsplit("/", 1)[-1]
-    return "main"
+    return ask.default_branch(clone) or "main"
 
 
-def _read_at_origin(clone, branch, path):
-    """A file's content at origin/<branch> — the fetched truth, not whatever
-    the working tree holds mid-edit. None if the file is not there."""
-    code, out = _git(clone, "show", "origin/%s:%s" % (branch, path))
-    return out if code == 0 else None
-
-
-def _sha_at_origin(clone, branch):
-    code, out = _git(clone, "rev-parse", "--short", "origin/%s" % branch)
-    return out if code == 0 else None
+def _read_clone(clone, paths):
+    """(sha, {path: text}) at origin/<default> — what was fetched, not whatever
+    the working tree holds mid-edit. A file that is not there is `""`."""
+    ref = "refs/remotes/origin/" + _default_branch(clone)
+    sha = ask.commit(clone, ref)
+    if sha is None:
+        return None, {}
+    return sha[:7], {p: ask.file_at(clone, ref, p, timeout=60) or "" for p in paths}
 
 
 def _forge_read(slug, paths):
@@ -128,11 +124,16 @@ def _read_repo(slug, siblings, paths):
     reason = files
     dest = os.path.join(siblings, slug.rsplit("/", 1)[-1])
     if os.path.exists(os.path.join(dest, ".git")):
-        _git(dest, "fetch", "--quiet", "origin")
-        branch = _default_branch(dest)
-        return (_sha_at_origin(dest, branch),
-                {p: (_read_at_origin(dest, branch, p) or "") for p in paths},
-                "clone at %s" % dest)
+        stale = _fetch(dest)
+        try:
+            sha, files = _read_clone(dest, paths)
+        except ask.CouldNotAsk as why:
+            return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
+                              "could not be read (%s)" % (reason, dest, why))
+        if sha is None:
+            return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
+                              "holds nothing of an origin" % (reason, dest))
+        return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest
     return None, {}, ("unreachable: the forge did not answer (%s) and there is no "
                       "clone under %s" % (reason, siblings))
 
@@ -166,20 +167,30 @@ def _standing_repo_freshness(root):
     """The one working tree the ticket will actually change: fetch always;
     fast-forward the default branch only when it is checked out and clean.
     A diverged or dirty tree is REPORTED, never merged over — an automatic
-    merge mid-run is a box of surprises nobody ordered."""
-    _git(root, "fetch", "--quiet", "origin")
-    branch = _default_branch(root)
-    code, current = _git(root, "branch", "--show-current")
-    _, dirty = _git(root, "status", "--porcelain")
-    if current != branch:
-        return "fetched; on `%s`, not `%s` — left as-is" % (current or "?", branch)
-    if dirty:
-        return "fetched; working tree has local changes — left as-is"
-    code, out = _git(root, "merge", "--ff-only", "origin/%s" % branch)
-    if code == 0:
-        return "fetched and fast-forwarded to origin/%s" % branch
-    return ("fetched; local %s DIVERGED from origin — resolve it before "
-            "branching (no automatic merge)" % branch)
+    merge mid-run is a box of surprises nobody ordered. Nor is anything merged
+    when origin could not be fetched: what is here of it may be old."""
+    try:
+        if ask.remote_url(root) is None:
+            return "it has no remote `origin`: there is nothing to bring up to date"
+        stale = _fetch(root)
+        if stale:
+            return NOT_CURRENT % stale
+        branch = _default_branch(root)
+        current = ask.branch(root)
+        if current != branch:
+            return "fetched; on `%s`, not `%s` — left as-is" % (current or "?", branch)
+        if ask.git(root, "status", "--porcelain").line:
+            return "fetched; working tree has local changes — left as-is"
+        merged = ask.git(root, "merge", "--ff-only", "origin/%s" % branch, act=True)
+        if merged.asked:
+            return "fetched and fast-forwarded to origin/%s" % branch
+        if ask.git(root, "merge-base", "--is-ancestor", "HEAD", "origin/%s" % branch,
+                   no=(1,)).yes:
+            return NOT_CURRENT % merged.failure
+        return ("fetched; local %s DIVERGED from origin — resolve it before "
+                "branching (no automatic merge)" % branch)
+    except ask.CouldNotAsk as why:
+        return NOT_CURRENT % why
 
 
 def gather(root, ticket, siblings=None):
@@ -216,6 +227,9 @@ def gather(root, ticket, siblings=None):
         "path": os.path.abspath(root),
         "freshness": _standing_repo_freshness(root),
     }
+    if report["standing_repo"]["freshness"].startswith(NOT_CURRENT % ""):
+        report["problems"].append("%s (the ticket's repository): %s" % (
+            os.path.basename(os.path.abspath(root)), report["standing_repo"]["freshness"]))
 
     ws_sha, ws_files, ws_how = _read_repo(
         ws_slug, siblings, ("daw-family.md", "familia.md", STORE_ROWS))
@@ -225,6 +239,8 @@ def gather(root, ticket, siblings=None):
               file=sys.stderr)
         return 2
     report["workspace_read"] = {"sha": ws_sha, "how": ws_how}
+    if ws_how.startswith(OLD_COPY[:8]):
+        report["problems"].append("%s: %s" % (ws_slug, ws_how))
     store_rows = _store_rows(ws_files.get(STORE_ROWS) or "")
     report["store"] = {"path": STORE_ROWS, "rows": len(store_rows),
                        "present": bool(store_rows)}
@@ -257,9 +273,9 @@ def gather(root, ticket, siblings=None):
                   "row_sha": None, "row_behind": None}
         sha, files, how = _read_repo(slug, siblings, ("AGENTS.md",))
         member["state"] = how
-        if sha is None:
+        if sha is None or how.startswith(OLD_COPY[:8]):
             report["problems"].append("%s: %s" % (name, how))
-        else:
+        if sha is not None:
             member["sha"] = sha
             fresh_agents = files.get("AGENTS.md") or ""
             row = store_rows.get(name)
