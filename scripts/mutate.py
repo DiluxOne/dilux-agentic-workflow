@@ -16,22 +16,32 @@ exactly that spot — and the fix is a new check, not a smaller mutation list.
 Exit 0 when every mutation is killed. Exit 1 when any survives: a surviving
 mutation is a hole, and the number is the project's real coverage figure.
 
-Running the whole suite once per fault takes hours in one process, and a CI job
-that cannot finish inside its timeout is a measurement nobody ever reads. So the
-run splits:
+A fault is judged by what is known to catch it, a test or a check named by its
+line in `scripts/catchers.d/` (#233), and by the whole suite when that says
+nothing or there is no line yet:
 
-    python3 scripts/mutate.py --plan-shards          # how many slices the list needs
-    python3 scripts/mutate.py --shard 3/10           # one slice, in its own job
-    python3 scripts/mutate.py --cover <workflow.yml> # do the slices cover it all?
-    python3 scripts/mutate.py --check-anchors        # do they all still apply?
+    python3 scripts/mutate.py --write-catchers --issue 233 --only 3  # find it, write it
+    python3 scripts/mutate.py --check-anchors   # do they all still apply, new ones with a line?
+
+A CI job that cannot finish inside its timeout is a measurement nobody ever
+reads, so the run splits, and a pull request runs the part its change can alter:
+
+    python3 scripts/mutate.py --select --base origin/main  # which faults that is
+    python3 scripts/mutate.py --plan-shards          # how many shards the list needs
+    python3 scripts/mutate.py --shard 3/10           # one of them, in its own job
+    python3 scripts/mutate.py --cover <workflow.yml> # do the shards cover it all?
 
 Splitting a measurement is how a measurement goes quietly missing — a matrix
 that loses an entry leaves faults nobody injects, and every job that did run is
-still green. `--cover` reads the workflow and adds the slices back up, so the
+still green. `--cover` reads the workflow and adds the shards back up, so the
 workflow has to prove it ran the whole list rather than assert it.
 """
 import argparse
+import ast
+import collections
 import concurrent.futures
+import functools
+import importlib.util
 import json
 import os
 import re
@@ -45,6 +55,16 @@ import time
 
 SELF = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SELF)
+
+
+@functools.lru_cache(maxsize=None)
+def _sibling(name):
+    """The module `scripts/<name>.py` beside this file: `catchers`, which reads what
+    catches each fault, and `suite_shards`, which reads what the suite's parts cost."""
+    spec = importlib.util.spec_from_file_location("daw_" + name, os.path.join(SELF, name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def edit(rel, old, new, last=False, may_not_parse=False):
@@ -122,8 +142,8 @@ def multi(*parts):
     survives and the check looks like it cannot fail, when what cannot fail is
     a single edit. The kill map asked for this, which is where it was seen.
 
-    `probe` is the FIRST piece's, because the readers that compare one probe
-    with another (`changed_mutations()`, the duplicate checks) take one.
+    `probe` is the FIRST piece's, because the duplicate checks compare one probe
+    with another.
     `probes` is every piece's, and `--check-anchors` asks each of them: a fault
     whose first piece still applies and whose second moved used to pass the
     quick check and die as "the worker died" in the long run (#202).
@@ -8042,7 +8062,7 @@ def failure_report(stdout):
 def baseline():
     """Does the suite pass on a copy nobody mutated?
 
-    `run_one` reads a non-zero exit as "the suite caught the fault", and it has
+    `ask_whole_suite` reads a non-zero exit as "the suite caught the fault", and it has
     no way to tell that verdict apart from a suite that exits non-zero for a
     reason no mutation put there: a missing tool the preflight refuses over, a
     `commit.gpgsign` this machine cannot satisfy, a half-applied edit. Any one of
@@ -8088,7 +8108,7 @@ def baseline():
         # is refused from its first lines, and the fast layer, asked first, made
         # that refusal pay a whole run of `tests/` (four minutes on Linux, in the
         # suite's own guard that drives it). A green suite pays both either way.
-        # The fast layer is asked here too, because `run_one` takes a kill from
+        # The fast layer is asked here too, because `ask_whole_suite` takes a kill from
         # it: red on an unmutated copy and every fault reports as caught without
         # being examined — the fabricated hundred percent, one layer further down
         # than the one this function was written for.
@@ -8111,74 +8131,192 @@ def baseline():
         return 0
 
 
-def run_one(index, label, mutate, skip_fast=False, want_all_failures=False):
+def _copy_tree(tmp):
+    repo = os.path.join(tmp, "daw")
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    return repo
+
+
+def _pytest(repo, args):
+    """pytest in REPO. A relative PYTHONPATH, where pytest itself may be
+    installed, is made absolute first, or from there it points nowhere."""
+    env = dict(os.environ)
+    if env.get("PYTHONPATH"):
+        env["PYTHONPATH"] = os.pathsep.join(os.path.abspath(p) if p else p
+                                            for p in env["PYTHONPATH"].split(os.pathsep))
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args],
+                          capture_output=True, text=True, cwd=repo, env=env,
+                          stdin=subprocess.DEVNULL)
+
+
+def _suite(repo, *args, stop=False):
+    """`verify_install.sh ARGS` in REPO, up to its first `✗` when STOP."""
+    env = {k: v for k, v in os.environ.items() if k != "DAW_STOP_ON_FIRST_FAILURE"}
+    if stop:
+        env["DAW_STOP_ON_FIRST_FAILURE"] = "1"
+    return subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh"), *args],
+                          capture_output=True, text=True, cwd=repo, env=env,
+                          stdin=subprocess.DEVNULL)
+
+
+def _suite_text():
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def ask(repo, asked):
+    """(the catchers of ASKED that go red in REPO, the ones that stay green).
+
+    Only they run: a test alone, or the unit of a check alone (#233). A test is
+    red when pytest exits with anything but 0, or 5, which is "no test ran". A
+    check is red when its own `✗` is printed and never because its unit exited
+    non-zero: another check of the unit going red is not the one the line names,
+    so the unit does not stop at its first `✗` either.
+    """
+    lines, red, green, printed = _sibling("catchers"), [], [], {}
+    for c in asked:
+        if c.kind == "test":
+            hit = _pytest(repo, ["--", c.what]).returncode not in (0, 5)
+        else:
+            if c.unit not in printed:
+                printed[c.unit] = lines.reds(_suite(repo, "--unit", c.unit).stdout)
+            hit = any(lines.says(c.what, r, c.unit, _suite_text()) for r in printed[c.unit])
+        (red if hit else green).append(c)
+    return red, green
+
+
+def catchers_baseline(asked):
+    """What stops each catcher of ASKED from being believed: it is red, or did not
+    run, on a copy with no fault. [(catcher, why)], empty when all are green (#233).
+
+    A catcher that is already red would count every fault it is asked about as
+    caught without having looked at one.
+    """
+    refused = []
     with tempfile.TemporaryDirectory() as tmp:
-        repo = os.path.join(tmp, "daw")
-        shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        repo = _copy_tree(tmp)
+        tests = list(dict.fromkeys(c for c in asked if c.kind == "test"))
+        if tests:
+            r = _pytest(repo, ["-rA", "--", *[c.what for c in tests]])
+            said = [ln.split(" ", 1) for ln in r.stdout.splitlines()
+                    if ln.startswith(("PASSED ", "FAILED ", "ERROR "))]
+
+            def about(c, words):
+                return [ln for word, ln in said if word in words
+                        and (ln.split(" - ")[0] == c.what or ln.startswith(c.what + "["))]
+            blamed = [c for c in tests
+                      if about(c, ("FAILED", "ERROR")) or not about(c, ("PASSED",))]
+            if r.returncode != 0 and len(tests) > 1:
+                # One id pytest does not know stops all of them: ask each alone.
+                blamed = [c for c in tests if _alone_is_not_green(repo, c)]
+            elif r.returncode != 0:
+                blamed = tests
+            for c in blamed:
+                one = _pytest(repo, ["-rfEs", "--", c.what])
+                tail = [ln for ln in (one.stdout + one.stderr).splitlines() if ln.strip()][-4:]
+                refused.append((c, "it does not pass with no fault injected: " + " | ".join(tail)))
+        for unit in dict.fromkeys(c.unit for c in asked if c.kind == "check"):
+            r = _suite(repo, "--unit", unit)
+            if r.returncode != 0:
+                said = failure_report(r.stdout) or (r.stdout + r.stderr).splitlines()[-4:]
+                for c in dict.fromkeys(c for c in asked if c.unit == unit):
+                    refused.append((c, "unit %s is red with no fault injected: %s"
+                                    % (unit, " | ".join(ln.strip() for ln in said[:6]))))
+    return refused
+
+
+def _alone_is_not_green(repo, c):
+    r = _pytest(repo, ["--", c.what])
+    return r.returncode != 0 or not re.search(r"\b[1-9][0-9]* passed\b", r.stdout)
+
+
+def ask_whole_suite(repo):
+    """(whether the whole suite goes red in REPO, the catcher that says it, or None).
+
+    `tests/` first, and it is not a shortcut: the suite RUNS pytest and refuses
+    to go green with a single failure in it, so a fault that reddens pytest is one
+    the suite would catch. Only a KILL is taken from there: pytest passing falls
+    through to the suite. That run stops at the first `✗`: the question is "did it
+    go red", most faults die early in a pass, and the variable that stops it is
+    read from `bad` and nowhere else, so it can never change a verdict.
+    """
+    if HAVE_PYTEST:
+        fast = _pytest(repo, ["-x", "-rfE", "tests/"])
+        if fast.returncode != 0:
+            return True, _first_test(repo, fast.stdout)
+    r = _suite(repo, stop=True)
+    if r.returncode == 0:
+        return False, None
+    return True, _first_check(r.stdout)
+
+
+def _first_test(repo, stdout):
+    """The catcher for the first test pytest named: a file that does not even
+    import names no test, so its first one is asked."""
+    for test, _line in pytest_failures(stdout):
+        if "::" not in test:
+            path = os.path.join(repo, test)
+            m = os.path.isfile(path) and re.search(r"^def (test_\w+)", open(path, encoding="utf-8").read(),
+                                                   re.M)
+            if not m:
+                return None
+            test = "%s::%s" % (test, m.group(1))
+        return _sibling("catchers").Catcher("test", test, None)
+    return None
+
+
+def _first_check(stdout):
+    """The catcher for the first `✗` the suite printed, with the unit it was in."""
+    lines, suite = _sibling("catchers"), _suite_text()
+    m = re.search(r"Stopped at the first failure .*?, in unit ([a-z0-9-]+),", stdout)
+    red = lines.reds(stdout)[:1]
+    if not m or not red:
+        return None
+    unit = m.group(1)
+    if unit == "none":
+        # The suite's own account of a unit: it is settled after the unit closed.
+        said = re.match(r"(?:unit |a unit this run owes never ran: )([a-z0-9-]+) ", red[0][0])
+        unit = said.group(1) if said else unit
+    text = lines.text_for(red[0], unit, suite)
+    return None if text is None or unit == "none" else lines.Catcher("check", text, unit)
+
+
+# What `judge` found. `caught` is None when `problem` says why there is no answer;
+# `stale`, the catchers that stayed green beside a red one; `whole`, whether the
+# whole suite was asked; `found`, the catcher to write when it caught the fault.
+Verdict = collections.namedtuple("Verdict", "caught problem stale whole found")
+
+
+def judge(mutate, asked, whole_suite_is_green):
+    """Is the fault MUTATE caught? Its catchers ASKED are run first, alone (#233).
+
+    One red is a kill. With none red, or none to ask, the whole suite answers,
+    and only once `whole_suite_is_green()` says it passes with no fault: a suite
+    that is already red would count as a kill nothing earned. The catcher it finds
+    is run alone in the same copy before it is proposed, so a line that would not
+    work is never printed.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _copy_tree(tmp)
         problem = mutate(repo)
         if problem:
-            return None, problem
-        # Stop at the first ✗. The question here is "did the suite go red", not
-        # "how many checks pass", and most faults die early in a pass that then
-        # runs to the end proving something nobody asked — four hundred times.
-        # It cannot change a verdict: the variable is read from `bad` and
-        # nowhere else, so a run with nothing to report never sees it, and a run
-        # that does exits non-zero either way.
-        # The fast layer first, and it is not a shortcut: the suite RUNS pytest
-        # and refuses to go green with a single failure or error in it, so a
-        # fault that reddens pytest is a fault the suite would catch — the same
-        # verdict, reached in a third of a second instead of eighty-five.
-        #
-        # Only a KILL is taken from here. pytest passing says nothing at all
-        # about the fault (it sees a fraction of the enforcement core and no
-        # hook, no install, no adapter), so that case falls through to the suite
-        # exactly as before. The measurement can only get faster, never looser.
-        #
-        # The baseline pays the same question on an unmutated copy, for the same
-        # reason it pays the suite: a pytest that is already red would report
-        # every fault as caught without examining one.
-        # …and the kill map does NOT use it, even when `--no-fast` was not
-        # asked for. `run_one` cuts off here if pytest goes red, so the suite
-        # check that would also have caught that fault never gets recorded —
-        # and it shows up as "no fault triggers it" when one does. Part of the
-        # 83 was that. The shortcut is correct for the verdict and false for
-        # the map: two different questions about the same run.
-        if not skip_fast and not want_all_failures and HAVE_PYTEST:
-            fast = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-x", "-q"],
-                                  capture_output=True, text=True, cwd=repo)
-            if fast.returncode != 0:
-                return True, None, ["tests/ (fast layer)"]
-        # Stopping at the first ✗ answers "did it go red?", which is the
-        # verdict's question. It is NOT the kill map's question: there what
-        # matters is WHICH checks can fail, and with the early stop only the
-        # first one for each fault gets recorded. The map's first run said
-        # "352 of 402 never fire", which read that way is false — they are 352
-        # that were never FIRST. A number that sounds like a finding and
-        # measures something else.
-        env = dict(os.environ)
-        if not want_all_failures:
-            env["DAW_STOP_ON_FIRST_FAILURE"] = "1"
-        r = subprocess.run(["bash", os.path.join(repo, "scripts", "verify_install.sh")],
-                           capture_output=True, text=True, cwd=repo, env=env)
-        # WHICH check killed it, not just that it died. With the stop at the
-        # first ✗ that is the first one to appear. It serves the question
-        # nothing else answers: which `bad` of the suite NEVER fires — a check
-        # that cannot fail reports green for lack of anything else to say.
-        killers = []
-        if r.returncode != 0:
-            for ln in r.stdout.splitlines():
-                clean = re.sub(r"\x1b\[[0-9;]*m", "", ln)
-                if clean.lstrip().startswith("✗"):
-                    killers.append(clean.strip().lstrip("✗").strip())
-                    if not want_all_failures:
-                        break
-        return r.returncode != 0, None, killers
+            return Verdict(None, problem, [], False, None)
+        red, green = ask(repo, asked)
+        if red:
+            return Verdict(True, None, green, False, None)
+        if not whole_suite_is_green():
+            return Verdict(None, "the whole suite is red with no fault injected, so its answer "
+                                 "about this one says nothing", green, True, None)
+        caught, found = ask_whole_suite(repo)
+        if found is not None and not ask(repo, [found])[0]:
+            found = None
+        return Verdict(caught, None, green, True, found)
 
 
 def flake_check(rounds, jobs):
     """The instrument's noise, measured before believing it.
 
-    A spurious red does not get lost: it turns into a KILL. `run_one` reads a
+    A spurious red does not get lost: it turns into a KILL. `ask_whole_suite` reads a
     non-zero exit as "the suite caught the fault", and has no way to tell it
     apart from "the suite failed on its own". Under the concurrency of a full
     run that fabricates coverage, which is the same defect `baseline` and
@@ -8347,207 +8485,330 @@ def flake_check_fast(rounds, jobs):
     return 1
 
 
-def slice_of(spec, count):
-    """The mutation numbers `--shard I/N` is responsible for.
+# ── What a fault costs, and the shards that follow from it (#130, #233) ──────
+#
+# The count used to be edited by hand in a workflow, the one file the autopilot
+# cannot push, by every pull request that added enough faults (#130). Then it was
+# minutes a fault, the same for all of them, and a fault paid for the whole suite
+# even when one check was known to catch it. Each fault now costs what its
+# catchers cost, read from `scripts/suite_costs.txt`: a check, its unit; a test,
+# its file; a fault with no line, the whole suite.
+#
+# The mutations job's `timeout-minutes` in mutations.yml; a test keeps them equal.
+JOB_LIMIT_MINUTES = 180
+# What a shard should take, and what it may take when that needs more than
+# GitHub's jobs, or one fault does not fit: two thirds of the limit. The estimate
+# is a mean, and runners spread wide around it (#181, #227).
+SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)
+# The default `--jobs` on GitHub's runners: how many faults a shard injects at once.
+RUNNER_JOBS = 2
+# `suite_costs.txt` holds minutes of macOS, twice Linux's, and the shards run on Linux.
+MACOS_TO_LINUX = 2
+# What a fault costs beside its catchers: the copy of the tree and the fixtures
+# a unit builds before its first check.
+FAULT_MINUTES = 0.1
+# GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
+# red with the reason, instead of a workflow that never starts.
+MAX_SHARDS = 256
 
-    Round-robin rather than contiguous blocks: every fault costs one full run of
-    the suite, so the slices only stay the same size if they interleave.
+
+class Costs:
+    """What each thing a shard runs costs, in thousandths of a minute, as ints: a
+    sum of floats differs between Python versions, and two jobs that do not agree
+    on the plan run a list nobody planned (#173)."""
+
+    def __init__(self):
+        self.shards = _sibling("suite_shards")
+        self.costs = self.shards.read_costs(self.shards.SUITE)
+        self.notes, self.known = [], {}
+        table = self.shards.units(self.shards.SUITE)
+        self.parts = self.shards.part_items(table, self.shards.SUITE)
+        tests = sum(self.of(("test", f)) for f in self.shards.test_files(self.shards.SUITE))
+        self.whole = sum(self.of(("unit", u)) for u, _ in table)
+        # `baseline()` runs the whole suite, then `tests/` again on its own.
+        self.whole_baseline = self.whole + tests
+        self.setup = self.shards.milli(self.shards.PREFLIGHT_MINUTES)
+        self.fault = self.shards.milli(FAULT_MINUTES)
+
+    def of(self, key):
+        """What KEY, ("test", file) or ("unit", id), costs once. One with no
+        measured cost takes the largest of its kind, as the suite's own plan does."""
+        if key not in self.known:
+            kind, name = key
+            if name in self.parts:
+                inner = "guard" if name.startswith("guards-") else "test"
+                self.known[key] = sum(self.of((inner, item)) for item in self.parts[name])
+            else:
+                macos = self.shards.item_cost(kind, name, self.costs, self.notes)
+                self.known[key] = -(-macos // MACOS_TO_LINUX)
+        return self.known[key]
+
+
+def _keys(asked):
+    """What the catchers ASKED run: a test's file, once per test, and each unit once."""
+    return ([("test", c.what.split("::")[0]) for c in asked if c.kind == "test"]
+            + sorted({("unit", c.unit) for c in asked if c.kind == "check"}))
+
+
+class Shard:
+    """One shard as it fills up: its faults, and about how long it takes."""
+
+    def __init__(self, costs):
+        self.costs, self.faults, self.baselines = costs, [], set()
+        self.load, self.workers = costs.setup, [0] * RUNNER_JOBS
+
+    def with_fault(self, asked):
+        """(estimate, its baselines' load, its workers, its baselines) with one fault more."""
+        keys = _keys(asked) or [None]
+        new = set(keys) - self.baselines
+        load = self.load + sum(self.costs.whole_baseline if k is None else self.costs.of(k)
+                               for k in new)
+        cost = self.costs.fault + sum(self.costs.whole if k is None else self.costs.of(k)
+                                      for k in keys)
+        workers = sorted(self.workers)
+        workers[0] += cost
+        return load + max(workers), load, workers, self.baselines | new
+
+    def add(self, fault, asked):
+        _, self.load, self.workers, self.baselines = self.with_fault(asked)
+        self.faults.append(fault)
+
+    def minutes(self):
+        return (self.load + max(self.workers)) / 1000
+
+
+def _pack(faults, lines_of, costs, target):
+    """FAULTS, in their order, into shards of at most TARGET minutes; None when one
+    does not fit alone."""
+    shards = []
+    for f in faults:
+        asked = lines_of(f)
+        if not shards or shards[-1].with_fault(asked)[0] > target * 1000:
+            shards.append(Shard(costs))
+            if shards[-1].with_fault(asked)[0] > target * 1000:
+                return None
+        shards[-1].add(f, asked)
+    return shards
+
+
+def shard_plan(faults, lines):
+    """The shards that inject FAULTS, numbers of the list, given the catchers LINES.
+
+    Faults with the same catchers sit together, so each shard pays few
+    baselines, and the faults with no line get shards of their own, so only those
+    pay the whole suite's. As few shards as hold the list at the first target;
+    past `MAX_SHARDS`, or with a fault that does not fit it, at the second. No
+    fault at all is one empty shard, because GitHub refuses an empty matrix.
     """
+    costs = Costs()
+
+    def lines_of(f):
+        return lines.get(MUTATIONS[f - 1][0], [])
+    if not faults:
+        return [Shard(costs)]
+    known = sorted((f for f in faults if lines_of(f)), key=lambda f: (_keys(lines_of(f)), f))
+    unknown = sorted(f for f in faults if not lines_of(f))
+    for target in SHARD_TARGETS:
+        groups = [_pack(group, lines_of, costs, target) for group in (known, unknown)]
+        if None in groups:
+            continue
+        shards = groups[0] + groups[1]
+        if len(shards) <= MAX_SHARDS:
+            return shards
+    raise SystemExit("%d faults do not fit %d shards of %d minutes, and GitHub starts at most %d "
+                     "jobs in a matrix. %d of them have no line in scripts/catchers.d/, and each "
+                     "of those costs the whole suite, about %.0f minutes: `mutate.py "
+                     "--write-catchers` writes them." % (
+                         len(faults), MAX_SHARDS, SHARD_TARGETS[-1], MAX_SHARDS, len(unknown),
+                         costs.whole / 1000))
+
+
+def plan_shards(faults, lines):
+    """`--plan-shards`: the plan, in the `name=value` lines `$GITHUB_OUTPUT` reads."""
+    shards = shard_plan(faults, lines)
+    n = len(shards)
+    print("mutations-shards=%s" % json.dumps(list(range(1, n + 1)), separators=(",", ":")))
+    print("mutations-count=%d" % n)
+    # stderr: stdout is `$GITHUB_OUTPUT`.
+    print("%d fault(s), %d with no line, in %d shard(s); the longest takes about %.0f of its %d "
+          "minutes." % (len(faults), sum(1 for f in faults if not lines.get(MUTATIONS[f - 1][0])),
+                        n, max(s.minutes() for s in shards), JOB_LIMIT_MINUTES), file=sys.stderr)
+    return 0
+
+
+def shard_faults(spec, faults, lines):
+    """The faults `--shard I/N` injects, of the FAULTS selected."""
     try:
         i, n = (int(x) for x in spec.split("/"))
     except ValueError:
         raise SystemExit(f"--shard {spec}: expected I/N, as in 3/10")
     if not 1 <= i <= n:
         raise SystemExit(f"--shard {spec}: I has to be between 1 and N")
-    return [k for k in range(1, count + 1) if (k - 1) % n == i - 1]
+    shards = shard_plan(faults, lines)
+    if n != len(shards):
+        raise SystemExit("--shard %s: the plan for these faults has %d shard(s) (--plan-shards), so "
+                         "slicing them in %d would leave some out" % (spec, len(shards), n))
+    return sorted(shards[i - 1].faults)
 
 
-# How many shards the list needs is arithmetic, and it is written once, here.
-# It sat in three places: the workflow's matrix, the workflow's comments and
-# `verify_install.sh`, and the count was edited by hand in a workflow, the one
-# file the autopilot cannot push, by every pull request that added enough faults
-# (#130). Every shard also pays for one unmutated baseline before its first
-# fault.
-#
-# The `mutations` job asks tests/ first and stops at the first failing check,
-# so one fault costs it about two minutes on a GitHub runner (ninety seconds
-# measured, with room).
-SUITE_RUN_MINUTES = 2
-# The `kill-map` job pays the WHOLE suite for every fault (`--no-fast`), and the
-# two minutes above were used for it too until every one of its shards reached
-# its limit (#178, #181): the suite grows with every merged issue, so a constant
-# falls behind. Its figure is measured instead, written with the run it came
-# from in `kill_map_minutes.txt` by `kill_map_ledger.py --measure --run <url>`,
-# and never edited by hand.
-KILL_MAP_MINUTES_FILE = os.path.join(SELF, "kill_map_minutes.txt")
-# The kill-map job's `timeout-minutes` in mutations.yml; a test keeps the two
-# equal. The plan aims a shard at two thirds of it, and the ledger names every
-# shard that took more, so the margin is spent in the open before it runs out.
-# 180, not the mutations job's 75: a shard holds twelve faults, and GitHub's 256
-# jobs hold 3072. The `mutations` job, at eleven a shard, refuses the list first,
-# past 2816. A lower limit was reached by the list, and by shards that broke
-# nothing (#207, #227).
-KILL_MAP_LIMIT_MINUTES = 180
-WARN_FRACTION = 2 / 3
-# What a shard of each job should take. `mutations` asks tests/ first and stops
-# at the first failure; `kill-map` pays the whole suite for every fault
-# (`--no-fast`), so it gets the longer target, under its own limit.
-SHARD_TARGET_MINUTES = {"mutations": 24, "kill-map": KILL_MAP_LIMIT_MINUTES * WARN_FRACTION}
-# Under its timeout, a shard's estimate keeps a third of it as margin.
-# The estimate is a mean, and GitHub's runners spread wide around it: at a
-# kill-map target of 66 (12 faults a shard), 13 of #178's 116 shards still ran
-# past 75, shards of 11 faults among them, while the same 11 faults took 25
-# minutes on a 4-core runner of the autopilot's. A shard now has to run half
-# again over its estimate to be cancelled.
-# `tests/test_shard_plan.py` holds every target at two thirds of its timeout.
-# Beside the measured figure, a floor the plan never goes under: a whole run is
-# priced at 15 minutes, two at a time (the default `--jobs` on GitHub's
-# runners), and the shard's baseline (a whole run, then tests/ alone) at 25. The
-# two come from https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953,
-# where a shard of 7 faults took 73 to 87 minutes: they put it at 85 (#227).
-# `tests/test_shard_plan.py` holds that estimate, and WHOLE_SUITE_MINUTES at or
-# above what `scripts/suite_costs.txt` says the suite costs. A kill-map shard's
-# estimate is the larger of the two, the measured one and this floor.
-WHOLE_SUITE_MINUTES = 15
-KILL_MAP_BASELINE_MINUTES = 25
-RUNNER_JOBS = 2
-# GitHub refuses to start a matrix of more than 256 jobs. A plan past it fails
-# red with the reason, instead of a workflow that never starts.
-MAX_SHARDS = 256
-_RUN_URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/\d+$")
+# ── What a change can alter (#233) ───────────────────────────────────────────
+
+# What decides whether a fault counts as caught. With everything they reach, and
+# `catchers.py`, this is "how a fault is judged": change it and every answer may.
+JUDGES = ("judge", "ask", "ask_whole_suite", "catchers_baseline", "baseline",
+          "edit", "edit_re", "multi", "delete", "json_edit", "copy_to")
 
 
-def read_kill_map_minutes(path=None):
-    """The measured minutes one fault costs a `kill-map` shard, and the run they came from.
+def _git(*argv):
+    r = subprocess.run(["git", *argv], capture_output=True, text=True, cwd=ROOT)
+    return r.stdout if r.returncode == 0 else None
 
-    A missing file, one without the run's URL, or a figure that is not a
-    positive number is refused with the reason. There is no constant to fall
-    back to: a constant is what let every shard reach its limit (#181).
-    """
-    path = path or KILL_MAP_MINUTES_FILE
+
+def base_commit(ref=None):
+    """The commit a change is compared with: the merge base with REF. With no REF,
+    with the pull request's base branch in CI, or `origin/main`; None when
+    neither is there (a copy with no git, which is what every fault runs in)."""
+    top = _git("rev-parse", "--show-toplevel")
+    here = top is not None and os.path.realpath(top.strip()) == os.path.realpath(ROOT)
+    given = [ref] if ref else ["origin/" + b for b in (os.environ.get("GITHUB_BASE_REF"), "main") if b]
+    for candidate in given if here else []:
+        commit = _git("rev-parse", "--verify", "--quiet", "--end-of-options", candidate + "^{commit}")
+        base = commit and _git("merge-base", commit.strip(), "HEAD")
+        if base:
+            return base.strip()
+    if ref:
+        raise SystemExit("--base %s: git finds no such commit, or none in common with HEAD. Fetch "
+                         "the base branch first: a shallow clone has no merge base." % ref)
+    return None
+
+
+def _names(text):
+    """{name: its syntax tree} of what a module defines at its top level, with no
+    comment, no docstring and no line number in it."""
+    out = {}
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Module)) and node.body \
+                and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant) \
+                and isinstance(node.body[0].value.value, str):
+            node.body = node.body[1:]
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            out[node.name] = node
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name):
+                        out[name.id] = node
+    return out
+
+
+def _reach(node, names, stop=()):
+    """{name: dump} of the module's own names that NODE uses, and that those use."""
+    out, todo = {}, [node]
+    while todo:
+        for part in ast.walk(todo.pop()):
+            if isinstance(part, ast.Name) and part.id in names and part.id not in out \
+                    and part.id != "MUTATIONS" and part.id not in stop:
+                out[part.id] = ast.dump(names[part.id])
+                todo.append(names[part.id])
+    return out
+
+
+def listed(text):
+    """{description: what the entry says} of the list in TEXT, a `mutate.py`. Read,
+    never run: the base's is somebody else's code by the time this one runs. What
+    an entry says is its syntax tree and the helpers it names (`_drop_gate`…)."""
+    names = _names(text)
+    entries = getattr(getattr(names.get("MUTATIONS"), "value", None), "elts", [])
+    return {ast.literal_eval(e.elts[0]): (ast.dump(e), sorted(_reach(e, names, JUDGES).items()))
+            for e in entries}
+
+
+def judging(text, catchers_text):
+    """What decides whether a fault is caught, in TEXT, a `mutate.py`, and its `catchers.py`."""
+    names = _names(text)
+    out = {}
+    for judge_ in JUDGES:
+        if judge_ in names:
+            out[judge_] = ast.dump(names[judge_])
+            out.update(_reach(names[judge_], names))
+    return out, sorted((n, ast.dump(t)) for n, t in _names(catchers_text or "").items())
+
+
+def _written_lines(texts):
+    """{fault: the lines that name it}, of the texts of `catchers.d/`, as they are written."""
+    out = {}
+    for text in texts:
+        for raw in text.splitlines():
+            if _sibling("catchers").is_line(raw):
+                out.setdefault(raw.split("\t")[0], set()).add(raw)
+    return out
+
+
+def _read(rel):
     try:
-        lines = open(path, encoding="utf-8").read().splitlines()
-    except OSError as exc:
-        raise SystemExit("%s: cannot read the kill-map's measured minutes (%s). Write it with "
-                         "`scripts/kill_map_ledger.py --measure --run <url>` over a run's parts."
-                         % (path, exc.strerror or exc))
-    fields = {}
-    for ln in lines:
-        ln = ln.strip()
-        if not ln or ln.startswith("#"):
-            continue
-        key, _, value = ln.partition(" ")
-        fields[key] = value.strip()
-    run = fields.get("run", "")
-    if not _RUN_URL.match(run):
-        raise SystemExit("%s: no `run https://github.com/<owner>/<repo>/actions/runs/<id>` line: "
-                         "a figure that does not say which run it was measured on is not a "
-                         "measurement" % path)
-    try:
-        minutes = float(fields.get("minutes", ""))
-    except ValueError:
-        minutes = 0.0
-    if not minutes > 0 or minutes != minutes or minutes == float("inf"):
-        raise SystemExit("%s: `minutes` is %r, not a positive number of minutes"
-                         % (path, fields.get("minutes")))
-    return minutes, run
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
 
 
-def suite_minutes(job, kill_map_minutes=None):
-    """What one fault (one run of the suite) costs a shard of `job`, in minutes."""
-    if job == "kill-map":
-        return kill_map_minutes if kill_map_minutes is not None else read_kill_map_minutes()[0]
-    return SUITE_RUN_MINUTES
+def _files_of(mutate):
+    """The files a fault breaks, every piece's; None when a piece does not say."""
+    probes = getattr(mutate, "probes", None) or [getattr(mutate, "probe", None)]
+    return None if None in probes else {p[1] for p in probes}
 
 
-def faults_per_shard(job):
-    """How many faults one shard of JOB injects within its target time, by the floor alone."""
-    target = SHARD_TARGET_MINUTES[job]
-    if job == "kill-map":
-        return (target - KILL_MAP_BASELINE_MINUTES) // WHOLE_SUITE_MINUTES * RUNNER_JOBS
-    return target // SUITE_RUN_MINUTES - 1
+def select(base, lines):
+    """The faults whose answer the change since the commit BASE can alter.
 
+    A pull request asks a narrower question than the weekly run: not "can the
+    suite fail anywhere" but "can it still fail where this change went". Running
+    the whole list on every push made the honest measurement so expensive that
+    the temptation is always to delete faults from it. So the list stays whole,
+    and the pull request runs the part of it that can say anything about it: the
+    faults it adds or changes, those whose line it changes, those whose file it
+    touches, and those whose catcher's test file or unit it touches. A fault with
+    no line is not picked by a touched test or unit, because nothing says what
+    catches it.
 
-def shard_minutes(job, faults, kill_map_minutes=None):
-    """About how long a shard of JOB takes for FAULTS faults, its baseline included.
-
-    For `kill-map`, the larger of the measured estimate (one baseline and its
-    faults at the measured minutes a fault) and the floor (a baseline, then
-    whole runs two at a time).
+    Everything, when how a fault is judged changed: each answer may have.
     """
-    if job == "kill-map":
-        floor = KILL_MAP_BASELINE_MINUTES + -(-faults // RUNNER_JOBS) * WHOLE_SUITE_MINUTES
-        return max(floor, (faults + 1) * suite_minutes(job, kill_map_minutes))
-    return (faults + 1) * SUITE_RUN_MINUTES
-
-
-def shard_plan(count, kill_map_minutes=None):
-    """How many shards each sharded job needs for a list of `count` faults.
-
-    Always asked of the whole list, never of a `--changed` subset, so a pull
-    request runs in the same shards as main and every shard knows its N. A
-    shard's estimate is (one baseline + its faults) x the job's minutes a run,
-    and stays at or under the job's target.
-    """
-    plan = {}
-    for job, target in SHARD_TARGET_MINUTES.items():
-        minutes = suite_minutes(job, kill_map_minutes)
-        per_shard = int(target / minutes + 1e-9) - 1
-        # The measured estimate, never past the floor's count (#178, #181).
-        per_shard = min(per_shard, int(faults_per_shard(job)))
-        if per_shard < 1:
-            raise SystemExit("%s: one run of the suite is %.1f minutes, so a shard cannot hold a "
-                             "baseline and one fault within its target of %.0f minutes."
-                             % (job, minutes, target))
-        n = max(1, -(-count // per_shard))
-        if n > MAX_SHARDS:
-            raise SystemExit("%s: %d faults at %d a shard need %d shards, and GitHub starts at "
-                             "most %d jobs in a matrix. Raise the job's target time per shard "
-                             "(SHARD_TARGET_MINUTES) or split the job."
-                             % (job, count, per_shard, n, MAX_SHARDS))
-        plan[job] = n
-    return plan
-
-
-def plan_shards(count):
-    """`--plan-shards`: the plan, in the `name=value` lines `$GITHUB_OUTPUT` reads."""
-    for job, n in shard_plan(count).items():
-        print("%s-shards=%s" % (job, json.dumps(list(range(1, n + 1)), separators=(",", ":"))))
-        print("%s-count=%d" % (job, n))
-    return 0
-
-
-def changed_mutations(base):
-    """The mutations whose file this diff touches, as a set of 1-based indexes.
-
-    A pull request asks a narrower question than main does: not "can the suite
-    fail anywhere", which is four hundred full runs of it, but "can it still
-    fail where this diff went". Running the whole list on every push made the
-    honest measurement so expensive that the temptation is always to delete
-    faults from it, and deleting faults deletes the measurement rather than the
-    cost. So the list stays whole, and the PULL REQUEST runs the part of it that
-    can say anything about this change.
-
-    Every probe names its file, which is what makes this possible without a
-    second source of truth. A mutation whose constructor carries no probe is
-    included: unknown is not the same as unaffected, and this must not be the
-    thing that quietly drops a fault.
-    """
-    r = subprocess.run(["git", "diff", "--name-only", "%s...HEAD" % base],
-                       capture_output=True, text=True, cwd=ROOT)
-    if r.returncode != 0:
-        raise SystemExit("--changed %s: git could not diff against it (%s). Fetch the base "
-                         "branch first: a shallow clone has no merge base to compare to."
-                         % (base, (r.stderr or "").strip()[:120]))
-    files = {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
-    # The suite and the runner are load-bearing for every fault: touch either and
-    # the answer for all of them may have changed.
-    if files & {"scripts/verify_install.sh", "scripts/mutate.py"}:
-        return set(range(1, len(MUTATIONS) + 1))
+    everything = set(range(1, len(MUTATIONS) + 1))
+    catchers = _sibling("catchers")
+    now, then = _read("scripts/mutate.py"), _git("show", base + ":scripts/mutate.py") or ""
+    if judging(now, _read("scripts/catchers.py")) != \
+            judging(then, _git("show", base + ":scripts/catchers.py")):
+        return everything
+    touched = set((_git("diff", "--name-only", "--no-renames", "-z", base, "HEAD") or "").split("\0"))
+    touched.discard("")
+    names_now, names_then = _names(now), _names(then)
+    names_now.pop("MUTATIONS", None), names_then.pop("MUTATIONS", None)
+    if {n: ast.dump(t) for n, t in names_now.items()} == {n: ast.dump(t) for n, t in names_then.items()}:
+        # Adding to the list is not touching the runner the list also breaks.
+        touched.discard("scripts/mutate.py")
+    entries_now, entries_then = listed(now), listed(then)
+    units_now = catchers.unit_texts(_suite_text())
+    units_then = catchers.unit_texts(_git("show", base + ":scripts/verify_install.sh") or "")
+    # The code outside every unit is every unit's.
+    moved = {u for u in units_now if units_now[u] != units_then.get(u)}
+    moved = set(units_now) if None in moved else moved
+    folder = "scripts/%s/" % catchers.DIR_NAME
+    listing = (_git("ls-tree", "-z", "--name-only", base, folder) or "").split("\0")
+    written_then = _written_lines(_git("show", "%s:%s" % (base, p)) or "" for p in listing if p)
+    here = os.path.join(ROOT, folder)
+    written_now = _written_lines(_read(folder + n) for n in
+                                 (sorted(os.listdir(here)) if os.path.isdir(here) else []))
     out = set()
-    for i, (_label, mutate) in enumerate(MUTATIONS, 1):
-        probe = getattr(mutate, "probe", None)
-        if probe is None or probe[1] in files:
+    for i, (label, mutate) in enumerate(MUTATIONS, 1):
+        files = _files_of(mutate)
+        if (entries_now.get(label) != entries_then.get(label)
+                or written_now.get(label) != written_then.get(label)
+                or files is None or files & touched
+                or any(t.startswith(f + "/") for f in files for t in touched)
+                or any(k[1] in (touched if k[0] == "test" else moved)
+                       for k in _keys(lines.get(label, [])))):
             out.add(i)
     return out
 
@@ -8612,7 +8873,7 @@ def _probe_problem(probe, cache):
     return None
 
 
-def check_anchors():
+def check_anchors(base=None):
     """Does every mutation still find the thing it is supposed to break?
 
     A mutation whose anchor moved is not a mutation: it is a line in a list, and
@@ -8623,7 +8884,12 @@ def check_anchors():
 
     Whoever edits a file this list quotes finds out from the suite that runs in
     two minutes, instead of from the job that runs last.
+
+    And what #233 adds: every line of `scripts/catchers.d/` says something usable,
+    and a fault the change since BASE adds has one. One the base already had with
+    no line is not asked for it.
     """
+    base = base_commit(base)
     cache, stale = {}, []
     for i, (label, mutate) in enumerate(MUTATIONS, 1):
         # Every piece of a `multi()`, not only the first: a later piece whose
@@ -8655,6 +8921,17 @@ def check_anchors():
         else:
             first[probe] = i
 
+    # A line names its fault by the description, so two faults cannot share one.
+    said = {}
+    for i, (label, _) in enumerate(MUTATIONS, 1):
+        if label in said:
+            stale.append((i, label, "has the description of mutation %d, and a line of "
+                                    "scripts/catchers.d/ could not tell them apart" % said[label]))
+        elif re.search(r"[\t\n]|^\s|\s$", label):
+            stale.append((i, label, "a description with a tab, a line break or a space at its ends "
+                                    "cannot be written in scripts/catchers.d/"))
+        said.setdefault(label, i)
+
     if stale:
         print(f"check-anchors: {len(stale)} of {len(MUTATIONS)} mutations no longer apply.\n"
               "A mutation that cannot be injected proves nothing, and the list is the "
@@ -8662,11 +8939,17 @@ def check_anchors():
         for i, label, why in stale:
             print(f"  {i:3d}. {label}\n       {why}")
         return 1
+    unnamed = check_catchers(base)
+    if unnamed:
+        print("check-anchors: what catches a fault has to be written with it:")
+        for problem in unnamed:
+            print("  " + problem)
+        return 1
     print(f"check-anchors: all {len(MUTATIONS)} mutations still find what they break.")
     return 0
 
 
-def cover(path, count, planned=None):
+def cover(path, faults, lines, planned=None):
     """Do the shards in this workflow add up to every mutation, or only look it?
 
     A matrix entry deleted, or an N that stopped matching the list it is paired
@@ -8677,21 +8960,19 @@ def cover(path, count, planned=None):
     The count is not the workflow's to write (#130): the matrix has to be the
     `fromJSON` of a job that runs `mutate.py --plan-shards`, and `--shard` has to
     read its N from that same job, so adding faults never means editing a
-    workflow. A literal list or a literal `/N` is refused. The slices are added
-    up with `shard_plan`, the arithmetic the plan job printed, over `planned`
-    when it is given: the shard list that actually ran (`--shards`), which is how
-    the coverage job checks the real run and not only the file.
+    workflow. A literal list or a literal `/N` is refused, and so is a shard that
+    is not handed the plan's own selection (`--faults`): it would slice another
+    list. The shards are added up with `shard_plan`, the arithmetic the plan job
+    printed, over `planned` when it is given: the shard list that actually ran
+    (`--shards`), which is how the coverage job checks the real run and not only
+    the file.
     """
+    count = len(faults)
     import yaml
     wf = yaml.safe_load(open(path, encoding="utf-8"))
     jobs = wf.get("jobs", {})
     steps = [(name, s) for name, job in jobs.items() for s in job.get("steps", [])]
-    plan = shard_plan(count)
-    # `--kill-map` is ANOTHER measurement, sharded the same way and on demand:
-    # it does not answer "was every fault injected?" but "which check catches
-    # each one?". It is excluded here and only here, so that the rule below —
-    # a job with `if:` covers nothing — keeps holding in full for the job that
-    # IS the coverage.
+    plan = shard_plan(faults, lines)
     # Every `--shard` of a step, because one step can carry several: the pull
     # request's, the merge queue's and main's branches of one `if`. They are
     # alternatives, so the step counts once, and each one is held to the same
@@ -8699,17 +8980,15 @@ def cover(path, count, planned=None):
     found = []
     for name, s in steps:
         run = str(s.get("run", ""))
-        if "--kill-map" in run:
-            continue
         ms = list(re.finditer(r"--shard\s+(\$\{\{.*?\}\}|[^\s/]+)/(\$\{\{.*?\}\}|\S+)", run))
         if ms:
-            found.append((name, ms))
+            found.append((name, ms, s))
     if not found:
         print(f"cover: no step in {path} runs a sharded mutation job — nothing to check")
         return 1
 
     counted, problems = {}, []
-    for job_name, ms in found:
+    for job_name, ms, step in found:
         job = jobs[job_name]
         # A job that does not run covers nothing, and a job whose failure is
         # swallowed measures nothing. Both were counted as full coverage: the
@@ -8783,11 +9062,13 @@ def cover(path, count, planned=None):
         if absent:
             problems.append(f"{job_name}: `{src}` has no output {', '.join(absent)}")
             continue
-        if which not in plan:
-            problems.append(f"{job_name}: there is no `{which}` in the plan "
-                            f"({', '.join(sorted(plan))})")
+        handed = re.search(r"--faults\s+\"?\$(\w+)\"?", str(step.get("run", "")))
+        env = str((step.get("env") or {}).get(handed.group(1), "")) if handed else ""
+        if not re.fullmatch(r"\$\{\{\s*needs\.%s\.outputs\.faults\s*\}\}" % re.escape(src), env):
+            problems.append(f"{job_name}: its shards are not handed `{src}`'s own selection "
+                            f"(`--faults` with needs.{src}.outputs.faults), so they slice another list")
             continue
-        n = plan[which]
+        n = len(plan)
         ran = list(range(1, n + 1)) if planned is None else list(planned)
         print(f"cover: {job_name} runs {len(ran)} shard(s) of {n} planned for {count} mutations: "
               f"{ran}")
@@ -8796,10 +9077,10 @@ def cover(path, count, planned=None):
             problems.append(f"{job_name}: shards {outside} are past the {n} each one is told of")
         for i in ran:
             if 1 <= i <= n:
-                for idx in slice_of(f"{i}/{n}", count):
+                for idx in plan[i - 1].faults:
                     counted[idx] = counted.get(idx, 0) + 1
 
-    missing = sorted(set(range(1, count + 1)) - set(counted))
+    missing = sorted(set(faults) - set(counted))
     if missing:
         problems.append(f"{len(missing)} mutations are in no shard: "
                         + ", ".join(str(i) for i in missing[:12])
@@ -8817,34 +9098,191 @@ def cover(path, count, planned=None):
         for p in problems:
             print(f"  {p}")
         return 1
-    print(f"cover: the shards in {os.path.basename(path)} run all {count} mutations, "
+    print(f"cover: the shards in {os.path.basename(path)} run all {count} mutations selected, "
           f"each exactly once.")
     return 0
 
 
+def _write_command(numbers):
+    return ("python3 scripts/mutate.py --write-catchers --issue <the issue's number> --only %s"
+            % " ".join(str(n) for n in numbers))
+
+
+def read_catchers():
+    """{fault: its catchers} of `scripts/catchers.d/`, or the reason it cannot be read."""
+    catchers = _sibling("catchers")
+    if not os.path.isdir(os.path.join(ROOT, "scripts", catchers.DIR_NAME)):
+        return {}
+    try:
+        return catchers.read([label for label, _ in MUTATIONS], _suite_text(), _pinned_units(), ROOT)
+    except catchers.Refused as exc:
+        raise SystemExit("catchers: %s" % exc)
+
+
+def _pinned_units():
+    shards = _sibling("suite_shards")
+    return {u for u, _ in shards.units(shards.SUITE)}
+
+
+def check_catchers(base):
+    """The problems of the faults' lines: a line that says nothing usable, and a
+    fault the change adds with none (#233). BASE is the commit it is compared with."""
+    try:
+        lines = read_catchers()
+    except SystemExit as exc:
+        return [str(exc)]
+    if base is None:
+        print("check-anchors: no base branch to compare with here, so whether a new fault came "
+              "with its line was not asked. Give it with --base.")
+        return []
+    before = listed(_git("show", base + ":scripts/mutate.py") or "")
+    bare = [(i, label) for i, (label, _) in enumerate(MUTATIONS, 1)
+            if label not in before and not lines.get(label)]
+    return ["%d. %s\n       a fault this change adds, with no line in scripts/catchers.d/ that says "
+            "what catches it. Write it with:\n       %s" % (i, label, _write_command([i]))
+            for i, label in bare]
+
+
+def write_catchers(issue, numbers, lines, jobs):
+    """`--write-catchers`: find what catches each fault that has no line, and add
+    the lines to `scripts/catchers.d/<ISSUE>.txt`. 1 when one was not found."""
+    todo = [i for i in numbers if not lines.get(MUTATIONS[i - 1][0])]
+    if not todo:
+        print("Every one of these faults has its line already: nothing to write.")
+        return 0
+    if baseline() != 0:
+        return 1
+    print("Asking the whole suite what catches %d fault(s), %d at a time.\n" % (len(todo), jobs))
+    verdicts, _ = inject([(i, MUTATIONS[i - 1]) for i in todo], {}, jobs, lambda: True)
+    found = {i: v.found for i, v in verdicts.items() if v.found is not None}
+    refused = dict(catchers_baseline(found.values())) if found else {}
+    catchers = _sibling("catchers")
+    good = [catchers.line_of(MUTATIONS[i - 1][0], c) for i, c in sorted(found.items())
+            if c not in refused]
+    if good:
+        folder = os.path.join(ROOT, "scripts", catchers.DIR_NAME)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "%d.txt" % issue)
+        text = _read(os.path.relpath(path, ROOT))
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(("\n" if text and not text.endswith("\n") else "")
+                     + "".join(ln + "\n" for ln in good))
+        print("\nWrote %d line(s) to %s." % (len(good), os.path.relpath(path, ROOT)))
+    left = [i for i in todo if i not in found or found[i] in refused]
+    for i in left:
+        v = verdicts[i]
+        print("  %d. %s: %s" % (i, MUTATIONS[i - 1][0], v.problem or (
+            refused[found[i]] if i in found else
+            "the suite catches it, and no single check of it goes red alone" if v.caught else
+            "SURVIVED: nothing in the suite catches it")))
+    return 1 if left else 0
+
+
+def join_catchers(folder):
+    """`--join-catchers`: the lines each shard of a run left in FOLDER, as one file
+    of `catchers.d/`, on stdout. They are data: read by the reader of the tree's own
+    lines, and refused with it."""
+    catchers = _sibling("catchers")
+    labels, units, out = {label for label, _ in MUTATIONS}, _pinned_units(), []
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            try:
+                out += catchers.parse(fh.read(), name, labels, _suite_text(), units, ROOT)
+            except catchers.Refused as exc:
+                raise SystemExit("--join-catchers: %s" % exc)
+    order = {label: i for i, (label, _) in enumerate(MUTATIONS)}
+    for label, catcher in sorted(dict.fromkeys(out), key=lambda lc: order[lc[0]]):
+        print(catchers.line_of(label, catcher))
+    return 0
+
+
+def inject(chosen, lines, jobs, whole_suite_is_green):
+    """({number: Verdict}, {number: seconds}) of the faults CHOSEN, `jobs` at a time.
+
+    In parallel, and the only thing that changes is the wall clock: each fault
+    gets a private copy of the tree and the suite anchors every scratch path to a
+    `mktemp -d` of its own, so two faults share nothing. Threads, not processes:
+    every worker waits on a child process with the GIL released, and the faults
+    are closures, which do not pickle.
+    """
+    verdicts, took = {}, {}
+
+    def one(i, label, mutate):
+        started = time.monotonic()
+        try:
+            return judge(mutate, lines.get(label, []), whole_suite_is_green)
+        except Exception as exc:                                  # noqa: BLE001
+            return Verdict(None, f"the worker died: {exc.__class__.__name__}: {exc}", [], False, None)
+        finally:
+            took[i] = time.monotonic() - started
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(one, i, label, mutate): (i, label) for i, (label, mutate) in chosen}
+        # A line per fault as it closes, to stderr, so the run says something
+        # while it runs. Not to stdout: that is the log, and a log whose lines
+        # arrive by luck is one nobody can diff against the last one.
+        for n, fut in enumerate(concurrent.futures.as_completed(futures), 1):
+            i, label = futures[fut]
+            v = verdicts[i] = fut.result()
+            print(f"  [{n}/{len(chosen)}] {'?' if v.problem else '✓' if v.caught else '✗'} {i}. "
+                  f"{label[:58]}   ({took[i]:.0f}s)", file=sys.stderr, flush=True)
+    return verdicts, took
+
+
+def parse_faults(text):
+    """The numbers `--faults` hands on: `all`, or a comma-separated list, which may be empty."""
+    if text.strip() == "all":
+        return list(range(1, len(MUTATIONS) + 1))
+    try:
+        numbers = [int(p) for p in text.split(",")] if text.strip() else []
+    except ValueError:
+        raise SystemExit("--faults %r: expected `all`, or numbers as in 3,7,12" % text[:80])
+    _in_the_list(numbers)
+    return sorted(set(numbers))
+
+
+def _in_the_list(numbers):
+    out_of_range = sorted(i for i in numbers if not 1 <= i <= len(MUTATIONS))
+    if out_of_range:
+        raise SystemExit("no such mutation(s): %s (there are %d)"
+                         % (", ".join(str(i) for i in out_of_range), len(MUTATIONS)))
+
+
 def main():
-    # The wall clock of the whole run, start to end: a `--kill-map` part
-    # records it, and the ledger names the shards that came close to the limit
-    # and measures the next plan's figure from it (#181).
-    started = time.monotonic()
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("--only", nargs="*", type=int)
+    ap.add_argument("--only", nargs="*", type=int, metavar="K")
+    ap.add_argument("--faults", metavar="LIST",
+                    help="the faults the plan, its shards and --cover are about: `all`, or numbers "
+                         "separated by commas, as --select chose them (default: all)")
     ap.add_argument("--shard", metavar="I/N",
-                    help="run slice I of N; the slices together are the whole list")
+                    help="run shard I of the N the plan has for --faults; together they are all of them")
     ap.add_argument("--cover", metavar="WORKFLOW",
-                    help="check that workflow's shards cover every mutation, then exit")
+                    help="check that workflow's shards cover every one of --faults, then exit")
     ap.add_argument("--shards", metavar="JSON",
                     help="with --cover: the shard list that actually ran (the plan job's "
-                         "<job>-shards output), checked instead of the one the plan computes")
+                         "mutations-shards output), checked instead of the one the plan computes")
     ap.add_argument("--plan-shards", action="store_true",
-                    help="print how many shards each sharded job needs, as the lines "
-                         "$GITHUB_OUTPUT reads, then exit")
+                    help="print how many shards --faults need, as the lines $GITHUB_OUTPUT reads, "
+                         "then exit")
+    ap.add_argument("--select", action="store_true",
+                    help="print the numbers of the faults this change can alter the answer of, one "
+                         "per line, then exit (a pull request's question)")
+    ap.add_argument("--base", metavar="REF",
+                    help="the branch the change is compared with (default: the pull request's in "
+                         "CI, or origin/main)")
     ap.add_argument("--check-anchors", action="store_true",
-                    help="check every mutation still finds what it breaks, then exit")
+                    help="check every mutation still finds what it breaks, and that one this change "
+                         "adds says what catches it, then exit")
+    ap.add_argument("--write-catchers", action="store_true",
+                    help="find what catches each fault that has no line (or those of --only) and "
+                         "write the lines to scripts/catchers.d/<issue>.txt")
+    ap.add_argument("--issue", type=int, metavar="N", help="with --write-catchers: the issue's number")
+    ap.add_argument("--found", metavar="FILE",
+                    help="write there the lines this run found for the faults that needed one")
+    ap.add_argument("--join-catchers", metavar="DIR",
+                    help="print the lines of every --found file in DIR as one, then exit")
     ap.add_argument("--jobs", type=int, default=None,
-                    help="how many faults to inject at once (default: half the cores, capped at "
-                         "4 — the bound is disk, not CPU)")
+                    help="how many faults to inject at once (default: half the cores, at most 8)")
     ap.add_argument("--flake-check", metavar="N", type=int,
                     help="run the suite UNMUTATED N times at the concurrency of --jobs and "
                          "name every check that fails: a spurious red does not get lost, it "
@@ -8853,17 +9291,6 @@ def main():
                     help="with --flake-check: run tests/ alone N times, with one unmutated "
                          "suite per job running alongside for a shard's load, and name "
                          "every test that fails")
-    ap.add_argument("--no-fast", action="store_true",
-                    help="do not ask tests/ first: every fault pays for the entire suite. "
-                         "Needed for the kill map, which asks WHICH check kills each one "
-                         "— a kill from the fast layer hides the check that would also "
-                         "have failed.")
-    ap.add_argument("--kill-map", metavar="FILE",
-                    help="write which check killed each fault, and list the suite's `bad` "
-                         "that fire with none of them")
-    ap.add_argument("--changed", metavar="BASE",
-                    help="only the mutations whose file the diff against BASE touches "
-                         "(a pull request's question); the whole list still runs on main")
     args = ap.parse_args()
 
     if args.list:
@@ -8872,10 +9299,52 @@ def main():
         return 0
 
     if args.check_anchors:
-        return check_anchors()
+        return check_anchors(args.base)
+
+    if args.join_catchers:
+        return join_catchers(args.join_catchers)
 
     if args.shards is not None and not args.cover:
         raise SystemExit("--shards is the list a --cover run checks; give it with --cover")
+    if args.faults is not None and args.only is not None:
+        raise SystemExit("--only and --faults both pick what runs; use one")
+
+    if args.fast_layer and not args.flake_check:
+        raise SystemExit("--fast-layer is a way to run --flake-check; give it with --flake-check N")
+    # The default is deliberately below the core count. The bound here is not
+    # CPU, it is the disk: every worker copies the tree and the suite makes dozens
+    # of temporary repositories inside its run, and this measurement once put
+    # 38 GB into /tmp.
+    jobs = args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2))
+    if args.flake_check:
+        if args.fast_layer:
+            return flake_check_fast(args.flake_check, jobs)
+        return flake_check(args.flake_check, jobs)
+
+    if args.only and args.shard:
+        raise SystemExit("--only and --shard both pick what runs; use one")
+    # What was asked for is settled FIRST, before any tree is copied or any suite
+    # is run: spending minutes to then answer "there is no mutation 999999" is
+    # backwards, and the suite's own guards run this file, so a suite that drives
+    # the empty selections would sit in that recursion.
+    if args.only is not None:
+        # A selection that names nothing runs nothing and then prints
+        # "0/0 faults caught (0%)" and exits 0 — a green run for a measurement
+        # that never happened, in the file whose whole job is to say when that is
+        # what happened.
+        if not args.only:
+            raise SystemExit("--only needs at least one mutation number")
+        _in_the_list(args.only)
+    faults = parse_faults("all" if args.faults is None else args.faults)
+    lines = read_catchers()
+
+    if args.select:
+        chosen = select(base_commit(args.base) or _no_base(), lines)
+        for i in sorted(chosen):
+            print(i)
+        print("%d of %d faults can answer differently after this change." % (
+            len(chosen), len(MUTATIONS)), file=sys.stderr)
+        return 0
 
     if args.cover:
         planned = None
@@ -8890,76 +9359,28 @@ def main():
                     and all(type(i) is int for i in planned)):
                 raise SystemExit("--shards %r: expected the plan's JSON list of shard numbers, "
                                  "as in [1,2,3]" % args.shards)
-        return cover(args.cover, len(MUTATIONS), planned)
+        return cover(args.cover, faults, lines, planned)
 
     if args.plan_shards:
-        return plan_shards(len(MUTATIONS))
+        return plan_shards(faults, lines)
 
-    if args.fast_layer and not args.flake_check:
-        raise SystemExit("--fast-layer is a way to run --flake-check; give it with --flake-check N")
-    if args.flake_check:
-        jobs = args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2))
-        if args.fast_layer:
-            return flake_check_fast(args.flake_check, jobs)
-        return flake_check(args.flake_check, jobs)
+    if args.write_catchers:
+        if not args.issue or args.issue < 1:
+            raise SystemExit("--write-catchers writes scripts/catchers.d/<issue>.txt: give --issue N")
+        return write_catchers(args.issue, sorted(set(args.only or faults)), lines, jobs)
 
-    if args.only and args.shard:
-        raise SystemExit("--only and --shard both pick what runs; use one")
-
-    touched = None
-    if args.changed:
-        touched = changed_mutations(args.changed)
-
-    # What was asked for is settled FIRST, before any tree is copied or any suite
-    # is run. Both checks below cost a full run of the suite each, and spending
-    # them to then answer "there is no mutation 999999" is backwards twice over:
-    # it is minutes of work for a question answerable from the argument, and the
-    # two guards run this file recursively, so a suite that drives the empty
-    # selections would sit in that recursion instead of failing in a second.
-    if args.only is not None:
-        # A selection that names nothing runs nothing and then prints
-        # "0/0 faults caught (0%)" and exits 0 — a green run for a measurement
-        # that never happened, in the file whose whole job is to say when that is
-        # what happened.
-        if not args.only:
-            raise SystemExit("--only needs at least one mutation number")
-        out_of_range = sorted(i for i in args.only if not 1 <= i <= len(MUTATIONS))
-        if out_of_range:
-            raise SystemExit("no such mutation(s): %s (there are %d)"
-                             % (", ".join(str(i) for i in out_of_range), len(MUTATIONS)))
-    wanted = set(slice_of(args.shard, len(MUTATIONS))) if args.shard else None
-    chosen = [(i, m) for i, m in enumerate(MUTATIONS, 1)
-              if (not args.only or i in args.only)
-              and (wanted is None or i in wanted)
-              and (touched is None or i in touched)]
-    # A narrowed run says so, in the same breath as its percentage. A number
-    # that is a fraction of a subset, printed the way a number over the whole
-    # list is printed, is the kind of quiet cap this file exists to refuse.
-    if touched is not None:
-        print("--changed %s: %d of %d mutations touch what this diff changed. This is the "
-              "pull request's question.\nThe whole list runs on main and on the weekly "
-              "schedule, and that run is the coverage figure.\n"
-              % (args.changed, len(touched), len(MUTATIONS)))
-    if not chosen and touched is not None and not touched:
-        # Nothing this diff touches has a fault in the list, which is an
-        # ordinary answer for a docs-only change and not the empty selection the
-        # guard below refuses. It is still worth saying out loud.
-        print("Nothing in this diff is named by a mutation, so this run injects nothing. "
-              "The list is unchanged and main still measures it whole.")
-        return 0
-    if not chosen and touched and wanted is not None:
-        # The diff DOES name mutations — just none in this shard's slice. For a
-        # sharded PR run that is an ordinary answer, not a refused measurement:
-        # the shards holding them answer the PR's question. Measured on a
-        # workflow-only dependency bump: 3 touched mutations, and 21 of 24
-        # shards died red for holding none of them.
-        print("This shard's slice holds none of the %d mutation(s) this diff touches; "
-              "nothing to inject here. The shard(s) holding them answer the PR's question."
-              % len(touched))
-        return 0
+    if args.shard:
+        faults = shard_faults(args.shard, faults, lines)
+    elif args.only:
+        faults = sorted(set(args.only))
+    chosen = [(i, MUTATIONS[i - 1]) for i in faults]
     if not chosen:
-        raise SystemExit("the selection matched no mutation — nothing was injected, and a run "
-                         "that injects nothing has measured nothing")
+        # A change no fault says anything about, which is an ordinary answer for
+        # a docs-only one, and only `--faults` can give it: the empty selections
+        # of the other arguments are refused above. Said out loud.
+        print("No fault can answer differently after this change, so this run injects nothing. "
+              "The list is unchanged and the weekly run on main still measures it whole.")
+        return 0
 
     # Anchors are verified HERE, before anything is injected, against the tree as
     # it is on disk. This check lived inside `verify_install.sh` for one
@@ -8973,101 +9394,66 @@ def main():
     # A measurement whose instrument reports success for its own side effect is
     # not a weak measurement, it is a fabricated one — and this file exists to
     # say so about everything else.
-    if check_anchors() != 0:
+    if check_anchors(args.base) != 0:
         return 1
 
     # …and the same question about the instrument itself, before the first
-    # injection: a suite that is already red measures nothing below.
-    baseline_started = time.monotonic()
-    if baseline() != 0:
+    # injection: a catcher that is already red measures nothing below.
+    asked = list(dict.fromkeys(c for _, (label, _) in chosen for c in lines.get(label, [])))
+    refused = catchers_baseline(asked)
+    if refused:
+        print("These catchers are red on an UNMUTATED copy of this tree, so every fault they are "
+              "asked\nabout would count as caught without being examined. Nothing was injected:")
+        for c, why in refused:
+            print("  %s\n       %s" % (c.what if c.kind == "test" else "%s: %s" % (c.unit, c.what), why))
         return 1
-    baseline_seconds = time.monotonic() - baseline_started
+    # The whole suite is asked for the faults with no line, and for one whose
+    # catchers all stay green. Its own baseline is paid once, and only then.
+    lock, answer = threading.Lock(), []
 
-    killed, survived, broken = 0, [], []
+    def whole_suite_is_green():
+        with lock:
+            if not answer:
+                answer.append(baseline() == 0)
+            return answer[0]
+    if any(not lines.get(label) for _, (label, _) in chosen) and not whole_suite_is_green():
+        return 1
+
     # Name the slice in the output. A shard's log is a full green run to anyone
     # skimming it, and "193/193" is the only number worth reporting.
-    of_all = f" — shard {args.shard} of the {len(MUTATIONS)}" if args.shard else ""
-    # In parallel, and the only thing that changes is the wall clock. Each fault
-    # still gets a private copy of the tree and a full run of the suite over it:
-    # `run_one` allocates its own TemporaryDirectory and the suite anchors every
-    # scratch path to a `mktemp -d` of its own, so two faults share nothing —
-    # measured before writing this, along with the fact that nothing here writes
-    # `$HOME` or `git config --global`.
-    #
-    # The default is deliberately below the core count. The bound here is not
-    # CPU, it is the disk: every worker copies the tree and the suite makes
-    # dozens of temporary repositories inside its run, and this measurement once
-    # put 38 GB into /tmp.
-    # Was capped at 4 when a worker meant one full suite each. Most faults are
-    # now answered by the fast layer in under a second, so the cap was costing
-    # wall clock for a disk pressure that only the minority still create. Held
-    # to half the cores, which is what /tmp survived at 6 on a 12-core machine.
-    jobs = args.jobs or max(1, min(8, (os.cpu_count() or 2) // 2))
+    of_all = f" — shard {args.shard}, of a list of {len(MUTATIONS)}" if args.shard else ""
     print(f"Injecting {len(chosen)} faults, {jobs} at a time{of_all}.")
     if not HAVE_PYTEST:
-        print("pytest is not installed, so every fault pays the whole suite: the fast layer "
-              "answers a third of them in under a second and it is not here.")
+        print("pytest is not installed, so a fault with no line pays the whole suite: the fast "
+              "layer answers a third of them in under a second and it is not here.")
     print()
+    verdicts, _ = inject(chosen, lines, jobs, whole_suite_is_green)
 
-    kills = {}
-
-    def report(i, label, verdict, problem):
-        nonlocal killed
-        if problem:
-            broken.append((i, label, problem))
-            print(f"  \033[33m?\033[0m  {i:2d}. {label}\n         {problem}")
-        elif verdict:
-            killed += 1
+    killed, survived, broken, to_write = 0, [], [], []
+    for i, (label, _) in chosen:
+        v = verdicts[i]
+        if v.problem:
+            broken.append((i, label, v.problem))
+            print(f"  \033[33m?\033[0m  {i:2d}. {label}\n         {v.problem}")
+            continue
+        killed += v.caught
+        if v.caught:
             print(f"  \033[32m✓\033[0m  {i:2d}. {label}")
         else:
             survived.append((i, label))
             print(f"  \033[31m✗\033[0m  {i:2d}. {label}  ← SURVIVED")
-
-    if jobs == 1:
-        for i, (label, mutate) in chosen:
-            verdict, problem, killer = run_one(i, label, mutate, args.no_fast,
-                                               bool(args.kill_map))
-            if killer:
-                kills[i] = killer
-            report(i, label, verdict, problem)
-    else:
-        # Printed in list order even though they finish out of order: a log whose
-        # lines arrive by luck is a log nobody can diff against the last one.
-        # Threads, not processes. Every worker spends its life waiting on
-        # `bash verify_install.sh`, so the GIL is released the whole time and
-        # there is nothing to gain from separate interpreters — and something to
-        # lose: the mutations are closures over their arguments, which do not
-        # pickle. Measured: the process pool refused all four faults of a smoke
-        # test with "Can't pickle local object", and reported them as anchors
-        # that had moved. It failed honestly, which is the only reason that was
-        # a five-minute detour and not a fabricated hundred percent.
-        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            futures = {pool.submit(run_one, i, label, mutate, args.no_fast,
-                                   bool(args.kill_map)): (i, label)
-                       for i, (label, mutate) in chosen}
-            done = {}
-            # A line per fault as it closes, to stderr, so the run says something
-            # while it runs. It cannot go to stdout: that is the log, and a log
-            # whose lines arrive by luck is one nobody can diff against the last
-            # one. An hour of silence is what made people reach for `--only`,
-            # which is the measurement getting smaller to fit the wait.
-            for n, fut in enumerate(concurrent.futures.as_completed(futures), 1):
-                i, label = futures[fut]
-                try:
-                    verdict, problem, killer = fut.result()
-                    done[i] = (label, verdict, problem)
-                    if killer:
-                        kills[i] = killer
-                except Exception as exc:                          # noqa: BLE001
-                    done[i] = (label, None, f"the worker died: {exc.__class__.__name__}: {exc}")
-                mark = "?" if done[i][2] else ("✓" if done[i][1] else "✗")
-                left = len(chosen) - n
-                print(f"  [{n}/{len(chosen)}] {mark} {i}. {label[:58]}"
-                      + (f"   ({left} left)" if left else ""),
-                      file=sys.stderr, flush=True)
-            for i, _ in chosen:
-                label, verdict, problem = done[i]
-                report(i, label, verdict, problem)
+        for c in v.stale:
+            print("         stale: this line of scripts/catchers.d/ stayed green: "
+                  + _sibling("catchers").line_of(label, c))
+        if v.caught and v.whole:
+            if v.found is None:
+                print("         caught by the whole suite, and no single check of it goes red alone")
+            else:
+                to_write.append(_sibling("catchers").line_of(label, v.found))
+                print("         caught by the whole suite. The line to write:\n" + to_write[-1])
+    if args.found:
+        with open(args.found, "w", encoding="utf-8") as fh:
+            fh.write("".join(ln + "\n" for ln in to_write))
 
     total = len(chosen) - len(broken)
     rate = (killed / total * 100) if total else 0
@@ -9078,47 +9464,14 @@ def main():
         for i, label in survived:
             print(f"  {i:2d}. {label}")
     if broken:
-        print("\nThese mutations no longer apply — their anchor moved. Update them:")
+        print("\nThese have no answer:")
         for i, label, why in broken:
             print(f"  {i:2d}. {label}: {why}")
-
-    if args.kill_map:
-        # Every `bad` the suite knows how to say, against the ones it ever
-        # said. A `bad` no fault triggers is a check that, as far as this list
-        # knows, cannot fail — and a check that cannot fail reports green
-        # because it cannot say anything else, not because it looked at something.
-        suite = open(os.path.join(ROOT, "scripts/verify_install.sh"), encoding="utf-8").read()
-        declared = set()
-        for m in re.finditer(r'\bbad\s+"((?:[^"\\]|\\.)*)"', suite):
-            declared.add(m.group(1).strip())
-        fired = {k for ks in kills.values() for k in ks}
-        # The text `bad` prints can carry interpolation; they are compared by
-        # stable prefix so one that DID fire is not called "never fired".
-        def seen(msg):
-            head = msg.split("$")[0].strip()[:40]
-            return any(head and head in f for f in fired)
-        never = sorted(d for d in declared if not seen(d))
-        # What this shard took, for the ledger (#181): its wall time start to
-        # end, how many faults it ran, and what one fault cost it at its own
-        # concurrency, the baseline left out. That last figure is the one the
-        # plan sizes the next run's shards by.
-        seconds = round(time.monotonic() - started, 1)
-        per_fault = round((seconds - baseline_seconds) / 60 / len(chosen), 3)
-        with open(args.kill_map, "w", encoding="utf-8") as fh:
-            json.dump({"kills": kills, "never_fired": never,
-                       "declared": len(declared), "fired": len(fired),
-                       "seconds": seconds, "faults": len(chosen),
-                       "minutes_per_fault": per_fault}, fh, indent=2)
-        print(f"\n{'─' * 60}")
-        print(f"Kill map: {len(fired)} distinct checks killed something; "
-              f"{len(never)} of {len(declared)} `bad` fire with no fault at all.")
-        print(f"This shard took {seconds:.0f} seconds for {len(chosen)} faults: "
-              f"{per_fault:.2f} minutes a fault, its baseline left out.")
-        for d in never[:40]:
-            print(f"  · {d[:100]}")
-        if len(never) > 40:
-            print(f"  … and {len(never) - 40} more (the full list in {args.kill_map})")
     return 1 if (survived or broken) else 0
+
+
+def _no_base():
+    raise SystemExit("--select: there is no base branch to compare with here; give it with --base")
 
 
 if __name__ == "__main__":

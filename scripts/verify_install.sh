@@ -86,7 +86,7 @@ ok()   { CHECKS=$((CHECKS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
 bad()  {
   CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); printf '  \033[31m✗\033[0m %s\n' "$1"
   if [ -n "${DAW_STOP_ON_FIRST_FAILURE:-}" ]; then
-    printf '\n\033[31mStopped at the first failure (DAW_STOP_ON_FIRST_FAILURE), after %d checks.\033[0m\n' "$CHECKS"
+    printf '\n\033[31mStopped at the first failure (DAW_STOP_ON_FIRST_FAILURE), in unit %s, after %d checks.\033[0m\n' "${CUR_UNIT:-none}" "$CHECKS"
     printf 'This run answers "did the suite go red", not "how many checks pass". Unset the\n'
     printf 'variable for the full report.\n'
     exit 1
@@ -126,6 +126,10 @@ PYEOF
 # map ask the whole suite.
 #
 #   bash scripts/verify_install.sh --shard I/N [--report FILE]
+#   bash scripts/verify_install.sh --unit ID
+#
+# `--unit` runs one unit alone, settled against its own pin: `mutate.py` asks a
+# fault's catcher that way, instead of the whole suite (#233).
 #
 # A unit that used state an earlier one built gets it from a `need_*` fixture,
 # built once per run on first use, because in a shard the earlier unit may not
@@ -135,16 +139,20 @@ SUITE_SHARDS="$SELF/scripts/suite_shards.py"
 # ── units: begin ──
 SHARD=""
 REPORT=""
+ONLY_UNIT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --shard|--report)
+    --shard|--report|--unit)
       [ "$#" -ge 2 ] || { printf 'verify_install.sh: %s needs a value\n' "$1" >&2; exit 2; }
-      if [ "$1" = --shard ]; then SHARD="$2"; else REPORT="$2"; fi
+      case "$1" in --shard) SHARD="$2" ;; --report) REPORT="$2" ;; *) ONLY_UNIT="$2" ;; esac
       shift 2 ;;
-    *) printf 'verify_install.sh: unknown argument %s (expected --shard I/N, --report FILE)\n' "$1" >&2
+    *) printf 'verify_install.sh: unknown argument %s (expected --shard I/N, --unit ID, --report FILE)\n' "$1" >&2
        exit 2 ;;
   esac
 done
+if [ -n "$SHARD" ] && [ -n "$ONLY_UNIT" ]; then
+  printf 'verify_install.sh: --shard and --unit both pick the units; use one\n' >&2; exit 2
+fi
 UNIT_IDS=""
 for _u in $UNITS; do
   case " $UNIT_IDS " in *" ${_u%%:*} "*)
@@ -156,7 +164,9 @@ done
 # it), so the table cannot disagree with it; what it owes is still asked of what
 # ran, per unit in `settle_units` and in total at the end.
 pin_of() { local u; for u in $UNITS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}"; return 0; }; done; return 1; }
-if [ -n "$SHARD" ]; then
+if [ -n "$ONLY_UNIT" ]; then
+  RUN_UNITS="$ONLY_UNIT"   # one with no pin is refused below, like any other
+elif [ -n "$SHARD" ]; then
   RUN_UNITS="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --slice "$SHARD")" \
     || { printf 'verify_install.sh: no slice for --shard %s\n' "$SHARD" >&2; exit 2; }
 else
