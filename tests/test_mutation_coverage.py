@@ -1179,6 +1179,10 @@ RULES_236 = {
         "test_c5_a_sibling_whose_fetch_failed_is_an_old_copy_and_says_why",
     "family: the ticket's repository is fetched whatever git said":
         "test_c5_the_tickets_repository_whose_fetch_failed_is_not_fetched_nor_merged",
+    "blockers: a part git cannot read hides another that is open":
+        "test_236_a_part_git_cannot_read_hides_no_other_part_that_is_open",
+    "family: a record nobody could read is not said":
+        "test_236_a_record_that_could_not_be_read_is_said_before_the_index_answers",
     "check: a script may start git by itself":
         "test_c6_each_way_to_start_one_is_refused_naming_file_line_and_what_to_use",
     "check: a program that cannot be read passes":
@@ -1198,6 +1202,7 @@ def test_c7_every_rule_of_asking_has_a_mutation_and_the_test_that_kills_it():
     assert mine == set(RULES_236), "only in one of the two lists: %s" % (mine ^ set(RULES_236))
     source = "".join(_source(f) for f in (
         "test_ask.py", "test_ask_answers.py", "test_ask_guards.py", "test_ask_rule.py",
-        "test_forge.py", "test_family_index_pr.py", "test_family_impact.py"))
+        "test_forge.py", "test_family_index_pr.py", "test_family_impact.py",
+        "test_family_next.py", "test_ticket_blockers.py"))
     for name, test in RULES_236.items():
         assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)

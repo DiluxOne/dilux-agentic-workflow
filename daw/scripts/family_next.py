@@ -272,6 +272,9 @@ def main():
     import daw_tickets
     if daw_tickets.is_split(rec):
         return walk_record(root, args.ticket, rec, note)
+    if note:
+        # The index answers below, and a record nobody could read may say more.
+        print("family_next: " + note, file=sys.stderr)
 
     slug, text, err = _read_index(root, args.ticket)
     if err:

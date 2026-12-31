@@ -398,8 +398,11 @@ class Asker:
         if len(found) > 1:
             return None, ("whether %s is closed is not known: %d branches on origin of %s name "
                           "it (%s)" % (by, len(found), _o(repo), _o(", ".join(sorted(found)))))
-        tip = daw_lease.fetch_branch(clone, found[0])
-        state = daw_lease.state_at(clone, tip, by) if tip else None
+        try:
+            tip = daw_lease.fetch_branch(clone, found[0])
+            state = daw_lease.state_at(clone, tip, by) if tip else None
+        except ask.CouldNotAsk as could_not:  # of this part alone: the others still count
+            return None, "whether %s is closed is not known: %s" % (by, _o(could_not))
         phase = state.get("phase") if state else None
         if not isinstance(phase, str) or not phase:
             return None, ("whether %s is closed is not known: %s on origin of %s has no readable "

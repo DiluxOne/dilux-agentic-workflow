@@ -147,6 +147,31 @@ def test_c1_a_branch_or_a_state_that_cannot_be_read_is_unknown(shop, tmp_path):
     assert got["state"] == "unknown" and "state.json" in " ".join(got["reasons"]), got
 
 
+def test_236_a_part_git_cannot_read_hides_no_other_part_that_is_open(shop, tmp_path, monkeypatch):
+    """#236: a question that could not be asked about one part is that part's
+    alone, and says which it was; what is known of the others still counts."""
+    import ask
+    import daw_lease
+    clone, _ = shop
+    other = repo(tmp_path, "web")
+    record(clone, "FEAT-005", parts=(("acme/web", "active"), ("acme/shop", "active")))
+    record(clone, "FEAT-006", by=("FEAT-005",))
+    branch(other, "FEAT-005", "CODE")
+    branch(clone, "FEAT-005", "CODE")
+    read = daw_lease.fetch_branch
+
+    def fetch_branch(root, name):
+        if os.path.basename(root) == "web":
+            raise ask.CouldNotAsk("git ls-remote", "it did not finish in 180 s")
+        return read(root, name)
+    monkeypatch.setattr(daw_lease, "fetch_branch", fetch_branch)
+    got = blocked(clone, "FEAT-006")
+    assert got["state"] == "blocked" and "in CODE" in " ".join(got["reasons"]), got
+    git(clone, "push", "-q", "origin", ":feat/FEAT-005-work")
+    got = blocked(clone, "FEAT-006")
+    assert [b["id"] for b in got["blockers"]] == ["FEAT-005"], got
+
+
 def test_c1_daw_unblock_takes_the_link_out_and_says_when_there_is_none(shop):
     clone, _ = shop
     record(clone, "FEAT-003")

@@ -167,6 +167,16 @@ def test_una_lista_vacia_sigue_siendo_sin_merge(monkeypatch, tmp_path, capsys):
     assert "sin merge" in out and "SIGUIENTE" in out, out
 
 
+def test_236_a_record_that_could_not_be_read_is_said_before_the_index_answers(
+        monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(fnx, "_read_record", lambda root, ticket: (
+        None, "the ticket record could not be read: `git ls-remote` could not be asked"))
+    code = _walk(monkeypatch, tmp_path, "echo '[]'")
+    out, err = capsys.readouterr()
+    assert code == 0 and "SIGUIENTE" in out, (code, out, err)
+    assert "family_next: the ticket record could not be read: `git ls-remote`" in err, err
+
+
 # ── #107: a ticket born in the registry is walked from its record ────────────
 
 import json  # noqa: E402

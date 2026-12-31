@@ -8238,6 +8238,15 @@ MUTATIONS = [
           '        if stale:\n'
           '            return NOT_CURRENT % stale\n',
           "")),
+    ("#236 blockers: a part git cannot read hides another that is open",
+     edit("daw/scripts/daw_blockers.py",
+          '        except ask.CouldNotAsk as could_not:  # of this part alone: the others still count\n',
+          '        except ZeroDivisionError as could_not:\n')),
+    ("#236 family: a record nobody could read is not said",
+     edit("daw/scripts/family_next.py",
+          '    if note:\n'
+          '        # The index answers below, and a record nobody could read may say more.\n',
+          '    if False:\n')),
     ("#236 check: a script may start git by itself",
      edit("tests/test_ask_rule.py",
           '            if program is not None and program not in USE:\n',
