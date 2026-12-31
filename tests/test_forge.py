@@ -532,7 +532,7 @@ def test_c4_gh_timeouts_keep_their_own_sentence(fakes, monkeypatch):
     repo = make_repo(fakes, GITHUB)
     monkeypatch.setenv("GH_LIST_SLEEP", "3")
     said = sb.awaiting_review(repo, timeout=1)
-    assert said and "did not finish in 1 s" in said[0], said
+    assert said and "did not finish in 1 s" in said[0] and "gh pr list" in said[0], said
 
 
 def test_c4_no_write_to_the_forge_and_no_policy_bypass():
@@ -991,7 +991,8 @@ def test_a_slow_local_git_is_not_spent_from_the_forges_budget(tmp_path, monkeypa
     FakeCLI(tmp_path, monkeypatch).git(sleep={"remote": 1.5}).add(
         "gh", {"pr list": {"sleep": 3, "out": "[]"}}).add("az", {})
     said = sb.awaiting_review(repo, timeout=1)
-    assert said and "did not finish in 1 s" in said[0], said
+    # Both programs' limits read the same since #236: the question says whose it is.
+    assert said and "did not finish in 1 s" in said[0] and "gh pr list" in said[0], said
 
 
 # ── #107: merged_pr_for, a merged pull request of another repository ─────────

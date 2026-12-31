@@ -283,7 +283,7 @@ def enforcement_drift(repo):
     return lines
 
 
-GIT_TIMEOUT = 10   # seconds for a local git call, as forge._git uses
+GIT_TIMEOUT = 10   # seconds for a local git call: never the forge's `timeout`
 
 
 def awaiting_review(repo, timeout=5):
