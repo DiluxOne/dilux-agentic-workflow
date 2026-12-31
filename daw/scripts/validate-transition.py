@@ -2351,6 +2351,9 @@ def sealed_artifact_denied(target, root, state):
 #   `pr`         asks the forge, through `forge.py`: `gh` on GitHub, `az` on
 #                Azure DevOps.
 #
+# A question that could not be asked is no evidence (#236): the gate refuses,
+# naming it, whichever of the eight it is.
+#
 # That split is a decision rather than an unfinished job, and `docs/RATIONALE.md`
 # decision 16 has the table.
 

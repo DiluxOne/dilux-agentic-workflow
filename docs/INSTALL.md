@@ -455,11 +455,14 @@ DAW never reads, prints or passes the token; `az` reads it from the environment.
 the forge (`az repos pr list`, `az repos pr show`, `az account show`), and never asks `az` to bypass
 a branch policy. Listing *your* open pull requests needs the signed-in account `az account show`
 names: with a PAT alone, the session start says it could not check, instead of saying you have none.
-When `az` is missing, signed out or failing, the gate gets no verdict and falls back to the model's
-record, as it does when `gh` cannot answer — never "there is no pull request".
+When `az` or `gh` is missing, signed out, offline or failing, the gate refuses: it says that the forge
+could not be asked, why, and to claim it again when it answers, never "there is no pull request". So on
+GitHub and on Azure DevOps a ticket cannot close without its CLI.
 
-A remote whose host is not Azure DevOps' own (a mirror, a proxy) is asked through `gh`, unless
-`.daw/config.yml` says otherwise:
+A remote whose host is neither `github.com` nor Azure DevOps' own (a mirror, a proxy, GitHub Enterprise)
+is asked through `gh`, unless `.daw/config.yml` says otherwise. When `gh` cannot answer there, no forge DAW
+can ask is behind that origin (GitLab, say): the gate rests on the model's record, and says so. Name the
+forge to hold such a remote to it, as a GitHub Enterprise repository does with `forge: github`:
 
 ```yaml
 version: 1
@@ -469,7 +472,7 @@ forge: azure   # or github
 `az` still needs the organisation, project and repository, and DAW reads them from the remote's path:
 its last parts must be `<org>/<project>/_git/<repo>` (`https://git.example/mirror/acme/Shop/_git/checkout`)
 or `v3/<org>/<project>/<repo>`, as on Azure DevOps itself. A remote whose path does not carry them
-gets no verdict, and the session start says why: there is nothing to hand to `az`.
+has nothing to hand to `az`: the gate refuses with that reason, and the session start says it too.
 
 Azure DevOps Server (on-premises) is not supported.
 
@@ -568,8 +571,9 @@ pipeline runs on, knowing nothing about your project.
 
 - **Python 3** on your PATH — the transition validator and the hook gate.
 - **Git.** The pipeline assumes a real repository.
-- **`gh`** (GitHub) or **`az` with the `azure-devops` extension** (Azure DevOps) for the `pr` gate.
-  Without it the gate falls back to the model's record.
+- **`gh`** (GitHub) or **`az` with the `azure-devops` extension** (Azure DevOps), signed in, for the
+  `pr` gate, which closing a ticket needs. With an origin on any other host the gate rests on the
+  model's record, and says so.
 - One of the six supported tools.
 
 > **Codex and Gemini quarantine project hooks.** Both fingerprint what a repo brings and refuse to

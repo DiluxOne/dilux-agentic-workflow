@@ -393,7 +393,7 @@ def test_c5_a_forge_that_cannot_be_asked_is_no_verdict_naming_the_repo(
 # ── #236 C5: a fetch that failed is said, never "fetched" nor a plain clone ──
 
 SECTION = ("## Repo family\n\n| Field | Value |\n|---|---|\n| Family | fam |\n| Workspace | acme/ws |\n"
-       "| Provides | %s |\n| Consumed by | none |\n| Consumes | none |\n")
+           "| Provides | %s |\n| Consumed by | none |\n| Consumes | none |\n")
 CLONES_MAP = ("# F\n\n| Repo | What it does | Provides |\n|---|---|---|\n| alpha | api | REST |\n"
               "| beta | x | y |\n")
 

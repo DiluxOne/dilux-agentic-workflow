@@ -713,6 +713,42 @@ assert done.returncode == 0, done.stdout + done.stderr
 and what to use. A program that stands in for a tool may sleep: it goes in that file's `EXCEPTIONS`
 with its reason, and comes out when it no longer needs to, or the same check is red.
 
+### Asking git or a forge
+
+A script of `daw/scripts/` never starts `git`, `gh` or `az` by itself: it asks `daw/scripts/ask.py`
+(#236). Twenty of them used to, and each decided on its own what a failure meant, so a question nobody
+could ask passed for an answer: "not merged", "clean", "no origin".
+
+```python
+got = ask.git(root, "status", "--porcelain")   # or ask.gh(cwd, ...), ask.az(cwd, ...)
+got.out                                        # raises CouldNotAsk when it could not be asked
+got.asked, got.why, got.failure                # can always be read
+ask.branch(root), ask.head(root), ask.remote_url(root), ask.file_at(root, rev, path)
+```
+
+A question has two outcomes. **An answer** is what the program printed, or a "no" it is known for: a
+folder that is not a repository, no such remote, a detached HEAD, a file that is not in the commit. An
+exit code that means "no" is named by the caller (`no=(1,)`), and the sentences are in `ask.py`
+(`known=`). **Could not ask** is everything else: not installed, not finished in time, an error. An act
+(`act=True`: a commit, a push, a checkout) is not read for its answer: its caller looks at `asked`, so it
+can still undo what came before.
+
+What a script does when it could not ask is one rule:
+
+- **What protects something refuses**: a guard of a hook, a gate, a step that cleans or that checks
+  before it writes. It names the question and how to go on, and never offers to skip the guard. The text
+  of `CouldNotAsk` says both, so pass it on whole.
+- **What reports something says that it could not look**, and never gives an old or an empty value as if
+  it were today's.
+- **What never blocked still does not**: it says that it could not look (`ask.notice`, on stderr) and
+  goes on.
+
+`tests/test_ask_rule.py` reads the syntax tree of every script and names the file, the line and what to
+use. A program it cannot read from the source is refused too; the calls that stay are in its `EXCEPTIONS`,
+each with its reason. Its list `ASKS` says of every function that asks whether it `protects`, `reports` or
+is a `notice`. A new one that protects also needs a step in `tests/test_ask_guards.py`, which makes each of
+its questions fail in turn and checks that nothing went on.
+
 ### Declaring a check or a mutation
 
 The suite's totals (the checks each unit owes, and the length of the mutation list) are declared,

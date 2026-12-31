@@ -274,7 +274,8 @@ branch that does not exist yet is no error: the list is empty, and it exits 0.
 `transition.py` fetches the registry on the edge out of CLASSIFY and refuses an ID with no record,
 naming the ID and `daw new`. The gate in the hooks asks the same of the fetched remote-tracking ref
 (`refs/remotes/origin/daw/tickets`, or `refs/remotes/daw-workspace/daw/tickets` in a family),
-offline. Only that edge is checked: a ticket already past CLASSIFY (a legacy ticket, a paused or
+offline. A registry that cannot be fetched stops the edge, with git's reason: what this clone fetched
+last may be old. Only that edge is checked: a ticket already past CLASSIFY (a legacy ticket, a paused or
 resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it goes in `tracker`.
 
 ## Who writes it
