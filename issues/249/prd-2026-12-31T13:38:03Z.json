@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 249,
+  "prd_sha256": "d7cb141068b8f42fd1c7a10347117a3719e57e2bffa5fb7c56c0de7ee969e459",
+  "prd": "### Problem\n\n- `define.instructions.md` says \"`openspec archive` after the merge stays the user's step\", and `plan.instructions.md` forbids it earlier: archiving moves the folder the receipts name, and the gate refuses.\n- The seal and the spec's line `**OpenSpec change:** openspec/changes/<name>` name a path, and `daw_change.find_change` never looks in `archive/`.\n- Requirements carry the ticket's own numbers (`### Requirement: FR-01 \u2026`). Those start again in every ticket, so copied as they are, two tickets would both leave an `FR-01`, and a change of a requirement would not find the one it changes.\n- Nothing checks that a scenario of `openspec/specs/` has a test, nor that a ticket that altered a behaviour changed its description.\n\nOnce every part of DiluxOne/dilux-agentic-workflow#159 merged, these criteria were not met on `main`: C9.\n\n### Scope\n\n- Extra part 2 of DiluxOne/dilux-agentic-workflow#159, accepted with it (the delegated lane): what is missing on `main` for C9.\n- Carries the whole flow's test, `tests/test_specs_flow.py`, again.\n\n### Out of scope\n\n- What the other parts already delivered.\n\n### Acceptance criteria\n\n- C9: Given the suite, when it runs, then each rule has a mutation that the suite catches, with no network and no paid model.\n\n### Criticality\n\nNormal",
+  "accepted_by": "policy (lane delegated)",
+  "at": "2026-12-31T13:38:03Z",
+  "policy": "DiluxOne/.github@1670b9dd8e57"
+}
