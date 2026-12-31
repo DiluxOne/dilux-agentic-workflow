@@ -1,0 +1,16 @@
+# What catches each fault #252 adds.
+#252 verdict: with no tests.levels it does not say the levels were not checked	test	tests/test_levels.py::test_c6_with_no_levels_the_verdict_says_they_were_not_checked
+#252 verdict: with levels it does not say their runs are not proven	test	tests/test_levels.py::test_with_levels_the_verdict_says_their_runs_are_not_proven_yet
+#252 VERIFY no longer asks F-VER-09 and F-VER-10	test	tests/test_levels.py::test_c6_with_no_levels_the_verdict_says_they_were_not_checked
+#252 lost: a removed test passes	test	tests/test_levels.py::test_c3_a_removed_test_is_refused_by_name
+#252 lost: a newly skipped test passes	test	tests/test_levels.py::test_c3_a_newly_skipped_test_is_refused_by_name
+#252 lost: a test that moves to another test file is removed	test	tests/test_levels.py::test_c3_a_test_that_moves_to_another_test_file_is_not_lost
+#252 lost: a file git no longer holds counts while it is on the disk	test	tests/test_levels.py::test_c3_what_git_drops_and_the_disk_keeps_is_removed
+#252 criterion: one that asks for it excuses nothing	test	tests/test_levels.py::test_c3_a_criterion_that_asks_for_it_lets_it_pass_and_is_named
+#252 criterion: one that only names the test excuses it	test	tests/test_levels.py::test_c3_a_criterion_that_does_not_ask_for_it_excuses_nothing
+#252 criterion: one that asks to skip the test excuses its removal	test	tests/test_levels.py::test_c3_a_criterion_that_does_not_ask_for_it_excuses_nothing
+#252 criterion: a title that is plain words counts in any sentence	test	tests/test_levels.py::test_c3_a_title_that_is_plain_words_counts_only_between_quotes
+#252 unknown: with no merge base nothing is refused	test	tests/test_levels.py::test_c3_with_no_merge_base_nothing_is_taken_for_kept
+#252 unknown: a file in a language nobody reads is not named	test	tests/test_levels.py::test_c3_a_file_that_is_not_read_is_said
+#252 names: a test that is commented out is still there	test	tests/test_levels.py::test_c3_the_tests_of_each_language_and_its_words_for_a_skip
+#252 names: a skip on a group does not cover the tests in it	test	tests/test_levels.py::test_c3_the_tests_of_each_language_and_its_words_for_a_skip
