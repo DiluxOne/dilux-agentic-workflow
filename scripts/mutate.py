@@ -8263,6 +8263,30 @@ MUTATIONS = [
           '    except SyntaxError as exc:\n'
           '        return exc.msg, (exc.lineno or 1) + mutated.count("\\n", 0, first)\n',
           '    except SyntaxError:\n        pass\n', last=True)),
+    ("one repository the forge cannot serve ends the whole sweep with no account",
+     edit("daw/scripts/family_catalog.py",
+          '    print("family_catalog: %d repos listados por el forge',
+          '    if unreachable:\n        return 2\n'
+          '    print("family_catalog: %d repos listados por el forge')),
+    ("the warning about a retired key is printed where the settings are read",
+     edit("daw/scripts/daw_config.py",
+          '              "Remove it from the file." % (path, key, RETIRED[key]), file=sys.stderr)\n',
+          '              "Remove it from the file." % (path, key, RETIRED[key]))\n')),
+    ("a shipped change is refused for the product's version even after it moved",
+     edit("scripts/check_versions.py",
+          '                if old_pv is not None and old_pv == pv:\n',
+          '                if old_pv is not None:\n')),
+    ("the branch rules stop ruling out git pull",
+     edit_re("daw/rules/branches.instructions.md", r" — do not `git pull`| Never `git pull` to\n",
+             "", "the rule against git pull", count=0)),
+    ("the session boot announces a state it cannot read as idle",
+     edit("daw/scripts/session-boot.py",
+          '    except (OSError, ValueError):\n        return "UNREADABLE"\n',
+          '    except (OSError, ValueError):\n        return "IDLE"\n')),
+    ("a part of tests/ is handed a file the tree does not have, and pytest runs none",
+     edit("scripts/suite_shards.py",
+          '                            "--", *files], cwd=root',
+          '                            "--", *files, "tests/no_such_file.py"], cwd=root')),
     # #234: how the tests start, wait for and read a running program. One fault
     # for each rule of tests/live.py, of the check that nothing else does it and
     # of the fake tool's held step, killed by tests/test_live.py or

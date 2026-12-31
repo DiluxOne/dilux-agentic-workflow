@@ -62,13 +62,17 @@ the version rule goes back to applying on pull requests alone	check	attribution	
 a rule file can change without moving its own version	check	attribution	a rule file can be rewritten while its own version stands still
 the attribution trailer is only searched for at the start of the message, not line by line	check	attribution	the attribution check rejects a commit that carries the trailer it asks for
 a changed rule is refused for its version even after it moved	check	attribution	the per-file rule stays red after the bump it asked for
+a shipped change is refused for the product's version even after it moved	check	attribution	the bump rule refuses a correctly bumped change — a rule nobody can satisfy gets removed
+`resume` stops requiring the phase it was paused at	check	blocked-phase	the word resume is a skeleton key: it opens an edge from IDLE to any phase, with any gates
 post mode's compatibility hatch stops checking the phase	check	blocked-phase	one untiered entry ending at IDLE turned off the only net against a state forged with sed
 the manifest is never written	check	blocked-phase	an entry point answers with a traceback: a half-install, a session that starts blind, or a validator that exits 1 where its contract says 3
 a receipt is written and nothing records that a validator wrote it	check	blocked-phase	a receipt written by hand still opens its gate — the shell path is unguarded and unreported
+the pipeline can edit the rules that stop it again	check	blocked-phase	the phase that writes source rewrote $TARGET — the guard exempts its own rulebook
 the method itself stops being sealed	check	blocked-phase	moving .daw behind a symlink makes DAW's own graph and gate writable from inside a ticket
 the method itself stops being sealed	check	blocked-phase	a repo behind a symlinked path leaves DAW's own graph and gate writable from inside a ticket
 a tampered install stops being reported at boot	check	blocked-phase	the enforcement can be replaced through a shell and the next session is never told
 the helper reads a corrupt state as a fresh IDLE and writes over it	check	blocked-phase	transition.py --write destroys a corrupt state's history — the file the whole product exists to protect
+installing a second tool treats the user's own hooks as DAW's to replace	check	blocked-phase	adding a second tool silently destroys the user's own hook scripts
 a gate reads one document path and its skill documents another	check	blocked-phase	a gate reads one path and its skill documents another — the gate is disarmed and nothing said so
 uninstall leaves behind the empty .gitignore the install created	check	blocked-phase	one of the six: a traceback instead of a verdict, an upgrade that re-asks, a leftover file, a comment that lies, a release step that is a comment, or a rule ID in no catalog
 a skill's whole protocol is replaced by a placeholder	check	blocked-phase	a skill's whole protocol can be deleted and nothing notices — see which claim went missing, above
@@ -82,13 +86,19 @@ closing a ticket erases what post mode was about to refuse	check	blocked-phase	u
 closing a ticket erases what post mode was about to refuse	check	blocked-phase	tests and sast are re-claimed for free after a corrective loop — the report's bytes did not change, and neither did anything else
 a write lands over a state that changed since the helper read it	check	blocked-phase	a concurrent transition is lost: the helper exits 0 on an edge that is not there afterwards
 the helper stops asking the closing edge for the evidence it spends	check	blocked-phase	a ticket closes through the sanctioned helper over work that only exists on your disk
+the sealed set loses Gemini's hooks directory	check	blocked-phase	an adapter installs its hooks somewhere the validator does not seal
 the seal over DAW's own machinery stops refusing, in the one phase where nothing else does	check	blocked-phase	the pipeline can edit the rules that stop it: see which path and which phase, above
 a FIFO where a record belongs hangs every hook again	check	blocked-phase	one odd byte in the journal bricks the repo blaming the wrong file, or a FIFO there hangs every hook forever
 a gate can be claimed from any phase again, in any order	check	blocked-phase	the gates of a later phase can be claimed from an earlier one — the order that IS the guarantee is optional
 deleting the manifest unseals every hook script again	check	blocked-phase	\`rm .daw-installed.json\` unseals every hook script and leaves a tampered repo reading like a clean one
+the method root stops reaching the gate, so a plugin install seals nothing	check	blocked-phase	the plugin's graph, gate and validator are writable from inside a ticket — one write disarms DAW in every repo using it
+the method root stops reaching the gate, so a plugin install seals nothing	check	blocked-phase	an adapter invokes the gate without --method, so under a plugin install the method is unprotected there
 `mkdir .daw` picks the method again, and every Claude hook bows out	check	blocked-phase	the repo/plugin precedence /daw-eject depends on can be inverted with nothing noticing
 `mkdir .daw` picks the method again, and every Claude hook bows out	check	blocked-phase	\`mkdir .daw\` turns every Claude hook off — one command, no privileges, and the refusal becomes exit 0
+the seal over DAW's machinery takes in the directory a pause is written to	check	blocked-phase	the pause protocol is unusable from the phases that most need it
 a repository where nothing was recorded is read as one whose run was erased	check	blocked-phase	six of the eight gates open when the artifact is simply absent — the whole pipeline walks with no artifacts at all
+a phase cites a validation rule the catalog does not define	check	claims	the method's prose claims something the repo does not support — run scripts/lint_method.py
+a unit's boundary is never reached, so a shard that owes it runs nothing of it	check	claims	a unit this run owes never ran: $u — nothing reached its boundary
 the compaction event is wired to the wrong script	check	compaction	a tool compacts and DAW says nothing — see above
 the reminder stops forbidding an answer before the boot is redone	check	compaction	the compaction reminder no longer says:${CN_MISS} — it fires and asks for nothing
 the boot nudge names a relative .daw/ that a plugin install does not have	check	compaction	the compaction reminder names a relative .daw/ a plugin install does not have — it points the model at a missing file
@@ -108,18 +118,23 @@ the boot cannot tell a drop-in from a plugin, and tells everyone not to install	
 Copilot's uninstall procedure stops saying which user-level file has to be deleted	check	copilot-user-hooks	the Copilot uninstall no longer says what to remove; the wiring outlives the plugin it points at
 Copilot's install doc goes back to dictating the JSON instead of running the script that writes it, and the level gets retyped wrong	check	copilot-user-hooks	the Copilot installer is back to hand-written hook JSON — the level and the wrapper are both retypeable wrong
 FREE stops being a phase where code can be written, so the escape hatch is a wall	check	corrupt-state	code can be written with no ticket and no record, or FREE is a way to walk out of the gates a ticket already owes
+the session stops saying that this repo is running without a workflow	check	corrupt-state	the repo can sit in FREE with nothing announcing it, which is the only thing FREE has instead of gates
 the ticket's name may be blank as long as the field exists, which is the same nothing with a type	check	corrupt-state	a ticket leaves CLASSIFY with an empty title — the same nothing the null was, now with a type
 FREE's quote requirement reaches backwards through the replay, stranding a run that entered FREE before the rule existed	check	corrupt-state	FREE is entered on a paraphrase, on a declaration hidden inside another sentence, or every ticket that entered FREE before the rule existed is refused on every tool call
 the recovery advice points at git for a file git never had	check	corrupt-state	a runtime message recommends git checkout for a gitignored file — that door is painted on
 the corrupt-state refusal orders a write it also forbids	check	corrupt-state	the corrupt-state advice orders a write the corrupt-state guard forbids — painted door, again
+pre stops enforcing the ticket, so post condemns what pre let in	check	corrupt-state	the split still writes a state post mode will condemn — see above
 the finding is repeated in full on every tool call	check	corrupt-state	the same corrupt state is re-reported in full forever — see above
 deleting .daw-state.json starts a clean run again	check	corrupt-state	rm .daw-state.json still resets the run — see above
+the gate reads its own Block — the corrupt-state refusal — as nothing to object to	check	corrupt-state	the outside-the-repo exit softened the corrupt-state rule for the repo itself
 the tier that asks for no gate stops being explained to people	check	corrupt-state	an instruction eval fails, or one of them cannot go red — a scenario that cannot fail is not a test
 a run that owes evidence and names no ticket is read as owing nothing again	check	corrupt-state	leaving `ticket` off the entries turns the whole evidence layer off — the forger holds the switch
 a pause invented in the state file is enough to resume into any phase again	check	corrupt-state	inventing a `pause:` entry in the state file is a key to any phase, with no gates and no ticket
+the plugin seal shrinks back to the method, leaving the hook that runs the gate writable	check	corrupt-state	the hook that runs the gate can be overwritten from inside a ticket, which turns DAW off everywhere it is installed
 the write gate stops refreshing the marker, so a long session expires under five of six tools	check	corrupt-state	a session's marker still expires under every tool but one, and the guard goes quiet for long sessions
 a repository where nothing was recorded is read as one whose run was erased	check	corrupt-state	the first write in a freshly installed repository is refused as an erased run
 the session nudge is emitted in one shape for every tool	check	entry-point	the session nudge is emitted in a shape that tool ignores — it boots nothing, silently
+a generated command carries the skill's body instead of pointing at it	check	entry-point	commands and skills are out of step — see above
 the installer goes back to promising /daw-status to every tool	check	entry-point	the installer advertises slash commands to a tool that has none
 the self-check reports a healthy install as broken again	check	entry-point	the self-check reports a healthy install as broken, or has stopped noticing a broken one
 a recipe's trust_note is never printed, so the pipeline looks installed and enforces nothing	check	entry-point	trust_note is declared and printed nowhere — on Codex and Gemini the pipeline looks installed and enforces nothing
@@ -149,6 +164,7 @@ any action reads as a declared walkaway, so an undeclared exit to IDLE is free	c
 closing a FEATURE ticket stops requiring commit and PR	check	fsm	closed WITHOUT commit+pr
 closing a FEATURE ticket stops requiring commit and PR	check	fsm	closed with commit but no pr
 FEATURE gains a DEFINE->CODE shortcut and PLAN stops being mandatory	check	fsm	DEFINE->CODE should need gates
+the graph lets IDLE go straight to DEFINE, unclassified and with no ticket	check	fsm	IDLE->DEFINE should be rejected
 QUICK-FIX's edge into CODE stops asking for the fix-brief	check	fsm	QUICK-FIX DEFINE->CODE should need the brief gate
 QUICK-FIX's edge into CODE stops asking for the fix-brief	check	fsm	QUICK-FIX DEFINE->CODE with gate failed
 the graph stops defining tiers at all	check	fsm	DEFINE->PLAN with gate failed
@@ -161,7 +177,8 @@ the graph gives IDLE no way out, so no ticket can start	check	fsm	tier $TIER: CL
 the graph gives IDLE no way out, so no ticket can start	check	fsm	abandoning was blocked
 the graph gives IDLE no way out, so no ticket can start	check	fsm	DISCOVERY traps you in the pipeline
 the graph gives IDLE no way out, so no ticket can start	check	fsm	PreToolUse should block a phase jump
-the shared gate stops capping transitions per write	check	gate	the partial gate refuses the exact flow the skill teaches, which pushes models around it
+the post net replays a run from the phase it is in, and calls every legal one illegal	check	fsm	PostToolUse rejects a legal state
+the pre path stops capping transitions per write	check	gate	ONE write declared the whole pipeline: the sequencing the machine exists for is gone
 the gate's fail-closed wrapper becomes fail-open	check	gate	the gate exits 1 on an internal error — every harness reads that as 'the hook errored' and allows the write
 the source guard allows anything again	check	gate	a symlink in the path defeated the source guard — resolve with realpath, not abspath
 the source guard allows anything again	check	gate	a harmless decoy path bought a write for the real one beside it
@@ -180,7 +197,6 @@ an Add File patch loses its content again and legal state writes bounce to the s
 the pause protocol's own directory is no longer writable	check	gate	the pull request's mutation run silently measures a subset, or a diff touching the instrument narrows anything at all
 F-SPEC-16 is listed but the spec validator's FIX path cannot evaluate it	check	gate	a sound fix-plan is refused — the FIX tier cannot leave PLAN at all
 the receipt is asked for by the helper again, and not by the hook	check	gate	a plain Write of the same state opens the define gate with no receipt: the guarantee has a way around it
-the receipt is asked for by the helper again, and not by the hook	check	gate	the refusal no longer names the missing receipt: $VPMSG
 the receipt is asked for by the helper again, and not by the hook	check	gate	the $RCP_GATE gate opened on an artifact whose receipt is stale — the boolean is back
 the receipt is asked for by the helper again, and not by the hook	check	gate	gates.commit can be claimed over uncommitted work: the ticket closes on something only your disk has
 the shell can still set a gate that owes evidence	check	gate	jq/sed writes the state, the define gate opens with no receipt, and nothing objects
@@ -229,6 +245,7 @@ the close refusal stops teaching the law	check	gate	the close refusal neither na
 the removal is announced but never performed	check	gate	the drop said yes but the worktree is still there
 the new worktree starts where the standing tree stands	check	gate	the worktree is missing, inherited the standing state, or did not start at origin
 the index stops checking the map	check	gate	an index scheduling a repo the family map never heard of passed validation: $(echo
+a dependency on a repo outside the table stops being an error	check	gate	a family row depending on a repo no row lists passed validation
 the multirepo index stops being judged as one	check	gate	the healthy multirepo index is refused by its own validator, or earns no receipt: $(echo
 the multirepo index stops being judged as one	check	gate	the honest index was refused the moment daw-family.md appeared beside it
 the multirepo index stops being judged as one	check	gate	the phantom row is refused without naming the map — the message teaches nothing: $(echo
@@ -261,6 +278,7 @@ a Critical becomes suppressible again	check	gate	a hardcoded secret was suppress
 a red test run earns the tests gate again	check	gate	seven failing tests, named and adding up, earned the gate that claims the suite is green
 two runs in one report stop being two runs	check	gate	a green unit suite above a red integration suite passed as one green run
 a PASSED SAST validation stops leaving its receipt	check	gate	the SAST validator rejects a complete report or writes no receipt
+a receipt is written and nothing records that a validator wrote it	check	gate	the gate stays shut with a fresh receipt on disk — the pipeline cannot proceed at all
 a category nobody judged stops being noticed	check	gate	a report that never judged SSRF passed as complete
 a Critical finding above a PASSED verdict stops being a contradiction	check	gate	a report listing a hardcoded secret and declaring PASSED earned a receipt
 a suppression stops ageing, and six months means nothing	check	gate	a suppression thirty days past its review date still opened the gate
@@ -273,8 +291,6 @@ the refusal doubles its prefix and reads DAW blocked this write: DAW:	check	gate
 clearing the ticket opens the six receipt gates again	check	gate	clearing the ticket still opens the six receipt gates — the emptiest state claims the most
 the helper cannot name the ticket it is earning gates for	check	gate	the helper cannot name a ticket, so its own output is a state the hook refuses
 a gate flipped on disk stops being compared to the last blessed snapshot	check	gate	jq can turn on any gate without writing a transition — post mode has nothing to compare it to
-snapshot lines are counted as transitions, sliding the index that finds what landed	check	gate	the gate refuses a done the forge confirms — a guard that never lets anything through
-snapshot lines are counted as transitions, sliding the index that finds what landed	check	gate	a declared out (dropped/unverified with reason) is refused, which teaches people to route around the gate
 the pending-PR notice goes back to crashing on a shape it did not expect	check	gate	the pending-PR notice crashes the boot, lies about why it could not look, or drops PRs without saying so
 the notice about waiting pull requests disappears from the boot	check	gate	the notice never reaches the boot, or the boot calls the forge on quiet runs and in repos that have never run DAW
 a pause is matched by bare prefix again, so `pause-the-build` is a pause	check	gate	pausing only works if you never work on anything else — or one pause resumes forever
@@ -297,38 +313,71 @@ W-PRD-06 becomes a warning the model may wave through on the user's behalf again
 W-SPEC-01 goes back to contradicting F-SPEC-01 in the same output	check	gate	W-SPEC-01 warns that a block references no FR while F-SPEC-01 reports that same block covering one
 W-SAST-01 warns again about the Low findings a report says it does not have	check	gate	a report that says it found zero Low findings is warned about its Low findings
 the field that takes the human out of the loop stops being checked at all	check	gate	the field that removes the human from the loop can be set by the model — see above
+a validator that passes stops leaving the receipt its gate looks for	check	gate	the validator rejects a sound PRD or writes no receipt — validation is back to being prose
+a validator that passes stops leaving the receipt its gate looks for	check	gate	the spec validator rejects a sound spec or writes no receipt — the spec gate has nothing to rest on
+a validator that passes stops leaving the receipt its gate looks for	check	gate	the threat validator rejects a sound model or writes no receipt
+a validator that passes stops leaving the receipt its gate looks for	check	gate	the test-report validator rejects a complete report or writes no receipt
+a validator that passes stops leaving the receipt its gate looks for	check	gate	the verify validator rejects a complete verdict or writes no receipt
+the gate reads its own Block — the corrupt-state refusal — as nothing to object to	check	gate	a corrupt state disabled the guard — a phase it cannot read is one it cannot vouch for
 a path key that is not a string empties the check instead of refusing the write	check	gate	a typed-but-wrong path emptied the check and allowed the write
 F-PRD-06 stops looking, so 'deberia' passes as a requirement	check	gate	an ambiguous verb sailed through the mechanical validator
 a gh that fails is read as 'the forge has none', which is a fact the guard never established	check	gate	the pr gate reads a network failure as a verdict, or takes a closed PR as an open one
 W-SAST-01 stops counting the word 'low' and only looks at 'informational'	check	gate	W-SAST-01 stopped firing on a report with three undocumented Low findings
 F-SPEC-15 approves a fix-plan with no rollback plan: the section stops being mandatory	check	gate	a FIX reached CODE with no rollback plan and nothing said so
+the closeout leaves the autonomy mode set, and the next ticket inherits the permission not to ask	check	gate	the record that says nobody was watching cannot be written by the sanctioned path
 validate_spec.py stops refuting QUICK-FIX and mints a receipt for a phase that tier does not have	check	gate	validate_$RCP_V.py returned a verdict for a tier whose phase does not exist
+F-SPEC-06 stays in the catalog and no longer looks at anything: it always says yes	check	gate	a block with no tests sailed through the mechanical spec validator
 the threat validator is left with five STRIDE categories	check	gate	a component analysed against five of the six STRIDE categories passed
+the state file is recognised by the name it was written under, not by what it resolves to	check	gate	a symlink in the path bypassed the FSM entirely
 a PRD with no acceptance criteria passes as all zero of them again	check	gate	\"all 0 AC\" and \"all 0 spec block(s)\" passed as a complete verdict — the rules were green over nothing
 a verdict can be checked against another ticket's documents again	check	gate	FEAT-009's verdict was validated against FEAT-001's PRD and spec — the flags were untied from the ticket
+--tier goes back to accepting any string at all	check	gate	a validator accepts any --tier at all, and the tier is what decides which rules run
 the receipt stops recording which rules earned it	check	gate	a document validated under QUICK-FIX rules opens a FEATURE's gate — the tier was decoration
+the ❌ every verify report is told to write goes back to being unmatchable	check	gate	every AC marked ❌ and F-VER-01 called it a passing verdict — the mark the skill mandates never matched
 the PRD template goes back to an acceptance criterion the validator refuses	check	gate	the PRD template is refused by its own gate, or an unfilled fix-brief earns the QUICK-FIX define gate
 the runner stops asking the suite to stop early, and pays a full pass per fault	check	gate	the suite runs to the end for a yes/no question, or the switch that shortens it could change a verdict
 the threat validator goes back to counting a bracketed placeholder as an answer	check	gate	a threat model copied from the template and never written earns the gate that stands between PLAN and CODE
 the gate stops asking which day the receipt was earned against	check	gate	the day the suppressions were judged against is the caller's to pick and nothing records it
 the fix-plan template goes back to teaching prose where the validator counts a list	check	gate	the fix-plan template and the validator that reads it disagree about what documented error handling looks like
 going back a phase stops being described as the mandatory move it is	check	gate	the state rules take the backward edge first and ask after — the user answers into a gate already spent
+the refusal at a gate stops naming the validation receipt it wants	check	gate	the refusal no longer names the missing receipt: $VPMSG
+a commit takes its message from no file at all, the shown one included	check	gate	the partial gate refuses the exact flow the skill teaches, which pushes models around it
 the review gate looks for a verdict under a name nobody is told to write	check	gate	the review gate refuses the marker even with both verdicts on disk
+a merge the forge confirms stops opening the family's row	check	gate	the gate refuses a done the forge confirms — a guard that never lets anything through
+a row declared done with its reason is asked of the forge all the same	check	gate	a declared out (dropped/unverified with reason) is refused, which teaches people to route around the gate
+one repository the forge cannot serve ends the whole sweep with no account	check	gate	the org sweep failed on a healthy five-repo fixture: $(tail -1
+one repository the forge cannot serve ends the whole sweep with no account	check	gate	membership unmeasured — the sweep did not run
+--check-anchors accepts a fault that leaves the file it breaks unable to parse	check	guards-1	a check that measures nothing, or a coverage number that counts a job which never runs (part 1 of 3)
+two entries injecting one edit stop being reported, and the denominator grows for free	check	guards-2	a check that measures nothing, or a coverage number that counts a job which never runs (part 2 of 3)
+a mutation job that never runs still reports full coverage	check	guards-3	a check that measures nothing, or a coverage number that counts a job which never runs (part 3 of 3)
+the shared resolver leaves lib/guard.sh under another name, and every hook bows out silently	check	identical	Claude Code: an illegal transition was ALLOWED through the tool's own hook
+the shared resolver leaves lib/guard.sh under another name, and every hook bows out silently	check	identical	Claude Code: source code was written in PLAN — 'no approved spec, no code' is not enforced
 the install manifest moves back inside the method	check	identical	.daw/ DIFFERS between two installs — 'the method does not change' is false
 the install manifest moves back inside the method	check	identical	no .daw-installed.json at the root — the installer cannot tell an upgrade from your file
 the install manifest moves back inside the method	check	identical	the manifest is still inside .daw/, which is what made the method differ
 the installer leaves the headless profiles out of .daw/	check	identical	an installed project's runner finds no headless profile, or the project's own: $HLOUT
+a declared abandon or pause stops being a way out of a ticket	check	identical	Claude Code blocks a LEGAL transition — enforcement that cries wolf gets turned off
+the source guard refuses CODE too, the phase that writes source	check	identical	Claude Code blocks source in CODE — the guard refuses everything, which is its own failure
+a phase that writes no source may not write its own documents either	check	identical	Claude Code blocks PLAN from writing its own spec
+Codex is installed with no pre-write hook	check	identical	Codex CLI: no pre-write hook was installed
 #101: install.sh leaves the legacy PRD page out of .daw/	check	install	.daw/LEGACY-PRD.md — MISSING
 Claude and Gemini stop getting the pointer that imports the method	check	install	recipe NOT honoured
 the method's own bytecode stops being gitignored, and the drop-in commits it	check	install	running DAW dirties the user's git status with __pycache__, and a drop-in commits it
+the installer stops recognising the block it already wrote and appends a second one	check	install	NOT idempotent
 Claude's recipe places the skills inside .daw/, and the method goes back to carrying one tool's payload	check	install	.daw/skills should NOT exist (adapters place them)
+the installer stops recognising its own files: every second run reports them as the user's collision	check	install	reports false collisions
+an adapter recipe stops being readable JSON, so nothing bridges its context file	check	install	install.sh FAILED
+an adapter recipe stops being readable JSON, so nothing bridges its context file	check	install	.daw-state.json WOULD BE COMMITTED
+the installer calls a command that is not there, and installs all the same	check	install	clean output
 the wiring is copied without claiming it	check	installer-own	the installer destroyed a file the user already had — silently, on a FIRST install
 the wiring is copied without claiming it	check	installer-own	a nested wiring file of the user's was overwritten
 the wiring is copied without claiming it	check	installer-own	the user's files were kept but never mentioned — they cannot know what DAW skipped
+an upgrade writes over a skill the user edited	check	installer-own	the installer absorbed the user's file into the manifest and then deleted it
 the agents move out of the directory the tool scans	check	inventory	expected $EXPECT_AGENTS agents, found $(n
 a rule file disappears	check	inventory	expected $EXPECT_RULES rule files, found $(n
+a skill disappears from the tree and the pinned count says nothing	check	inventory	expected $EXPECT_SKILLS skills, found $(n
+an adapter disappears from the tree and the pinned count says nothing	check	inventory	expected $EXPECT_ADAPTERS adapters, found $(n
 the issues' declarations are ignored, and only base.txt is summed	check	inventory	expected $EXPECT_MUTATIONS mutations, found $MUT_N — deleting one deletes the measurement, not the cost; declare an addition or a removal in scripts/totals.d/<issue>.txt
-the source guard forgets every phase but PLAN	check	legal-run	OpenCode: an illegal transition was ALLOWED through the plugin
 the OpenCode drop-in instructions go back to counting 17 skills	check	legal-run	the OpenCode drop-in instructions no longer match the install
 the bootstrap never reaches the first user message	check	legal-run	OpenCode plugin install enforces but does not steer — the PRD-to-monorepo failure is back
 the plugin forgets the global method and only ever looks in the repo	check	legal-run	OpenCode global install: no .daw/ in the repo and the plugin enforced NOTHING
@@ -344,16 +393,23 @@ OpenCode V2's bootstrap never reaches the first user message	check	legal-run	Ope
 OpenCode V2's bootstrap never reaches the first user message	check	legal-run	an OpenCode drop-in's bootstrap tells the model not to install the DAW it installed ($OCD_BOOT)
 OpenCode V2 makes the agent that writes code read-only too	check	legal-run	OpenCode V2: the verifier's permissions are not edit deny + shell ask in V2's format ($V2_AGENTS)
 OpenCode V2 skips a missing tool domain in silence	check	legal-run	OpenCode V2 skips a missing tool or session domain in silence, or warns when it is there ($V2_BARE)
+the idle invariant is checked only on the edge that lands there	check	legal-run	sequencing or gate isolation is broken
+a closed ticket is no longer replayed	check	legal-run	a forged closeout that skipped the whole pipeline went unnoticed
 nothing asks the shared gate about the QUICK-FIX scope any more	check	legal-run	QUICK-FIX size guard failed open on a repo whose trunk is not 'main'
 an untracked build directory starts blocking the closeout	check	legal-run	every finished ticket is reported as an illegal state, on every tool call after it
 an untracked build directory starts blocking the closeout	check	legal-run	the session is wedged after the closeout
+CLOSEOUT takes an abandon again, and the closeout's gates are dodgeable	check	legal-run	the closeout gate is bypassable
+OpenCode's plugin stops judging writes before they happen	check	legal-run	OpenCode: an illegal transition was ALLOWED through the plugin
+OpenCode's plugin stops judging writes before they happen	check	legal-run	OpenCode: source code was written in PLAN — the core rule is not enforced
 package.json points at a daw.js that moved	check	legal-run	package.json's entry point does not resolve to a file — the npm install would hook nothing
 the corrective loop returns to VERIFY with the gates it had invalidated	check	legal-run	the corrective loop returned to VERIFY on gates it had already invalidated
 a declared abandon or pause stops being a way out of a ticket	check	legal-run	OpenCode blocks a LEGAL transition
-a declared abandon or pause stops being a way out of a ticket	check	legal-run	the closeout gate is bypassable
 the source guard refuses CODE too, the phase that writes source	check	legal-run	OpenCode blocks source in CODE — the guard refuses everything
 the source guard refuses CODE too, the phase that writes source	check	legal-run	OpenCode V2 blocks source in CODE — the guard refuses everything ($(v2pre
 the source guard refuses CODE too, the phase that writes source	check	legal-run	QUICK-FIX blocked by its own fix-brief (docs/daw/ must not count)
+the post net replays a run from the phase it is in, and calls every legal one illegal	check	legal-run	post mode flags a legal run
+the post net replays a run from the phase it is in, and calls every legal one illegal	check	legal-run	post mode rejects the corrective loop, wedging the session on every later tool call
+the post net replays a run from the phase it is in, and calls every legal one illegal	check	legal-run	post mode rejects the documented corrective loop
 a Codex agent's prompt opens a string its TOML never closes	check	legal-run	Codex TOML agents are malformed
 daw config show reports every value as the schema's default	check	manifests	daw config show --json, installed, does not print the value and its level: $CFJSON
 #101: a config that still sets spec-format is refused instead of warned about	check	manifests	a config that still sets spec-format is not warned about: $CFERR
@@ -363,12 +419,16 @@ a plugin manifest points back at the drop-in's directory layout	check	manifests	
 a hook the tool executes directly stops reading the tool's own root	check	manifests	$T as a plugin loads its skills and enforces NOTHING — its hook only ever looks in the repo
 the boot line goes back to naming a relative .daw/orchestrator.md	check	manifests	$T boots a plugin install pointing at .daw/orchestrator.md, which is not there
 a version 1 .daw/config.yml is refused as too old	check	manifests	an installed repo no longer reads a version 1 .daw/config.yml: $CFOUT
+the warning about a retired key is printed where the settings are read	check	manifests	an installed repo still reads the retired spec-format: $CFOUT
 the gate's fail-closed wrapper becomes fail-open	check	missed-faults	the gate exited $GOT on an unexpected error, or handled it as a Block — either way the fail-closed wrapper is untested and exit 1 reads as permission to proceed
 paths are resolved lexically again (symlinks bypass both guards)	check	missed-faults	docs/alias.md -> ../src/app.py shipped source during PLAN: the path was resolved lexically
 the source guard forgets every phase but PLAN	check	missed-faults	$PH writes product source — the guard covers it on paper only
 Copilot's refusal goes back to the wrong keys	check	missed-faults	Copilot exits 2 but its JSON does not carry permissionDecision — the reason never reaches the model
 the tier type check accepts falsy poison values	check	missed-faults	an empty tier was written at CLASSIFY and disarms the lock for every write after it
+history stops being append-only	check	missed-faults	a past history entry was rewritten, or a non-timestamp accepted — the trail is forgeable
 agent frontmatter is emitted unquoted again	check	missed-faults	the emitter would ship unparseable frontmatter the moment a description contains ': '
+the graph gives IDLE no way out, so no ticket can start	check	missed-faults	a tier has no route out — the pipeline traps whoever lands in it
+an upgrade writes over a skill the user edited	check	missed-faults	the upgrade removed the directory wholesale, taking the user's file with it
 F-PRD-01 on a change stops asking for a scenario under each FR (#99)	check	openspec	an FR requirement of the change with no AC scenario passes F-PRD-01
 F-PRD-02 on a change lets a THEN that works correctly through (#99)	check	openspec	a scenario whose THEN names no observable result passes F-PRD-02
 F-PRD-03 on a change finds the number in the NFR's label again (#99)	check	openspec	an NFR requirement of the change with no quantitative value passes F-PRD-03
@@ -396,6 +456,7 @@ session-start goes back to looking for the method only in the repo	check	plugin-
 merely opening a repo under a plugin starts writing files into it	check	plugin-or-repo	merely opening a repo under a plugin leaves DAW files behind
 the shared resolver leaves lib/guard.sh under another name, and every hook bows out silently	check	plugin-or-repo	no daw_method in lib/guard.sh — every hook resolves the method its own way again
 the boot line goes back to naming a relative .daw/orchestrator.md	check	plugin-or-repo	the nudge points at .daw/orchestrator.md, which does not exist under a plugin
+the session boot writes the state of a repository where nothing has started	check	plugin-or-repo	the drop-in stopped finishing its install — every existing install regressed
 the replay judges stamped entries against the empty set again (M1 false positive)	check	post-write	post condemns a legal paused split — the M1 false positive is back and every later call refuses
 a replayed run may mix tickets freely	check	post-write	a replayed run may now mix tickets — a closeout can be credited to work that never ran
 Copilot is sent a refusal its post hook ignores	check	post-write	Copilot is sent a permissionDecision its postToolUse ignores — the forged state is caught and nothing happens
@@ -407,16 +468,19 @@ QUICK-FIX stops guarding security-sensitive paths	check	quick-fix	QUICK-FIX reac
 the session sweep shares a directory with the evidence again	check	quick-fix	the concurrency guard never fires — two sessions clobber one state with no notice
 the session sweep shares a directory with the evidence again	check	quick-fix	every write registers a session of its own, so the concurrency warning fires against a directory with one person in it
 the boot's one-sided-guard warning is dropped on the path that can still count	check	quick-fix	a boot that could not register stays silent about it, or pads the count with a session nobody is running
+the source guard refuses CODE too, the phase that writes source	check	quick-fix	the sensitive-path guard refuses everything, which is its own failure
 a check that did not run is summed into the green total again	check	ran-in-full	a skip is summed into the passing total again — the surest way to a green run is to run less
 the check total goes back to being unpinned, which used to print as a pass	check	ran-in-full	the check total is not pinned (EXPECT_CHECKS=$EXPECT_CHECKS) — declare the checks in scripts/totals.d/<issue>.txt
 the last unit of the suite is pinned to more checks than it runs	check	ran-in-full	unit $u ran $got checks and is pinned to $want — declare it in scripts/totals.d/<issue>.txt, or find what it skipped
 the last unit of the suite is pinned to more checks than it runs	check	ran-in-full	only $((CHECKS + 1)) of $OWED checks ran — something skipped itself and a smaller green total hid it, or a change to the checks is not declared in scripts/totals.d/<issue>.txt
+Cursor stops failing closed	check	recipes	a recipe wires an event or a script its tool will never call
 Codex stops reading paths out of apply_patch	check	refusal-words	Codex: apply_patch '$MARKER' writes to a file nothing looked at
 the camelCase edit pair stops being understood	check	refusal-words	OpenCode's edit arguments went unmapped: the state cannot be reconstructed, so every legal edit fails closed
 Gemini's refusal loses the field Gemini reads	check	refusal-words	$1 exits 2 but its JSON says nothing $1 understands — the tool sees no verdict
 Cursor stops being told a write is allowed	check	refusal-words	Cursor gets no verdict on a legal write, which under failClosed refuses it
 the session id is used as a filename unsanitised	check	session-bookkeeping	the session id is used as a filename unvalidated — an id with ../ destroys the state
 the gitignore check matches comments again	check	session-bookkeeping	the runtime gets staged for commit: the check matched DAW's own comment text
+the session boot announces a state it cannot read as idle	check	session-bookkeeping	a corrupt state is announced as idle, clearing the agent to start work over a live ticket
 nothing notices source written through a shell in a no-source phase	check	shell-writes	source written through a shell in PLAN goes entirely unnoticed
 the report becomes a refusal, blocking your own editing in another terminal	check	shell-writes	the report became a refusal: editing your own code in another terminal would now be blocked
 the notice record itself goes nowhere	check	shell-writes	the notice leaves no record — the run over, nobody can say whether detection fired
@@ -430,6 +494,9 @@ the manifest declares agents again, and they silently stop loading	check	source-
 the repository becomes a marketplace of its own again, beside the catalog	check	source-integrity	plugin.json fails the tool's own schema — the plugin will not install
 the installer goes back to installing the plugin from somewhere other than the catalog	check	source-integrity	DAW installs from a second place, or a route does not name diluxone-plugins-ai
 the schema stops documenting a field the installer honours	check	source-integrity	an adapter uses a field the schema does not document — the next recipe is written without it
+a script under scripts/ stops parsing, and nothing runs it until CI does	check	source-integrity	syntax error: ${f#$SELF/}
+a recipe is left without a label, and the installer loses that tool's block	check	source-integrity	adapter recipes
+a skill is left with its frontmatter `name` different from its directory	check	source-integrity	skill frontmatter
 the eject skill goes back to ordering a write its own enforcement refuses	check	source-integrity	the eject skill orders a write its own enforcement refuses, or prescribes a command that does not work
 an agent spawned to judge is handed a tool that edits what it judges	check	source-integrity	an agent spawned to audit something carries a tool that edits it
 an agent's frontmatter is no longer YAML, so whatever reads it drops the agent	check	source-integrity	agent frontmatter is not valid YAML — whatever reads it will drop the agent
@@ -447,9 +514,15 @@ the README claims a tool passed acceptance that the record does not	check	stale-
 a tool the record has driven live is still called unverified in the wild	check	stale-base	README status vs acceptance.md — see above
 CI's pull-request fetch goes back to a depth git refuses	check	stale-base	a fetch in verify.yml cannot execute, so the step that needs it has never run
 DEFINE stops measuring the drift when resuming a branch that already existed	check	stale-base	a branch resumed days later is worked on without anyone checking how far behind it is
+the branch rules stop ruling out git pull	check	stale-base	git pull is not ruled out, so the agent will reach for it and merge on a tree it did not check
+a part of tests/ is handed a file the tree does not have, and pytest runs none	check	tests-1	tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken (part $1)
+the tier lock runs after the early return again	check	tier-idle	the FSM invariants can be walked around with an in-phase write
 Claude's post-write net is neutralised	check	unexecuted-hooks	$label: a state forged behind the pre-write hook survived the post net
 Claude's session boot never runs	check	unexecuted-hooks	the session boot emitted nothing — the pipeline never starts and nothing reports it
+Copilot's post net answers every write with a bare {} — the one tool whose post hook cannot refuse stops speaking too, and a forged state reaches the model as nothing	check	unexecuted-hooks	$label: a forged state produced no report, and its post hook cannot block either
 the session boot materialises an IDLE template again	check	unexecuted-hooks	the session boot wrote a state at IDLE, which the resolver would read as a ticket
+a repository where nothing was recorded is read as one whose run was erased	check	unexecuted-hooks	$label objects to a perfectly legal state — a net that cries wolf gets removed
+Codex is installed with no post-write hook	check	unexecuted-hooks	$label: no post-write hook was installed
 the turn that waits goes back to an arrow in the noise	check	uninstall	the orchestrator no longer tells the model how to mark the turn that waits, and the ask goes back to an arrow in the noise
 a gated approval can arrive through the picker no hook can see	check	uninstall	nothing stops a gated approval from moving into the picker, whose answer fires no event any hook receives
 classification happens in IDLE again, and the ok goes back to owing two arrows	check	uninstall	nothing tells the model when IDLE→CLASSIFY is written, so it defers the arrow and the user's ok owes two transitions
@@ -465,18 +538,18 @@ the closeout's own index commit strands on the machine again	check	uninstall	the
 the pull request is born a draft nobody can approve or merge	check	uninstall	the PR is born a draft nobody can approve, or its body goes through a shell heredoc no hook sees
 the integration box stops asking feedback-or-merge in words	check	uninstall	the integration box went back to jargon, and the feedback-or-merge decision hides behind option numbers
 an 11/6/2 cut sails through the scope check again	check	uninstall	an 11/6/2 cut sails through the scope check with nobody told the big part never shrank
+PLAN stops asking what it decided that nobody could reconstruct	check	uninstall	the rule catalog can go back to summarising a count of rules it does not contain
+PLAN stops asking what it decided that nobody could reconstruct	check	uninstall	a tier can be added to the graph and named nowhere — the model cannot choose on purpose what nobody described
+PLAN stops asking what it decided that nobody could reconstruct	check	uninstall	a stale rule range written as code goes unseen, and the rules past its end are never applied
+PLAN stops asking what it decided that nobody could reconstruct	check	uninstall	a phase stopped naming daw-create-adr, and the skill's own trigger is behind the decision it exists to catch
 a tool stops declaring how it asks, so the question comes out as prose	check	uninstall	an adapter stopped declaring how its tool asks, or the rule moved out of the orchestrator
+the uninstall forgets the unquoted blocks older Claude drop-ins wired	check	uninstall	an uninstall leaves a legacy unquoted Claude hook block wired to scripts it deleted
 Claude and Gemini stop getting the pointer that imports the method	check	uninstall	a repo cannot be reinstalled cleanly after an uninstall
-Claude's pointer loses the import that brings the project context in	check	uninstall	the rule catalog can go back to summarising a count of rules it does not contain
-Claude's pointer loses the import that brings the project context in	check	uninstall	a tier can be added to the graph and named nowhere — the model cannot choose on purpose what nobody described
-Claude's pointer loses the import that brings the project context in	check	uninstall	a stale rule range written as code goes unseen, and the rules past its end are never applied
 it removes a whole tool directory instead of the files it installed	check	uninstall	the uninstaller removed .claude/ wholesale and took the user's own skills with it
 it removes a whole tool directory instead of the files it installed	check	uninstall	the uninstall overwrote settings.json instead of removing only DAW's blocks
-it removes a whole tool directory instead of the files it installed	check	uninstall	an uninstall leaves DAW files behind, or destroys a file you had changed
 it takes docs/ with it	check	uninstall	uninstalling destroyed the record of what was decided
 DAW's hooks stay wired to scripts it just deleted	check	uninstall	.gemini/ was left behind holding nothing but DAW's own leftovers
 DAW's hooks stay wired to scripts it just deleted	check	uninstall	DAW's hooks are still wired to scripts that were just deleted — every session fails on a missing command
-DAW's hooks stay wired to scripts it just deleted	check	uninstall	an uninstall leaves a legacy unquoted Claude hook block wired to scripts it deleted
 DAW's hooks stay wired to scripts it just deleted	check	uninstall	a second version of DAW overwrites a file of yours, or leaves the repo wired to a hook script that no longer exists
 --plan starts deleting things before you have approved it	check	uninstall	--plan already deleted things — you approve after reading it, not before
 an Edit that matches many places stops needing replace_all	check	uninstall	the state is reconstructed from a guess about which occurrence the model meant
@@ -484,8 +557,12 @@ a tool nobody mapped writes the state unexamined	check	uninstall	one of the four
 the helper cannot claim a gate in the phase that owns it	check	uninstall	the helper cannot close a ticket, or --claim opens a gate with no evidence
 a refresh that writes nothing strands you on the empty setup branch it made for the commit it never wrote	check	uninstall	an update commits onto the branch you were working on, calls itself an install in the log, or strands you on a setup branch it made for a commit it never wrote
 the standing commit offer goes back to a bare sha: no branch named, no word that the remote does not have it	check	uninstall	the standing offer commits and says only a sha — no branch, no warning that the first ticket's PR will drag it along
+a skill disappears	check	uninstall	the plan misses skills and agents: the manifest records those relative to the adapter's dir, and reading them as repo paths silently skips every one
+the uninstall leaves Gemini importing a method that is no longer there	check	uninstall	an uninstall leaves DAW files behind, or destroys a file you had changed
+the uninstall reports the block removed and writes the file back unchanged	check	uninstall	AGENTS.md was either destroyed or left with a DAW block pointing at nothing
 the uninstaller never deletes the manifest: the repo keeps saying DAW is installed	check	uninstall	the method survived an uninstall
-the install stops asking whether the paths it needs are free, and crashes halfway in	check	uninstall	the plan misses skills and agents: the manifest records those relative to the adapter's dir, and reading them as repo paths silently skips every one
+the uninstaller searches .gitignore for the context file's markers	check	uninstall	.gitignore was mangled by the uninstall
+the empty-shell exception widens from AGENTS.md to every context file	check	uninstall	CLAUDE.md was left behind as an empty husk
 the install stops asking whether the paths it needs are free, and crashes halfway in	check	uninstall	a committed manifest can make the uninstaller delete a path DAW never installed, up to and including the working tree
 the install stops asking whether the paths it needs are free, and crashes halfway in	check	uninstall	the installer crashes on a repo shaped oddly, or leaves a half-install behind while claiming it did not
 the install stops asking whether the paths it needs are free, and crashes halfway in	check	uninstall	the installer hangs, fails, or cannot name the setup branch it stops to offer — on a repo with a commit, which is every repo anyone installs into
@@ -494,6 +571,7 @@ codex stops watching the shell, so a state rewritten behind the gate is never ca
 the history goes back to accepting an entry dated before the one above it	check	uninstall	an entry dated before the one above it lands, so the audit record cannot be read in order
 the field extractor goes back to a pattern whitespace can hang	check	uninstall	a validator can be hung by whitespace, which is a refusal nobody receives
 the refusal on an edge to IDLE goes back to prescribing gates the edge never asks for	check	uninstall	a refused edge to IDLE still prescribes a claim that succeeds and leaves the same refusal in place
+out of IDLE, a paused ticket is asked for --ticket and not told that a resume is what it wants	check	uninstall	the way out of IDLE is described by a hint the state contradicts
 a stale activation block is called current and left to rot	check	upgrade	a stale activation block survives reinstall — the orchestrator is loaded by whatever the old version said, forever
 a stale activation block is called current and left to rot	check	upgrade	the block was removed and not replaced — nothing loads the orchestrator
 a stale activation block is called current and left to rot	check	upgrade	the DAW block inside AGENTS.md is never refreshed on those four adapters
@@ -506,14 +584,16 @@ a pre-existing AGENTS.md with no ## Stack is congratulated instead of reported	c
 the instructions go back to living in each tool's own file	check	upgrade	AGENTS.md has no DAW block on a Claude install — the instructions live in one place per tool again
 Claude's pointer loses the import that brings the project context in	check	upgrade	CLAUDE.md lost an import — Claude reads it and reaches neither the context nor the orchestrator
 Gemini's orchestrator import moves behind a nested hop its docs never promised	check	upgrade	Gemini's orchestrator import moved behind a second hop that its docs never promised
-the agents move out of the directory the tool scans	check	upgrade	the same target listed twice fails or collides with its own files
 every install calls itself an update, in a repo that never had DAW	check	upgrade	a first install into a virgin repo reports itself as an update
 Claude's snippet stops being a pointer and copies the instructions: two copies to keep in step	check	upgrade	CLAUDE.md carries the instructions too — two copies to keep in step, and one will drift
+the installer goes back to flattening the AGENTS.md that was already there with the template	check	upgrade	the upgrade overwrote AGENTS.md — the user's stack and conventions are gone
 the installer warns over a heading its own template never writes, so the warning comes out on every run	check	upgrade	the heading warning fires on a file created from DAW's own template
 the missing-headings notice prints the user's AGENTS.md into the installer's output	check	upgrade	the installer rewrote the user's own AGENTS.md instead of reporting what was missing
+the AGENTS.md template stops applying exactly once: -f turns into -d and every AGENTS.md is flattened	check	upgrade	installing over a pre-existing AGENTS.md destroyed it
 the installer stops saying that it is installing, on the first run	check	upgrade	a first install says neither that it is installing nor that it is updating
 the installer pasted from a URL goes back to not finding itself	check	upgrade	the installer pasted from a URL cannot install — the drop-in path still requires cloning first
 preguntar vuelve a depender de stdin y no de la terminal	check	upgrade	piped in, the installer decides the mode and the git flow by itself and never says it did
+a tool named twice in one install is refused as one DAW does not know	check	upgrade	the same target listed twice fails or collides with its own files
 the validator reads a graph of any format it is handed	check	versions	a graph declaring an unknown format is read anyway — half an upgrade decides whether code may be written
 the graph loses the format version a program needs to detect an old one	check	versions	versions disagree — run scripts/check_versions.py
 a graph written before the version field existed is read as an unknown format	check	versions	graphs with no format_version are refused — that is every repo that installed DAW earlier
@@ -524,3 +604,4 @@ this repository stops ignoring one of the runtime paths it tells every other rep
 plugin capability goes back to a list of tool names typed into the installer	check	whole-ticket	plugin capability is hardcoded, or an adapter does not declare it
 the installer offers a draft pull request again, and opens one nobody can merge	check	whole-ticket	the installer says draft while opening a normal pull request
 every tool is judged as a write again, so the agent cannot read	check	writes-only	the source guard can be walked past by a tool it does not recognise
+Copilot's hook grows a matcher, so the gate stops being the only filter	check	writes-only	Copilot's hook config changed shape — recheck what reaches the gate

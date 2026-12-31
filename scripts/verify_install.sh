@@ -399,11 +399,14 @@ mut = os.path.join(dup, "scripts/mutate.py")
 text = open(mut, encoding="utf-8").read()
 anchor = "MUTATIONS = [\n"
 assert anchor in text, "the mutation list no longer starts where this check looks"
-twin = ('    ("one fault, written down twice",\n'
-        '     edit("daw/scripts/session-boot.py", "def safe_id(", "def safe_id_RENAMED(")),\n')
-open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + twin + twin, 1))
+# Two descriptions, because one description twice is refused for itself (#233): with
+# that refusal in the way, this asked nothing of the edit.
+twin = "".join('    ("one fault, written down %s",\n'
+               '     edit("daw/scripts/session-boot.py", "def safe_id(", "def safe_id_RENAMED(")),\n' % n
+               for n in ("here", "and here"))
+open(mut, "w", encoding="utf-8").write(text.replace(anchor, anchor + twin, 1))
 r = subprocess.run([sys.executable, mut, "--check-anchors"], capture_output=True, text=True)
-assert r.returncode != 0 and "twice" in r.stdout, \
+assert r.returncode != 0 and "injects exactly what mutation" in r.stdout, \
     "--check-anchors accepted the same edit listed as two mutations: " + (r.stdout + r.stderr)[-200:]
 # …and a multi() is asked piece by piece: a fault whose first piece still
 # applies and whose second moved cannot be injected either, and asking only the
