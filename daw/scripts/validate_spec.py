@@ -604,11 +604,12 @@ def _changed_files(text, blocks):
     return list(dict.fromkeys(block_graph.normal(f) for f in files))
 
 
-def _level_rules(text, repo, name, fail, ok, rows):
+def _level_rules(text, repo, name, fail, ok, warn, rows):
     """F-SPEC-27 (#251): with `tests.levels` set, each test says its one level
     and is in that level's paths, and a changed file that asks for a level has
-    a test of it. Returns the receipt's `levels:` value, how many tests were
-    judged, or None when the rule does not apply."""
+    a test of it. A level that is asked for and not set up yet (no `paths`)
+    warns, or refuses under its `blocks`. Returns the receipt's `levels:`
+    value, how many tests were judged, or None when the rule does not apply."""
     import daw_tests  # same directory; it reads the blocks with this module's parsing
     try:
         levels = daw_levels.settings(repo)
@@ -669,16 +670,28 @@ def _level_rules(text, repo, name, fail, ok, rows):
     test_paths = (local.get("paths") or []) + [p for v in levels.values() for p in v["paths"]]
     changed = [f for f in _changed_files(text, blocks) if not under(f, test_paths)]
     marked = {level for t in tests for level in t["levels"]}
-    untested = []
+    untested, missing = [], False
     for level, given in levels.items():
-        for f in changed:
-            if given["paths"] and level not in marked and under(f, given["asks"]):
-                untested.append("`%s` asks for a test of the level `%s` "
-                                "(`tests.levels.%s.asks`)" % (f, level, level))
+        asking = ["`%s`" % f for f in changed if under(f, given["asks"])]
+        needs = "%s asks for a test of the level `%s` (`tests.levels.%s.asks`)" % (
+            ", ".join(asking), level, level)
+        if asking and not given["paths"]:
+            # Whatever the Spec names: nothing says where a test of it would be.
+            missing = True
+            why = "%s, which is not set up yet: %s" % (needs, (
+                "%s sets it up" % given["ticket"]) if given["ticket"] else (
+                "`tests.levels.%s.ticket` names no ticket that sets it up" % level))
+            if given["blocks"]:
+                fail("F-SPEC-27", "%s. `tests.levels.%s.blocks` stops a ticket until then"
+                     % (why, level))
+            else:
+                warn("F-SPEC-27", why)
+        elif asking and level not in marked:
+            untested.append(needs)
     if untested:
         fail("F-SPEC-27", "%s, and no test of the Spec is marked with it" % "; ".join(untested))
 
-    if not (unmarked or outside or untested):
+    if not (unmarked or outside or untested or missing):
         ok("F-SPEC-27", "every test says its one level and is in its paths (%d), and every file "
                         "that asks for a level has a test of it" % len(tests))
     return len(tests)
@@ -1038,7 +1051,8 @@ def main():
 
     # F-SPEC-27 (#251): the level of each test, where the project declares its
     # levels. With none declared the receipt stays today's.
-    levels_value = _level_rules(text, repo, os.path.basename(args.spec), fail, ok, rows)
+    levels_value = _level_rules(text, repo, os.path.basename(args.spec), fail, ok, warn,
+                                rows)
 
     # F-SPEC-11: the ordering. A new FEATURE spec says it block by block, in a
     # line code reads (#118); a fix-plan, whose unit is a step, and a spec

@@ -648,9 +648,51 @@ def test_c1_another_spelling_of_the_path_asks_the_same(repo, written):
     assert "`src/web/page.js`" in said, said
 
 
+# ── C4: a level that is asked for and not set up yet ─────────────────────────
+
+NOT_SET_UP = DECLARED.replace('      paths: ["e2e/**"]\n', "")
+TICKET_NAMED = '      ticket: "FEAT-012"\n'
+BLOCKS = "      blocks: true\n"
+
+
+@pytest.mark.parametrize("ticket,said", [(TICKET_NAMED, "FEAT-012"),
+                                         ("", "`tests.levels.e2e.ticket` names no ticket")])
+def test_c4_a_level_not_set_up_is_reported_and_refused_only_when_it_blocks(repo, ticket, said):
+    """The Spec that needs it goes on with a warning, or stops with `blocks`:
+    the same words, with the file, the level and who sets it up."""
+    text = a_spec((["src/web/page.js", "tests/test_a.py"], [UNIT]))
+    write(repo, NOT_SET_UP + ticket + BLOCKS)
+    stopped = refused(judged(repo, text))
+    write(repo, NOT_SET_UP + ticket)
+    r = passed(judged(repo, text))
+    warned = rows(r, "⚠️")
+    assert len(warned) == 1 and "0 failed, 1 warnings" in r.stdout, r.stdout
+    assert not rows(r, "✅"), "it says the level it warns about has its test"
+    assert len(receipts(repo)) == 1, "the ticket does not go on"
+    for row in (warned[0], stopped):
+        assert "`src/web/page.js`" in row and "`e2e`" in row and said in row, row
+    assert stopped.replace("❌", "⚠️").startswith(warned[0]), (stopped, warned[0])
+
+
+def test_c4_a_test_of_a_level_not_set_up_does_not_answer_for_it(repo):
+    """Nothing says where such a test is, so it cannot be held to its level."""
+    text = a_spec((["src/web/page.js", "tests/test_a.py"], [UNIT, WEB]))
+    write(repo, NOT_SET_UP + BLOCKS)
+    assert "`e2e`" in refused(judged(repo, text))
+    write(repo, NOT_SET_UP)
+    assert rows(passed(judged(repo, text)), "⚠️")
+
+
+def test_c4_a_level_nobody_needs_says_nothing(repo):
+    write(repo, NOT_SET_UP + BLOCKS)
+    r = passed(judged(repo, a_spec((["src/a.py", "tests/test_a.py"], [UNIT, WEB]))))
+    assert rows(r, "✅") and not rows(r, "⚠️"), r.stdout
+
+
 @pytest.mark.parametrize("step", ["`config.load` reads it: `src/web/page.js` — add it.",
                                   "`t.replace(/a/,\"b\")` in `src/web/page.js:4-9`.",
-                                  "For `see src/a`, `/pages` and `https://x.y/z`:\n   - `src/web/page.js`"])
+                                  "For `see src/a`, `/pages`, `https://x.y/z`:\n"
+                                  "   - `src/web/page.js`"])
 def test_a_step_changes_the_path_it_names_first(repo, step):
     write(repo, DECLARED)
     said = refused(judged(repo, a_plan([step, "`Makefile` — nothing."], [UNIT]), tier="FIX"))
