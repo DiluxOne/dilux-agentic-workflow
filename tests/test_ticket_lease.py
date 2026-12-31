@@ -25,6 +25,7 @@ STATE = "daw/tickets/FEAT-007/state.json"
 sys.path.insert(0, SCRIPTS)
 import daw_lease  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live as running  # noqa: E402  (`live` is a helper of this file)
 from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 
 
@@ -412,8 +413,8 @@ def test_c5_the_real_process_table_knows_this_process_and_not_a_finished_one():
     procs = daw_lease.ProcessTable()
     mine = procs.started(os.getpid())
     assert mine and procs.started(os.getpid()) == mine
-    done = subprocess.Popen([sys.executable, "-c", "pass"])
-    done.wait()
+    with running.start([sys.executable, "-c", "pass"]) as done:
+        done.finish()
     assert procs.started(done.pid) is None
 
 
@@ -598,26 +599,19 @@ def test_c8_daw_release_clears_the_owner_and_the_heartbeat(tmp_path, env):
 
 
 def test_c8_the_cli_take_starts_a_heartbeat_and_release_ends_it(tmp_path, env):
-    import time
     origin, a, _ = two_machines(tmp_path)
     live(a, "session-a")
     r = daw(a, "take", TICKET, "--session", "session-a")
     assert r.returncode == 0, r.stderr
     pid_file = a / ".daw-sessions" / "heartbeat" / (TICKET + ".pid")
-    for _ in range(100):
-        if pid_file.exists():
-            break
-        time.sleep(0.05)
+    running.until(pid_file.exists, "the heartbeat's pid file")
     beating = json.loads(pid_file.read_text())["pid"]
     assert daw_lease.ProcessTable().started(beating)
     r = daw(a, "release", TICKET, "--session", "session-a")
     assert r.returncode == 0, r.stderr
     assert not pid_file.exists()
-    for _ in range(100):
-        if daw_lease.ProcessTable().started(beating) is None:
-            break
-        time.sleep(0.05)
-    assert daw_lease.ProcessTable().started(beating) is None
+    running.until(lambda: daw_lease.ProcessTable().started(beating) is None,
+                  "the heartbeat's end")
     assert origin_state(origin)["owner"] is None and heartbeat_on_origin(origin) == ""
 
 

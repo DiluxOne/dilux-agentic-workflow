@@ -36,7 +36,9 @@ it, `{"<N>": {"attempts": [{...}], "verifier": [...], "arch": [...]}}`:
   `<dir>/starts.jsonl`, one line per start.
 - As the implementer, its k-th attempt (the last one, past the end) writes the
   files of `write` (`{path: text}`), runs `daw test red <N>` first when `red`
-  is set, waits for `<dir>/go-<N>` when `hold` is set, and prints `print`.
+  is set, waits for `<dir>/go-<N>` when `hold` is set, and prints `print`. It
+  waits longer than any test does (`FAKE_TOOL_HOLD=<seconds>` says how long),
+  and fails when nobody lets it go: it never goes on by itself.
 - As a reviewer, it writes the files of its `write`, and its k-th verdict is
   the line it ends with: `<role>: PASS — fine` when the plan has none.
 
@@ -56,6 +58,9 @@ import re
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import live  # noqa: E402
 
 
 def main():
@@ -110,11 +115,7 @@ def run_block(folder, block, prompt):
     with open(os.path.join(folder, "plan.json"), encoding="utf-8") as fh:
         plan = json.load(fh).get(block) or {}
     log = os.path.join(folder, "starts.jsonl")
-    seen = 0
-    if os.path.exists(log):
-        with open(log, encoding="utf-8") as fh:
-            seen = sum(1 for l in fh if (json.loads(l)["block"], json.loads(l)["role"])
-                       == (block, role))
+    seen = sum(1 for one in live.records(log) if (one["block"], one["role"]) == (block, role))
     named = re.search(r"Read why in (\S+) first", prompt)
     feedback = None
     if named:
@@ -131,8 +132,9 @@ def run_block(folder, block, prompt):
                        "project": os.environ.get("CLAUDE_PROJECT_DIR"),
                        "pwd": os.environ.get("PWD"), "prompt": prompt, "feedback": feedback,
                        "patch": patch})
-    with open(log, "a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
+    # In one write: another block's run may be writing its own line.
+    with open(log, "ab", buffering=0) as fh:
+        fh.write((line + "\n").encode("utf-8"))
     if role != "implementer":
         for path, text in (plan.get("write") or {}).items():
             put(path, text)
@@ -149,9 +151,11 @@ def run_block(folder, block, prompt):
                        stdin=subprocess.DEVNULL)
     for path, text in (step.get("write") or {}).items():
         put(path, text)
-    go = os.path.join(folder, "go-%s" % block)
-    deadline = time.monotonic() + 90
-    while step.get("hold") and not os.path.exists(go) and time.monotonic() < deadline:
+    held = float(os.environ.get("FAKE_TOOL_HOLD") or live.FOREVER)
+    deadline = time.monotonic() + held
+    while step.get("hold") and not os.path.exists(os.path.join(folder, "go-%s" % block)):
+        if time.monotonic() > deadline:
+            sys.exit("block %s was held for %s seconds and no test let it go" % (block, held))
         time.sleep(0.05)
     print(step.get("print") or "Done: the block's files are written.")
 

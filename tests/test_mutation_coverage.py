@@ -885,7 +885,7 @@ def test_118_c6_every_criterion_runs_on_temporary_repositories_with_a_fake_tool(
     # puts the fake one first on PATH.
     src = text["test_parallel_blocks.py"]
     assert 'out["PATH"] = str(fake_tool(self.top)) + os.pathsep' in src
-    assert src.count("subprocess.Popen(") == 1 and "env=self.environ(**fake)" in src
+    assert src.count("live.start(") == 1 and "env=self.environ(**fake)" in src
     assert "subprocess.run(" not in src
 
 

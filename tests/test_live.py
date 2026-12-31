@@ -5,8 +5,11 @@ The programs here are Python or shell one-liners that end when they are told to
 or never: nothing waits a fixed time. `LIMIT` is lowered where a test has to
 reach it.
 """
+import contextlib
+import json
 import os
 import signal
+import subprocess
 import sys
 
 import pytest
@@ -169,3 +172,60 @@ def test_c4_a_wait_for_what_the_test_did_not_start_has_the_same_limit(monkeypatc
     monkeypatch.setattr(live, "LIMIT", 0.2)
     with pytest.raises(AssertionError, match="a heartbeat never happened in 0.2 seconds"):
         live.until(lambda: False, "a heartbeat")
+
+
+# ── C7: a test forces the order in which the steps of the fake tool end ──────
+
+FAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "fake_tool.py")
+
+
+@pytest.fixture()
+def block(tmp_path):
+    """Starts block N of a plan as `daw blocks` would: the fake tool, in a
+    repository, with an implementer's prompt."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                    "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    (tmp_path / "prompt").write_text("You are DAW's implementer (block)")
+
+    @contextlib.contextmanager
+    def start(number, **env):
+        env = dict(os.environ, FAKE_TOOL_BLOCKS=str(tmp_path), DAW_RUN_BLOCK=str(number), **env)
+        with open(tmp_path / "prompt") as prompt, live.start(
+                [sys.executable, FAKE], cwd=str(tmp_path), env=env, stdin=prompt) as proc:
+            yield proc
+    return start
+
+
+def plan(tmp_path, *held):
+    (tmp_path / "plan.json").write_text(json.dumps(
+        {str(n): {"attempts": [live.held({"print": "over"})]} for n in held}))
+
+
+def test_c7_held_steps_end_in_the_order_the_test_lets_them_go(tmp_path, block):
+    plan(tmp_path, 1, 2)
+    with block(1) as one, block(2) as two:
+        two.wait(lambda: len(live.records(tmp_path / "starts.jsonl")) == 2, "both at work")
+        live.let_go(tmp_path, 2)
+        assert two.finish().stdout == "over\n"
+        assert one.code is None, "block 1 ended before it was let go"
+        live.let_go(tmp_path, 1)
+        assert one.finish().returncode == 0
+
+
+def test_c7_a_held_step_nobody_lets_go_fails_and_never_goes_on_by_itself(tmp_path, block):
+    assert live.FOREVER > live.LIMIT, "it would end before the test that waits for it does"
+    plan(tmp_path, 1)
+    with block(1, FAKE_TOOL_HOLD="0.2") as one:
+        done = one.finish()
+    assert done.returncode == 1 and "over" not in done.stdout, done
+    assert "block 1 was held for 0.2 seconds and no test let it go" in done.stderr, done
+
+
+def test_c7_the_fake_tool_counts_its_starts_past_a_line_another_block_is_writing(tmp_path, block):
+    (tmp_path / "plan.json").write_text(json.dumps(
+        {"1": {"attempts": [{"print": "the first"}, {"print": "the second"}]}}))
+    whole = json.dumps({"block": "1", "role": "implementer"})
+    (tmp_path / "starts.jsonl").write_text(whole + "\n" + whole[:20])
+    with block(1) as one:
+        assert one.finish().stdout == "the second\n"

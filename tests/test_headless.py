@@ -30,6 +30,8 @@ ADAPTERS = sorted(os.path.basename(os.path.dirname(p))
                   for p in glob.glob(os.path.join(ROOT, "adapters", "*", "adapter.json")))
 
 sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live  # noqa: E402
 
 
 def profile_of(tool):
@@ -185,21 +187,6 @@ def test_c2_full_access_replaces_the_allowlist_only_when_asked(tmp_path):
 
 # ── C3: a timeout stops the tool and every process it started ────────────────
 
-def alive(pid):
-    """True while `pid` runs; a zombie waiting to be reaped is gone."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
-            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return True
-
-
 def pids(log):
     out = {}
     for line in (log / "pids").read_text().splitlines():
@@ -215,15 +202,14 @@ def test_c3_a_tool_that_sleeps_past_the_timeout_is_stopped_with_its_child(tmp_pa
     stub, log = fake_tool(tmp_path)
     started = time.monotonic()
     got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=1.5, grace=0.5,
-                       env=run_env(log, FAKE_TOOL_CHILD=1, FAKE_TOOL_SLEEP=60), argv0=stub)
+                       env=run_env(log, FAKE_TOOL_CHILD=1, FAKE_TOOL_SLEEP=live.FOREVER),
+                       argv0=stub)
     assert got["outcome"] == "timed_out", got
     assert time.monotonic() - started < 30, "the run waited for the tool instead of its timeout"
     found = pids(log)
     assert set(found) == {"tool", "child"}, found
-    deadline = time.monotonic() + 10
-    while any(alive(p) for p in found.values()) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not [r for r, p in found.items() if alive(p)], "a process of the run outlived it"
+    live.until(lambda: not [r for r, p in found.items() if live.alive(p)],
+               "the end of every process of the run, its child too")
 
 
 def test_c3_the_timeout_is_the_organizations_run_timeout_minutes(tmp_path):
@@ -455,14 +441,7 @@ def test_c7_a_persons_turn_still_seals_and_counts(tmp_path, env):
 def test_c8_a_run_spawns_the_fake_binary_and_nothing_else(tmp_path, monkeypatch):
     import headless
     stub, log = fake_tool(tmp_path)
-    started = []
-    real = subprocess.Popen
-
-    def spy(argv, *a, **kw):
-        started.append(list(argv))
-        return real(argv, *a, **kw)
-
-    monkeypatch.setattr(headless.subprocess, "Popen", spy)
+    started = live.record_starts(monkeypatch, headless)
     got = headless.run(str(tmp_path), "claude", "FEAT-007", "CODE", "x", timeout=30,
                        env=run_env(log), argv0=stub)
     assert got["outcome"] == "no_progress", got

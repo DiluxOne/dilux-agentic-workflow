@@ -16,6 +16,9 @@ So a test never waits a fixed time and never assumes an order:
   output.
 - `until(met, what)` is the same wait for a process the test did not start.
 - `records(path)` reads a file of JSON lines somebody may still be writing.
+- `held(step)` and `let_go(folder, *numbers)` keep a step of the fake tool at
+  work until the test says so: that is how a test forces which of two ends first.
+- `record_starts(monkeypatch, module)` is the list of what a module starts.
 """
 import contextlib
 import json
@@ -28,6 +31,9 @@ import time
 # The seconds any wait may take. It is a limit and not a delay: a wait ends as
 # soon as what it waits for holds, so a slow machine is never a red test.
 LIMIT = 180
+# How long a program stays when only the test, or what it tests, is to end it:
+# longer than any wait, so one that ends by itself is never taken for ended.
+FOREVER = 3 * LIMIT
 # Between two looks.
 PAUSE = 0.05
 
@@ -189,3 +195,29 @@ def records(path):
         except ValueError as why:
             raise AssertionError("%s:%d: not a JSON line (%s): %r" % (path, number, why, line))
     return found
+
+
+def held(step):
+    """`step`, one attempt of the fake tool's plan (`tests/fixtures/fake_tool.py`),
+    that stays at work once it has written its files, until `let_go`."""
+    return dict(step, hold=True)
+
+
+def let_go(folder, *numbers):
+    """Let the held steps of these blocks end; `folder` is their plan's."""
+    for number in numbers:
+        with open(os.path.join(folder, "go-%d" % number), "w", encoding="utf-8"):
+            pass
+
+
+def record_starts(monkeypatch, module):
+    """The command of every program `module` starts from here on, in order; each
+    one still runs."""
+    started, real = [], module.subprocess.Popen
+
+    def spy(argv, *args, **kw):
+        started.append(list(argv))
+        return real(argv, *args, **kw)
+
+    monkeypatch.setattr(module.subprocess, "Popen", spy)
+    return started

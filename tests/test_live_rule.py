@@ -32,13 +32,6 @@ EXCEPTIONS = [
     ("test_openspec_validator.py", "time.sleep",
      "it writes a stand-in for `openspec` that never answers"),
     ("repro/", None, "a reproduction is written before its fix, and stays as it was"),
-    # Until they start, wait and read through `tests/live.py` (C7).
-    ("test_daw_run.py", None, "not moved yet"),
-    ("test_headless.py", None, "not moved yet"),
-    ("test_parallel_blocks.py", None, "not moved yet"),
-    ("test_specs_merge.py", None, "not moved yet"),
-    ("test_ticket_lease.py", None, "not moved yet"),
-    ("test_mutation_coverage.py", "subprocess.Popen", "not moved yet"),
 ]
 
 # A call inside a program a test holds as text.
