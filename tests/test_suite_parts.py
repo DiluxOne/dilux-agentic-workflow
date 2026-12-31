@@ -3,7 +3,7 @@
 `scripts/suite_shards.py` gave every check the same cost, so the pytest run of
 `tests/` and the suite's own guards (one check each) fell whole into one shard
 and took it to 10–15 minutes on macOS, against a limit of 15. Each now runs in
-parts, units of their own (`tests-1` … `tests-7`, `guards-1` … `guards-3`),
+parts, units of their own (`tests-1` … `tests-8`, `guards-1` … `guards-3`),
 whose items are computed (nobody lists a file), and the plan weighs every unit
 by the minutes `scripts/suite_costs.txt` measured. `--cover` proves every test
 file and every guard ran in exactly one part, and the gate warns, without

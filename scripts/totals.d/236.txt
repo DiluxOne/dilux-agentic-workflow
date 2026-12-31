@@ -2,3 +2,5 @@
 # One fault for each rule of ask.py, of what a guard, a report and a notice do with it, of the two reports of the issue and of the check that no script starts them by itself (tests/test_mutation_coverage.py, RULES_236).
 mutations +32
 checks source-integrity +1
+# The test files of #236 and of #233 together took a part of tests/ past a shard's six minutes: tests/ runs in eight parts, tests-8 is one more.
+checks tests-8 +1
