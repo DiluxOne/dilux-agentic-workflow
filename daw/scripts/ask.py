@@ -184,7 +184,6 @@ def _start(argv, cwd, env, data, to, timeout):
     try:
         # An argv list, never a shell, whose program is one of three names; a
         # value from outside is checked by its caller before it gets here.
-        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=to or subprocess.PIPE,
                                 stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,

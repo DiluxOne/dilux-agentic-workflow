@@ -376,7 +376,7 @@ def git(checkout, args, stdin=None, no=()):
     folder that is not in a repository. Raises `CouldNotRead` for the rest."""
     why = None
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout] + args,
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout, *args],
                            input=stdin, capture_output=True, env=git_env(), timeout=GIT_SECONDS,
                            **({"stdin": subprocess.DEVNULL} if stdin is None else {}))
     except FileNotFoundError:
