@@ -11,8 +11,10 @@ So a test never waits a fixed time and never assumes an order:
         done = proc.finish()
     assert done.returncode == 0, done.stdout + done.stderr
 
-- `start(argv, **kw)` runs a program and always ends it. A failure of its
-  `wait` or its `finish` shows the exit code and the output.
+- `start(argv, **kw)` runs a program and always ends it, with every process it
+  started. A failure of its `wait` or its `finish` shows the exit code and the
+  output.
+- `until(met, what)` is the same wait for a process the test did not start.
 - `records(path)` reads a file of JSON lines somebody may still be writing.
 """
 import contextlib
@@ -110,12 +112,41 @@ class Program:
                                            self._text(self._err))
 
     def end(self):
-        """End it, if it still runs."""
-        try:
-            os.killpg(self.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        """End it, and every process of it: `daw run` starts its tool in a group
+        of its own, which a kill of the program's group does not reach."""
+        mine, stopped = {self.pid}, set()
+        while True:
+            left = _running(mine)
+            if not left:
+                break
+            # Stopped first, and killed once a look finds nobody new: one that
+            # dies while it starts another would leave it with no parent to
+            # find it by.
+            number = signal.SIGKILL if left <= stopped else signal.SIGSTOP
+            for pid in left:
+                try:
+                    os.kill(pid, number)
+                except ProcessLookupError:
+                    pass
+            stopped |= left
         self._proc.wait()
+
+
+def _running(mine):
+    """The pids that run among `mine`, the processes they started and all of
+    their groups. `mine` grows with what is found: once a process ends, its
+    children no longer say whose they are."""
+    said = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat="],
+                          capture_output=True, text=True, check=True).stdout
+    rows = [line.split() for line in said.splitlines()]
+    rows = [(int(pid), int(parent), int(group), stat) for pid, parent, group, stat in rows]
+    while True:
+        groups = {group for pid, _, group, _ in rows if pid in mine} | mine
+        more = {pid for pid, parent, group, _ in rows if parent in mine or group in groups}
+        if more <= mine:
+            break
+        mine |= more
+    return {pid for pid, _, _, stat in rows if pid in mine and not stat.startswith("Z")}
 
 
 @contextlib.contextmanager
@@ -127,6 +158,14 @@ def start(argv, **kw):
         yield program
     finally:
         program.end()
+
+
+def until(met, what):
+    """The same wait for a process the test did not start, a detached one say."""
+    found = _look(met)
+    if not found:
+        raise AssertionError("%s never happened in %s seconds" % (what, LIMIT))
+    return found
 
 
 def records(path):

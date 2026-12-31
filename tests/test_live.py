@@ -120,3 +120,52 @@ def test_c3_a_program_is_never_left_running_when_a_test_fails():
             assert live.alive(proc.pid)
             1 / 0
     assert not live.alive(proc.pid)
+
+
+# ── C4: at the limit the program is ended, with every process of it ──────────
+
+# A tool in a session of its own, as `daw run` starts one, with a child: a kill
+# of the program's own group reaches neither. It prints both pids.
+WITH_A_TOOL = ("import subprocess, sys; subprocess.run(['sh', '-c', "
+               "'echo $$; sleep 60 & echo $!; wait'], start_new_session=True)")
+# Starts one more process, each in a session of its own, again and again.
+KEEPS_STARTING = ("import select, subprocess\nwhile True:\n"
+                  "    print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid)\n"
+                  "    select.select([], [], [], 0.005)\n")
+
+
+def pids_in(proc):
+    """The pids a program printed, its last line left out while it is written."""
+    return [int(n) for n in proc.output().rpartition("\n")[0].split()]
+
+
+@pytest.mark.parametrize("code, least", [(WITH_A_TOOL, 2), (KEEPS_STARTING, 5)],
+                         ids=["a tool and its child", "one that keeps starting more"])
+def test_c4_at_the_limit_the_program_is_ended_and_no_process_of_it_is_left(monkeypatch, code,
+                                                                          least):
+    with live.start(python(code)) as proc:
+        proc.wait(lambda: len(pids_in(proc)) >= least, "the processes it starts")
+        monkeypatch.setattr(live, "LIMIT", 0.2)
+        with pytest.raises(AssertionError) as why:
+            proc.wait(lambda: False, "the moon")
+        # Ended by the wait itself, before the test leaves the `with`.
+        left = [pid for pid in pids_in(proc) + [proc.pid] if live.alive(pid)]
+    assert left == [], "these outlived the program"
+    said = str(why.value)
+    assert "the moon never happened" in said and "after 0.2 seconds" in said, said
+
+
+def test_c4_what_a_program_that_ended_left_in_its_group_ends_too():
+    with live.start(["sh", "-c", "sleep 60 & echo $!"]) as proc:
+        proc.finish()
+        child, = pids_in(proc)
+        assert live.alive(child)
+    assert not live.alive(child)
+
+
+def test_c4_a_wait_for_what_the_test_did_not_start_has_the_same_limit(monkeypatch):
+    looks = iter([None, 0, "there"])
+    assert live.until(lambda: next(looks), "a heartbeat") == "there"
+    monkeypatch.setattr(live, "LIMIT", 0.2)
+    with pytest.raises(AssertionError, match="a heartbeat never happened in 0.2 seconds"):
+        live.until(lambda: False, "a heartbeat")
