@@ -1,0 +1,9 @@
+{
+  "kind": "prd-seal",
+  "issue": 240,
+  "prd_sha256": "2f01f020d293050f7643d863b3449f2309895f951cb97950f430f58f9feb8628",
+  "prd": "### Problem\n\n- `define.instructions.md` says \"`openspec archive` after the merge stays the user's step\", and `plan.instructions.md` forbids it earlier: archiving moves the folder the receipts name, and the gate refuses.\n- The seal and the spec's line `**OpenSpec change:** openspec/changes/<name>` name a path, and `daw_change.find_change` never looks in `archive/`.\n- Requirements carry the ticket's own numbers (`### Requirement: FR-01 \u2026`). Those start again in every ticket, so copied as they are, two tickets would both leave an `FR-01`, and a change of a requirement would not find the one it changes.\n- Nothing checks that a scenario of `openspec/specs/` has a test, nor that a ticket that altered a behaviour changed its description.\n\nOnce every part of DiluxOne/dilux-agentic-workflow#159 merged, the whole flow's test `tests/test_specs_flow.py` failed on `main` with every part merged. This part carries these criteria again, with that test: C6, C9.\n\n### Scope\n\n- Extra part 1 of DiluxOne/dilux-agentic-workflow#159, accepted with it (the delegated lane): what is missing on `main` for C6, C9.\n- Carries the whole flow's test, `tests/test_specs_flow.py`, again.\n\n### Out of scope\n\n- What the other parts already delivered.\n\n### Acceptance criteria\n\n- C6: Given a FIX that restores what is described, when it closes, then `openspec/specs/` does not change and the ticket says why; and given a FIX that changes it with no change written, then it is refused.\n- C9: Given the suite, when it runs, then each rule has a mutation that the suite catches, with no network and no paid model.\n\n### Criticality\n\nNormal",
+  "accepted_by": "policy (lane delegated)",
+  "at": "2026-12-31T03:22:45Z",
+  "policy": "DiluxOne/.github@f62f56c25955"
+}
