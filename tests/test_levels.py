@@ -850,6 +850,25 @@ def test_the_receipt_says_how_many_tests_were_judged(repo):
     assert r.returncode == 2 and "no level" in rows(r, "❌")[0], r.stdout
 
 
+def test_daw_verify_compares_how_many_tests_were_judged(repo, monkeypatch):
+    import daw_verify
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    write(repo, DECLARED)
+    passed(judged(repo, a_spec((["src/a.py", "tests/test_a.py"], [UNIT]))))
+    (name, body), = receipts(repo).items()
+
+    def v1():
+        run = daw_verify.Run(False)
+        daw_verify._check_receipt(run, str(repo), "FEAT-001", "x", "FEATURE", None, name,
+                                  ".daw-sessions/" + name)
+        (check,) = run.checks
+        return check["verdict"], check["reason"]
+    assert v1()[0] == daw_verify.PASS, v1()
+    (repo / ".daw-sessions" / name).write_text(body.replace("levels: 1", "levels: 2"))
+    verdict, why = v1()
+    assert verdict == daw_verify.FAIL and '`levels` is "2", the validator\'s "1"' in why, why
+
+
 def test_a_spec_approved_before_is_not_asked_for_the_mark(repo):
     text = a_spec((["src/web/page.js"], ["`tests/a.py::test_a`"]))
     passed(judged(repo, text))
@@ -864,3 +883,22 @@ def test_a_spec_approved_before_is_not_asked_for_the_mark(repo):
     for name, body in before.items():
         (folder / name).write_text(body.replace("FEAT-001", "FEAT-002"))
     assert judged(repo, text).returncode == 2
+
+
+# ── What daw-create-spec teaches passes with the levels set ──────────────────
+
+@pytest.mark.parametrize("heading,tier,count", [
+    ("### The spec, in the shape the validator reads", "FEATURE", 5),
+    ("### The fix-plan, in the shape the validator reads", "FIX", 3)])
+def test_the_worked_documents_say_the_level_of_each_test(repo, heading, tier, count):
+    with open(os.path.join(ROOT, "skills", "daw-create-spec", "SKILL.md"),
+              encoding="utf-8") as fh:
+        text = fh.read().split(heading, 1)[1]
+    text = text.split("```markdown\n", 1)[1].split("\n```", 1)[0]
+    text = text.replace("{ticket-lowercase}", "feat-001").replace("{ticket}", "FEAT-001")
+    change = repo / "openspec" / "changes" / "feat-001-alta-publica"
+    change.mkdir(parents=True)
+    (change / "proposal.md").write_text("# Change FEAT-001\n")
+    write(repo, DECLARED.replace('["tests/**"]', '["tests/**", "src/**/*.test.ts"]'))
+    passed(judged(repo, text, tier=tier))
+    assert ["levels: %d" % count in body for body in receipts(repo).values()] == [True]

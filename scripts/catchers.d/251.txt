@@ -1,0 +1,20 @@
+# What catches each fault #251 adds.
+#251 mark: a parenthesis that holds prose is a level	test	tests/test_levels.py::test_the_mark_is_what_stands_right_after_the_name
+#251 mark: a test with two marks is read by its first	test	tests/test_levels.py::test_the_mark_is_what_stands_right_after_the_name
+#251 mark: a fix-plan's bullet with two tests is read by its first	test	tests/test_levels.py::test_a_fix_plan_names_each_test_whole
+#251 F-SPEC-27: a test with no level or with two passes	test	tests/test_levels.py::test_a_test_with_no_level_or_two_is_refused
+#251 F-SPEC-27: a plan whose tests cannot be read passes	test	tests/test_levels.py::test_a_fix_plan_with_no_test_to_read_is_refused
+#251 F-SPEC-27: a test outside its level's paths passes	test	tests/test_levels.py::test_a_test_outside_its_levels_paths_is_refused
+#251 F-SPEC-27: a bare name is under any level's paths	test	tests/test_levels.py::test_a_test_outside_its_levels_paths_is_refused
+#251 F-SPEC-27: a fix-plan's bare name is under any level's paths	test	tests/test_levels.py::test_a_bare_name_is_in_a_file_of_its_block
+#251 F-SPEC-27: `..` leads a test out of its level's paths	test	tests/test_levels.py::test_a_test_outside_its_levels_paths_is_refused
+#251 F-SPEC-27: a file that asks for a level no test has passes	test	tests/test_levels.py::test_c1_a_path_that_asks_for_e2e_with_only_a_unit_test_is_refused
+#251 F-SPEC-27: the files a fix-plan's steps change ask for nothing	test	tests/test_levels.py::test_c1_a_fix_plan_that_changes_an_asked_file_is_held_to_it_too
+#251 F-SPEC-27: a test file asks for a level	test	tests/test_levels.py::test_a_test_file_asks_for_nothing
+#251 F-SPEC-27: a level not set up says nothing	test	tests/test_levels.py::test_c4_a_test_of_a_level_not_set_up_does_not_answer_for_it
+#251 F-SPEC-27: `blocks` does not stop a ticket	test	tests/test_levels.py::test_c4_a_level_not_set_up_is_reported_and_refused_only_when_it_blocks
+#251 F-SPEC-27: a setting that cannot be read is no setting	test	tests/test_levels.py::test_a_setting_that_cannot_be_read_is_never_no_setting
+#251 F-SPEC-27: a Spec approved before is asked for the mark	test	tests/test_levels.py::test_a_spec_approved_before_is_not_asked_for_the_mark
+#251 receipt: with no levels declared it is not the one it was	test	tests/test_levels.py::test_with_no_levels_the_rule_is_one_row_and_the_receipt_is_todays
+#251 receipt: it does not say how many tests were judged	test	tests/test_levels.py::test_the_receipt_says_how_many_tests_were_judged
+#251 receipt: daw verify does not compare the tests that were judged	test	tests/test_levels.py::test_daw_verify_compares_how_many_tests_were_judged

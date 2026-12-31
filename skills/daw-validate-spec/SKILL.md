@@ -23,7 +23,7 @@ question for every FAIL.
 ## The rules live in the catalog, not here
 
 **`.daw/rules/validation-rules.instructions.md` §2 is the single source of truth**: F-SPEC-01 to
-F-SPEC-26 (FAIL) and W-SPEC-01 to W-SPEC-03 (WARNING). Do not re-derive criteria from memory and do
+F-SPEC-27 (FAIL) and W-SPEC-01 to W-SPEC-03 (WARNING). Do not re-derive criteria from memory and do
 not duplicate them here — read the catalog and evaluate its rules mechanically, citing each rule's
 ID in the report.
 
@@ -57,6 +57,7 @@ Summary of what each ID covers:
 | F-SPEC-24 | A mitigation cites an unverified fact or assumption | new specs |
 | F-SPEC-25 | An ID is cited and not declared, or declared and not cited | new specs |
 | F-SPEC-26 | A block adds a piece and does not say what runs it | new specs |
+| F-SPEC-27 | A test says no level or two, or is outside its level's paths; or a file asks for a level no test has | FEATURE and FIX, with `tests.levels` set |
 
 **New specs (#152).** F-SPEC-20 to F-SPEC-26 hold a spec whose ticket has no `spec` receipt from
 before #152 (a receipt with no `facts:` line); for one approved before, they print one `·` row and
@@ -68,6 +69,14 @@ and VERIFY read to check the facts again once the branch takes the default branc
 a FEATURE spec whose ticket has no `spec` receipt from before #118 (one with no `depends:` line). For
 one approved before, F-SPEC-11 asks for the prose section, the others print one `·` row, and the
 receipt is the one it always had. The receipt of a new spec carries `depends: <number of blocks>`.
+
+**Test levels (#251).** F-SPEC-27 holds a spec or a fix-plan where `.daw/config.yml` sets
+`tests.levels`; with none set it prints one `·` row. A level that is asked for and not set up yet
+(`asks` with no `paths`) is a ⚠️ naming its ticket, and a FAIL with `blocks: true`: show the user that
+warning, because the spec goes on without the test. The receipt then carries `levels: <number of
+tests>`; a ticket whose `spec` receipts have no such line was approved before, prints one `·` row and is
+not asked. Clear a ❌ by writing the test that is missing, or by correcting a mark that is wrong: never
+by marking a test with a level it is not of, nor by changing the setting.
 
 **F-SPEC-01 has no exceptions:** an approved FR with no coverage is a FAIL, never a WARNING. If the
 requirement was deliberately deferred, it has to come out of the PRD first (with the user's

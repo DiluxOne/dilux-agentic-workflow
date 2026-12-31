@@ -591,9 +591,29 @@ there, and one that changes after the green run does not make its receipt stale.
 to say, and writes the rest when you confirm (`daw_init.py --levels yes`, with `--tests yes` in the
 same run to write both).
 
-**What DAW does not do yet.** A level is declared and imposed, and not judged: nothing refuses a
-spec with no test of a level that is asked for, whatever `blocks` says, and no level's `command` is
-run. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
+**What a spec owes once a level is declared** (F-SPEC-27). Each test of a spec's **Required tests**,
+or of a fix-plan's `## Tests`, says its one level right after its name in backticks:
+
+```markdown
+- [ ] `tests/unit/test_total.py::test_rounds_half_up` (unit) — validates AC-01
+- [ ] `e2e/checkout.spec.ts::pays with a card` (e2e) — validates AC-02
+```
+
+`validate_spec.py` then refuses, naming what is wrong:
+
+- a test with no level, or with more than one;
+- a test whose file is not under the `paths` of its level (a level that is not declared, or has
+  `none`, has no `paths` to be under);
+- a file the spec changes that matches a level's `asks`, when no test of the whole spec is of that
+  level. A test file asks for nothing.
+
+A level with `asks` and no `paths` is **not set up yet**. A spec that changes a file asking for it gets
+a warning with the file, the level and its `ticket`, and goes on; with `blocks: true` it is refused
+until the level has its `paths`. That holds for every ticket, the one that sets the level up too, so
+that one should change no file that asks for it. A ticket keeps the levels recorded when it left
+CLASSIFY, and a spec approved before the project declared any is not asked for the mark.
+
+**What DAW does not do yet.** No level's `command` is run. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
 needs another runner.
 
 ## A required pull request check: `daw verify`
