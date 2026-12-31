@@ -56,9 +56,19 @@ def tree_minutes():
     return float(m.group(1))
 
 
+def planned(count, minutes=None):
+    """The plan of `count` faults. A list it refuses is a failed test, not a SystemExit."""
+    refusal = ""
+    try:
+        return mod().shard_plan(count, minutes)
+    except SystemExit as exc:
+        refusal = str(exc)
+    assert not refusal, "the plan refuses a list of %d faults: %s" % (count, refusal)
+
+
 def estimates(count, minutes):
     """Each kill-map shard's estimate: (one baseline + its faults) x the minutes a run."""
-    n = mod().shard_plan(count, minutes)["kill-map"]
+    n = planned(count, minutes)["kill-map"]
     return [(1 + len(mod().slice_of("%d/%d" % (i, n), count))) * minutes
             for i in range(1, n + 1)]
 
@@ -70,22 +80,40 @@ def test_c1_every_kill_map_shard_of_the_tree_fits_two_thirds_of_its_limit():
     count = len(mod().MUTATIONS)
     minutes = tree_minutes()
     # The plan the workflow runs, from the file itself and not a figure handed in.
-    assert mod().shard_plan(count)["kill-map"] == mod().shard_plan(count, minutes)["kill-map"]
+    assert planned(count)["kill-map"] == planned(count, minutes)["kill-map"]
     worst = max(estimates(count, minutes))
     assert worst <= ceiling + 1e-9, (
         "a kill-map shard is estimated at %.1f minutes, over two thirds (%.0f) of its limit"
         % (worst, ceiling))
 
 
-def test_c1_it_holds_for_any_figure_from_one_to_six_minutes():
+def test_c1_it_holds_for_any_figure_from_one_to_ten_minutes():
+    # Past 9.2 the measured figure decides the plan, not the floor's 12 faults:
+    # a range that ends before it never sees the baseline forgotten. Not past
+    # 10.0, 11 faults a shard: a higher figure refuses the real list before the
+    # plan itself does, at 2816, and this test would stop the pull request.
     ceiling = kill_map_limit() * 2 / 3
     count = len(mod().MUTATIONS)
-    for tenths in range(10, 61):
+    for tenths in range(10, 101):
         minutes = tenths / 10
         worst = max(estimates(count, minutes))
         assert worst <= ceiling + 1e-9, (minutes, worst, ceiling)
         for small in (1, 7, 100):
             assert max(estimates(small, minutes)) <= ceiling + 1e-9, (small, minutes)
+
+
+def test_227_c1_a_limit_of_180_holds_twelve_faults_a_shard_and_the_list_fits(monkeypatch):
+    """#227: the measured 9.0 minutes a fault, and the floor's 15 a whole run after a baseline of 25."""
+    m = mod()
+    assert (kill_map_limit(), m.KILL_MAP_LIMIT_MINUTES) == (180, 180)
+    monkeypatch.setattr(m, "WHOLE_SUITE_MINUTES", 15)
+    monkeypatch.setattr(m, "KILL_MAP_BASELINE_MINUTES", 25)
+    count = len(m.MUTATIONS)
+    n = planned(count, 9.0)["kill-map"]
+    most = max(len(m.slice_of("%d/%d" % (i, n), count)) for i in range(1, n + 1))
+    assert n <= 256, n
+    assert most <= 12, most
+    assert m.shard_minutes("kill-map", most, 9.0) <= 120, (most, m.shard_minutes("kill-map", most, 9.0))
 
 
 # ── C2: the ledger job compares as it was built to ──────────────────────────
@@ -130,9 +158,16 @@ def test_c3_the_tree_file_has_a_run_url_and_a_positive_figure():
     assert re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+", run), run
 
 
+def test_227_c4_the_figure_is_the_one_measured_in_run_52726883953():
+    minutes, run = mod().read_kill_map_minutes()
+    assert (minutes, run) == (
+        9.0, "https://github.com/DiluxOne/dilux-agentic-workflow/actions/runs/52726883953")
+
+
 def test_c3_the_plan_changes_when_the_figure_changes():
     count = len(mod().MUTATIONS)
-    assert mod().shard_plan(count, 2.0)["kill-map"] < mod().shard_plan(count, 6.0)["kill-map"]
+    # 9.0 is the floor's 12 faults a shard; at 10.0 the measured figure holds 11.
+    assert planned(count, 9.0)["kill-map"] < planned(count, 10.0)["kill-map"]
 
 
 def _tree_with(tmp_path, text):
@@ -221,12 +256,12 @@ def _compare(tmp_path, slow_minutes):
 
 
 def test_c4_a_shard_past_two_thirds_is_named_with_its_time_and_fails_nothing(tmp_path):
-    assert mod().KILL_MAP_LIMIT_MINUTES == 105 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
-    slow = _compare(tmp_path, 71)
-    quiet = _compare(tmp_path, 30)
+    assert mod().KILL_MAP_LIMIT_MINUTES == 180 and abs(mod().WARN_FRACTION - 2 / 3) < 1e-9
+    slow = _compare(tmp_path, 121)
+    quiet = _compare(tmp_path, 119)
     out = slow.stdout + slow.stderr
-    assert re.search(r"::warning::shard 1 took 71\.0 minutes", out), out
-    assert re.search(r"^shard 1 took 71\.0 minutes", out, re.M), out
+    assert re.search(r"::warning::shard 1 took 121\.0 minutes", out), out
+    assert re.search(r"^shard 1 took 121\.0 minutes", out, re.M), out
     assert "shard 2 took" not in out, out
     assert "shard 2 took" not in quiet.stdout + quiet.stderr
     assert "shard 1 took" not in quiet.stdout + quiet.stderr
@@ -248,17 +283,17 @@ def test_c4_a_part_without_its_time_is_noted_and_never_crashes_the_comparison(tm
 
 # ── C5: the mutations job keeps its shard count ─────────────────────────────
 
-# 2048: the longest list the kill-map plan still takes at main's floor of 8
-# faults a shard (#178), so the mutations count is asked of every list it plans.
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 1366, 2000, 2048)
+# 2816: the longest list the mutations job's 256 shards hold, so its count is
+# asked of every list the plan takes.
+GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 1366, 2000, 2200, 2816)
 
 
 def test_c5_the_mutations_count_is_the_old_formulas():
-    assert mod().shard_plan(1366)["mutations"] == 125
+    assert planned(1366)["mutations"] == 125
     for n in GROWING:
         old = max(1, -(-n // (24 // 2 - 1)))
         for minutes in (1.0, 2.5, 4.0):
-            assert mod().shard_plan(n, minutes)["mutations"] == old, (n, minutes)
+            assert planned(n, minutes)["mutations"] == old, (n, minutes)
 
 
 def test_c5_the_workflows_plan_prints_the_old_mutations_count():
@@ -280,6 +315,8 @@ NEW_FAULTS = (
     "a slow kill-map shard is not named",
     "a slow kill-map shard fails the ledger",
     "the plan falls back to a constant when the measured figure is missing",
+    "the kill map's shard goes back to a ceiling it does not fit under",
+    "the plan goes back to a 90-minute kill map the workflow no longer has",
 )
 
 
@@ -293,13 +330,36 @@ def test_c6_each_new_fault_is_in_the_list():
         assert fault in labels, "the fault is gone from mutate.py: %s" % fault
 
 
+@pytest.mark.parametrize("fault, limits", [
+    ("the kill map's shard goes back to a ceiling it does not fit under", (90, 180)),
+    ("the plan goes back to a 90-minute kill map the workflow no longer has", (180, 90)),
+])
+def test_227_c5_each_fault_puts_90_back_in_only_one_of_the_two_places(tmp_path, fault, limits):
+    """#227: (the workflow's, mutate.py's). The test above goes red for each, as the next one runs."""
+    if os.environ.get("DAW_KILL_MAP_PLAN_INNER"):
+        pytest.skip("inside a copy already")
+    mutation = dict(mod().MUTATIONS).get(fault)
+    assert mutation, "the fault is gone from mutate.py: %s" % fault
+    os.makedirs(tmp_path / "scripts")
+    os.makedirs(tmp_path / ".github" / "workflows")
+    shutil.copy(MUTATE, tmp_path / "scripts" / "mutate.py")
+    shutil.copy(WORKFLOW, tmp_path / ".github" / "workflows" / "mutations.yml")
+    assert mutation(str(tmp_path)) is None, "the fault no longer applies: %s" % fault
+    jobs = yaml.safe_load((tmp_path / ".github" / "workflows" / "mutations.yml")
+                          .read_text(encoding="utf-8"))["jobs"]
+    constant = re.findall(r"^KILL_MAP_LIMIT_MINUTES = (\d+)$",
+                          (tmp_path / "scripts" / "mutate.py").read_text(encoding="utf-8"), re.M)
+    assert (jobs["kill-map"]["timeout-minutes"], [int(n) for n in constant]) == (
+        limits[0], [limits[1]])
+
+
 @pytest.mark.parametrize("fault", NEW_FAULTS)
 def test_c6_this_file_catches_each_new_fault(tmp_path, fault):
     """Applied to a copy of the tree, each fault turns this file red. No network, no model."""
     if os.environ.get("DAW_KILL_MAP_PLAN_INNER"):
         pytest.skip("inside a copy already")
-    labels = [label for label, _ in mod().MUTATIONS]
-    mutation = mod().MUTATIONS[labels.index(fault)][1]
+    mutation = dict(mod().MUTATIONS).get(fault)
+    assert mutation, "the fault is gone from mutate.py: %s" % fault
     repo = tmp_path / "daw"
     os.makedirs(repo / "scripts")
     os.makedirs(repo / "tests")
