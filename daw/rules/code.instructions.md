@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.12.0
+version: 2.13.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -138,7 +138,7 @@ start):
    tests first and runs `python3 .daw/scripts/daw.py test red <N>`: DAW runs each with the
    project's command and records that it exists and fails. Until that red receipt exists, the pre
    hook refuses a write to the block's production files (the files it lists that do not match
-   `tests.local.paths`). A command that cannot start leaves a `skipped` receipt: let through with a
+   `tests.local.paths` or the `paths` of a level of `tests.levels`). A command that cannot start leaves a `skipped` receipt: let through with a
    notice, refused under `tests.local.required: true`.
 
    **A Required test keeps the file and the name the change gives it.** With `specs: "daw"` in the

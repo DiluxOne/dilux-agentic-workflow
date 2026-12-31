@@ -63,6 +63,21 @@ file by hand from this skill: the script is what the schema holds to.
    and until then VERIFY reports the tests as not proven (and the coverage as the model's report,
    not measured).
 
+   **Ask the user to confirm the test levels.** After the test command, the output proposes
+   `tests.levels` from the folders that are there (`tests/<level>/` or `test/<level>/` for `unit`,
+   `integration` and `e2e`, and `e2e/`), or says it found none. Show it and ask whether those are
+   the project's levels. Only on a yes, and after `--tests yes` or in the same run with it:
+
+   ```bash
+   python3 .daw/scripts/daw_init.py --repo . --levels yes
+   ```
+
+   The proposal carries no `asks` (the files whose change asks for a test of the level) and no
+   `none` (why the project needs none of that level, alone under it). Say so, and that both are
+   theirs to add by hand: never make one up. Say too that a level is only declared for now: its
+   files count as test files, and DAW does not run its command nor refuse a spec that has no test of
+   it.
+
 4. **Ask whether this repository works alone or in a family.** In a family, the organization's
    rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket
    leaves CLASSIFY; alone, this repository's own file is the organization level.
@@ -103,7 +118,8 @@ project's `AGENTS.md`, and the session boot stops offering it.
 
 ## What this skill does NOT do
 
-- It writes `tests.local` only after the user confirmed the proposal (`--tests yes`).
+- It writes `tests.local` only after the user confirmed the proposal (`--tests yes`), and
+  `tests.levels` the same way (`--levels yes`).
 - It writes nothing but `.daw/config.yml` (and `openspec/`, when it creates one) and the
   `## Repo family` section of `AGENTS.md`, and nothing outside the repository but the registry
   branch `daw/tickets`, created on the registry's remote when it is missing.

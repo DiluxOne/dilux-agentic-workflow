@@ -66,6 +66,30 @@
       "x-daw-levels": ["organization", "repository"],
       "x-daw-merge": "own"
     },
+    "suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository", "user"],
+      "x-daw-merge": "own",
+      "properties": {
+        "asks": {
+          "type": "array",
+          "items": {"type": "string"},
+          "x-daw-levels": ["organization", "repository", "user"],
+          "x-daw-merge": "superset"
+        },
+        "command": {
+          "type": "string",
+          "x-daw-levels": ["organization", "repository", "user"],
+          "x-daw-merge": "own"
+        },
+        "none": {
+          "type": "string",
+          "x-daw-levels": ["organization", "repository", "user"],
+          "x-daw-merge": "unasked"
+        }
+      }
+    },
     "models": {
       "type": "object",
       "additionalProperties": false,

@@ -503,6 +503,9 @@ def test_c4_an_existing_openspec_folder_is_left_and_not_re_initialised(tmp_path)
 
 def test_c4_init_never_runs_openspec_itself():
     source = open(INIT, encoding="utf-8").read()
+    # The command it proposes for `tests.levels.e2e` (#250) is text it writes, once.
+    assert source.count('"command": "npx playwright test"') == 1
+    source = source.replace('"command": "npx playwright test"', "")
     for word in ("subprocess", "npx", "os.system", "FORMATS", "def detect"):
         assert word not in source, "daw_init.py still has %r" % word
 
