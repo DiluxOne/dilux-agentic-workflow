@@ -8086,6 +8086,13 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           '        if label in said:\n',
           '        if False:\n', last=True)),
+    ("#233: a touched file selects none of the faults that break it",
+     edit("scripts/mutate.py",
+          '                or files is None or files & touched\n',
+          '                or files is None\n', last=True)),
+    ("#233: a line the change alters does not select its fault",
+     edit("scripts/mutate.py",
+          '                or written_now.get(label) != written_then.get(label)\n', '', last=True)),
     ("#233: a touched test file selects none of the faults it catches",
      edit("scripts/mutate.py",
           '                or any(k[1] in (touched if k[0] == "test" else moved)',
@@ -8126,6 +8133,11 @@ MUTATIONS = [
      edit("scripts/kill_map_ledger.py",
           '         set(ledger) & caught, "A fault',
           '         set(), "A fault')),
+    ("#233: a job runs the whole list again to compare the ledger",
+     edit(".github/workflows/mutations.yml",
+          '      - run: python3 scripts/kill_map_ledger.py --ledger docs/CHECKS-THAT-CANNOT-FAIL.md\n',
+          '      - run: python3 scripts/mutate.py --shard 1/1 --faults all\n'
+          '      - run: python3 scripts/kill_map_ledger.py --ledger docs/CHECKS-THAT-CANNOT-FAIL.md\n')),
     ("#233: the coverage waits for the runs of tests/ under load",
      edit(".github/workflows/mutations.yml",
           '    needs: [plan, mutations, anchors]\n',
@@ -9127,8 +9139,10 @@ def select(base, lines):
     if judging(now, _read("scripts/catchers.py")) != \
             judging(then, _git("show", base + ":scripts/catchers.py")):
         return everything
-    touched = set((_git("diff", "--name-only", "--no-renames", "-z", base, "HEAD") or "").split("\0"))
-    touched.discard("")
+    diff = _git("diff", "--name-only", "--no-renames", "-z", base, "HEAD")
+    if diff is None:
+        raise SystemExit("--select: git could not say which files changed since %s." % base)
+    touched = set(diff.split("\0")) - {""}
     names_now, names_then = _names(now), _names(then)
     names_now.pop("MUTATIONS", None), names_then.pop("MUTATIONS", None)
     if {n: ast.dump(t) for n, t in names_now.items()} == {n: ast.dump(t) for n, t in names_then.items()}:

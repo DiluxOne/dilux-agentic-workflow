@@ -609,3 +609,6 @@ a fix-plan that says its order is refused as one that does not	check	gate	a soun
 the QUICK-FIX budget counts the documents its own phases commit	check	legal-run	QUICK-FIX blocked by its own fix-brief (docs/daw/ must not count)
 the preflight's loop is written another way, so a unit run without it asserts no tool	check	split-prd	the preflight's tool list was not found, so this shard asserts no tool
 #233: a test is red in every mutated copy, for the anchor the fault itself replaced	test	tests/test_fault_catchers.py::test_c3_no_test_goes_red_for_the_anchor_the_fault_itself_replaced
+#233: a touched file selects none of the faults that break it	test	tests/test_fault_select.py::test_c6_a_file_selects_every_fault_that_breaks_it_whatever_the_piece
+#233: a line the change alters does not select its fault	test	tests/test_fault_select.py::test_c6_a_changed_fault_a_changed_line_and_a_changed_helper_are_selected
+#233: a job runs the whole list again to compare the ledger	test	tests/test_mutations_workflow.py::test_c10_no_job_runs_the_whole_suite_once_per_fault
