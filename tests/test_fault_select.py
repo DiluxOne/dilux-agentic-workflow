@@ -123,3 +123,36 @@ def test_c6_a_selection_is_what_the_run_and_the_plan_take(tree):
                  ["--shard", "2/1"], ["--only"], ["--only", "99"], ["--only", "1", "--faults", "1"]):
         r = kit.run(tree, *argv)
         assert r.returncode != 0 and "Injecting" not in r.stdout, argv
+
+
+# ── C7: a change to how a fault is judged runs the whole list ────────────────
+
+@pytest.mark.parametrize("rel, old, new", [
+    ("scripts/mutate.py", "        if red:\n", "        if red or 0:\n"),
+    ("scripts/mutate.py", "returncode not in (0, 5)", "returncode not in (0,)"),
+    ("scripts/mutate.py", "        s = open(p, encoding=\"utf-8\").read()\n        if old not in s:",
+     "        s = open(p, encoding=\"utf-8\").read()\n        if not s:"),
+    ("scripts/catchers.py", "size > 0 and", "size >= 0 and"),
+])
+def test_c7_a_change_to_how_a_fault_is_judged_selects_the_whole_list(tree, rel, old, new):
+    change(tree, rel, (old, new))
+    assert selected(tree) == ALL
+
+
+def test_c7_a_comment_or_code_that_does_not_judge_does_not(tree):
+    change(tree, "scripts/mutate.py", ("\ndef judge(mutate", "\n# how\ndef judge(mutate"))
+    assert selected(tree) == []
+    change(tree, "scripts/mutate.py", ("def plan_shards(faults, lines):\n",
+                                       "def plan_shards(faults, lines):\n    faults = list(faults)\n"))
+    assert selected(tree) == [RUNNER], "the runner changed, and what breaks it was not asked again"
+
+
+def test_c7_a_base_with_no_lines_at_all_selects_the_whole_list(tree):
+    # The change that brought this in: the base judged a fault by the whole suite.
+    kit.git(tree, "checkout", "-q", "base")
+    kit.git(tree, "rm", "-q", "scripts/catchers.py")
+    kit.commit(tree, "as it was")
+    kit.git(tree, "checkout", "-q", "-b", "later")
+    kit.git(tree, "checkout", "-q", "change", "--", "scripts/catchers.py")
+    kit.commit(tree)
+    assert selected(tree) == ALL
