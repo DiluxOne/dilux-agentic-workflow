@@ -1,4 +1,4 @@
-"""The mutation run computes its own shard count (#130).
+"""The mutation run computes its own shard count (#130), from what catches each fault (#233).
 
 `.github/workflows/mutations.yml` used to write how many shards it runs in its
 own text, three times per job: the matrix list, the job's name and the
@@ -6,24 +6,28 @@ own text, three times per job: the matrix list, the job's name and the
 a workflow, the one file the autopilot cannot push, and two of them at once
 conflicted with `main` and stalled. The count now comes from
 `mutate.py --plan-shards`, in a first job the matrix reads, and `--cover`
-follows the matrix to that job and adds the slices back up with the same
-arithmetic.
+follows the matrix to that job and adds the shards back up with the same
+arithmetic. Since #233 a fault costs what its catchers cost, read from
+`scripts/suite_costs.txt`, and not one figure for all of them.
 """
 import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 import pytest
+
+import fault_kit as kit
 
 yaml = pytest.importorskip("yaml")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MUTATE = os.path.join(ROOT, "scripts", "mutate.py")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "mutations.yml")
-SHARDED = ("mutations", "kill-map")
+SHARDED = ("mutations",)
 
 
 def mutate(*argv):
@@ -82,14 +86,14 @@ def test_cover_accepts_the_real_workflow():
 
 
 def test_cover_refuses_a_literal_shard_list(tmp_path):
-    n = mutate_module().shard_plan(len(mutate_module().MUTATIONS))["mutations"]
+    n = len(planned_list())
     r = _doctored(tmp_path, "shard: ${{ fromJSON(needs.plan.outputs.mutations-shards) }}",
                   "shard: %s" % json.dumps(list(range(1, n + 1))), "literal-list.yml")
     assert r.returncode != 0 and "literal" in r.stdout, r.stdout + r.stderr
 
 
 def test_cover_refuses_a_literal_count(tmp_path):
-    n = mutate_module().shard_plan(len(mutate_module().MUTATIONS))["mutations"]
+    n = len(planned_list())
     text = open(WORKFLOW, encoding="utf-8").read()
     path = tmp_path / "literal-count.yml"
     doctored = text.replace("/${{ needs.plan.outputs.mutations-count }}", "/%d" % n)
@@ -115,147 +119,195 @@ def mutate_module():
     return mod
 
 
+def test_cover_refuses_a_shard_that_is_not_handed_the_plans_selection(tmp_path):
+    for old, new in ((' --faults "$FAULTS" --found', " --found"),
+                     ("FAULTS: ${{ needs.plan.outputs.faults }}", "FAULTS: all")):
+        r = _doctored(tmp_path, old, new, "another-list.yml")
+        assert r.returncode != 0 and "slice another list" in r.stdout, r.stdout + r.stderr
+
+
 # ── C2: the count follows the list, and every fault runs in exactly one shard ─
 
-# 2816: the longest list the plan takes, 256 mutations shards of 11 faults. The
-# kill map's own 256 shards, of 12, would hold 3072.
-GROWING = (1, 2, 10, 11, 12, 31, 32, 33, 100, 500, 1008, 1009, 2000, 2200, 2816)
-# The kill-map's minutes a run are measured (#181); the growth list asks the
-# plan with a fixed figure, so it tests the arithmetic and not the file's day.
-KILL_MAP_MINUTES = 4.0
+GROWING = (1, 2, 10, 33, 100, 500, 1008, 1888)
 
 
-def planned(count, minutes=None):
-    """The plan of `count` faults. A list it refuses is a failed test, not a SystemExit."""
-    refusal = ""
-    try:
-        return mutate_module().shard_plan(count, minutes)
-    except SystemExit as exc:
-        refusal = str(exc)
-    assert not refusal, "the plan refuses a list of %d faults: %s" % (count, refusal)
+def timeout():
+    return int(workflow()["jobs"]["mutations"]["timeout-minutes"])
 
 
-def test_the_plan_grows_with_the_list():
-    previous = None
-    for n in GROWING:
-        plan = planned(n, KILL_MAP_MINUTES)
-        assert set(plan) == set(SHARDED), plan
-        for job, count in plan.items():
-            assert 1 <= count <= n, (n, plan)
-            if previous is not None:
-                assert count >= previous[job], "%s shrank from %d to %d at %d faults" % (
-                    job, previous[job], count, n)
-        previous = plan
-    small, large = planned(100, KILL_MAP_MINUTES), planned(2000, KILL_MAP_MINUTES)
-    assert all(large[j] > small[j] for j in SHARDED), (small, large)
+def some_lines(mod, faults):
+    """Lines for FAULTS of the real list: a check of the suite and a test file, by turns."""
+    catchers = mod._sibling("catchers")
+    checks, tests = every_catcher(mod)
+    out = {}
+    for i in faults:
+        pool = checks if i % 2 else tests
+        out[mod.MUTATIONS[i - 1][0]] = [catchers.Catcher(*pool[i % len(pool)])]
+    return out
 
 
-def test_a_shard_stays_under_its_target_time():
-    mod = mutate_module()
-    for n in GROWING:
-        for job, count in planned(n, KILL_MAP_MINUTES).items():
-            faults = -(-n // count)
-            assert mod.shard_minutes(job, faults, KILL_MAP_MINUTES) <= \
-                mod.SHARD_TARGET_MINUTES[job], (job, n, count)
-
-
-def suite_cost_minutes():
-    """What `scripts/suite_costs.txt` says one whole run of the suite costs."""
-    total = 0.0
-    with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
-        for line in fh:
-            parts = line.split()
-            if len(parts) == 3 and parts[0] == "unit":
-                total += float(parts[2])
-    assert total > 0, "scripts/suite_costs.txt prices no unit"
-    return total
-
-
-def test_a_kill_map_fault_is_priced_at_a_whole_run_of_the_suite():
-    """Every shard of #178's kill map ran to its 75 minutes: each fault was
-    priced at the two minutes of the fast layer, when it pays the whole suite."""
-    mod = mutate_module()
-    assert mod.WHOLE_SUITE_MINUTES >= suite_cost_minutes(), (
-        "a kill-map fault is priced at %s minutes, and scripts/suite_costs.txt says a whole run "
-        "of the suite costs %.2f: measure a whole run again and raise WHOLE_SUITE_MINUTES"
-        % (mod.WHOLE_SUITE_MINUTES, suite_cost_minutes()))
-    assert mod.WHOLE_SUITE_MINUTES > mod.SUITE_RUN_MINUTES
-    assert mod.KILL_MAP_BASELINE_MINUTES > mod.WHOLE_SUITE_MINUTES, \
-        "the baseline is a whole run AND tests/ alone"
-
-
-def test_a_kill_map_shard_of_the_real_list_fits_its_timeout():
-    mod = mutate_module()
-    count = mod.shard_plan(len(mod.MUTATIONS))["kill-map"]
-    faults = -(-len(mod.MUTATIONS) // count)
-    timeout = int(workflow()["jobs"]["kill-map"]["timeout-minutes"])
-    minutes = mod.shard_minutes("kill-map", faults)
-    assert minutes <= mod.SHARD_TARGET_MINUTES["kill-map"] < timeout, (faults, minutes, timeout)
-    # Two whole runs at a time: a shard of 32 faults, what the old arithmetic
-    # gave, is about two hours, and is refused here.
-    assert mod.shard_minutes("kill-map", 32) > timeout
-
-
-def test_227_c2_a_shard_of_seven_is_estimated_at_what_such_shards_took(monkeypatch):
-    """#227: in run 52726883953 a kill-map shard of 7 faults took 73 to 87 minutes."""
-    mod = mutate_module()
-    estimate = mod.shard_minutes("kill-map", 7, 9.0)
-    assert estimate == 85 and 73 <= estimate <= 87, (
-        "a shard of 7 faults is estimated at %s minutes, and such shards took 73 to 87" % estimate)
-    # The figures it replaces put the same shard under every one that ran.
-    monkeypatch.setattr(mod, "WHOLE_SUITE_MINUTES", 9)
-    monkeypatch.setattr(mod, "KILL_MAP_BASELINE_MINUTES", 12)
-    assert mod.shard_minutes("kill-map", 7, 7.0) == 56
-
-
-def test_every_shard_target_keeps_a_third_of_its_timeout_as_margin():
-    """#178: at a kill-map target of 66 under a 75-minute timeout, 13 of 116
-    shards were still cancelled. The estimate is a mean, and the runners spread."""
-    mod = mutate_module()
-    jobs = workflow()["jobs"]
-    for job, target in mod.SHARD_TARGET_MINUTES.items():
-        timeout = int(jobs[job]["timeout-minutes"])
-        assert target * 3 <= timeout * 2, (
-            "`%s` aims a shard at %d minutes under a timeout of %d: keep a third of it as margin"
-            % (job, target, timeout))
+def every_catcher(mod):
+    """What a line could name: every check of the suite's units, and a test of each file."""
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        bads = mod._sibling("catchers").declared(fh.read())
+    checks = [("check", text, unit) for unit, texts in bads.items() if unit for text in texts]
+    tests = []
+    for rel in mod._sibling("suite_shards").test_files():
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            m = re.search(r"^def (test_\w+)", fh.read(), re.M)
+        if m:
+            tests.append(("test", "%s::%s" % (rel, m.group(1)), None))
+    return checks, tests
 
 
 def test_every_fault_runs_in_exactly_one_shard_of_every_plan():
     mod = mutate_module()
+    previous = 0
     for n in GROWING:
-        for job, count in planned(n, KILL_MAP_MINUTES).items():
-            seen = []
-            for i in range(1, count + 1):
-                seen.extend(mod.slice_of("%d/%d" % (i, count), n))
-            assert sorted(seen) == list(range(1, n + 1)), (job, n, count)
+        faults = list(range(1, n + 1))
+        # Two in three have a line: both kinds of shard are in the plan.
+        lines = some_lines(mod, [f for f in faults if f % 3])
+        shards = mod.shard_plan(faults, lines)
+        assert sorted(f for s in shards for f in s.faults) == faults, n
+        assert len(shards) >= previous, "the plan shrank to %d at %d faults" % (len(shards), n)
+        assert max(s.minutes() for s in shards) <= timeout() * 2 / 3, n
+        previous = len(shards)
+    assert previous > 1
 
 
-def test_a_plan_past_the_matrix_limit_is_refused():
+def test_the_faults_with_no_line_pay_the_whole_suite_in_shards_of_their_own():
     mod = mutate_module()
-    per_shard = mod.faults_per_shard("mutations")
+    faults = list(range(1, 61))
+    lined = [f for f in faults if f % 2]
+    lines = some_lines(mod, lined)
+    shards = mod.shard_plan(faults, lines)
+    for shard in shards:
+        assert len({f in lined for f in shard.faults}) == 1, shard.faults
+    costs = mod.Costs()
+    for shard in shards:
+        if shard.faults[0] not in lined:
+            # The suite's baseline once, then the faults two at a time.
+            rounds = -(-len(shard.faults) // mod.RUNNER_JOBS)
+            assert round(shard.minutes() * 1000) == (costs.setup + costs.whole_baseline
+                                              + rounds * (costs.whole + costs.fault))
+
+
+def cost(kind, name):
+    """What `suite_costs.txt` says, in minutes of macOS."""
+    with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
+        return float(re.search(r"^%s %s (\S+)$" % (kind, re.escape(name)), fh.read(), re.M).group(1))
+
+
+def test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest():
+    mod = mutate_module()
+    costs = mod.Costs()
+    assert costs.of(("unit", "gate")) == round(cost("unit", "gate") * 500)
+    assert costs.of(("test", "tests/test_park.py")) == round(cost("test", "tests/test_park.py") * 500)
+    for kind, largest in (("test", "tests/test_parallel_blocks.py"), ("unit", "blocked-phase")):
+        name = "tests/test_new.py" if kind == "test" else "new-unit"
+        assert costs.of((kind, name)) == costs.of((kind, largest)), kind
+    # A part of tests/ costs its files, and the whole suite every unit.
+    assert costs.whole > costs.of(("unit", "tests-1")) > costs.of(("test", "tests/test_forge.py")) > 0
+
+
+def test_a_shard_pays_the_baseline_of_each_catcher_once():
+    mod = mutate_module()
+    Catcher, costs = mod._sibling("catchers").Catcher, mod.Costs()
+    gate, fsm = Catcher("check", "x", "gate"), Catcher("check", "y", "fsm")
+    shard = mod.Shard(costs)
+    for fault, asked in ((1, [gate]), (2, [gate]), (3, [gate, fsm])):
+        shard.add(fault, asked)
+    g, f = costs.of(("unit", "gate")), costs.of(("unit", "fsm"))
+    assert round(shard.minutes() * 1000) == costs.setup + (g + f) + (g + costs.fault) + (g + f + costs.fault)
+
+
+
+def test_the_faults_of_one_catcher_sit_together():
+    """Scattered, every shard would pay every baseline."""
+    mod = mutate_module()
+    Catcher = mod._sibling("catchers").Catcher
+    units = [u for u in sorted(mod.Costs().costs["unit"]) if u != "preflight"]
+    faults = list(range(1, 1201))
+    lines = {mod.MUTATIONS[f - 1][0]: [Catcher("check", "x", units[f % len(units)])] for f in faults}
+    shards = mod.shard_plan(faults, lines)
+    assert len(shards) > 3
+    assert sum(len(s.baselines) for s in shards) < len(units) + len(shards), (
+        [len(s.baselines) for s in shards])
+
+def test_the_plans_limit_is_the_jobs_and_a_target_keeps_a_third_of_it():
+    """At a target of 66 under a limit of 75, 13 of 116 shards were cancelled
+    (#178), and at half of 90 shards that broke nothing were (#227)."""
+    mod = mutate_module()
+    assert mod.JOB_LIMIT_MINUTES == timeout()
+    assert sorted(mod.SHARD_TARGETS) == list(mod.SHARD_TARGETS)
+    assert mod.SHARD_TARGETS[-1] * 3 <= timeout() * 2, mod.SHARD_TARGETS
+    # A question that hangs at the end of the longest shard is stopped before the job is.
+    assert mod.SHARD_TARGETS[-1] + mod.ANSWER_LIMIT_MINUTES < timeout()
+    r = mutate("--plan-shards")
+    longest = int(re.search(r"the longest takes about (\d+) of", r.stderr).group(1))
+    assert longest <= timeout() * 2 / 3, r.stderr
+
+
+def test_a_plan_past_the_matrix_limit_is_refused(monkeypatch):
+    mod = mutate_module()
+    monkeypatch.setattr(mod, "MAX_SHARDS", 3)
     with pytest.raises(SystemExit) as exc:
-        mod.shard_plan(per_shard * mod.MAX_SHARDS + 1)
-    assert "256" in str(exc.value)
-
-
-def test_227_c3_a_list_of_2200_faults_is_planned():
-    """#227: at 7 faults a shard the plan ended at 1792."""
-    plan = planned(2200)
-    assert 1 <= plan["kill-map"] <= 256, plan
+        mod.shard_plan(list(range(1, 401)), {})
+    assert "do not fit 3 shards" in str(exc.value) and "--write-catchers" in str(exc.value)
 
 
 def test_plan_shards_prints_what_github_output_reads():
-    mod = mutate_module()
     r = mutate("--plan-shards")
     assert r.returncode == 0, r.stdout + r.stderr
-    lines = r.stdout.splitlines()
-    assert all(re.fullmatch(r"[a-z-]+=\S+", ln) for ln in lines), lines
-    out = dict(ln.split("=", 1) for ln in lines)
-    plan = mod.shard_plan(len(mod.MUTATIONS))
-    assert set(out) == {"%s-%s" % (j, k) for j in SHARDED for k in ("shards", "count")}, out
-    for job in SHARDED:
-        assert int(out[job + "-count"]) == plan[job], (job, out, plan)
-        assert json.loads(out[job + "-shards"]) == list(range(1, plan[job] + 1)), (job, out)
+    n = len(planned_list())
+    assert r.stdout.splitlines() == ["mutations-shards=%s" % json.dumps(
+        list(range(1, n + 1)), separators=(",", ":")), "mutations-count=%d" % n]
+
+
+# ── #233, C11: three times today's list ──────────────────────────────────────
+
+def tripled(tmp_path, catcher_of):
+    """`--plan-shards` over a copy whose list is three times today's, each fault
+    with the line CATCHER_OF gives it, and the tree's own costs."""
+    mod = mutate_module()
+    tree = tmp_path / "tree"
+    ignore = shutil.ignore_patterns("__pycache__", "catchers.d")
+    for folder in ("scripts", "tests"):
+        shutil.copytree(os.path.join(ROOT, folder), str(tree / folder), ignore=ignore)
+    labels = ["fault %d" % i for i in range(1, 3 * len(mod.MUTATIONS) + 1)]
+    kit.write(tree, "scripts/mutate.py", kit.with_list(
+        kit.read(tree, "scripts/mutate.py"), [(label, 'delete("README.md")') for label in labels]))
+    line_of = mod._sibling("catchers").line_of
+    kit.write(tree, "scripts/catchers.d/1.txt", "".join(
+        line_of(label, catcher_of(i)) + "\n" for i, label in enumerate(labels)))
+    r = kit.run(tree, "--plan-shards")
+    assert r.returncode == 0, r.stdout + r.stderr
+    count = int(re.search(r"^mutations-count=(\d+)$", r.stdout, re.M).group(1))
+    said = re.search(r"^(\d+) fault\(s\), (\d+) with no line, in (\d+) shard\(s\); the longest "
+                     r"takes about (\d+) of its (\d+)", r.stderr, re.M)
+    assert said, r.stderr
+    faults, bare, shards, longest, limit = (int(g) for g in said.groups())
+    assert (faults, bare, shards, limit) == (len(labels), 0, count, timeout())
+    return count, longest
+
+
+def test_c11_three_times_the_list_fits_the_matrix_and_two_thirds_of_the_limit(tmp_path):
+    mod = mutate_module()
+    Catcher = mod._sibling("catchers").Catcher
+    checks, tests = every_catcher(mod)
+    pool = [Catcher(*c) for pair in zip(checks, (tests * len(checks))) for c in pair]
+    count, longest = tripled(tmp_path, lambda i: pool[i % len(pool)])
+    assert count <= 256 and longest <= timeout() * 2 / 3, (count, longest)
+
+
+def test_c11_it_fits_even_when_the_dearest_check_catches_every_one(tmp_path):
+    mod = mutate_module()
+    Catcher, costs = mod._sibling("catchers").Catcher, mod.Costs()
+    checks, _ = every_catcher(mod)
+    dearest = Catcher(*max(checks, key=lambda c: (not c[2].startswith(("tests-", "guards-")))
+                           * costs.of(("unit", c[2]))))
+    count, longest = tripled(tmp_path, lambda i: dearest)
+    assert count <= 256 and longest <= timeout() * 2 / 3, (count, longest)
 
 
 def test_both_ways_back_to_a_written_count_are_faults_in_the_list():
@@ -267,9 +319,28 @@ def test_both_ways_back_to_a_written_count_are_faults_in_the_list():
 
 # ── C3: the coverage check runs on the computed count ───────────────────────
 
-def planned_list():
+def planned_faults():
+    """The faults of each shard of the real list's plan."""
     mod = mutate_module()
-    return list(range(1, mod.shard_plan(len(mod.MUTATIONS))["mutations"] + 1))
+    return [sorted(s.faults) for s in
+            mod.shard_plan(list(range(1, len(mod.MUTATIONS) + 1)), mod.read_catchers())]
+
+
+def planned_list():
+    return list(range(1, len(planned_faults()) + 1))
+
+
+def test_cover_and_each_shard_take_the_same_selection():
+    mod = mutate_module()
+    chosen = list(range(1, len(mod.MUTATIONS) + 1, 40))
+    text = ",".join(str(f) for f in chosen)
+    count = len(mod.shard_plan(chosen, mod.read_catchers()))
+    r = mutate("--cover", WORKFLOW, "--faults", text, "--shards", json.dumps(list(range(1, count + 1))))
+    assert r.returncode == 0 and "all %d mutations selected" % len(chosen) in r.stdout, r.stdout
+    assert mod.parse_faults(text) == chosen and mod.parse_faults("") == []
+    sliced = [mod.shard_faults("%d/%d" % (i, count), chosen, mod.read_catchers())
+              for i in range(1, count + 1)]
+    assert sorted(f for s in sliced for f in s) == chosen
 
 
 def cover_with(shards):
@@ -289,24 +360,21 @@ def _in_no_shard(stdout):
 
 
 def test_cover_fails_and_names_the_faults_when_a_shard_is_left_out():
-    mod = mutate_module()
     shards = planned_list()
-    n = len(shards)
-    gone = shards.pop(n // 2)
+    gone = shards.pop(len(shards) // 2)
     r = cover_with(shards)
     assert r.returncode != 0, r.stdout
     total, named = _in_no_shard(r.stdout)
-    lost = mod.slice_of("%d/%d" % (gone, n), len(mod.MUTATIONS))
+    lost = planned_faults()[gone - 1]
     assert total == len(lost) and named == lost[:len(named)] and named, (lost, r.stdout)
 
 
 def test_cover_fails_when_the_list_is_one_shard_short_of_its_count():
-    mod = mutate_module()
     shards = planned_list()[:-1]
     r = cover_with(shards)
     assert r.returncode != 0, r.stdout
     total, named = _in_no_shard(r.stdout)
-    lost = mod.slice_of("%d/%d" % (len(shards) + 1, len(shards) + 1), len(mod.MUTATIONS))
+    lost = planned_faults()[-1]
     assert total == len(lost) and named == lost[:len(named)] and named, (lost, r.stdout)
 
 
@@ -327,19 +395,14 @@ def test_the_coverage_job_checks_the_list_that_ran():
                         for r in runs), runs
 
 
-def test_the_required_gates_run_and_go_red_when_what_they_read_failed():
-    # The shards' names follow the count, so branch protection requires these
-    # two instead; a skipped required check reads as passed, hence `always()`
-    # and a step that is red unless every job it needs succeeded.
-    jobs = workflow()["jobs"]
-    for gate, needed in (("coverage", ("plan", "anchors", "mutations")),
-                         ("kill-map-ledger", ("kill-map",))):
-        job = jobs[gate]
-        assert str(job.get("if", "")).strip() in ("always()", "${{ always() }}"), \
-            "%s is skipped when a job it needs fails: if=%r" % (gate, job.get("if"))
-        text = json.dumps(job["steps"])
-        for need in needed:
-            assert "needs.%s.result" % need in text, "%s does not read %s's result" % (gate, need)
-        first = job["steps"][0]
-        assert "test " in str(first.get("run", "")), \
-            "%s's first step does not fail on a job that did not succeed" % gate
+def test_the_required_gate_runs_and_goes_red_when_what_it_reads_failed():
+    # The shards' names follow the count, so branch protection requires this one
+    # instead; a skipped required check reads as passed, hence `always()` and a
+    # step that is red unless every job it needs succeeded. The ledger's, the other
+    # required one, needs no job at all (tests/test_mutations_workflow.py).
+    job = workflow()["jobs"]["coverage"]
+    assert str(job.get("if", "")).strip() in ("always()", "${{ always() }}"), job.get("if")
+    first = job["steps"][0]
+    for need in ("plan", "anchors", "mutations"):
+        assert "needs.%s.result" % need in json.dumps(first), "it does not read %s's result" % need
+    assert str(first.get("run", "")).count("test ") == 3, first

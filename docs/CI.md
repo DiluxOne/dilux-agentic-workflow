@@ -14,6 +14,9 @@ python3 .daw/scripts/daw.py verify --branch <branch> --json               # the 
 `--branch` defaults to the current branch. CI passes it, because a CI checkout is detached and
 names no branch of its own. Exit: 0 passed, 1 failed, 2 no verdict (or input it cannot use).
 
+This is about the CI of a repository that uses DAW. This repository's own (the suite, the mutations and
+which of them a pull request runs) is in [`DEVELOPMENT.md`](DEVELOPMENT.md#5-ci--on-two-operating-systems).
+
 ## What it checks
 
 It prints every validator's table in full, then one line per check, `PASS`, `FAIL` or

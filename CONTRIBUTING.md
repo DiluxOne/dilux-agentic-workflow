@@ -13,7 +13,9 @@ python3 scripts/mutate.py          # breaks DAW on purpose; the suite must notic
 ## The rule that matters most
 
 **A change to enforcement ships with a check that fails without it, and a
-mutation so it cannot come back quietly.**
+mutation so it cannot come back quietly.** The mutation comes with the line that
+says which check catches it: `python3 scripts/mutate.py --write-catchers --issue <n>
+--only <the mutation's number>` finds it and writes it to `scripts/catchers.d/<n>.txt`.
 
 Not a check that passes with the fix — one that goes *red* when the fix is
 removed. Write it first and watch it fail. Half the defects this project has had

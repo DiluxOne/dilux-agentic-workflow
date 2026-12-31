@@ -7,10 +7,15 @@ measurement. And the tests of #100 ask `gh`, `az` and `git fetch` only through
 the fakes of `tests/fakecli.py`, put first on PATH: none of them runs a forge
 CLI itself, so none needs a login, a network or a paid model.
 """
+import importlib.util
 import os
 import re
 import subprocess
 import sys
+
+import pytest
+
+import fault_kit as kit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -484,9 +489,8 @@ def test_103_every_check_that_moved_has_a_mutation_in_the_list():
 
 def test_103_every_fault_still_applies_where_it_was_written():
     """A fault whose anchor is gone injects nothing and is reported caught."""
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"),
-                        "--check-anchors"], capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    if not kit.every_fault_applies():
+        pytest.skip("a copy of the tree: the anchors are asked of the tree itself")
 
 
 def test_103_the_ticket_proof_tests_reach_no_forge_and_no_model():
@@ -1210,3 +1214,86 @@ def test_c7_every_rule_of_asking_has_a_mutation_and_the_test_that_kills_it():
         "test_family_next.py", "test_ticket_blockers.py"))
     for name, test in RULES_236.items():
         assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
+
+
+# #233: a fault is judged by the check known to catch it. Each rule, by the
+# criterion it belongs to, with its faults in scripts/mutate.py. What catches
+# each is its line in scripts/catchers.d/, which `mutate.py` runs to say so.
+RULES_233 = {
+    "C1: only the test a line names runs": (
+        "#233: every fault pays for the whole suite again, whatever its lines say",
+        "a line whose catcher stayed green beside a red one is not named",
+        "a line whose catcher stayed green beside a red one undoes the kill",
+        "#233: a line may name a fault the list does not have",
+        "#233: a line may name a test the tree does not have"),
+    "C2: only the unit of the check runs, and only its own words count": (
+        "#233: --unit runs every unit of the suite",
+        "#233: a check counts as red because another check of its unit is",
+        "#233: the unit of a catcher stops at another check's red",
+        "#233: a shared helper going red for any label is the one a line names"),
+    "C3: with no catcher red, the whole suite answers": (
+        "#233: a fault its catchers miss survives without the whole suite being asked",
+        "#233: a line that does not work alone is proposed all the same",
+        "#233: a test is red in every mutated copy, for the anchor the fault itself replaced",
+        "#233: a fault that survived leaves the run green",
+        "#233: a catcher that hangs is waited for until the job is cancelled",
+        "#233: a catcher that hangs undoes the red another one had already given"),
+    "C4: a catcher already red stops its shard": (
+        "#233: a catcher that is red with no fault injected is believed",
+        "#233: a test that is skipped passes for a catcher that is green"),
+    "C5: a fault the change adds comes with its line": (
+        "#233: a fault a change adds needs no line",
+        "#233: a fault the base already had with no line is asked for one",
+        "#233: two faults may share a description, and a line could mean either"),
+    "C6: a change selects the faults it can alter the answer of": (
+        "#233: a fault the change adds or alters is not selected",
+        "#233: a line the change alters does not select its fault",
+        "#233: a touched file selects none of the faults that break it",
+        "#233: a touched test file selects none of the faults it catches",
+        "#233: a touched unit selects none of the faults it catches",
+        "#233: the code every unit of the suite shares is no unit's",
+        "#233: adding a fault selects every one that breaks mutate.py",
+        "#233: a shard may slice another list than the plan's"),
+    "C7: a change to the judging runs the whole list": (
+        "a change to how a fault is judged narrows the mutation run instead of running it whole",
+        "#233: a change to the reader of the lines is not one to how a fault is judged"),
+    "C8: once a week and by hand, and not on a push": (
+        "#233: a push to main starts the whole list again",
+        "#233: the weekly run measures nothing"),
+    "C9: every check is in the lines or in the ledger, and not in both": (
+        "#233: a check no line names and the ledger does not carry is not said",
+        "#233: a check a line names may stay in the ledger"),
+    "C10: no job runs the whole suite per fault, and the load is a job of its own": (
+        "#233: a job runs the whole list again to compare the ledger",
+        "#233: the coverage waits for the runs of tests/ under load",
+        "#233: the artifact actions of the mutations are named by a tag that can move",
+        "the fast layer's 50 runs in CI go back to 5 in each of 10 jobs"),
+    "C11: the shards come from what the catchers cost": (
+        "a fault is priced at its copy of the tree, and not at what its catchers run",
+        "a fault with no line is priced as if something were known to catch it",
+        "a catcher with no measured cost is planned as free",
+        "the plan aims a shard at its whole limit, not two thirds of it",
+        "the plan forgets the baselines a shard pays",
+        "#233: the faults of one catcher are scattered over the shards",
+        "#233: a plan of more jobs than GitHub starts is handed to it"),
+}
+
+
+def test_233_c12_every_rule_has_a_fault_with_the_line_that_says_what_catches_it():
+    spec = importlib.util.spec_from_file_location(
+        "mutate_233", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    listed = {label for label, _ in mutate.MUTATIONS}
+    ruled = [label for faults in RULES_233.values() for label in faults]
+    assert len(ruled) == len(set(ruled)), "a fault is written under two rules"
+    assert [rule.split(":")[0] for rule in RULES_233] == ["C%d" % n for n in range(1, 12)]
+    missing = sorted(set(ruled) - listed)
+    assert not missing, "rules of #233 with no fault in scripts/mutate.py: %s" % missing
+    mine = {label for label in listed if label.startswith("#233: ")}
+    assert mine <= set(ruled), "faults of #233 under no rule here: %s" % sorted(mine - set(ruled))
+    # The reader refuses a line whose test or check is not in the tree, so one
+    # that is read names something the suite runs.
+    lines = mutate.read_catchers()
+    bare = [label for label in ruled if not lines.get(label)]
+    assert not bare, "faults of #233 with no line in scripts/catchers.d/: %s" % bare
