@@ -1297,3 +1297,49 @@ def test_233_c12_every_rule_has_a_fault_with_the_line_that_says_what_catches_it(
     lines = mutate.read_catchers()
     bare = [label for label in ruled if not lines.get(label)]
     assert not bare, "faults of #233 with no line in scripts/catchers.d/: %s" % bare
+
+
+# ── #248 C5: what keeps git from cleaning up behind a test has a fault each ───
+#
+# The faults of scripts/mutate.py that start with `#248 `: each key in the two
+# places tests/conftest.py turns it off, what the machine passes to git, what
+# the check of tests/ refuses, how far it reads, and its exceptions.
+RULES_248 = {
+    "environment: maintenance.auto is as git has it":
+        "test_c2_another_global_configuration_turns_nothing_on",
+    "environment: gc.auto is as git has it":
+        "test_c1_the_environment_turns_each_key_off_where_there_is_no_repository",
+    "environment: what the machine already passes to git is lost":
+        "test_c1_what_the_machine_already_passes_to_git_is_kept_and_the_two_keys_win",
+    "template: a new repository does not say maintenance.auto":
+        "test_c3_a_script_that_drops_every_variable_of_git_finds_both_keys_off",
+    "template: a new repository does not say gc.auto":
+        "test_c1_every_new_repository_says_each_key_itself",
+    "refused: a test may turn a key on":
+        "test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do",
+    "refused: a test may touch the variables":
+        "test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do",
+    "refused: a process may be given an environment of its own":
+        "test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do",
+    "refused: a test may empty os.environ":
+        "test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do",
+    "read: a program held as text is not":
+        "test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do",
+    "read: who calls a helper that hands its environment on is not":
+        "test_c4_a_helper_of_another_file_is_followed_to_who_calls_it",
+    "exceptions: one covers its whole file":
+        "test_c4_an_exception_covers_its_file_and_what_it_names_and_no_other",
+    "exceptions: one nothing needs any more passes":
+        "test_c4_an_exception_nothing_needs_any_more_is_refused_naming_it",
+}
+
+
+def test_248_c5_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    mine = {name[len("#248 "):] for name in listed if name.startswith("#248 ")}
+    assert mine == set(RULES_248), "only in one of the two lists: %s" % (mine ^ set(RULES_248))
+    source = _source("test_git_maintenance.py") + _source("test_git_maintenance_rule.py")
+    for name, test in RULES_248.items():
+        assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)

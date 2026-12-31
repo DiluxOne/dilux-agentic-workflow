@@ -1,0 +1,14 @@
+# What catches each fault #248 adds.
+#248 environment: maintenance.auto is as git has it	test	tests/test_git_maintenance.py::test_c2_another_global_configuration_turns_nothing_on
+#248 environment: gc.auto is as git has it	test	tests/test_git_maintenance.py::test_c1_the_environment_turns_each_key_off_where_there_is_no_repository
+#248 environment: what the machine already passes to git is lost	test	tests/test_git_maintenance.py::test_c1_what_the_machine_already_passes_to_git_is_kept_and_the_two_keys_win
+#248 template: a new repository does not say maintenance.auto	test	tests/test_git_maintenance.py::test_c3_a_script_that_drops_every_variable_of_git_finds_both_keys_off
+#248 template: a new repository does not say gc.auto	test	tests/test_git_maintenance.py::test_c1_every_new_repository_says_each_key_itself
+#248 refused: a test may turn a key on	test	tests/test_git_maintenance_rule.py::test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do
+#248 refused: a test may touch the variables	test	tests/test_git_maintenance_rule.py::test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do
+#248 refused: a process may be given an environment of its own	test	tests/test_git_maintenance_rule.py::test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do
+#248 refused: a test may empty os.environ	test	tests/test_git_maintenance_rule.py::test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do
+#248 read: a program held as text is not	test	tests/test_git_maintenance_rule.py::test_c4_each_way_is_refused_naming_the_file_the_line_and_what_to_do
+#248 read: who calls a helper that hands its environment on is not	test	tests/test_git_maintenance_rule.py::test_c4_a_helper_of_another_file_is_followed_to_who_calls_it
+#248 exceptions: one covers its whole file	test	tests/test_git_maintenance_rule.py::test_c4_an_exception_covers_its_file_and_what_it_names_and_no_other
+#248 exceptions: one nothing needs any more passes	test	tests/test_git_maintenance_rule.py::test_c4_an_exception_nothing_needs_any_more_is_refused_naming_it
