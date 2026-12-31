@@ -8383,6 +8383,15 @@ MUTATIONS = [
      edit("tests/fixtures/fake_tool.py",
           '            sys.exit("block %s was held for %s seconds and no test let it go" % (block, held))\n',
           "            break\n")),
+    # #243: `live.alive` looks twice, and a process may be reaped in between.
+    ("a process reaped between the two looks is alive",
+     edit("tests/live.py",
+          '        return not os.path.exists(STAT % "self")\n',
+          "        return True\n")),
+    ("with no /proc every process is gone",
+     edit("tests/live.py",
+          '        return not os.path.exists(STAT % "self")\n',
+          "        return False\n")),
 ]
 
 
