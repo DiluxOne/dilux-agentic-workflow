@@ -490,7 +490,9 @@ survived. Before its faults, a run asks the catchers it will use of a copy with 
 fault, and refuses to inject anything if one is red there. The whole suite pays the
 same baseline, but only where its answer is used. What is still running after
 `ANSWER_LIMIT_MINUTES` is stopped and has no answer: the run is red and names it, and
-the other faults of the shard keep theirs.
+the other faults of the shard keep theirs. A catcher that went red before the one that
+hangs is still a kill, and the run says which one hung. The whole suite's baseline has
+no such limit.
 
 A fault you add comes with its line, and `--check-anchors` is red without it. This
 finds it and writes it, whatever the number of the fault is:

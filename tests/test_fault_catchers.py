@@ -246,6 +246,30 @@ def test_c3_a_catcher_that_hangs_answers_nothing_and_the_run_goes_on(tmp_path):
     assert "beta: the flag c is broken" in r.stdout and "test_flags.py::test_b" in r.stdout, r.stdout
 
 
+def test_c3_a_catcher_that_hangs_does_not_undo_a_red_already_given(tmp_path):
+    """One red is a kill: a test that hangs after it says nothing against it, and
+    neither does a check found by the whole suite that hangs when it is asked alone."""
+    both = "multi(%s, %s)" % (kit.fault("a"), kit.fault("d"))
+    tree = kit.make(tmp_path, [("a and d break", both), ("c breaks", kit.fault("c"))],
+                    [kit.test_line("a and d break", "test_a"),
+                     kit.test_line("a and d break", "test_b")])
+    for rel, old, new in (
+            ("tests/test_flags.py", "def test_b():\n",
+             'def test_b():\n    if "d=0" in flags("test_b"):\n        __import__("time").sleep(60)\n'),
+            ("scripts/verify_install.sh", 'echo "beta $SEEN" >> "$KIT_LOG"',
+             'case "${DAW_STOP_ON_FIRST_FAILURE:-}$SEEN" in 1*) ;; *c=0*) sleep 60 ;; esac'),
+            ("scripts/mutate.py", "\nANSWER_LIMIT_MINUTES = 40\n", "\nANSWER_LIMIT_MINUTES = 0.2\n")):
+        text = kit.read(tree, rel)
+        assert text.count(old) == 1, (rel, old)
+        kit.write(tree, rel, text.replace(old, new))
+    r = kit.run(tree)
+    assert r.returncode == 0 and "2/2 faults caught" in r.stdout, r.stdout + r.stderr
+    # Said, and not as a line that stayed green: nobody knows what it would answer.
+    assert "pytest tests/test_flags.py::test_b did not answer in 0.2 minutes" in r.stdout, r.stdout
+    assert "stale:" not in r.stdout, r.stdout
+    assert "no single check of it goes red alone" in r.stdout and "The line to write" not in r.stdout
+
+
 def test_c3_no_test_goes_red_for_the_anchor_the_fault_itself_replaced(tmp_path):
     """Four tests asked `--check-anchors` of the tree they ran in. In a mutated copy
     it is red whatever the fault is, so `tests/` caught them all and none survived."""

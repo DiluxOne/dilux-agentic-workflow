@@ -1148,7 +1148,8 @@ RULES_233 = {
         "#233: a line that does not work alone is proposed all the same",
         "#233: a test is red in every mutated copy, for the anchor the fault itself replaced",
         "#233: a fault that survived leaves the run green",
-        "#233: a catcher that hangs is waited for until the job is cancelled"),
+        "#233: a catcher that hangs is waited for until the job is cancelled",
+        "#233: a catcher that hangs undoes the red another one had already given"),
     "C4: a catcher already red stops its shard": (
         "#233: a catcher that is red with no fault injected is believed",
         "#233: a test that is skipped passes for a catcher that is green"),

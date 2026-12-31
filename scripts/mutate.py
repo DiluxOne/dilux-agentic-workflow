@@ -8025,8 +8025,8 @@ MUTATIONS = [
     # scripts/catchers.d/233.txt.
     ("#233: every fault pays for the whole suite again, whatever its lines say",
      edit("scripts/mutate.py",
-          '        red, green = ask(repo, asked)\n',
-          '        red, green = [], []\n', last=True)),
+          '        red, green, hung = ask(repo, asked)\n',
+          '        red, green, hung = [], [], None\n', last=True)),
     ("#233: a check counts as red because another check of its unit is",
      edit("scripts/mutate.py",
           '            hit = any(lines.says(c.what, r, c.unit, _suite_text()) for r in printed[c.unit])',
@@ -8146,6 +8146,10 @@ MUTATIONS = [
      edit("scripts/mutate.py",
           'p.communicate(timeout=ANSWER_LIMIT_MINUTES * 60)',
           'p.communicate()', last=True)),
+    ("#233: a catcher that hangs undoes the red another one had already given",
+     edit("scripts/mutate.py",
+          '        except NoAnswer as exc:\n            return red, green, exc\n',
+          '        except NoAnswer:\n            raise\n', last=True)),
     ("#233: the artifact actions of the mutations are named by a tag that can move",
      edit(".github/workflows/mutations.yml",
           'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2',
@@ -8558,24 +8562,31 @@ def _suite_text():
 
 
 def ask(repo, asked):
-    """(the catchers of ASKED that go red in REPO, the ones that stay green).
+    """(the catchers of ASKED that go red in REPO, the ones that stay green, and the
+    `NoAnswer` of the one that hung, or None).
 
     Only they run: a test alone, or the unit of a check alone (#233). A test is
     red when pytest exits with anything but 0, or 5, which is "no test ran". A
     check is red when its own `✗` is printed and never because its unit exited
     non-zero: another check of the unit going red is not the one the line names,
     so the unit does not stop at its first `✗` either.
+
+    The first that hangs is the last one asked: each could take the whole limit, and
+    several would take the shard with them.
     """
     lines, red, green, printed = _sibling("catchers"), [], [], {}
     for c in asked:
-        if c.kind == "test":
-            hit = _pytest(repo, ["--", c.what]).returncode not in (0, 5)
-        else:
-            if c.unit not in printed:
-                printed[c.unit] = lines.reds(_suite(repo, "--unit", c.unit).stdout)
-            hit = any(lines.says(c.what, r, c.unit, _suite_text()) for r in printed[c.unit])
+        try:
+            if c.kind == "test":
+                hit = _pytest(repo, ["--", c.what]).returncode not in (0, 5)
+            else:
+                if c.unit not in printed:
+                    printed[c.unit] = lines.reds(_suite(repo, "--unit", c.unit).stdout)
+                hit = any(lines.says(c.what, r, c.unit, _suite_text()) for r in printed[c.unit])
+        except NoAnswer as exc:
+            return red, green, exc
         (red if hit else green).append(c)
-    return red, green
+    return red, green, None
 
 
 def catchers_baseline(asked):
@@ -8690,14 +8701,16 @@ def _first_check(stdout):
 
 # What `judge` found. `caught` is None when `problem` says why there is no answer;
 # `stale`, the catchers that stayed green beside a red one; `whole`, whether the
-# whole suite was asked; `found`, the catcher to write when it caught the fault.
-Verdict = collections.namedtuple("Verdict", "caught problem stale whole found")
+# whole suite was asked; `found`, the catcher to write when it caught the fault;
+# `hung`, what a catcher that hung after a red one says of itself.
+Verdict = collections.namedtuple("Verdict", "caught problem stale whole found hung", defaults=(None,))
 
 
 def judge(mutate, asked, whole_suite_is_green):
     """Is the fault MUTATE caught? Its catchers ASKED are run first, alone (#233).
 
-    One red is a kill. With none red, or none to ask, the whole suite answers,
+    One red is a kill, whatever hangs after it. With none red, one that hangs leaves
+    the fault with no answer; and when all are green, or there is none, the whole suite answers,
     and only once `whole_suite_is_green()` says it passes with no fault: a suite
     that is already red would count as a kill nothing earned. The catcher it finds
     is run alone in the same copy before it is proposed, so a line that would not
@@ -8708,9 +8721,11 @@ def judge(mutate, asked, whole_suite_is_green):
         problem = mutate(repo)
         if problem:
             return Verdict(None, problem, [], False, None)
-        red, green = ask(repo, asked)
+        red, green, hung = ask(repo, asked)
         if red:
-            return Verdict(True, None, green, False, None)
+            return Verdict(True, None, green, False, None, hung)
+        if hung:
+            raise hung
         if not whole_suite_is_green():
             return Verdict(None, "the whole suite is red with no fault injected, so its answer "
                                  "about this one says nothing", green, True, None)
@@ -9900,6 +9915,8 @@ def main():
         for c in v.stale:
             print("         stale: this line of scripts/catchers.d/ stayed green: "
                   + _sibling("catchers").line_of(label, c))
+        if v.hung:
+            print("         %s; no catcher after it was asked" % v.hung)
         if v.caught and v.whole:
             if v.found is None:
                 print("         caught by the whole suite, and no single check of it goes red alone")

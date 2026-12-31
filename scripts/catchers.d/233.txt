@@ -617,3 +617,4 @@ the shard timeout goes back under what a shard actually takes	test	tests/test_sh
 a mutation shard's failure stops failing the workflow	test	tests/test_shard_plan.py::test_cover_accepts_the_real_workflow
 #233: a catcher that hangs is waited for until the job is cancelled	test	tests/test_fault_catchers.py::test_c3_a_catcher_that_hangs_answers_nothing_and_the_run_goes_on
 #233: the artifact actions of the mutations are named by a tag that can move	test	tests/test_mutations_workflow.py::test_c10_the_artifact_actions_are_pinned_to_the_commits_verify_uses
+#233: a catcher that hangs undoes the red another one had already given	test	tests/test_fault_catchers.py::test_c3_a_catcher_that_hangs_does_not_undo_a_red_already_given
