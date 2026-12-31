@@ -39,6 +39,7 @@ import daw_config  # noqa: E402
 import daw_coverage  # noqa: E402
 import daw_facts  # noqa: E402
 import daw_lease  # noqa: E402
+import daw_levels  # noqa: E402
 import daw_park  # noqa: E402
 import daw_run  # noqa: E402
 import daw_specs  # noqa: E402
@@ -569,6 +570,26 @@ def floor(world):
     return next((said for level, said in found if level == "fail"), None)
 
 
+def lost_tests(world):
+    """VERIFY's reading of the tests a change lost, with one test file changed."""
+    root = world / "repo"
+    (root / ".daw").mkdir(exist_ok=True)
+    (root / ".daw" / "config.yml").write_text(
+        'version: 2\ntests:\n  levels:\n    unit:\n      paths: ["tests/**"]\n')
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests" / "test_a.py").write_text("def test_a(): pass\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "a test, on the default branch")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / "tests" / "test_a.py").write_text("def test_a(): return\n")
+    with pytest.MonkeyPatch.context() as mp:
+        # The settings on this disk, not the ones the ticket recorded.
+        mp.setattr(daw_config, "_ticket_config", lambda _: None)
+        found = daw_levels.verify_findings(str(root), TICKET, "")
+    assert "F-VER-10" in [rule for rule, _, _ in found], found
+    return next((said for _, level, said in found if level == "fail"), None)
+
+
 def credentials(world):
     (world / "repo" / "left.txt").write_text("x\n")
     return refusal(lambda: daw_run.scrub_changes(str(world / "repo"), {}), daw_run.Refused)
@@ -932,6 +953,7 @@ STEPS = [
     ("the workspace itself", family, own_workspace, None),
     ("the coverage", in_define, coverage, None),
     ("the coverage's floor", in_define, floor, ()),
+    ("the tests a change lost", in_define, lost_tests, None),
     ("the credentials a run left", in_define, credentials, None),
     ("a run's start", in_define, start_a_run, ()),
     ("a park", in_define, park, ()),

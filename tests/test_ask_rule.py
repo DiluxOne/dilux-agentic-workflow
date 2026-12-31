@@ -71,6 +71,7 @@ ASKS = _kinds(
         "daw_lease.py": "has_origin _ls_remote _fetch push state_at fetch_heartbeat "
                         "ticket_branch remote_heads ticket_ref ticket_worktree _checkout "
                         "_catch_up _commit checkpoint release_committed",
+        "daw_levels.py": "_changed _tests",
         "daw_run.py": "scrub_changes",
         "daw_specs.py": "_blob_at _commit_at _listed_at _archived_here _approved _index_entries "
                         "_stage _index_as _not_ignored _in_index _not_by_hand _way_back "

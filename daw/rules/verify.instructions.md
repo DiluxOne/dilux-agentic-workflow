@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.4.0
+version: 2.5.0
 ---
 
 # Phase 4: VERIFY
@@ -14,7 +14,7 @@ Read the state's `tier` to determine your behavior.
 ## Step 1: Module Verification
 
 1. Run `daw-verify-module`, applying **every rule in section 5 of
-   `.daw/rules/validation-rules.instructions.md`** (F-VER-01 to F-VER-08, W-VER-01 to W-VER-03).
+   `.daw/rules/validation-rules.instructions.md`** (F-VER-01 to F-VER-10, W-VER-01 to W-VER-03).
    This skill verifies:
    - Every AC in the PRD has a passing test (F-VER-01 — FAIL if missing). On FIX with no PRD for
      the ticket, the fix-plan's steps and tests are the contract, and F-VER-01 says so; a PRD that
@@ -29,6 +29,11 @@ Read the state's `tier` to determine your behavior.
      the total is not lower than the merge base's, and the report is still true of the files it
      measured — otherwise FAIL, "not measured" when it cannot be read. Without it, a WARNING that
      coverage is the model's report, not measured.
+   - With `tests.levels` set, no test that was there at the merge base is removed or newly skipped
+     (F-VER-10 — FAIL naming each), unless a criterion of the ticket names the test and asks for
+     it. Put the test back, or go back to DEFINE for that criterion: never write it yourself to pass.
+     Without `tests.levels`, a WARNING that the levels were not checked (F-VER-09); with it, one
+     that a run of each level is not proven yet.
    - Every endpoint/function taking input has at least one sad-path test (F-VER-04 — FAIL if only
      happy path).
    - Lint/type checker passes with no errors (F-VER-05 — FAIL on errors).
@@ -70,7 +75,8 @@ above the floor, lint and the sad paths answered. The tests passing is attested 
 which reads the green receipts `daw test green <block>` wrote by running `tests.local.command`, and
 refuses one a production file changed after, and the coverage only by F-VER-08 when
 `tests.coverage` is set, which reads the report the same run wrote; without it the coverage
-numbers, and always the counts, stay your report of what you ran (`docs/RATIONALE.md` decisions 2 and 16). Say that to the user rather than letting the receipt imply more.
+numbers, and always the counts, stay your report of what you ran (`docs/RATIONALE.md` decisions 2 and 16).
+F-VER-10 reads no run and no report: it compares the test files with the merge base. Say that to the user rather than letting the receipt imply more.
 
 A gate whose only trace is `true` in the state cannot be read six months later. This is the
 phase whose verdict is worth the most in writing, because it is the one that says whether what

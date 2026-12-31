@@ -591,9 +591,20 @@ there, and one that changes after the green run does not make its receipt stale.
 to say, and writes the rest when you confirm (`daw_init.py --levels yes`, with `--tests yes` in the
 same run to write both).
 
-**What DAW does not do yet.** A level is declared and imposed, and not judged: nothing refuses a
-spec with no test of a level that is asked for, whatever `blocks` says, and no level's `command` is
-run. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
+**No test is lost without a criterion that asks for it.** With `tests.levels` set, VERIFY
+(F-VER-10) compares the test files with the merge base with the default branch and refuses, by
+name, a test that is removed or newly skipped. A test that moves to another test file is not lost;
+a renamed one is removed. An acceptance criterion excuses it when it names the test and says so
+("`test_old_login` is removed"); on a FIX with no PRD, a step of the fix-plan does. It reads Python,
+JavaScript, TypeScript, Go, Java, Kotlin, C#, Rust, Ruby and PHP, runs nothing, and names a changed
+test file in any other language as not checked. The comparison needs the merge base: a shallow
+clone, or one with no `origin/HEAD`, `main` or `master`, is refused with what to run. Without
+`tests.levels`, nothing is refused, and the verdict says that the levels were not checked
+(F-VER-09).
+
+**What DAW does not do yet.** Nothing refuses a spec with no test of a level that is asked for,
+whatever `blocks` says, and no level's `command` is run: with levels set, the verdict says that a run
+of each one is not proven yet. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
 needs another runner.
 
 ## A required pull request check: `daw verify`

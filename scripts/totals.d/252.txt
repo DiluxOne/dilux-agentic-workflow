@@ -1,0 +1,4 @@
+# #252: VERIFY refuses a test the change lost, and says when the levels were not checked. One fault for each rule of F-VER-09 and F-VER-10: what the verdict says with and without `tests.levels`, what counts as lost, what excuses it, what is not known, and how a file's tests are read (tests/test_levels.py).
+mutations +15
+# The suite checks that every script compiles, one check each: daw/scripts/daw_test_names.py is one more.
+checks source-integrity +1

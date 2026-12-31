@@ -127,7 +127,8 @@ hash is of the bytes, not of the filename.
 does not scan your code, and runs your tests only through the command `tests.local` declares
 (`daw test red|green <block>`, read by the pre hook and VERIFY's F-VER-07), and measures coverage
 only from the report that command writes, when `tests.coverage` names it (VERIFY's F-VER-08: the
-change's lines against a floor, the total against the merge base). The `tests` receipt says the account of the run
+change's lines against a floor, the total against the merge base). With `tests.levels`
+set, VERIFY's F-VER-10 reads the test files against the merge base, running nothing, and refuses a test removed or newly skipped that no criterion asks for. The `tests` receipt says the account of the run
 is complete — runner, exact command, counts that add up, failures named, three coverage numbers
 against a floor quoted from your project, skips explained. The `sast` receipt says the report judged
 every catalogued category and did not declare PASSED above a Critical. **A complete report can still
