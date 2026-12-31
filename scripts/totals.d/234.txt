@@ -1,0 +1,3 @@
+# #234: the tests that look at a running program wait for it and read it in one way, tests/live.py, and nothing else of tests/ sleeps, starts a thread or leaves a program running.
+# One fault for each rule of tests/live.py, of the check of tests/ and of the fake tool's held step (tests/test_live.py, tests/test_live_rule.py; listed in tests/test_mutation_coverage.py, RULES_234).
+mutations +16

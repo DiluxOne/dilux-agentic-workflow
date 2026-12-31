@@ -11,16 +11,15 @@ writes, so nothing here depends on how long anything takes.
 import json
 import os
 import re
-import subprocess
 import sys
-import time
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live  # noqa: E402
 from test_daw_run import (BRANCH, DAW, STATE, TICKET, TOKEN, daw, env, fake_tool,  # noqa: E402,F401
                           files_holding, git, journal, move_to, open_ticket, origin_state,
-                          runs, state, whole_records)
+                          runs, state)
 
 SPEC = "docs/daw/specs/spec-%s.md" % TICKET
 ORG = "version: 2\nparallel:\n  blocks: %d\n"
@@ -84,8 +83,7 @@ class Project:
         (self.folder / "plan.json").write_text(json.dumps(plan))
 
     def go(self, *numbers):
-        for n in numbers:
-            (self.folder / ("go-%d" % n)).write_text("")
+        live.let_go(self.folder, *numbers)
 
     def environ(self, **fake):
         out = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
@@ -96,36 +94,20 @@ class Project:
         return out
 
     def start(self, *args, **fake):
-        """`daw run` until VERIFY, or the command `args` names, started."""
+        """`daw run` until VERIFY, or the command `args` names, running."""
         args = args or ("run", TICKET, "--until", "VERIFY")
-        return subprocess.Popen([sys.executable, DAW, *args, "--repo", str(self.repo)],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                cwd=str(self.repo), env=self.environ(**fake))
+        return live.start([sys.executable, DAW, *args, "--repo", str(self.repo)],
+                          cwd=str(self.repo), env=self.environ(**fake))
 
     def run(self, *args, **fake):
-        proc = self.start(*args, **fake)
-        out, err = proc.communicate(timeout=180)
-        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+        with self.start(*args, **fake) as proc:
+            return proc.finish()
 
     def starts(self, role="implementer"):
-        return [s for s in whole_records(self.folder / "starts.jsonl") if s["role"] == role]
+        return [s for s in live.records(self.folder / "starts.jsonl") if s["role"] == role]
 
     def blocks_started(self):
         return [int(s["block"]) for s in self.starts()]
-
-    def wait(self, proc, met, what):
-        """Until `met()`: the run is what brings it about, so one that ended
-        first, or a minute, is a failure."""
-        for _ in range(1200):
-            if met():
-                return
-            if proc.poll() is not None:
-                break
-            time.sleep(0.05)
-        if not met():
-            proc.kill()
-            out, err = proc.communicate()
-            raise AssertionError("%s never happened\n%s\n%s" % (what, out, err))
 
     def records(self, kind):
         return [r for r in journal(self.repo) if r.get("record") == kind]
@@ -157,7 +139,7 @@ def files_of(files):
 
 
 def held(**files):
-    return {"attempts": [{"write": files_of(files), "hold": True}]}
+    return {"attempts": [live.held({"write": files_of(files)})]}
 
 
 # ── C3: two at once, and the third when one of them is integrated ────────────
@@ -165,21 +147,21 @@ def held(**files):
 def test_c3_two_blocks_run_at_once_and_the_third_starts_when_one_is_integrated(tmp_path, env):
     p = Project(tmp_path, spec(**THREE), {"1": held(a="A = 1\n"), "2": held(b="B = 1\n"),
                                           "3": writes(c="C = 1\n")})
-    proc = p.start()
-    p.wait(proc, lambda: len(p.starts()) == 2, "two blocks at work")
-    assert sorted(p.blocks_started()) == [1, 2]
-    assert p.integrated() == [], "a block was integrated while its implementer worked"
-    p.go(1)
-    p.wait(proc, lambda: len(p.starts()) == 3, "the third block's start")
-    third = p.starts()[2]
-    assert third["block"] == "3"
-    # Block 2 is still at work, and the third starts from the commit that
-    # holds the block integrated: its place was free, and only then.
-    assert git(p.repo, "show", "%s:src/a.py" % third["head"]) == "A = 1"
-    p.go(2)
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
-    assert sorted(p.integrated()) == [1, 2, 3] and p.integrated()[0] == 1, out + err
+    with p.start() as proc:
+        proc.wait(lambda: len(p.starts()) == 2, "two blocks at work")
+        assert sorted(p.blocks_started()) == [1, 2]
+        assert p.integrated() == [], "a block was integrated while its implementer worked"
+        p.go(1)
+        proc.wait(lambda: len(p.starts()) == 3, "the third block's start")
+        third = p.starts()[2]
+        assert third["block"] == "3"
+        # Block 2 is still at work, and the third starts from the commit that
+        # holds the block integrated: its place was free, and only then.
+        assert git(p.repo, "show", "%s:src/a.py" % third["head"]) == "A = 1"
+        p.go(2)
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.integrated()) == [1, 2, 3] and p.integrated()[0] == 1, r.stdout + r.stderr
     first = {s["block"]: s["head"] for s in p.starts()}
     assert first["1"] == first["2"] != first["3"]
     # One commit per block on origin, each its block's and nobody else's.
@@ -297,11 +279,11 @@ def test_the_review_limit_parks_and_the_blocks_at_work_finish_and_are_recorded(t
     p = Project(tmp_path, spec(**THREE), {
         "1": dict(writes(a="A = 1\n"), verifier=["verifier: FAIL — no"] * 2 + ["verifier: PASS"]),
         "2": held(b="B = 1\n"), "3": writes(c="C = 1\n")}, config="limits:\n  review-rounds: 2\n")
-    proc = p.start()
-    p.wait(proc, lambda: state(p.repo).get("parked"), "the park")
-    p.go(2)
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
+    with p.start() as proc:
+        proc.wait(lambda: state(p.repo).get("parked"), "the park")
+        p.go(2)
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
     parked = origin_state(p.origin)["parked"]
     assert parked["reason"] == "review-limit" and "block 1 failed" in parked["detail"], parked
     assert len(p.rounds(1)) == 2 and p.rounds(2) == []
@@ -360,11 +342,11 @@ def test_a_stop_file_stops_every_block_and_the_next_run_goes_on(tmp_path, env):
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none"), b2=(["src/b.py"], "none"),
                                b3=(["src/c.py"], "none")),
                 {"1": writes(a="A = 1\n"), "2": held(b="B = 1\n"), "3": held(c="C = 1\n")})
-    proc = p.start()
-    p.wait(proc, lambda: p.integrated() == [1] and 3 in p.blocks_started(), "block 1 integrated")
-    (p.repo / ".daw-stop").write_text("")
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
+    with p.start() as proc:
+        proc.wait(lambda: p.integrated() == [1] and 3 in p.blocks_started(), "block 1 integrated")
+        (p.repo / ".daw-stop").write_text("")
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
     assert origin_state(p.origin)["parked"]["reason"] == "stopped"
     assert origin_state(p.origin).get("owner") is None
     stopped = [a for a in runs(p.repo) if a["outcome"] == "stopped"]
@@ -646,14 +628,14 @@ def test_a_block_that_goes_back_does_not_start_over_an_uncommitted_closeout(tmp_
 
 def test_work_left_in_the_checkout_meanwhile_parks_once_the_others_finish(tmp_path, env):
     p = Project(tmp_path, spec(**THREE), {"1": held(a="A = 1\n"), "2": held(b="B = 1\n")})
-    proc = p.start()
-    p.wait(proc, lambda: len(p.starts()) == 2, "two blocks at work")
-    (p.repo / "notes.txt").write_text("a person's\n")
-    p.go(1)
-    p.wait(proc, lambda: state(p.repo).get("parked"), "the park")
-    p.go(2)
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
+    with p.start() as proc:
+        proc.wait(lambda: len(p.starts()) == 2, "two blocks at work")
+        (p.repo / "notes.txt").write_text("a person's\n")
+        p.go(1)
+        proc.wait(lambda: state(p.repo).get("parked"), "the park")
+        p.go(2)
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
     parked = origin_state(p.origin)["parked"]
     assert parked["reason"] == "error" and "`notes.txt`" in parked["detail"], parked
     # Nothing was integrated over it, it is as it was, and block 2 is on record.
@@ -696,15 +678,15 @@ def test_the_blocks_do_not_start_where_nothing_would_judge_them(tmp_path, env):
 
 def test_a_session_whose_command_is_ended_stops_its_blocks(tmp_path, env):
     import signal
-    from test_daw_run import alive
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": held(a="A = 1\n")})
-    proc = p.start("blocks", TICKET, "--session", "s-1")
-    p.wait(proc, lambda: p.starts(), "the block's start")
-    proc.send_signal(signal.SIGTERM)
-    out, err = proc.communicate(timeout=60)
-    assert proc.returncode == 1, out + err
-    pids = [int(l.split()[1]) for l in (tmp_path / "log" / "pids").read_text().splitlines()]
-    assert pids and not any(alive(pid) for pid in pids), "the block's run is still there"
+    with p.start("blocks", TICKET, "--session", "s-1") as proc:
+        proc.wait(lambda: p.starts(), "the block's start")
+        proc.signal(signal.SIGTERM)
+        r = proc.finish()
+        assert r.returncode == 1, r.stdout + r.stderr
+        # Asked before the `with` ends what the command may have left.
+        pids = [int(l.split()[1]) for l in (tmp_path / "log" / "pids").read_text().splitlines()]
+        assert pids and not any(live.alive(pid) for pid in pids), "the block's run is still there"
     assert state(p.repo).get("parked") is None, "a command's time limit parked the ticket"
     p.go(1)
     r = p.run("blocks", TICKET, "--session", "s-1")
@@ -740,22 +722,22 @@ CLASH = dict(b1=(["src/pkg"], "none"), b2=(["src/pkg/mod.py", "src/b.py"], "none
 
 
 def clash(second, **more):
-    return {"1": {"attempts": [{"write": {"src/pkg": "a file\n"}, "hold": True}]},
+    return {"1": {"attempts": [live.held({"write": {"src/pkg": "a file\n"}})]},
             "2": dict({"attempts": [
-                {"write": {"src/pkg/mod.py": "M = 'the first try'\n", "src/b.py": "B = 1\n"},
-                 "hold": True}, second]}, **more)}
+                live.held({"write": {"src/pkg/mod.py": "M = 'the first try'\n",
+                                     "src/b.py": "B = 1\n"}}), second]}, **more)}
 
 
 def test_c5_a_conflict_fails_the_second_block_which_starts_again_from_the_new_commit(tmp_path,
                                                                                     env):
     p = Project(tmp_path, spec(**CLASH), clash({"write": {"src/b.py": "B = 2\n"}}))
-    proc = p.start()
-    p.wait(proc, lambda: len(p.starts()) == 2, "both blocks at work")
-    p.go(1)
-    p.wait(proc, lambda: p.integrated() == [1], "block 1 integrated")
-    p.go(2)
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
+    with p.start() as proc:
+        proc.wait(lambda: len(p.starts()) == 2, "both blocks at work")
+        p.go(1)
+        proc.wait(lambda: p.integrated() == [1], "block 1 integrated")
+        p.go(2)
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
     # One failed round of block 2, that says what conflicted, and none of block 1.
     assert len(p.rounds(2)) == 1 and p.rounds(1) == [], p.records("attempt")
     assert "conflict" in p.rounds(2)[0]["detail"] and "src/pkg" in p.rounds(2)[0]["detail"]
@@ -781,11 +763,11 @@ def test_c5_conflicts_count_towards_the_review_limit(tmp_path, env):
     p = Project(tmp_path, spec(**CLASH), clash({"write": {}}), config="limits:\n"
                 "  review-rounds: 1\n")
     p.go(1)
-    proc = p.start()
-    p.wait(proc, lambda: p.integrated() == [1], "block 1 integrated")
-    p.go(2)
-    out, err = proc.communicate(timeout=180)
-    assert proc.returncode == 0, out + err
+    with p.start() as proc:
+        proc.wait(lambda: p.integrated() == [1], "block 1 integrated")
+        p.go(2)
+        r = proc.finish()
+    assert r.returncode == 0, r.stdout + r.stderr
     parked = origin_state(p.origin)["parked"]
     assert parked["reason"] == "review-limit" and "conflict" in parked["detail"], parked
     # Nothing of block 2 is on the branch or left in the checkout.
@@ -800,11 +782,11 @@ def test_c5_conflicts_count_towards_the_review_limit(tmp_path, env):
 
 def test_c5_work_left_by_a_run_that_was_stopped_is_handed_on_as_a_patch(tmp_path, env):
     p = Project(tmp_path, spec(b1=(["src/a.py"], "none")), {"1": held(a="A = 'half done'\n")})
-    proc = p.start()
-    tree = str(p.repo) + "--wt-feat-007-block-1"
-    p.wait(proc, lambda: os.path.exists(os.path.join(tree, "src", "a.py")), "the file")
-    (p.repo / ".daw-stop").write_text("")
-    proc.communicate(timeout=180)
+    with p.start() as proc:
+        tree = str(p.repo) + "--wt-feat-007-block-1"
+        proc.wait(lambda: os.path.exists(os.path.join(tree, "src", "a.py")), "the file")
+        (p.repo / ".daw-stop").write_text("")
+        proc.finish()
     (p.repo / ".daw-stop").unlink()
     p.plan({"1": writes(a="A = 1\n")})
     assert daw(p.repo, "unpark", TICKET, "--answer", "go on").returncode == 0

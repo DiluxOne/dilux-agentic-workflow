@@ -23,6 +23,7 @@ SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 DAW = os.path.join(SCRIPTS, "daw.py")
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import live  # noqa: E402
 
 
 def _load(name):
@@ -932,19 +933,44 @@ def test_what_it_prints_shows_no_credential_and_drives_no_terminal(repo, monkeyp
         assert "s3cr3t-value" not in text and "\x1b" not in text and "\x07" not in text, text
 
 
-def test_the_command_waits_for_a_transition_to_end(repo):
+# `daw specs apply` as a person runs it, and a note of each step of its lock: which
+# file it asks for and, once it has it, whether the test had let it go by then.
+NOTES_ITS_LOCK = """import fcntl, os, runpy, sys
+daw, notes, released = sys.argv[1:]
+real = fcntl.flock
+
+def note(text):
+    with open(notes, "a") as fh:
+        fh.write(text + "\\n")
+
+def flock(fd, how):
+    note("asks for %d" % os.fstat(fd).st_ino)
+    real(fd, how)
+    note("has it, released" if os.path.exists(released) else "has it, held")
+
+fcntl.flock = flock
+sys.argv = [daw, "specs", "apply"]
+runpy.run_path(daw, run_name="__main__")
+"""
+
+
+def test_the_command_waits_for_a_transition_to_end(repo, tmp_path):
     fcntl = pytest.importorskip("fcntl")
     both_closed(repo, FIRST_LIST, SECOND_PRINT)
     merge_main(repo)
     (repo / ".daw-sessions").mkdir(exist_ok=True)
+    notes, released = tmp_path / "notes", tmp_path / "released"
     with open(repo / ".daw-sessions" / "state.lock", "a+") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        running = subprocess.Popen([sys.executable, DAW, "specs", "apply"], cwd=str(repo),
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        with pytest.raises(subprocess.TimeoutExpired):
-            running.wait(timeout=2)
-    out, err = running.communicate(timeout=60)
-    assert running.returncode == 0, err
+        with live.start([sys.executable, "-c", NOTES_ITS_LOCK, DAW, str(notes), str(released)],
+                        cwd=str(repo)) as proc:
+            proc.wait(notes.exists, "the command asking for the lock")
+            released.write_text("")
+            fcntl.flock(held, fcntl.LOCK_UN)
+            done = proc.finish()
+    lock = os.stat(repo / ".daw-sessions" / "state.lock").st_ino
+    assert notes.read_text().splitlines() == ["asks for %d" % lock, "has it, released"], done
+    assert done.returncode == 0, done.stderr
 
 
 # ── Going back from CLOSEOUT after the base moved ────────────────────────────

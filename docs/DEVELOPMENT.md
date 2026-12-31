@@ -677,6 +677,42 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   waits today and the suite has room to grow; past 40 the extra shards queue within the run, none
   is dropped. `tests/test_suite_split.py` holds the number, and `mutate.py` has a fault for it.
 
+### Writing a test of a running program
+
+A test that fails at random turns a good pull request red, and a shard of `mutations` whose baseline
+is red injects nothing. The tests that failed so waited a fixed time, or assumed which of two things
+ends first (#234). A test that looks at a program while it runs uses `tests/live.py`, and nothing else
+of `tests/` may call or name `time.sleep`, `threading` or `subprocess.Popen`:
+
+```python
+with live.start([sys.executable, DAW, "run", TICKET], cwd=repo, env=env) as proc:
+    proc.wait(lambda: len(starts(repo)) == 2, "two blocks at work")
+    live.let_go(folder, 1)              # block 1 ends first, because the test says so
+    proc.wait(lambda: integrated(repo) == [1], "block 1 integrated")
+    live.let_go(folder, 2)
+    done = proc.finish()
+assert done.returncode == 0, done.stdout + done.stderr
+```
+
+- **Never wait a fixed time.** `proc.wait(met, what)` ends as soon as `met()` holds. It fails at once
+  when the program ended first, and at `LIMIT` (180 seconds, one number for every wait) otherwise; the
+  failure says `what`, the exit code and the output. `live.until(met, what)` is the same wait for a
+  process the test did not start, a detached heartbeat say. To show that something waits, look at what
+  it had to wait for: a note it leaves when it asks for a lock and another when it has it, never two
+  seconds in which nothing happened.
+- **Force the order, never assume it.** `live.held(step)` in the fake tool's plan keeps a block at work
+  once it has written its files, and `live.let_go(folder, <N>)` lets it end. Where the order does not
+  matter, the assertion takes either one.
+- **Leave nothing running.** Leaving the `with` ends the program and every process it started, also
+  when the test fails. A check that the program itself ended them goes inside the `with`. A stand-in
+  that only the code under test should end sleeps `live.FOREVER`, longer than any wait.
+- **Read what is still being written with `live.records(path)`.** A last line with no line break is left
+  for the next read; any other line that is not JSON fails the test, naming the file and the line.
+
+`tests/test_live_rule.py` reads the syntax tree of every file of `tests/` and names the file, the line
+and what to use. A program that stands in for a tool may sleep: it goes in that file's `EXCEPTIONS`
+with its reason, and comes out when it no longer needs to, or the same check is red.
+
 ### Declaring a check or a mutation
 
 The suite's totals (the checks each unit owes, and the length of the mutation list) are declared,

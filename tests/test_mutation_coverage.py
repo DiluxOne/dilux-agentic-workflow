@@ -885,7 +885,7 @@ def test_118_c6_every_criterion_runs_on_temporary_repositories_with_a_fake_tool(
     # puts the fake one first on PATH.
     src = text["test_parallel_blocks.py"]
     assert 'out["PATH"] = str(fake_tool(self.top)) + os.pathsep' in src
-    assert src.count("subprocess.Popen(") == 1 and "env=self.environ(**fake)" in src
+    assert src.count("live.start(") == 1 and "env=self.environ(**fake)" in src
     assert "subprocess.run(" not in src
 
 
@@ -1070,3 +1070,55 @@ def test_154_c7_every_criterion_runs_on_local_repositories_with_a_fake_forge():
     assert "http" not in text["blockers_kit.py"], "an origin of a test is not on this disk"
     moves = text["test_ticket_blockers_moves.py"]
     assert "PATH=str(stub.parent) + os.pathsep" in moves and "fake_tool.py" in moves
+
+
+# #234: the tests that look at a running program wait and read in one way. Each
+# rule, with its fault in scripts/mutate.py and the test that fails when the
+# fault is in: how a file still being written is read, how a wait ends and what
+# its failure says, that nothing is left running, what the check of tests/
+# refuses, its exceptions, and the fake tool's held step.
+RULES_234 = {
+    "read: a last line that is half written is read":
+        "test_c1_a_half_written_last_line_is_left_for_the_next_read",
+    "read: a broken line in the middle is skipped":
+        "test_c2_a_broken_line_that_ends_is_an_error_naming_the_file_and_the_line",
+    "wait: a program that ended is waited for":
+        "test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output",
+    "wait: a wait for what the test did not start ends in silence at the limit":
+        "test_c4_a_wait_for_what_the_test_did_not_start_has_the_same_limit",
+    "failure: it loses the program's exit code":
+        "test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output",
+    "failure: it loses the program's output":
+        "test_c3_a_program_that_ended_first_ends_the_wait_with_its_code_and_output",
+    "failure: it does not say what was waited for":
+        "test_c4_at_the_limit_the_program_is_ended_and_no_process_of_it_is_left",
+    "end: a tool the program started outlives the limit":
+        "test_c4_at_the_limit_the_program_is_ended_and_no_process_of_it_is_left",
+    "end: a test that fails leaves its program running":
+        "test_c3_a_program_is_never_left_running_when_a_test_fails",
+    "refused: a test may sleep":
+        "test_c5_each_way_to_write_one_is_refused_naming_file_line_and_what_to_use",
+    "refused: a test may start a thread":
+        "test_c5_each_way_to_write_one_is_refused_naming_file_line_and_what_to_use",
+    "refused: a test may start a program and leave it":
+        "test_c5_each_way_to_write_one_is_refused_naming_file_line_and_what_to_use",
+    "refused: a call inside a program held as text is not seen":
+        "test_c5_each_way_to_write_one_is_refused_naming_file_line_and_what_to_use",
+    "exceptions: one call's exception covers its whole file":
+        "test_c5_an_exception_covers_its_file_and_its_call_and_no_other",
+    "exceptions: one nothing needs any more passes":
+        "test_c6_an_exception_nothing_needs_any_more_is_refused_naming_it",
+    "order: a held step of the fake tool goes on by itself":
+        "test_c7_a_held_step_nobody_lets_go_fails_and_never_goes_on_by_itself",
+}
+
+
+def test_234_c8_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "mutate.py"), "--list"],
+                         capture_output=True, text=True, check=True).stdout
+    listed = {re.sub(r"^\s*\d+\.\s*", "", line).strip() for line in out.splitlines()}
+    mine = {name[len("#234 "):] for name in listed if name.startswith("#234 ")}
+    assert mine == set(RULES_234), "only in one of the two lists: %s" % (mine ^ set(RULES_234))
+    source = _source("test_live.py") + _source("test_live_rule.py")
+    for name, test in RULES_234.items():
+        assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
