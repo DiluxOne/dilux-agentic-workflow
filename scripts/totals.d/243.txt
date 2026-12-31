@@ -1,0 +1,3 @@
+# #243: tests/live.py says a process reaped between its two looks is gone, where there is a /proc.
+# One fault for each side of it: with /proc, and without (tests/test_live.py).
+mutations +2

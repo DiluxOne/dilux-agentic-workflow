@@ -36,6 +36,8 @@ LIMIT = 180
 FOREVER = 3 * LIMIT
 # Between two looks.
 PAUSE = 0.05
+# Where a system with /proc says how a process is: of a pid, or of "self".
+STAT = "/proc/%s/stat"
 
 
 def alive(pid):
@@ -47,8 +49,12 @@ def alive(pid):
     except PermissionError:
         return True
     try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
+        with open(STAT % pid, encoding="utf-8") as fh:
             return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        # Reaped since the first look, before the open or before the read. With
+        # no /proc (macOS) nothing is ever there, and the first look is the answer.
+        return not os.path.exists(STAT % "self")
     except OSError:
         return True
 
