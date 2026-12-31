@@ -8258,6 +8258,10 @@ MUTATIONS = [
              "the ran-in-full unit's pin in totals.d/base.txt")),
     ("a unit's boundary is never reached, so a shard that owes it runs nothing of it",
      edit("scripts/verify_install.sh", "\nif unit claims; then", "\nif false; then")),
+    ("the preflight's loop is written another way, so a unit run without it asserts no tool",
+     edit("scripts/verify_install.sh",
+          "\nfor TOOL in git python3 rsync node claude; do\n",
+          "\nfor TOOL in git python3 rsync node claude\ndo\n")),
     ("--check-anchors accepts a fault that leaves the file it breaks unable to parse",
      edit("scripts/mutate.py",
           '    except SyntaxError as exc:\n'

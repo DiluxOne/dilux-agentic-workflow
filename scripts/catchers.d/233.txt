@@ -605,3 +605,6 @@ plugin capability goes back to a list of tool names typed into the installer	che
 the installer offers a draft pull request again, and opens one nobody can merge	check	whole-ticket	the installer says draft while opening a normal pull request
 every tool is judged as a write again, so the agent cannot read	check	writes-only	the source guard can be walked past by a tool it does not recognise
 Copilot's hook grows a matcher, so the gate stops being the only filter	check	writes-only	Copilot's hook config changed shape — recheck what reaches the gate
+a fix-plan that says its order is refused as one that does not	check	gate	a sound fix-plan is refused — the FIX tier cannot leave PLAN at all
+the QUICK-FIX budget counts the documents its own phases commit	check	legal-run	QUICK-FIX blocked by its own fix-brief (docs/daw/ must not count)
+the preflight's loop is written another way, so a unit run without it asserts no tool	check	split-prd	the preflight's tool list was not found, so this shard asserts no tool
