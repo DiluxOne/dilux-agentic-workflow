@@ -7,8 +7,6 @@ claimed), plus a SAST report validated against a fixed day. Every case copies
 that repository, changes one thing, and runs `daw verify` on a detached
 checkout, as CI does, naming the pull request's branch. No model, no real CI:
 a forge, when one is asked, is a fake `gh` on PATH (`tests/fakecli.py`).
-The copies take `.git` whole, so git's background maintenance stays off in
-every repository built here (#196): it could remove a file mid-copy.
 """
 import base64
 import datetime
@@ -60,11 +58,8 @@ def _sast_report():
 
 def _set_env(home, mp):
     cfg = home / ".gitconfig"
-    # No background maintenance (#196): `repo` and `member` copy `.git` whole,
-    # and a gc or maintenance a commit starts could remove a file mid-copy.
     cfg.write_text("[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n"
-                   "[init]\n\tdefaultBranch = main\n"
-                   "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
+                   "[init]\n\tdefaultBranch = main\n")
     mp.setenv("HOME", str(home))
     mp.setenv("GIT_CONFIG_GLOBAL", str(cfg))
     mp.delenv("CLAUDE_PROJECT_DIR", raising=False)
@@ -100,27 +95,6 @@ def repo(built, tmp_path, monkeypatch):
     r = work / "first"
     P.git(r, "checkout", "-q", "--detach")
     return r
-
-
-def _maintenance_config(repo):
-    """What `git config --get` answers for the two keys that keep git's
-    background maintenance from running while `shutil.copytree` copies `.git`
-    (#196): an empty answer when a key is not set."""
-    return {key: P.git(repo, "config", "--get", key, check=False)
-            for key in ("maintenance.auto", "gc.auto")}
-
-
-@pytest.mark.parametrize("key, value", [("maintenance.auto", "false"), ("gc.auto", "0")])
-def test_196_c3_set_env_turns_each_maintenance_key_off(key, value, tmp_path, monkeypatch):
-    """Each key alone: the configuration `_set_env` writes loses either and this fails."""
-    _set_env(tmp_path, monkeypatch)
-    assert P.git(tmp_path, "config", "--global", "--get", key, check=False) == value
-
-
-def test_196_c1_the_built_repository_runs_no_background_maintenance(built, monkeypatch):
-    _set_env(built / "home", monkeypatch)
-    assert _maintenance_config(built / "first") == {"maintenance.auto": "false",
-                                                   "gc.auto": "0"}
 
 
 def verify(repo, *extra, branch=BRANCH, today=EARNED):
@@ -367,13 +341,6 @@ def member(built_member, tmp_path, monkeypatch):
     r = work / "first"
     P.git(r, "checkout", "-q", "--detach")
     return r, FakeCLI(tmp_path, monkeypatch)
-
-
-def test_196_c2_the_built_member_repository_runs_no_background_maintenance(built_member,
-                                                                          monkeypatch):
-    _set_env(built_member / "home", monkeypatch)
-    assert _maintenance_config(built_member / "first") == {"maintenance.auto": "false",
-                                                          "gc.auto": "0"}
 
 
 def _recorded_workspace(repo):
