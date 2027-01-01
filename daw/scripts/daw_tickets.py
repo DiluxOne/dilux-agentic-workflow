@@ -272,6 +272,17 @@ def by_part(rec):
     return bool(rec) and any("part" in p for p in rec.get("parts") or [])
 
 
+def not_by_part(rec, reader):
+    """What `reader`, which reads a split by repository, says of a record by
+    part: one repository may have many of its rows, so an answer by repository
+    would be another part's. None for every other record."""
+    if not by_part(rec):
+        return None
+    return ("%s is split by part (%s), and %s reads a split by repository: it does not read this "
+            "record yet (docs/TICKET-RECORDS.md)"
+            % (rec["id"], ", ".join(key_of(p) for p in rec["parts"]), reader))
+
+
 def key_of(part):
     """What names a row in its table: its letter, or its repository."""
     return part["part"] if "part" in part else part["repo"]
@@ -1193,6 +1204,9 @@ def set_parked(root, ticket, repo, reason):
             if rec is None:
                 return "%s has no ticket record on `%s`, so no row shows it parked" % (
                     ticket, BRANCH)
+            unread = not_by_part(rec, "the Parked column")
+            if unread:
+                return unread
             row = next((p for p in rec["parts"] if p["repo"] == name), None)
             if row is None:
                 return "the record of %s has no row for %s, so no row shows it parked" % (

@@ -802,3 +802,208 @@ def test_c2_daw_part_names_the_letters_when_it_is_given_another_name(shop, name)
     r = daw(shop, "part", TICKET, name, "--status", "active")
     assert r.returncode == 2 and "`%s`" % name in r.stderr and "a, b, c" in r.stderr, r.stderr
     assert registry_tip(shop) == before
+
+
+# ── C7: what was written before is read as before ────────────────────────────
+
+BY_REPOSITORY = """# FEAT-009: split across repositories
+
+- Tier: FEATURE
+- Created by: t <t@t>
+- Created: 2026-01-01T00:00:00Z
+- Blocked by: FEAT-001
+
+| Repo | Depends on | Status |
+|------|------------|--------|
+| acme/shop | - | active |
+| acme/web | acme/shop | pending |
+"""
+ONE_PARKED = BY_REPOSITORY.replace("| Status |\n", "| Status | Parked |\n").replace(
+    "|--------|\n", "|--------|--------|\n").replace(
+    "| active |", "| active | parked: question |").replace("| pending |", "| pending |  |")
+
+
+def family_next(root, ticket=TICKET):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, "family_next.py"), "--ticket",
+                           ticket, "--root", str(root)], capture_output=True, text=True)
+
+
+def listed(root, ticket):
+    r = daw(root, "list", "--json")
+    assert r.returncode == 0, r.stderr
+    return [row for row in json.loads(r.stdout) if row["id"] == ticket]
+
+
+def family_checks(root, ticket):
+    """What `V6-family` of `daw verify` says of `ticket`, as (verdict, reason)."""
+    import daw_verify
+    run = daw_verify.Run(False)
+    daw_verify._check_family(run, str(root), ticket)
+    return [(c["verdict"], c["reason"]) for c in run.checks]
+
+
+@pytest.mark.parametrize("text", [BY_REPOSITORY, ONE_PARKED])
+def test_c7_a_record_of_107_is_the_same_text_after_a_read_and_a_write(text):
+    import daw_tickets as dt
+    rec = dt.parse(text, "r.md")
+    assert sorted(rec) == ["blocked-by", "created", "created-by", "id", "parts", "tier", "title"]
+    assert [sorted(set(p) - {"parked"}) for p in rec["parts"]] == [["depends", "repo", "status"]] * 2
+    assert dt.render(rec, "r.md") == text and dt.is_split(rec)
+    assert hasattr(dt, "by_part") and not dt.by_part(rec), "a record of #107 is not one by part"
+
+
+def test_c7_every_reader_of_a_record_of_107_answers_as_before(shop, tmp_path, monkeypatch):
+    raw(shop, TICKET, BY_REPOSITORY.replace("- Blocked by: FEAT-001\n", ""))
+    record(shop, "FEAT-002", by=[TICKET])
+    cli = FakeCLI(tmp_path, monkeypatch)
+    cli.add("gh", {"pr list --repo acme/shop": {"out": merged("feat/FEAT-009-x")},
+                   "pr list --repo acme/web": {"out": "[]"}})
+    r = daw(shop, "part", TICKET, HERE, "--status", "done")
+    assert r.returncode == 0, r.stderr
+    assert daw(shop, "part", TICKET, "acme/web", "--status", "dropped: no time").returncode == 0
+    assert daw(shop, "part", TICKET, "acme/web", "--status", "pending").returncode == 0
+    r = family_next(shop)
+    assert r.returncode == 0 and "NEXT: `acme/web`" in r.stdout, r.stdout + r.stderr
+    import daw_blockers
+    import daw_tickets as dt
+    dt.fetch(str(shop))
+    assert [(row["repo"], row["status"]) for row in listed(shop, TICKET)] == [
+        (HERE, "done"), ("acme/web", "pending")]
+    assert listed(shop, TICKET)[0]["unknown"] is None
+    assert family_checks(shop, TICKET) == [("PASS", "`done`, and the forge names its merge, #40")]
+    assert dt.set_parked(str(shop), TICKET, "acme/web", "question") is None
+    assert "| acme/web | acme/shop | pending | parked: question |" in registry_text(shop, TICKET)
+    got = daw_blockers.blocked(str(shop), "FEAT-002")["blockers"][0]
+    assert got["state"] != "refused", got
+    assert dt.part_of(str(shop), "FEAT-009a") is None
+
+
+INDEX = """# Parent PRD: Catalog
+
+| Metric | Value |
+|--------|-------|
+| Ticket | FEAT-009 |
+| Status | Split |
+| Acceptance criteria to cover | 2 |
+
+## Sub-tickets
+
+| Sub-ticket | Title | PRD | ACs | Dependencies | Status |
+|---|---|---|---|---|---|
+| FEAT-009a | list | prd-FEAT-009a.md | AC-01 | none | active |
+| FEAT-009b | page | prd-FEAT-009b.md | AC-02 | depends on a | pending |
+"""
+FAMILY_INDEX = """# Parent PRD: Catalog
+
+| Metric | Value |
+|--------|-------|
+| Ticket | FEAT-009 |
+| Status | Multirepo split |
+
+## Repos
+
+| Repo | Ticket | Scope | Depends on | Status |
+|---|---|---|---|---|
+| acme/shop | FEAT-009 | the api | none | active |
+| acme/web | FEAT-009 | the page | acme/shop | pending |
+"""
+
+
+@pytest.mark.parametrize("index,rule", [(INDEX, "F-PRD-10"), (FAMILY_INDEX, "F-PRD-12")])
+def test_c7_an_open_index_is_judged_as_before_and_no_split_is_written_over_it(
+        tmp_path, env, index, rule):
+    clone = repo(tmp_path, "shop")
+    born(clone)
+    prd = "docs/daw/prd/prd-%s.md" % TICKET
+    write(clone, {prd: index})
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
+                        prd, "--tier", "FEATURE", "--check"],
+                       capture_output=True, text=True, cwd=str(clone))
+    assert r.returncode == 0 and rule in r.stdout, r.stdout + r.stderr
+    before = registry_tip(clone)
+    r = split(clone, plan_of_eleven())
+    assert r.returncode == 2 and "has no acceptance criterion" in r.stderr, r.stderr
+    assert registry_tip(clone) == before
+
+
+def test_c7_an_open_family_index_is_moved_by_its_own_command(tmp_path, env):
+    clone = repo(tmp_path, "shop")
+    born(clone)
+    write(clone, {"docs/daw/prd/prd-%s.md" % TICKET: FAMILY_INDEX})
+    before = registry_tip(clone)
+    r = daw(clone, "part", TICKET, HERE, "--status", "active")
+    assert r.returncode == 2 and "family_index_pr.py update-row" in r.stderr, r.stderr
+    assert registry_tip(clone) == before
+
+
+# ── Until P2, a reader by repository refuses a record by part, saying so ─────
+
+NOT_YET = "FEAT-009 is split by part (a, b, c)"
+
+
+def test_c7_the_walk_over_repositories_refuses_a_record_by_part(shop, tmp_path, monkeypatch):
+    assert split(shop, plan_of_eleven()).returncode == 0
+    cli = FakeCLI(tmp_path, monkeypatch).add("gh", {})
+    r = family_next(shop)
+    assert r.returncode == 2 and NOT_YET in r.stderr and r.stdout == "", r.stdout + r.stderr
+    assert cli.calls("gh") == []
+
+
+def test_c7_a_ticket_that_waits_on_one_split_by_part_keeps_waiting(shop, tmp_path, monkeypatch):
+    record(shop, "FEAT-002", by=[TICKET])
+    assert split(shop, plan_of_eleven()).returncode == 0
+    FakeCLI(tmp_path, monkeypatch).add("gh", {ASKED: {"out": merged("feat/FEAT-009-x")}})
+    import daw_blockers
+    got = daw_blockers.blocked(str(shop), "FEAT-002")
+    assert got["state"] == "refused" and NOT_YET in got["blockers"][0]["reason"], got
+    # Nor is a new link to it written.
+    record(shop, "FEAT-003")
+    r = daw(shop, "block", "FEAT-003", "--by", TICKET)
+    assert r.returncode == 2 and NOT_YET in r.stderr, r.stderr
+
+
+def test_c7_the_list_says_unknown_for_its_rows_and_shows_every_other_ticket(shop):
+    record(shop, "FEAT-002")
+    assert split(shop, plan_of_eleven()).returncode == 0
+    branch(shop, TICKET, "CODE")
+    rows = listed(shop, TICKET)
+    assert [(r["repo"], r["status"], r["phase"]) for r in rows] == [
+        (HERE, "active", "unknown"), (HERE, "pending", "unknown"), (HERE, "pending", "unknown")]
+    assert all(NOT_YET in r["unknown"] for r in rows), rows
+    assert [r["unknown"] for r in listed(shop, "FEAT-002")] == [None]
+
+
+def test_c7_verify_gives_no_verdict_on_it_and_judges_a_parts_branch_as_before(shop):
+    assert split(shop, plan_of_eleven()).returncode == 0
+    (verdict, reason), = family_checks(shop, TICKET)
+    assert verdict == "NO VERDICT" and NOT_YET in reason
+    assert family_checks(shop, "FEAT-009a") == [("PASS", "its record has no split: not a family")]
+
+
+def test_c7_a_park_works_and_says_that_no_row_shows_it(tmp_path, env):
+    import test_park as park
+    _, clone = park.open_ticket(tmp_path)
+    raw(clone, park.TICKET, SPLIT_RECORD.replace("FEAT-009", park.TICKET) + "\n")
+    before = registry_tip(clone)
+    r = park.daw(clone, "park", park.TICKET, "--question", "Which currency?")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FEAT-007 is split by part (a, b, c)" in r.stderr, r.stderr
+    assert park.state(clone)["parked"]["reason"] == "question"
+    assert registry_tip(clone) == before
+
+
+def test_c7_the_pause_of_a_split_takes_either_record_as_its_proof(shop):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vt_split_parts", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
+             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
+    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": hist}
+    new = dict(old, phase="IDLE", tier=None, ticket=None, history=hist + [
+        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEATURE",
+         "ticket": TICKET, "action": "pause: multirepo split into acme/api, acme/web"}])
+    assert vt.family_split_pause_missing(str(shop), old, new) is not None
+    assert split(shop, plan_of_eleven()).returncode == 0
+    assert vt.family_split_pause_missing(str(shop), old, new) is None

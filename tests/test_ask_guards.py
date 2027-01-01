@@ -510,6 +510,15 @@ def notes_read(world):
                    daw_tickets.Failed)
 
 
+def prd_read(world):
+    """The PRD's copy of a split ticket, which `daw notes <ID><part>` prints."""
+    with prepared():
+        assert new_with_notes(world) is None
+    root = str(world / "repo")
+    return refusal(lambda: daw_tickets.load_prd(root, "FEAT-008", daw_tickets.tracking_ref(root)),
+                   daw_tickets.Failed)
+
+
 def no_origin(world):
     """A repository with no remote, that never fetched a registry: no link."""
     git(world / "repo", "remote", "remove", "origin")
@@ -945,6 +954,7 @@ STEPS = [
     ("the release at the closeout", closed_pr, release_committed, ()),
     ("a new ticket with its notes", in_define, new_with_notes, None),
     ("a ticket's notes", in_define, notes_read, None),
+    ("the PRD's copy of a split ticket", in_define, prd_read, None),
     ("what blocks a ticket", in_define, blockers, ()),
     ("what blocks a ticket, with no origin", without_registry, no_origin, None),
     ("the parts of a split, verified", in_define, verified_family, ()),
