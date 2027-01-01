@@ -134,8 +134,8 @@ test tests/test_steps_gates.py 0.60
 test tests/test_steps_run.py 0.14
 test tests/test_suite_parts.py 0.16
 test tests/test_suite_split.py 0.12
-test tests/test_suite_tools.py 0.08
-test tests/test_suite_verdict.py 0.01
+test tests/test_suite_tools.py 0.40
+test tests/test_suite_verdict.py 0.02
 test tests/test_ticket_blockers.py 0.34
 test tests/test_ticket_blockers_forge.py 0.27
 test tests/test_ticket_blockers_moves.py 0.50

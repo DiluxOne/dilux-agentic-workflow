@@ -6,6 +6,7 @@ Makefile and the real script over stand-ins of every check, with a `python3`
 (and so its `pip`) and an `npm` that write down what they are asked and install
 an empty file. Every stand-in writes down which of the tools it finds.
 """
+import functools
 import importlib.util
 import os
 import re
@@ -320,9 +321,15 @@ def lists_of_their_own(root=ROOT):
     return {name: commands for name, commands in found.items() if commands}
 
 
+def the_list_is_the_only_one(root=ROOT):
+    """The check itself: red, naming each file that installs one of them by itself."""
+    found = lists_of_their_own(root)
+    assert not found, "; ".join("%s installs by a line of its own, not by %s: %s" % (
+        name, SCRIPT, ", ".join(commands)) for name, commands in found.items())
+
+
 def test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself():
-    found = lists_of_their_own()
-    assert not found, "installed by a line of its own, not by %s: %s" % (SCRIPT, found)
+    the_list_is_the_only_one()
 
 
 def test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first():
@@ -346,7 +353,9 @@ def test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first():
     "brew install --cask claude-code",
     "$(PIP) install pytest",
 ])
-def test_c6_a_line_that_installs_one_is_found_naming_its_file(tmp_path, line):
+def test_c6_a_line_that_installs_one_turns_the_check_red_naming_its_file(tmp_path, line):
+    # LINE in a copy of one of the two files: the check the suite runs is red,
+    # and names that file and not the other.
     for name in ("Makefile", os.path.join(".github", "workflows", "verify.yml")):
         root = tmp_path / os.path.basename(name)
         for rel in ("Makefile", os.path.join(".github", "workflows", "verify.yml")):
@@ -358,7 +367,10 @@ def test_c6_a_line_that_installs_one_is_found_naming_its_file(tmp_path, line):
                 text += "  more:\n    steps:\n      - run: |\n          %s\n" % line.replace(
                     "\n", "\n          ")
             write(root / rel, text)
-        assert list(lists_of_their_own(str(root))) == [name.replace(os.sep, "/")], line
+        with pytest.raises(AssertionError) as red:
+            the_list_is_the_only_one(str(root))
+        named = re.findall(r"(\S+) installs by a line of its own", str(red.value))
+        assert named == [name.replace(os.sep, "/")], "%s: %s" % (line, red.value)
 
 
 @pytest.mark.parametrize("line", [
@@ -436,14 +448,62 @@ RULES_270 = {
 }
 
 
-def test_c8_every_rule_has_a_fault_and_the_line_that_names_the_test_that_catches_it():
+# An older fault, anchored on a line #270 took out and aimed at the shard job's
+# step: the suite still has to catch it.
+AIMED_AGAIN = {
+    "CI stops installing the CLI the manifest checks need, so they skip":
+        TOOLS + "test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first",
+}
+CAUGHT_BY = dict(RULES_270, **AIMED_AGAIN)
+
+
+@functools.lru_cache(maxsize=None)
+def mutate():
     spec = importlib.util.spec_from_file_location(
         "mutate_270", os.path.join(ROOT, "scripts", "mutate.py"))
-    mutate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mutate)
-    mine = {label for label, _fault in mutate.MUTATIONS if label.startswith("#270 ")}
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def test_c8_every_rule_has_a_fault_and_the_line_that_names_the_test_that_catches_it():
+    mine = {label for label, _fault in mutate().MUTATIONS if label.startswith("#270 ")}
     assert mine == set(RULES_270), "only in one of the two lists: %s" % (mine ^ set(RULES_270))
     # The reader refuses a line whose test is not in the tree.
-    lines = mutate.read_catchers()
-    for label, test in RULES_270.items():
+    lines = mutate().read_catchers()
+    for label, test in CAUGHT_BY.items():
         assert [c.what for c in lines.get(label, ())] == [test], label
+
+
+def copied(top):
+    """A copy of what the tests above read, and of the tests, to put a fault in."""
+    ignore = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(os.path.join(ROOT, "scripts"), top / "scripts", ignore=ignore)
+    for rel in ("Makefile", ".github/workflows/verify.yml", "tests/test_suite_tools.py",
+                "tests/test_suite_verdict.py"):
+        (top / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, rel), top / rel)
+    return top
+
+
+def pytest_in(top, *tests):
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
+                          cwd=str(top), env=env, capture_output=True, text=True, timeout=120)
+
+
+def test_c8_with_no_fault_the_tests_that_catch_them_pass(tmp_path):
+    out = pytest_in(copied(tmp_path / "tree"), *sorted(set(CAUGHT_BY.values())))
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+@pytest.mark.parametrize("label", sorted(CAUGHT_BY))
+def test_c8_the_fault_of_each_rule_turns_its_test_red(tmp_path, label):
+    # The fault as scripts/mutate.py applies it, in a copy, and the test its line
+    # names run there: 1 is pytest's exit code for a test that failed, and no
+    # other way of not passing counts.
+    top = copied(tmp_path / "tree")
+    assert dict(mutate().MUTATIONS)[label](str(top)) is None, "the fault no longer applies: " + label
+    out = pytest_in(top, CAUGHT_BY[label])
+    assert out.returncode == 1, "not caught by %s:\n%s" % (CAUGHT_BY[label], out.stdout + out.stderr)
+    assert "FAILED " + CAUGHT_BY[label] in out.stdout, out.stdout

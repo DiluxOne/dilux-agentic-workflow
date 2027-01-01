@@ -3,13 +3,15 @@ run right before its counts (#270): a log cut to its end, which is what the
 engine quotes on a pull request, says which check it was.
 
 The suite here is the real one's `ok`, `bad` and `skip`, its units' account and
-its verdict, over checks of its own; the real suite says it too, one unit alone.
+its verdict, over checks of its own; and the real suite, one unit alone, on a
+machine without the tools.
 """
 import importlib.util
 import os
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = os.path.join(ROOT, "scripts", "verify_install.sh")
@@ -53,6 +55,32 @@ def test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts(t
     assert code == 1
     assert lines[-4:] == ["  did not run: pytest is not installed", "  FAILED: claude is missing",
                           "1 of 62 checks did not run.", "1 of 62 checks FAILED."], lines[-8:]
+
+
+def test_c7_the_real_suite_names_both_in_its_last_30_lines(tmp_path):
+    # The real script, with no `claude` on the PATH and a python3 that sees no
+    # package but its own: the unit's preflight fails, and its one check, which
+    # needs pytest, does not run.
+    python = tmp_path / "python3"
+    python.write_text('#!/bin/sh\nexec "%s" -S "$@"\n' % sys.executable)
+    python.chmod(0o755)
+    path = [d for d in os.environ["PATH"].split(os.pathsep)
+            if d and not os.path.exists(os.path.join(d, "claude"))]
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PYTHONPATH", "DAW_STOP_ON_FIRST_FAILURE")}
+    env["PATH"] = os.pathsep.join([str(tmp_path)] + path)
+    out = subprocess.run([shutil.which("bash"), SUITE, "--unit", "tests-1"], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 1, out.stdout + out.stderr
+    last = COLOUR.sub("", out.stdout).splitlines()[-30:]
+    at = {}
+    for what, start in (("skipped", "  did not run: pytest is not installed"),
+                        ("failed", "  FAILED: claude is missing")):
+        found = [n for n, line in enumerate(last) if line.startswith(start)]
+        assert len(found) == 1, "%s is not named once:\n%s" % (what, "\n".join(last))
+        at[what] = found[0]
+    counts = [n for n, line in enumerate(last) if re.match(r"\d+ of \d+ checks ", line)]
+    assert len(counts) == 2 and max(at.values()) < min(counts), "\n".join(last)
 
 
 def test_c7_each_one_has_its_line(tmp_path):
