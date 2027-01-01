@@ -99,7 +99,9 @@ def machine(tmp_path):
     top = tmp_path / "tree"
     with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as fh:
         write(top / "Makefile", fh.read())
-    write(top / "dx.mk", ".PHONY: pre-pr\n")
+    # With a recipe, as the real one: it is what makes the order of the
+    # prerequisites depend on the version of make.
+    write(top / "dx.mk", ".PHONY: pre-pr\npre-pr:\n\t@:\n")
     write(top / "scripts" / "verify_install.sh", 'exec python3 "$0"\n')
     if os.path.isfile(os.path.join(ROOT, SCRIPT)):
         write(top / SCRIPT, script())
@@ -161,6 +163,15 @@ def test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first
     assert log[:3] == want, log
     assert asked(log) == want, log
     assert log[3].startswith("check scripts/lint_method.py"), log
+
+
+def test_c1_the_order_does_not_depend_on_the_version_of_make():
+    # The test above runs whichever make is there. macOS's, 3.81, reorders what
+    # two rules ask of a target that has a recipe (dx.mk gives `pre-pr` one), and
+    # a newer one does not, so on Linux two rules would pass it.
+    with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as fh:
+        rules = re.findall(r"^pre-pr\s*:(.*)$", fh.read(), re.M)
+    assert len(rules) == 1, "`pre-pr` gets its prerequisites from %d rules: %s" % (len(rules), rules)
 
 
 # ── C2: what is there is left as it is ────────────────────────────────────────
@@ -404,6 +415,8 @@ RULES_270 = {
         TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
     "#270 make: the script runs after the first checks":
         TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
+    "#270 make: the order is left to the version of make":
+        TOOLS + "test_c1_the_order_does_not_depend_on_the_version_of_make",
     "#270 make: nothing is installed in CI":
         TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
     "#270 install: what is there is installed again":

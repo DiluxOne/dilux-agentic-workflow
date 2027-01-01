@@ -4,6 +4,7 @@
 #270 install: pip takes whatever is newest	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
 #270 install: npm takes whatever is newest	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
 #270 make: the script runs after the first checks	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
+#270 make: the order is left to the version of make	test	tests/test_suite_tools.py::test_c1_the_order_does_not_depend_on_the_version_of_make
 #270 make: nothing is installed in CI	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
 #270 install: what is there is installed again	test	tests/test_suite_tools.py::test_c2_in_ci_with_the_three_present_nothing_is_installed
 #270 make: a person's machine is written to	test	tests/test_suite_tools.py::test_c3_with_no_ci_nothing_is_installed

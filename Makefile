@@ -36,18 +36,22 @@ SUITE_REPORT := $(or $(TMPDIR),/tmp)/daw-suite-report.txt
 # which every command below is told: a test gives a process another HOME, where
 # Python would look for that folder in vain. Its bin/ goes last on the PATH, so
 # nothing in it hides a tool of the machine.
+SUITE_TOOLS :=
 ifneq ($(strip $(CI)),)
 PYTHONUSERBASE := $(or $(PYTHONUSERBASE),$(HOME)/.local)
 PATH := $(PATH):$(PYTHONUSERBASE)/bin
 export PYTHONUSERBASE PATH
+SUITE_TOOLS := suite-tools
 .PHONY: suite-tools
-pre-pr: suite-tools
 suite-tools:
 	bash scripts/suite_tools.sh
 endif
 
+# One rule, never two: dx.mk gives `pre-pr` its recipe, and then make 3.81, the
+# one macOS has, puts what a second rule adds before what the first one asked,
+# so the tools would come after every check.
 .PHONY: verify mutations behavioral
-pre-pr: verify mutations behavioral
+pre-pr: $(SUITE_TOOLS) verify mutations behavioral
 
 verify:
 	python3 scripts/lint_method.py
