@@ -270,6 +270,10 @@ def main():
     # initiative opened before keeps its index, read below as it always was.
     rec, note = _read_record(root, args.ticket)
     import daw_tickets
+    unread = daw_tickets.not_by_part(rec, "the walk over the repositories")
+    if unread:
+        print("family_next: " + unread, file=sys.stderr)
+        return 2
     if daw_tickets.is_split(rec):
         return walk_record(root, args.ticket, rec, note)
     if note:

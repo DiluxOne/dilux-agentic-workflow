@@ -173,6 +173,7 @@ what it is doing and the current phase, it stops and reports.
     check_facts.py                    Checks a text's facts about the code against HEAD
     daw_facts.py                      Checks a Spec's facts again once the branch takes main
     impact_scan.py                    Validates the impact scanner's result before PLAN ends
+    daw_split.py                      Splits a ticket by part from a checked plan (`daw split`)
     daw_steps.py                      The steps a change owes (`daw steps`); it only informs
 
 .claude/                     ← THE WIRING (one of these per tool)

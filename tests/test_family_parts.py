@@ -1,9 +1,11 @@
 """#107: the multirepo index becomes the ticket record's table of parts.
 
-A split in DEFINE writes its parts (repository, depends on, status) into the
-ticket record on the registry branch `daw/tickets` (`daw split`), and a part's
+A split across repositories is a table of parts (repository, depends on,
+status) in the ticket record on the registry branch `daw/tickets`, and a part's
 status changes through `daw part`, which writes `done` only when the forge
-confirms the merge. Every test runs on local bare repositories and fake `gh`
+confirms the merge. `daw split` writes a record by part since #156
+(tests/test_split_parts.py); the records of #107 are seeded here as it wrote
+them, and keep working. Every test runs on local bare repositories and fake `gh`
 and `az` (tests/fakecli.py), with no model and no network.
 """
 import importlib.util
@@ -84,6 +86,25 @@ def seed(repo, parts, ticket=TICKET):
     dt.fetch(root, remote, ref)
 
 
+SPLIT = [{"repo": "owner/api", "depends": [], "status": "active"},
+         {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}]
+
+
+def plan(repo, *parts):
+    """`.daw-work/plan.json`, a split in `(slug, the letters it waits on)`, one
+    criterion each, and the PRD it takes them from."""
+    prd = repo / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)
+    prd.parent.mkdir(parents=True, exist_ok=True)
+    prd.write_text("".join("- AC-%02d (FR-01): WHEN x, THEN y.\n" % n
+                           for n in range(1, len(parts) + 1)))
+    path = repo / ".daw-work" / "plan.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"why": "two repositories", "contracts": [], "parts": [
+        {"part": "abc"[n], "repo": slug, "criteria": ["AC-%02d" % (n + 1)], "depends": list(deps),
+         "uses": [], "ships": "its part"} for n, (slug, deps) in enumerate(parts)]}))
+    return str(path)
+
+
 def daw(repo, *args):
     return subprocess.run([sys.executable, DAW, *args], capture_output=True, text=True,
                           cwd=str(repo))
@@ -115,54 +136,47 @@ def _pause(repo):
     return vt.family_split_pause_missing(str(repo), old, new)
 
 
-def test_c1_the_split_writes_two_parts_in_order_and_no_index(tmp_path, env):
+def test_c1_a_split_has_two_parts_in_order_and_no_index(tmp_path, env):
     repo, origin = make_repo(tmp_path)
     # Before the split, the pause has nothing to stand on: no index, no parts.
     assert _pause(repo) is not None
 
-    r = daw(repo, "split", TICKET, "--part", "owner/api", "--part", "owner/web:owner/api")
-    assert r.returncode == 0, r.stderr
-
-    assert parts_on(origin) == [
-        {"repo": "owner/api", "depends": [], "status": "active"},
-        {"repo": "owner/web", "depends": ["owner/api"], "status": "pending"}]
+    seed(repo, SPLIT)
+    assert record_text(origin).endswith(
+        "| Repo | Depends on | Status |\n|------|------------|--------|\n"
+        "| owner/api | - | active |\n| owner/web | owner/api | pending |")
+    assert parts_on(origin) == SPLIT
     # No index file, in the tree or on the registry branch.
     assert not (repo / "docs" / "daw" / "prd").exists()
     assert git(repo, "status", "--porcelain") == ""
     on_registry = git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
     assert not any(p.startswith("docs/") for p in on_registry)
-    # One commit, on top of the record's: never forced.
-    log = git(origin, "log", "--format=%s", BRANCH).splitlines()
-    assert log[0].startswith("daw: %s split" % TICKET) and log[1] == "seed %s" % TICKET
     # The pause gate takes the record as its proof.
     assert _pause(repo) is None
 
 
 def test_c1_a_split_is_written_once_and_never_rewritten(tmp_path, env):
     repo, origin = make_repo(tmp_path)
-    assert daw(repo, "split", TICKET, "--part", "owner/api").returncode == 0
+    seed(repo, SPLIT)
     before = record_text(origin)
 
-    r = daw(repo, "split", TICKET, "--part", "owner/web")
+    r = daw(repo, "split", TICKET, "--from", plan(repo, ("owner/api", ""), ("owner/web", "a")))
     assert r.returncode == 2
     assert "already split" in r.stderr and "daw part" in r.stderr
     assert record_text(origin) == before
 
 
 @pytest.mark.parametrize("parts,said", [
-    (["api"], "owner/repo"),
-    (["owner/api", "owner/web:owner/nope"], "owner/nope"),
-    (["-x/api"], "-x"),
-    (["owner/a..b"], "a..b"),
-    (["o/p/r/s"], "o/p/r/s"),
+    ([("api", ""), ("owner/web", "")], "owner/repo"),
+    ([("owner/api", ""), ("owner/web", "z")], "`z`"),
+    ([("-x/api", ""), ("owner/web", "")], "-x"),
+    ([("owner/a..b", ""), ("owner/web", "")], "a..b"),
+    ([("o/p/r/s", ""), ("owner/web", "")], "o/p/r/s"),
 ])
 def test_c1_a_split_of_rows_that_are_not_slugs_writes_nothing(tmp_path, env, parts, said):
     repo, origin = make_repo(tmp_path)
     before = record_text(origin)
-    argv = ["split", TICKET]
-    for p in parts:
-        argv += ["--part=%s" % p]
-    r = daw(repo, *argv)
+    r = daw(repo, "split", TICKET, "--from", plan(repo, *parts))
     assert r.returncode == 2, r.stdout
     assert said in r.stderr
     assert record_text(origin) == before
@@ -170,7 +184,10 @@ def test_c1_a_split_of_rows_that_are_not_slugs_writes_nothing(tmp_path, env, par
 
 def test_c1_a_ticket_with_no_record_is_refused(tmp_path, env):
     repo, origin = make_repo(tmp_path)
-    r = daw(repo, "split", "FEAT-010", "--part", "owner/api")
+    plan(repo, ("owner/api", ""), ("owner/web", ""))
+    prd = repo / "docs" / "daw" / "prd"
+    (prd / ("prd-%s.md" % TICKET)).rename(prd / "prd-FEAT-010.md")
+    r = daw(repo, "split", "FEAT-010", "--from", ".daw-work/plan.json")
     assert r.returncode == 2 and "FEAT-010" in r.stderr and "no record" in r.stderr
 
 
@@ -188,8 +205,7 @@ def gh_merged(*heads, number=12):
 
 def split_repo(tmp_path):
     repo, origin = make_repo(tmp_path)
-    r = daw(repo, "split", TICKET, "--part", "owner/api", "--part", "owner/web:owner/api")
-    assert r.returncode == 0, r.stderr
+    seed(repo, SPLIT)
     return repo, origin
 
 
@@ -355,16 +371,14 @@ def test_c5_an_unknown_dependency_a_cycle_or_a_bad_slug_is_refused_by_line(rows,
 def test_c5_a_cycle_is_refused_by_the_split_and_nothing_written(tmp_path, env):
     repo, origin = make_repo(tmp_path)
     before = record_text(origin)
-    r = daw(repo, "split", TICKET, "--part", "owner/api:owner/web",
-            "--part", "owner/web:owner/api")
+    r = daw(repo, "split", TICKET, "--from", plan(repo, ("owner/api", "b"), ("owner/web", "a")))
     assert r.returncode == 2 and "cycle" in r.stderr
     assert record_text(origin) == before
 
 
 def test_c5_a_one_row_split_is_accepted(tmp_path, env):
     repo, origin = make_repo(tmp_path)
-    r = daw(repo, "split", TICKET, "--part", "org/project/api")
-    assert r.returncode == 0, r.stderr
+    seed(repo, [{"repo": "org/project/api", "depends": [], "status": "active"}])
     assert parts_on(origin) == [{"repo": "org/project/api", "depends": [], "status": "active"}]
     assert _pause(repo) is None
 

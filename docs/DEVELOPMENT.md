@@ -112,6 +112,12 @@ A ticket's ID comes from `daw new` (`daw/scripts/daw_tickets.py`), which pushes 
 edge out of CLASSIFY is refused for an ID with no record. The record, the branch and its protection
 are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
 
+A split by part (#156) is written by `daw/scripts/daw_split.py`: the plan, its checks, the box and the
+PRD's copy. The record is still `daw_tickets.py`'s alone, which never imports it: `_check_split` holds
+what such a record promises on every read and write, `part_of` is the one place an ID such as
+`FEAT-009a` is resolved, and a reader that only knows repositories refuses the record with
+`not_by_part`.
+
 Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
 `transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read
 and written in `daw_tickets.py`, the forge is asked in `forge.py`, and what counts as a forward edge

@@ -78,7 +78,7 @@ ASKS = _kinds(
                         "_merge_head _base_now _as_staged _in_conflict _files_sealed _files_at "
                         "_changed _described_at",
         "daw_state.py": "current_branch",
-        "daw_tickets.py": "load_notes _workspace_clone probe fetch names_at load load_all _author "
+        "daw_tickets.py": "load_notes load_prd _workspace_clone probe fetch names_at load load_all _author "
                           "_signs _commit _push repo_name inside_checkout unpublished",
         "daw_verify.py": "_check_family",
         "daw_workspace.py": "agents_text _own_slug holds_map _default_branch _from_clone",

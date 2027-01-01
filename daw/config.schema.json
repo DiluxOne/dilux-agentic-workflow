@@ -389,6 +389,23 @@
         }
       }
     },
+    "split": {
+      "description": "How a ticket is split in parts (#156, docs/TICKET-RECORDS.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization"],
+      "x-daw-merge": "own",
+      "properties": {
+        "criteria": {
+          "description": "The criteria over which a PRD splits, and how many one part may take with no written reason. Asked only when a split is written (`daw split`), never of a record that is read: lowering it breaks no split already made.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 7,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
+        }
+      }
+    },
     "limits": {
       "description": "Where a ticket stops on its own and waits for a person (#109): at a limit it is parked with the matching reason (`parked` in its state), and every forward transition is refused until `daw unpark`. Each limit is counted in the ticket's journal (`attempt` records) and an unpark of its reason starts it again at zero.",
       "type": "object",

@@ -140,6 +140,9 @@ class _Repos:
 
 def _part(repos, ticket, rec, part):
     row = _row(ticket, rec, part.get("repo"), part.get("status"))
+    unread = daw_tickets.not_by_part(rec, "`daw list`")
+    if unread:
+        return _unknown(row, unread)
     clone, names, why = repos.heads(part.get("repo"))
     if clone is None:
         return _unknown(row, why)

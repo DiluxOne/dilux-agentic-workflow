@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.22.0
+version: 2.23.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -472,24 +472,34 @@ ACs. The children are not sub-tickets of this repo — they are ordinary tickets
 repository, by whoever stands there, with the full pipeline of that repo's tier.
 
 **A ticket born in the registry (`daw new`) is split in its ticket record, and writes no index
-file** (#107, docs/TICKET-RECORDS.md). Show the split (each repository as its slug, `owner/repo`
-on GitHub or `org/project/repo` on Azure DevOps, in order, with what each depends on), and on
-approval write it:
+file** (docs/TICKET-RECORDS.md). Its parts take the ticket's acceptance criteria, so write its
+change first, as for any FEATURE. Then write the plan, `.daw-work/plan.json`: two parts or more,
+with letters from `a`, each with its repository as a slug (`owner/repo` on GitHub,
+`org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the contracts it uses
+and what it ships alone; and the contracts, what the parts share, each with its owner and the test
+that holds it. `.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
+what the check prints, and on approval write it:
 
 ```bash
-python3 .daw/scripts/daw.py split <TICKET> --part owner/api --part owner/web:owner/api
+python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check
+python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json
 ```
 
-One `--part <slug>[:<dep>,<dep>]` per repository, in their order: the first is `active`, the
-others `pending`. The record's one checker refuses a name that is not a slug, a dependency on no
-other row and a cycle, and the split is written once: it is refused when the record is already
-split. Then **pause the parent** (`pause: multirepo split into <repos>`): with no index file, the
+Every criterion is in exactly one part, under its own number, and a part over `split.criteria` (7
+by default) needs its `reason`. A fault is refused by its name and nothing is written; fix the plan,
+never the record. The split is written once, with a copy of the PRD beside it, so
+`python3 .daw/scripts/daw.py notes <TICKET>a` prints part `a`'s row, contracts and criteria in any
+clone. Then **pause the parent** (`pause: multirepo split into <repos>`): with no index file, the
 pause takes the record's parts as its proof. From then on a part's status changes with
-`python3 .daw/scripts/daw.py part <TICKET> <repo> --status <s>` (`pending`, `active`,
-`dropped: <why>`, or `done`, which it writes only once the forge names a merged pull request of
-that repository whose branch names the ticket; a done part never goes back), and
-`/daw-family-status` reads the record. `daw verify` asks the forge again for every `done` part
-(`V6-family`).
+`python3 .daw/scripts/daw.py part <TICKET> <letter> --status <s>` (`pending`, `active`, or `done`,
+which it writes only once the forge names a merged pull request of that repository whose branch
+names the part's ticket, `<TICKET>a`; a done part never goes back).
+
+What reads a split by repository (`/daw-family-status`, `daw list`, `V6-family`, a ticket that waits
+on this one) does not read a record by part yet: it refuses it, saying so. Say that to the user, and
+never work around it. **A record split by repository before this** (`| Repo | Depends on | Status |`)
+keeps working as it did: `daw part <TICKET> <repo> --status <s>`, `dropped: <why>` included, and
+`/daw-family-status` and `daw verify` read it.
 
 **Legacy: an initiative opened before the record held its parts** keeps its index and today's flow
 until it closes, as below: `daw part` on such a ticket writes nothing and names the
