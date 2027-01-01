@@ -438,7 +438,7 @@ def _check_journal(run, root, ticket, state, state_path):
                     % (rel_journal, _arrow(rec)))
         return
     try:
-        vt.replay_run(state_path, vt._load_graph(GRAPH), state)
+        vt.replay_run(state_path, vt.graph_for(GRAPH, {"graph": vt.run_graph(state)}), state)
     except vt.Block as why:
         run.add("V3-journal", FAIL, daw_state.display(state_path),
                 "the run does not replay: %s" % why)

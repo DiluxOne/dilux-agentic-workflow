@@ -677,6 +677,7 @@ def main():
     ap.add_argument("--prd", default=None,
                     help="the PRD to check coverage against; found from the spec if omitted")
     args = ap.parse_args()
+    rules = daw_receipt.rules_tier(args.tier)       # the receipt keeps the real type
     daw_receipt.CHECK = args.check
     try:
         text = open(args.spec, encoding="utf-8").read()
@@ -709,12 +710,12 @@ def main():
     # QUICK-FIX has no PLAN phase, so it has no spec to validate. Saying so and
     # exiting 3 is not the same as passing: a run that produced no verdict must
     # not leave a receipt behind.
-    if args.tier == "QUICK-FIX":
+    if rules == "QUICK-FIX":
         print("validate_spec: tier QUICK-FIX has no PLAN phase and therefore no spec "
               "(catalog §Tier Modifier). Nothing to validate.", file=sys.stderr)
         sys.exit(3)
 
-    is_fix = args.tier == "FIX"
+    is_fix = rules == "FIX"
     units = _blocks(text)
     if is_fix and not units:
         # A fix-plan's unit is the whole document: the template gives it one

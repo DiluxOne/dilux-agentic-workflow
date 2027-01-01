@@ -54,21 +54,35 @@ def _tiers():
     rules and get a receipt for it. Constraining the flag is half of closing
     that; the other half is the gate comparing the receipt's tier to the state's.
 
-    Read from the graph rather than typed here, so a tier added there is
-    accepted here without anyone remembering to. Falls back to the four that
-    exist today if the graph cannot be read: a validator that cannot find the
-    graph must still be able to validate a document.
+    Read from the graphs rather than typed here, so a tier added there is
+    accepted here without anyone remembering to: version 1 has the tiers, and
+    version 2 the types (#259). Falls back, for each one that cannot be read, to
+    the names it has today: a validator that cannot find the graph must still
+    be able to validate a document.
     """
-    graph = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         os.pardir, "rules", "transition-graph.json")
-    try:
-        with open(graph, encoding="utf-8") as fh:
-            names = sorted(json.load(fh).get("tiers", {}))
-        if names:
-            return tuple(names)
-    except (OSError, ValueError, AttributeError):
-        pass
-    return ("DISCOVERY", "FEATURE", "FIX", "QUICK-FIX")
+    rules = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "rules")
+    found = set()
+    for graph, known in (("transition-graph.json", ("DISCOVERY", "FEATURE", "FIX", "QUICK-FIX")),
+                         ("transition-graph-2.json", tuple(RULES_TIER))):
+        try:
+            with open(os.path.join(rules, graph), encoding="utf-8") as fh:
+                names = tuple(json.load(fh).get("tiers", {}))
+        except (OSError, ValueError, AttributeError):
+            names = ()
+        found.update(names or known)
+    return tuple(sorted(found))
+
+
+# The types of version 2 of the graph, and the tier whose rules judge each.
+RULES_TIER = {"FEAT": "FEATURE", "BUG": "FIX", "DOC": "FEATURE", "TASK": "FEATURE"}
+
+
+def rules_tier(tier):
+    """The tier whose validator rules apply to `tier` (#259): FIX's for a BUG,
+    FEATURE's for a FEAT, a DOC and a TASK, its own for an old tier. Asked
+    wherever a tier selects behaviour. A receipt, and every message that prints
+    a command, keep the real type: the gate compares it with the state's."""
+    return RULES_TIER.get(tier, tier)
 
 
 TIERS = _tiers()

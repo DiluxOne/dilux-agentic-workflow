@@ -129,9 +129,16 @@ def ticket_of(root, change):
 
 # ── What a FIX does to what is described (#211) ──────────────────────────────
 
+def is_fix(tier):
+    """May a ticket of `tier` leave what is described as it is? A BUG is judged
+    as a FIX (#259)."""
+    return daw_receipt.rules_tier(tier) in FIXES
+
+
 def approved_document(ticket, tier):
     """The document DEFINE approves for a FIX or a QUICK-FIX, repo-relative."""
-    return ("docs/daw/specs/rca-%s.md" if tier == "FIX" else "docs/daw/prd/fix-%s.md") % ticket
+    return ("docs/daw/specs/rca-%s.md" if daw_receipt.rules_tier(tier) == "FIX"
+            else "docs/daw/prd/fix-%s.md") % ticket
 
 
 def described(root, ticket, tier, text=None):
@@ -142,7 +149,7 @@ def described(root, ticket, tier, text=None):
 
     Raises SpecsRefused for a FIX with both or neither, for a QUICK-FIX with a
     change or no line, and for what cannot be read as either."""
-    doc = approved_document(ticket, tier)
+    doc, tier = approved_document(ticket, tier), daw_receipt.rules_tier(tier)
     if text is None:
         try:
             with open(_full(root, doc), encoding="utf-8") as fh:
@@ -649,7 +656,7 @@ def approval_line(root, ticket, state):
     change approved, and each requirement it touches as HEAD describes it. The
     digests are what is compared later: a rebase or a clone can lose the commit.
     None for a ticket the step is not for, and for a fix with no change."""
-    if not applies(state) or (state.get("tier") in FIXES and _change_named(root, ticket) is None):
+    if not applies(state) or (is_fix(state.get("tier")) and _change_named(root, ticket) is None):
         return None
     commit = _commit_at(root, "HEAD", "read HEAD, the commit the change is approved against")
     name, change = _parsed(root, ticket)
@@ -991,7 +998,7 @@ def receipt_problem(root, ticket):
 def _unchanged_problem(root, ticket, body):
     """Why the ticket may not have this receipt of no change, or None."""
     state = ticket_state(root, ticket)
-    if not applies(state) or state.get("tier") not in FIXES:
+    if not applies(state) or not is_fix(state.get("tier")):
         return ("it says ticket %s has no change, and only a FIX or a QUICK-FIX leaves the "
                 "descriptions as they are" % ticket)
     if body["archived"] or body["change_sha256"] or body["specs"]:
@@ -1057,7 +1064,7 @@ def _owes_tests(root, ticket, state):
     its Spec was approved before #210. A fix with `specs` is newer than the TEST
     lines: a receipt of its fix-plan with none is from before it had a change,
     not from before the rule."""
-    return state.get("tier") in FIXES or not daw_receipt.approved_before_tests(
+    return is_fix(state.get("tier")) or not daw_receipt.approved_before_tests(
         root, ticket, folder=daw_state.receipts_dir(root, ticket))
 
 
@@ -1171,7 +1178,7 @@ def run_step(root, ticket, state):
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
-    if state.get("tier") in FIXES:
+    if is_fix(state.get("tier")):
         reason, change = described(root, ticket, state["tier"])
         _not_by_hand(root, ticket, base, against,
                      _parsed(root, ticket)[1]["capabilities"] if change else [])
@@ -1481,7 +1488,7 @@ def apply_again(root):
             done["said"].append("ticket %s has no change yet, so there is nothing of it to write"
                                 % ticket)
             return done
-        if state.get("tier") in FIXES:
+        if is_fix(state.get("tier")):
             done["said"].append("ticket %s has no change: it leaves the descriptions as they are, "
                                 "so there is nothing of it to write" % ticket)
             return done

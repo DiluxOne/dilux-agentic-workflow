@@ -49,23 +49,28 @@ import daw_state  # noqa: E402  (where the state is, #102)
 import daw_worker  # noqa: E402  (no credential in what a run writes, #111)
 _DEFAULT_GRAPH = os.path.join(_DAW, "rules", "transition-graph.json")
 
-def _tiers(graph=None):
-    """The tiers that exist, read from the graph that defines them.
+def _tiers():
+    """The tiers and the types that exist, read from the graphs that define them.
 
     Typed here once, as a tuple, while `daw_receipt` derived the same list from
     the graph — two sources of truth for the same fact, and the day a tier was
     added to the graph the validators accepted it and this helper refused it
     with "invalid choice", from the sanctioned path, naming the four it knew.
-    The graph is the authority for which tiers exist, as it is for every edge
-    between them.
+    The graphs are the authority for which tiers exist, as they are for every
+    edge between them, and `daw_receipt` is their one reader. FREE is added for
+    the case where version 1 cannot be read: it has no document to validate.
     """
-    if graph is None:
-        try:
-            with open(_DEFAULT_GRAPH, encoding="utf-8") as fh:
-                graph = json.load(fh)
-        except (OSError, ValueError):
-            return ("QUICK-FIX", "FIX", "FEATURE", "DISCOVERY", "FREE")
-    return tuple(sorted(graph.get("tiers", {})))
+    return tuple(sorted(set(daw_receipt.TIERS) | {"FREE"}))
+
+
+def _graph_or_exit(vt, load, *asked):
+    """The graph `load` (`vt.graph_for`, `vt.graph_of_edge`) answers, or exit 2
+    with its refusal."""
+    try:
+        return load(*asked)
+    except vt.Block as exc:
+        print("daw-transition: %s" % exc, file=sys.stderr)
+        sys.exit(2)
 
 
 def _default_state():
@@ -296,6 +301,12 @@ def _resumed_from(old_state, field):
     return None
 
 
+def _keep_graph(state, version):
+    """Write `graph`, with no key for a ticket of version 1 that has none."""
+    if version is not None or "graph" in state:
+        state["graph"] = version
+
+
 def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
                      autonomy=None, edge_clears=(), ticket=None, title=None, tracker=None,
                      in_folder=True):
@@ -318,6 +329,10 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy", "what"):
             new_state[key] = None
         new_state["specs"] = None        # as `what` does, for the same reason
+        # The version of the graph too (#259); an old ticket's file never had
+        # the key, and gains nothing.
+        if "graph" in new_state:
+            new_state["graph"] = None
         # The recorded config ends with the ticket too (#100).
         new_state["config"] = None
         # …and so does its owner (#104): a pause and the closeout release it.
@@ -345,8 +360,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
             # and a FIX or a QUICK-FIX with none says why (#211). A state with
             # no `specs` is a ticket classified before, whose change a person
             # archives.
-            if in_folder and new_state.get("tier") in _load_validator().SPECS_TIERS:
+            vt = _load_validator()
+            if in_folder and vt.specs_owed(new_state.get("tier")):
                 new_state["specs"] = "daw"
+            # And the version of the graph the ticket walks until it closes
+            # (#259): only a type has one; an old tier is version 1, no key.
+            _keep_graph(new_state, vt.graph_of_type(new_state.get("tier")))
         # A stored name before #161 that already means the mode asked for is
         # kept: naming the same mode again changes nothing, and the hook
         # compares the stored text.
@@ -477,8 +496,10 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     _verb = (action or "").strip().lower().split(":", 1)[0].strip()
     if (from_phase == "IDLE" and to_phase not in ("IDLE", "CLASSIFY")
             and _verb in ("resume", "split")):
-        new_state["what"] = _load_validator().reentry_what(history, len(history), entry)
-        new_state["specs"] = _load_validator().reentry_specs(history, len(history), entry)
+        vt = _load_validator()
+        new_state["what"] = vt.reentry_what(history, len(history), entry)
+        new_state["specs"] = vt.reentry_specs(history, len(history), entry)
+        _keep_graph(new_state, vt.reentry_graph(history, len(history), entry))
     # …and the method version is stamped on the edge, for the reason the tier
     # is: the pause that resets the header must still say which path it left.
     run_what = new_state.get("what") or old_state.get("what")
@@ -487,6 +508,9 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     run_specs = new_state.get("specs") or old_state.get("specs")
     if run_specs:
         entry["specs"] = run_specs
+    run_graph = new_state.get("graph") or old_state.get("graph")
+    if run_graph:
+        entry["graph"] = run_graph
     history.append(entry)
     new_state["history"] = history
     return new_state
@@ -577,7 +601,7 @@ def define_artifact(root, state):
     Never raises: a status line never breaks a write.
     """
     ticket = state.get("ticket")
-    if not ticket or (state.get("tier") or "") in ("FIX", "QUICK-FIX"):
+    if not ticket or daw_receipt.rules_tier(state.get("tier")) in ("FIX", "QUICK-FIX"):
         return None
     prd = "docs/daw/prd/prd-%s.md" % ticket
     if state.get("what") is None and os.path.isfile(os.path.join(root, *prd.split("/"))):
@@ -1172,8 +1196,10 @@ def main():
     ap.add_argument("--clear-gate", dest="clear_gates", action="append", default=[],
                     help="Gate to drop (repeatable). The corrective loop VERIFY->CODE clears "
                          "tests and sast: the fix has to re-earn them.")
-    ap.add_argument("--tier", choices=_tiers(), default=None,
-                    help="Tier of the work (enum). The only metadata the FSM needs to route the graph.")
+    ap.add_argument("--type", "--tier", dest="tier", choices=_tiers(), default=None,
+                    help="Type of the work (FEAT, BUG, DOC or TASK), or one of the tiers before "
+                         "them (enum). The only metadata the FSM needs to route the graph. "
+                         "`--tier` is the same flag.")
     ap.add_argument("--ticket", default=None,
                     help="The ticket this run belongs to. Set it on the edge that classifies the "
                          "request; a gate cannot be claimed without one, because the ticket is "
@@ -1281,7 +1307,10 @@ def main():
     except vt.Block as exc:
         print("daw-transition: %s" % exc, file=sys.stderr)
         sys.exit(2)
-    graph = vt._load_graph(args.graph)  # exits 2 with a message if the graph will not load
+    # The version the ticket walks (#259), which the state on disk names. The
+    # edge out of CLASSIFY and the way back from a pause name it below, once the
+    # next state holds it. Exits 2 with a message if the graph will not load.
+    graph = _graph_or_exit(vt, vt.graph_for, args.graph, old_state)
     _kind = daw_state.kind_of(args.state)[0]
     if (_kind == "ticket" and args.resume is None and args.to == "CLASSIFY"
             and old_state.get("phase", "IDLE") == "IDLE"):
@@ -1387,6 +1416,8 @@ def main():
                  "by": _author()}
         if old_state.get("tier"):
             event["tier"] = old_state["tier"]
+        if old_state.get("graph"):
+            event["graph"] = old_state["graph"]
         if old_state.get("ticket"):
             event["ticket"] = old_state["ticket"]
         hist.append(event)
@@ -1529,6 +1560,11 @@ def main():
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
                                  tracker=args.tracker, in_folder=_kind != "legacy")
+    # Only now is the version known on the two edges that bring one: the next
+    # state has the type's, or its pause's. On any other it is the same graph.
+    graph = _graph_or_exit(vt, vt.graph_of_edge, args.graph, old_state, new_state)
+    _edges = vt._effective_edges(graph, args.tier or old_state.get("tier"))
+    _cfg = _edges.get("%s->%s" % (old_state.get("phase", "IDLE"), args.to)) or {}
 
     _appended = (new_state.get("history") or [])[len(old_state.get("history") or []):]
     # A parked ticket waits (#109): said first, before any gate asks for its
@@ -1706,7 +1742,7 @@ def main():
                 )
         elif new_state.get("tier") is None and args.tier is None:
             hint = (
-                "The tier is missing: pass --tier <" + "|".join(_tiers(graph)) + "> (it is set on the "
+                "The tier is missing: pass --tier <" + "|".join(_tiers()) + "> (it is set on the "
                 "CLASSIFY→DEFINE transition)."
             )
         elif str(exc).startswith("gate "):

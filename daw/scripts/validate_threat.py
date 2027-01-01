@@ -229,7 +229,7 @@ def main():
     args = ap.parse_args()
     daw_receipt.CHECK = args.check
 
-    if args.tier == "QUICK-FIX":
+    if daw_receipt.rules_tier(args.tier) == "QUICK-FIX":
         print("validate_threat: tier QUICK-FIX has no PLAN phase and therefore no threat model "
               "(catalog §Tier Modifier). Nothing to validate.", file=sys.stderr)
         sys.exit(3)

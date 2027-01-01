@@ -35,7 +35,7 @@ IDLE = "IDLE"
 
 # The branch prefix of each tier, as `daw/rules/branches.instructions.md` tables it.
 PREFIX = {"FEATURE": "feat", "FIX": "fix", "QUICK-FIX": "fix", "DISCOVERY": "discovery",
-          "FREE": "free"}
+          "FREE": "free", "FEAT": "feat", "BUG": "fix", "DOC": "docs", "TASK": "chore"}
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SHORT = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+){1,3}$")

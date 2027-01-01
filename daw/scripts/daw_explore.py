@@ -10,8 +10,8 @@ the only guard.
 `/daw-explore` is a free conversation: what problem, for whom, what is
 essential, what it touches in the code. It writes no code, no spec and no
 state, and opens no pull request. It ends with a list of proposed tickets,
-each with its title, its tier (FEATURE, FIX or QUICK-FIX), what it is for,
-what was decided, what is still open and what it waits for. The person
+each with its title, its tier (FEATURE, FIX or QUICK-FIX, or one of the types
+FEAT, BUG, DOC and TASK), what it is for, what was decided, what is still open and what it waits for. The person
 corrects it in words; nothing is created until they approve it, and nothing
 is a valid end.
 
@@ -35,7 +35,7 @@ import daw_state    # noqa: E402
 import daw_tickets  # noqa: E402
 
 PROPOSAL = os.path.join(daw_state.WORK, "explore", "proposal.json")
-TIERS = ("FEATURE", "FIX", "QUICK-FIX")
+TIERS = ("FEATURE", "FIX", "QUICK-FIX", "FEAT", "BUG", "DOC", "TASK")
 FIELDS = ("for", "decided", "open", "waits-for")
 MAX_BYTES = 256 * 1024
 MAX_TICKETS = 20
@@ -100,8 +100,9 @@ def check(data):
         if why:
             raise Refused("%s: the title: %s" % (at, why))
         if e["tier"] not in TIERS:
-            raise Refused("%s: the tier %r is not FEATURE, FIX or QUICK-FIX (DISCOVERY is "
-                          "this conversation, `/daw-explore`, and no longer a tier)"
+            raise Refused("%s: the tier %r is not FEATURE, FIX or QUICK-FIX, nor one of the types "
+                          "FEAT, BUG, DOC and TASK (DISCOVERY is this conversation, "
+                          "`/daw-explore`, and no longer a tier)"
                           % (at, e["tier"]))
         clean = {"title": e["title"].strip(), "tier": e["tier"]}
         for key in FIELDS:
