@@ -403,7 +403,7 @@ def test_post_mode_refuses_an_entry_edited_after_it_landed(repo, change):
 @pytest.mark.parametrize("frm, to, action", [
     ("DEFINE", "DEFINE", "claim: define"), ("PLAN", "DEFINE", "back: it"),
     ("DEFINE", "IDLE", "pause: later"), ("IDLE", "DEFINE", "resume: it"),
-    ("CLASSIFY", "DEFINE", "classified")])
+    ("CLASSIFY", "DEFINE", "classified"), ("CLOSEOUT", "IDLE", "pause: the review")])
 def test_only_a_forward_edge_of_version_2_passes_a_gate(frm, to, action):
     graph = vt.graph_for(GRAPH, {"graph": "2"})
     for tier, which in (("DOC", graph), ("FEATURE", vt.graph_for(GRAPH, {}))):
@@ -468,6 +468,12 @@ def test_the_edges_of_a_split_parent_are_not_its_childs(repo):
         entry("IDLE", "PLAN", "split: the first", ticket="TASK-007a", tier="TASK", graph="2")])
     assert list(vt.standing_edges(old, graph)) == ["DEFINE->PLAN"]
     assert vt.standing_edges(child, graph) == {}
+    # Nor are those of a run the ticket was abandoned in and classified again after.
+    again = dict(old, phase="DEFINE", history=old["history"] + [
+        entry("PLAN", "IDLE", "abandon: another way", ticket=TASK, tier="TASK", graph="2"),
+        entry("IDLE", "CLASSIFY", ticket=TASK),
+        entry("CLASSIFY", "DEFINE", ticket=TASK, tier="TASK", graph="2")])
+    assert vt.standing_edges(again, graph) == {}
 
 
 def test_the_replay_judges_the_last_edge_by_what_it_passed(tmp_path, monkeypatch, P):
@@ -525,7 +531,7 @@ def test_a_type_whose_files_only_the_box_names_is_told_when_it_names_none(
 
 
 @pytest.mark.parametrize("args", [
-    ("--to", "IDLE", "--action", "abandon: it", "--file", "a.md"),
+    ("--to", "IDLE", "--action", "abandon: it", "--type", "DOC", "--file", "a.md"),
     ("--to", "DEFINE", "--action", "classified", "--tier", "FEATURE", "--file", "a.md"),
     ("--to", "DEFINE", "--action", "classified", "--owe", "threat"),
     ("--claim", "define", "--file", "a.md"),
@@ -538,7 +544,7 @@ def test_the_box_goes_on_the_edge_out_of_classify_with_a_type(tmp_path, args):
                         str(path), "--graph", GRAPH, *args], capture_output=True, text=True,
                        cwd=str(tmp_path))
     assert r.returncode == 2 and r.stdout == "", r.stderr
-    assert ("nap" if "nap" in args else "--file and --owe go on the edge out of CLASSIFY") in r.stderr
+    assert ("--owe: `nap` is not a step" if "nap" in args else "--file and --owe go on the edge out of CLASSIFY") in r.stderr
 
 
 BOX = {"files": ["docs/a.md"], "added": []}

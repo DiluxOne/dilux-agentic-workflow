@@ -221,11 +221,28 @@ def test_a_paused_and_a_closed_ticket_are_read_from_their_last_entry(repo):
         idle = {"phase": "IDLE", "tier": None, "ticket": None, "graph": None, "steps": None,
                 "config": None, "gates": {}, "history": [last]}
         assert of(repo, idle) == rows and len(rows) < len(every("TASK")) + (left == "CLOSEOUT")
-    # Its record is the one the journal witnessed, or it is no record at all.
-    path = repo / "daw/tickets/TASK-007/config.json"
-    record = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(dict(record, digest="0" * 64)), encoding="utf-8")
+    # Its record is the one the journal witnessed, or it is no record at all: one
+    # that is whole, and that nobody witnessed, is another.
+    import daw_config
+    write(repo, ".daw/config.yml", "version: 2\nsteps:\n  bug-files: 2\n")
+    write(repo, "daw/tickets/TASK-007/config.json",
+          json.dumps(daw_config.build_record(str(repo), "TASK-007")))
     owes_everything(of(repo, idle), "TASK", "config")
+
+
+def test_a_gate_is_owed_when_one_of_its_steps_is():
+    """`passed`, in the order of the edge; a gate nobody knows is owed."""
+    every_gate = ["define", "spec", "threat", "tests", "sast", "verify", "commit", "pr", "release"]
+
+    def left(type_, *owes):
+        rows = [{"step": step, "rule": "", "path": None} for step in owes]
+        return [row["gate"] for row in steps().passed(type_, every_gate, rows)]
+    for step, gate in (("cause", "define"), ("change", "define"), ("spec", "spec"),
+                       ("threat", "threat"), ("test-first", "tests"), ("bug-test", "tests"),
+                       ("sast", "sast"), ("verify", "verify"), ("commit", "commit"), ("pr", "pr")):
+        for type_ in IDS:
+            assert left(type_, step) == [g for g in every_gate if g not in (gate, "release")]
+    assert left("DOC", *ORDER) == []
 
 
 def test_a_ticket_of_an_old_tier_has_no_steps(repo):

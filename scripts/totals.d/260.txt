@@ -1,0 +1,2 @@
+# #260: what a ticket owes, by the files it names, and the gates its edges pass. One fault for each place a file comes from and each doubt that owes every step, for each way the state's `steps` is not written, stamped, reset or guarded, for each caller that stops computing `passed` again, for the edges a ticket stands on, for `daw verify`, and for a ticket that owes no change, no Spec or a threat model with none (tests/test_steps.py, tests/test_steps_bug.py, tests/test_steps_gates.py).
+mutations +73
