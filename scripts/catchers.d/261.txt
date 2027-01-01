@@ -1,0 +1,56 @@
+# What catches each fault #261 adds.
+#261 retired: `daw new` opens a FEATURE	test	tests/test_daw_new.py::test_261_an_old_tier_opens_nothing_and_names_its_type[FEATURE-FEAT]
+#261 retired: `daw new` opens a FIX	test	tests/test_daw_new.py::test_261_an_old_tier_opens_nothing_and_names_its_type[FIX-BUG]
+#261 retired: `daw new` opens a QUICK-FIX	test	tests/test_daw_new.py::test_261_an_old_tier_opens_nothing_and_names_its_type[QUICK-FIX-BUG]
+#261 retired: a FEATURE leaves CLASSIFY	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FEATURE-FEAT]
+#261 retired: a FIX leaves CLASSIFY	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FIX-BUG]
+#261 retired: a QUICK-FIX leaves CLASSIFY	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[QUICK-FIX-BUG]
+#261 retired: the edge out of CLASSIFY is not looked at	check	fsm	tier $TIER: CLASSIFY->$DEST opens a ticket with no type, or its refusal does not name $INSTEAD
+#261 retired: an entry that names no tier is passed	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FEATURE-FEAT]
+#261 retired: an edge the journal has is judged again	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FEATURE-FEAT]
+#261 retired: a small change is not told of TASK and DOC	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[QUICK-FIX-BUG]
+#261 retired: the helper offers a tier that opens nothing	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
+#261 retired: the refusal of a tier sends the reader to the graph	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
+#261 explore: an old tier is refused with no type	test	tests/test_daw_explore.py::test_c1_a_broken_proposal_is_refused_and_creates_nothing
+#261 forge: `bug` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Bug-BUG-FIX-123]
+#261 forge: `feature` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Feature-FEAT-FEAT-123]
+#261 forge: `user story` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[User Story-FEAT-FEAT-123]
+#261 forge: `product backlog item` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Product Backlog Item-FEAT-FEAT-123]
+#261 forge: `requirement` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Requirement-FEAT-FEAT-123]
+#261 forge: `docs` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Docs-DOC-DOC-123]
+#261 forge: `documentation` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Documentation-DOC-DOC-123]
+#261 forge: `task` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Task-TASK-TASK-123]
+#261 forge: the case of a name counts	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Bug-BUG-FIX-123]
+#261 forge: a type the issue contradicts is taken	test	tests/test_daw_new.py::test_261_a_type_the_issue_contradicts_is_refused_and_writes_nothing
+#261 forge: an issue that says nothing is a TASK	test	tests/test_daw_new.py::test_261_an_issue_that_says_nothing_asks_for_the_type
+#261 forge: a name DAW does not know is not said	test	tests/test_daw_new.py::test_261_an_issue_that_says_nothing_asks_for_the_type
+#261 forge: the Task every item of Azure DevOps is born with is a type	test	tests/test_daw_new.py::test_261_azure_says_the_type_of_its_work_item
+#261 forge: its text is printed as it came	test	tests/test_daw_new.py::test_261_a_name_of_the_forge_is_printed_escaped_and_cut_short
+#261 forge: its text is printed at any length	test	tests/test_daw_new.py::test_261_a_name_of_the_forge_is_printed_escaped_and_cut_short
+#261 forge: a question that failed is an issue with no type	test	tests/test_daw_new.py::test_261_a_type_that_could_not_be_read_is_a_reason_and_never_no_type
+#261 forge: an answer of another shape is an issue with no type	test	tests/test_daw_new.py::test_261_a_type_that_could_not_be_read_is_a_reason_and_never_no_type
+#261 forge: the answer is another issue's	test	tests/test_daw_new.py::test_261_a_type_that_could_not_be_read_is_a_reason_and_never_no_type
+#261 forge: a URL that names no repository has no type	test	tests/test_daw_new.py::test_261_a_url_that_names_no_repository_is_not_asked_about
+#261 forge: the host of the issue is not asked	test	tests/test_steps_run.py::test_c2_the_issue_says_it_is_a_bug_and_nobody_else_has_to
+#261 forge: Azure DevOps is not asked the type	test	tests/test_daw_new.py::test_261_azure_says_the_type_of_its_work_item
+#261 forge: a work item with no type opens a ticket	test	tests/test_daw_new.py::test_261_azure_says_the_type_of_its_work_item
+#261 new: with no issue the type is not asked for	test	tests/test_daw_new.py::test_261_with_no_issue_the_type_is_owed
+#261 new: it does not say the type it took from the issue	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Bug-BUG-FIX-123]
+#261 box: it does not show the type	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 box: it does not show the steps	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 rules: the box is filled in with no `daw steps`	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 rules: a page tells to open a FEATURE	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 rules: `/daw-explore` proposes a FEATURE	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 lint: a text may open a ticket with an old tier	test	tests/test_steps_run.py::test_the_lint_refuses[command]
+#261 lint: a command over two lines is not read	test	tests/test_steps_run.py::test_the_lint_refuses[two-lines]
+#261 lint: the proposal of `/daw-explore` is not read	test	tests/test_steps_run.py::test_the_lint_refuses[proposal]
+#261 lint: an eval may run an old tier	test	tests/test_steps_run.py::test_the_lint_refuses[eval]
+#261 lint: an adapter may name a type	test	tests/test_steps_run.py::test_the_lint_refuses[adapter]
+#261 lint: a box with no type or no steps is one	test	tests/test_steps_run.py::test_the_lint_refuses[box]
+#261 lint: the box may be a guess	test	tests/test_steps_run.py::test_the_lint_refuses[guess]
+#261 gates: `spec` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
+#261 gates: `threat` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
+#261 gates: `sast` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
+#261 gates: `verify` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
+#261 gates: `commit` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
+#261 gates: `pr` is for no step	test	tests/test_steps_run.py::test_c9_a_gate_is_passed_only_when_none_of_its_steps_is_owed
