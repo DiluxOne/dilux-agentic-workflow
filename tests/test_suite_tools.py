@@ -8,11 +8,14 @@ an empty file. Every stand-in writes down which of the tools it finds.
 """
 import functools
 import importlib.util
+import inspect
+import itertools
 import os
 import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -88,6 +91,10 @@ def write(path, text, mode=0o644):
 
 @pytest.fixture
 def tree(tmp_path):
+    return machine(tmp_path)
+
+
+def machine(tmp_path):
     """The Makefile and the script over stand-ins, on a machine with none of the tools."""
     top = tmp_path / "tree"
     with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as fh:
@@ -187,21 +194,19 @@ def test_c3_with_no_ci_nothing_is_installed(tree, unset):
 
 
 def test_c3_the_suite_says_which_one_is_missing(tmp_path):
-    # The real suite, one unit at a time: no `claude` on the PATH, and a
-    # python3 that sees no package but its own.
+    # The real suite, one unit alone with its preflight: no `claude` on the PATH,
+    # and a python3 that sees no package but its own.
     write(tmp_path / "python3", '#!/bin/sh\nexec "%s" -S "$@"\n' % sys.executable, 0o755)
     path = [d for d in os.environ["PATH"].split(os.pathsep)
             if d and not os.path.exists(os.path.join(d, "claude"))]
     drop = ("PYTHONPATH", "DAW_STOP_ON_FIRST_FAILURE")
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env["PATH"] = os.pathsep.join([str(tmp_path)] + path)
-    for unit, missing in (("preflight", ("claude is missing", "pyyaml is missing")),
-                          ("tests-1", ("pytest is not installed",))):
-        out = subprocess.run([shutil.which("bash"), "scripts/verify_install.sh", "--unit", unit],
-                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
-        assert out.returncode == 1, out.stdout + out.stderr
-        for words in missing:
-            assert words in out.stdout, out.stdout + out.stderr
+    out = subprocess.run([shutil.which("bash"), "scripts/verify_install.sh", "--unit", "tests-1"],
+                         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 1, out.stdout + out.stderr
+    for words in ("claude is missing", "pyyaml is missing", "pytest is not installed"):
+        assert words in out.stdout, out.stdout + out.stderr
 
 
 # ── C4: with no right to the system's folders, in the user's, and the rest finds it ─
@@ -490,27 +495,51 @@ def copied(top):
     return top
 
 
+def cases(top, test):
+    """TEST, `<file>::<name>`, of the copy at TOP, as pytest would call it: a call
+    for each of its parameters, each with a folder of its own. The file is loaded
+    from the copy, so its ROOT is the copy."""
+    path, name = test.split("::")
+    spec = importlib.util.spec_from_file_location("%s_%s" % (top.name, name), str(top / path))
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    asked_for = getattr(loaded, name)
+    marks = [m.args for m in getattr(asked_for, "pytestmark", []) if m.name == "parametrize"]
+    for n, values in enumerate(itertools.product(*[values for _names, values in marks])):
+        given = dict(zip([names for names, _values in marks], values))
+        folder = top / ("case%d" % n)
+        folder.mkdir()
+        for fixture, build in (("tmp_path", lambda f: f), ("tree", loaded.__dict__.get("machine"))):
+            if fixture in inspect.signature(asked_for).parameters:
+                given[fixture] = build(folder)
+        yield functools.partial(asked_for, **given)
+
+
+def is_red(top, test):
+    for case in cases(top, test):
+        try:
+            case()
+        except AssertionError:
+            return True
+    return False
+
+
 def test_c8_each_fault_turns_its_test_red_and_with_no_fault_it_passes(tmp_path):
     # Each fault in a copy of its own, put there as scripts/mutate.py does, and
-    # the test its line names run in that copy; the same tests in one more copy,
-    # with no fault, to show that the red is the fault's. One run of pytest over
-    # all of them: a run for each would cost the suite a third of a minute.
-    faults, asked_of = dict(mutate().MUTATIONS), {}
+    # the test its line names, called in that copy. The same tests in copies with
+    # no fault, to show that the red is the fault's.
+    faults, asked = dict(mutate().MUTATIONS), {}
     for n, (label, test) in enumerate(sorted(CAUGHT_BY.items())):
         top = copied(tmp_path / ("fault%d" % n))
         assert faults[label](str(top)) is None, "the fault no longer applies: " + label
-        asked_of[label] = "%s/%s" % (top.name, test)
-    copied(tmp_path / "none")
-    green = ["none/" + test for test in sorted(set(CAUGHT_BY.values()))]
-    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
-    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rA", "--tb=no",
-                          "--import-mode=importlib", "-p", "no:cacheprovider", "--rootdir",
-                          str(tmp_path), *asked_of.values(), *green],
-                         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=300)
-    said = {"PASSED": set(), "FAILED": set()}
-    for verdict, test in re.findall(r"^(PASSED|FAILED) ([^\s\[]+)", out.stdout, re.M):
-        said[verdict].add(test)
-    missed = [label for label, test in asked_of.items() if test not in said["FAILED"]]
-    assert not missed, "faults their test does not catch: %s\n%s" % (missed, out.stdout + out.stderr)
-    for test in green:
-        assert test in said["PASSED"] - said["FAILED"], out.stdout + out.stderr
+        asked[label] = (top, test)
+    for n, test in enumerate(sorted(set(CAUGHT_BY.values()))):
+        asked["no fault: " + test] = (copied(tmp_path / ("none%d" % n)), test)
+    # Side by side: one after the other they would cost the suite several times
+    # the rest of this file, and every fault with no catcher line pays for it.
+    with ThreadPoolExecutor(4) as pool:
+        red = dict(zip(asked, pool.map(lambda pair: is_red(*pair), asked.values())))
+    missed = [label for label in CAUGHT_BY if not red[label]]
+    assert not missed, "faults their test does not catch: %s" % missed
+    wrong = [label for label in asked if label not in CAUGHT_BY and red[label]]
+    assert not wrong, "red in a copy with no fault in it: %s" % wrong
