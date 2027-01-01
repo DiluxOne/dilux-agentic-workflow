@@ -237,6 +237,17 @@ def test_c1_notes_says_when_the_copy_lacks_a_criterion_of_the_part(shop):
     assert r.returncode == 2 and "AC-09" in r.stderr and COPY in r.stderr, r.stderr
 
 
+def test_c1_what_the_copy_holds_cannot_drive_the_terminal(shop):
+    """Another clone pushed the copy: what it prints is text and no more."""
+    path = "%s/specs/catalog/spec.md" % CHANGE
+    text = change_files(11)["specs/catalog/spec.md"]
+    write(shop, {path: text.replace("the shop answers 1\n", "the shop answers \x1b[2J1\n")})
+    assert split(shop, plan_of_eleven()).returncode == 0
+    r = daw(shop, "notes", "FEAT-009a")
+    assert r.returncode == 0 and "\x1b" not in r.stdout
+    assert "- **THEN** the shop answers ?[2J1\n" in r.stdout
+
+
 PRD = """# PRD: Catalog
 
 ## Functional requirements
@@ -302,7 +313,7 @@ def test_c1_every_other_write_keeps_the_contracts_and_the_reasons(shop):
     assert split(shop, plan).returncode == 0
     reasons = "| a | the api and its page | Tess T <tess@example.test> |"
     written = registry_text(shop, TICKET)
-    assert reasons in written
+    assert reasons in written and "\n| catalog api | GET /catalog" in written
 
     assert daw(shop, "block", TICKET, "--by", "FEAT-001").returncode == 0
     assert daw(shop, "part", TICKET, "b", "--status", "active").returncode == 0
@@ -390,11 +401,13 @@ def test_c1_the_split_reads_the_autonomy_of_its_own_tickets_state(shop, ticket, 
     assert how(shop).startswith(said + ": ")
 
 
-def test_c1_a_state_that_cannot_be_read_stops_the_split(shop):
-    write(shop, {".daw-state.json": "{"})
+@pytest.mark.parametrize("path,text", [(".daw-state.json", "{"),
+                                       (".daw-sessions/classify.json", '{"phase": "NOWHERE"}')])
+def test_c1_a_state_that_cannot_be_read_stops_the_split(shop, path, text):
+    write(shop, {path: text})
     before = registry_tip(shop)
     r = split(shop, plan_of_eleven())
-    assert r.returncode == 2 and ".daw-state.json" in r.stderr, r.stderr
+    assert r.returncode == 2 and path in r.stderr, r.stderr
     assert registry_tip(shop) == before
 
 

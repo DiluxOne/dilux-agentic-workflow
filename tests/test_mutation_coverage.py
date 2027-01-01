@@ -1343,3 +1343,190 @@ def test_248_c5_every_rule_has_a_mutation_and_the_test_that_kills_it():
     source = _source("test_git_maintenance.py") + _source("test_git_maintenance_rule.py")
     for name, test in RULES_248.items():
         assert "\ndef %s(" % test in source, "%s: no test %s" % (name, test)
+
+
+# ── #156: every rule of a split by part has a fault and the test that kills it ─
+#
+# The faults of scripts/mutate.py that start with `#156: `: what a record by
+# part promises, what a split's plan may say, the PRD's copy, `daw part` and
+# `daw notes` by letter, and the readers that refuse such a record.
+RULES_156 = {
+    "#156: record: a criterion may be in two parts":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: record: a part's criterion may be anything":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a part may take no criterion":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: record: a dropped part has to keep a criterion":
+        "test_c2_a_dropped_part_gives_its_criteria_away_and_a_dropped_criterion_has_its_reason",
+    "#156: record: the criteria do not add up to the header's count":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a dropped criterion is lost from the count":
+        "test_c2_a_dropped_part_gives_its_criteria_away_and_a_dropped_criterion_has_its_reason",
+    "#156: record: a criterion may be dropped and taken":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: it may say no count and no word on how it was split":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: how it was split may be any word":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: one by repository may carry what only a part has":
+        "test_c2_a_record_by_repository_takes_nothing_of_one_by_part",
+    "#156: record: a letter may be any name":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a letter may have two rows":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a part's ticket may be another part's":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a dependency or a status of a part is not checked":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: record: a reader's rules are not asked when it is read":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a writer's rules are not asked when it is written":
+        "test_c2_a_record_by_repository_takes_nothing_of_one_by_part",
+    "#156: contract: its owner may be no part":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: contract: its owner may be a dropped part":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: contract: no part has to be who uses it":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: contract: one may be offered twice":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: contract: its test may name none":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: contract: a cell of it may be empty or hold a `|`":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: reason: a cell of it may be empty or hold a newline":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: reason: it may be about nothing in the record":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: text may follow its tables":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: a row may be short of a cell":
+        "test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line",
+    "#156: record: the contracts are lost on the next write":
+        "test_c1_every_other_write_keeps_the_contracts_and_the_reasons",
+    "#156: record: the reasons are lost on the next write":
+        "test_c1_every_other_write_keeps_the_contracts_and_the_reasons",
+    "#156: record: a parked part does not say so":
+        "test_c1_a_record_by_part_reads_and_writes_the_same_text",
+    "#156: text: a `|`, a newline or a control character reaches the record":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: text: an empty one reaches the record":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: part_of: a registry nobody can name is `no part`":
+        "test_c1_part_of_raises_when_the_registry_cannot_be_named",
+    "#156: part_of: a letter the record does not have is one of its parts":
+        "test_c1_part_of_is_the_record_and_the_row_of_a_parts_ticket",
+    "#156: part_of: a record by repository has parts by letter":
+        "test_c7_every_reader_of_a_record_of_107_answers_as_before",
+    "#156: part: done by letter asks for the parent's merge":
+        "test_c1_daw_part_moves_one_letter_and_done_needs_its_own_merge",
+    "#156: part: a part is dropped by its letter with its criteria in it":
+        "test_c2_a_letter_is_not_dropped_and_takes_only_a_status",
+    "#156: part: a repository's name moves every part in it":
+        "test_c2_daw_part_names_the_letters_when_it_is_given_another_name",
+    "#156: split: the PRD's copy is not in the record's commit":
+        "test_c1_eleven_criteria_in_one_repository_become_parts_each_with_its_ticket",
+    "#156: split: --check writes the record":
+        "test_c1_check_prints_the_split_and_writes_nothing",
+    "#156: plan: a criterion may be left out":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a part may take a criterion the PRD does not have":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a part may use what no contract offers":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a split may have one part":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: the letters may come in any order":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: there may be more parts than letters":
+        "test_c2_more_parts_than_letters_are_refused",
+    "#156: plan: a part may be over the ceiling with no reason":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a part over the ceiling is refused with its reason too":
+        "test_c1_a_part_over_the_ceiling_is_written_with_its_reason",
+    "#156: plan: the organization's ceiling is not read":
+        "test_c2_the_ceiling_is_the_organizations",
+    "#156: plan: a key nobody knows is passed over":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a missing key is not named":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: of a key written twice the last one counts":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: a list may be a text":
+        "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
+    "#156: plan: one outside the checkout is pushed":
+        "test_c2_the_plan_is_a_file_this_checkout_would_publish",
+    "#156: plan: one the repository keeps unpublished is pushed":
+        "test_c2_the_plan_is_a_file_this_checkout_would_publish",
+    "#156: plan: one of any size is read":
+        "test_c2_the_plan_is_a_file_this_checkout_would_publish",
+    "#156: plan: the first part is active even when it waits on another":
+        "test_c1_the_first_part_that_waits_on_none_is_active",
+    "#156: flag: --part is passed over":
+        "test_c2_the_old_part_flag_is_refused_naming_from",
+    "#156: prd: a PRD behind a symlink is copied":
+        "test_c2_a_prd_behind_a_symlink_is_not_copied",
+    "#156: prd: one with no criterion is split":
+        "test_c2_a_ticket_with_no_prd_or_no_criterion_is_not_split",
+    "#156: prd: a copy that says other criteria is written":
+        "test_c2_a_copy_that_would_lose_a_criterion_is_not_written",
+    "#156: prd: a criterion's text is its first line":
+        "test_c1_a_prd_in_one_file_is_copied_as_it_is",
+    "#156: how: a run says it was approved":
+        "test_c1_a_run_says_headless_and_splits_only_its_own_ticket",
+    "#156: how: another ticket's autonomy is this one's":
+        "test_c1_the_split_reads_the_autonomy_of_its_own_tickets_state",
+    "#156: how: the record's autonomy is not read":
+        "test_c1_the_split_says_autopilot_when_the_ticket_is_in_it",
+    "#156: how: a state nobody can read is a person's approval":
+        "test_c1_a_state_that_cannot_be_read_stops_the_split",
+    "#156: run: one splits another ticket":
+        "test_c1_a_run_says_headless_and_splits_only_its_own_ticket",
+    "#156: run: a block's run splits its ticket":
+        "test_c1_a_run_says_headless_and_splits_only_its_own_ticket",
+    "#156: notes: a criterion the copy lacks is not named":
+        "test_c1_notes_says_when_the_copy_lacks_a_criterion_of_the_part",
+    "#156: notes: a part is shown the contracts of others":
+        "test_c1_notes_of_a_part_leaves_out_the_contracts_of_others",
+    "#156: notes: what the copy holds can drive the terminal":
+        "test_c1_what_the_copy_holds_cannot_drive_the_terminal",
+    "#156: readers: one by repository reads a record by part":
+        "test_c7_the_walk_over_repositories_refuses_a_record_by_part",
+    "#156: readers: the walk reads a record by part":
+        "test_c7_the_walk_over_repositories_refuses_a_record_by_part",
+    "#156: readers: a ticket split by part is closed once its parent's pull request merged":
+        "test_c7_a_ticket_that_waits_on_one_split_by_part_keeps_waiting",
+    "#156: readers: daw list gives every part the parent's phase":
+        "test_c7_the_list_says_unknown_for_its_rows_and_shows_every_other_ticket",
+    "#156: readers: a park marks the first part of its repository":
+        "test_c7_a_park_works_and_says_that_no_row_shows_it",
+    "#156: readers: daw verify judges each part by the parent's merge":
+        "test_c7_verify_gives_no_verdict_on_it_and_judges_a_parts_branch_as_before",
+    "#156: config: the ceiling with no config is another":
+        "test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says",
+}
+
+
+def test_156_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    spec = importlib.util.spec_from_file_location(
+        "mutate_156", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    mine = {label for label, _ in mutate.MUTATIONS if label.startswith("#156: ")}
+    assert mine == set(RULES_156), "only in one of the two lists: %s" % (mine ^ set(RULES_156))
+    # The line that says what catches it names the same test, and the reader of
+    # the lines refuses one that is not in the tree.
+    lines = mutate.read_catchers()
+    for name, test in RULES_156.items():
+        caught = [c.what for c in lines.get(name, [])]
+        assert len(caught) == 1 and caught[0].endswith(".py::" + test), "%s: %s" % (name, caught)
+
+
+def test_156_the_tests_reach_no_forge_no_network_and_no_model():
+    text = _source("test_split_parts.py")
+    assert "from fakecli import FakeCLI" in text and "from blockers_kit import" in text
+    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
+    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "https?://")), text)
+    for n in (1, 2, 7):
+        assert "\ndef test_c%d_" % n in text, "no test for C%d" % n
