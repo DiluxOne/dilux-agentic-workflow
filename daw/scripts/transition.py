@@ -314,8 +314,8 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     """The complete state for the next step. Read-only over old_state (deep copy).
 
     `files` and `owe` are what the box names on the edge out of CLASSIFY, kept
-    in `steps` (#260). `in_folder` is False for a ticket in the legacy state file, which has no
-    folder for the receipt `specs` asks for."""
+    in `steps` (#260). `in_folder` is False for a ticket in the legacy state
+    file, which has no folder for the receipt `specs` asks for."""
     new_state = json.loads(json.dumps(old_state))  # deep copy
     from_phase = old_state.get("phase", "IDLE")
 
@@ -1831,8 +1831,8 @@ def main():
 
     if (old_state.get("phase") == "CLASSIFY" and new_state.get("tier") in ("DOC", "TASK")
             and not args.files):
-        print("daw-transition: no --file names what this %s changes, so it will owe every step: "
-              "no cause and no Spec has to name it later." % new_state["tier"], file=sys.stderr)
+        print("daw-transition: no --file names what this %s changes, so it will owe every step "
+              "unless a Spec names the files later." % new_state["tier"], file=sys.stderr)
     _emit(args, new_state, seen=old_text, vt=vt, graph=graph, old_state=old_state)
 
 

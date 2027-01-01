@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.19.0
+version: 2.20.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -86,6 +86,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   "config": "object | null",
   "specs": "string | null",
   "graph": "string | null",
+  "steps": "object | null",
   "history": []
 }
 ```
@@ -106,9 +107,15 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 | `config` | `object \| null` | `{"workspace_sha": "<sha> \| null", "digest": "<sha256>"}` | The config this ticket recorded when it left CLASSIFY, written by `transition.py` with `.daw-sessions/config-<ticket>.json` (the workspace's commit and the digest of the organization and repository files). Every reader of `.daw/config.yml` reads that record for the rest of the ticket; it cannot change after CLASSIFY, an edited record is refused as tampered, and it is `null` in IDLE. Never write it by hand. |
 | `specs` | `string \| null` | `"daw"`, `null` | Who keeps `openspec/specs/` true. `"daw"`: the edge into CLOSEOUT applies the ticket's OpenSpec change to the descriptions, archives it and writes `receipts/specs-applied.json`; a fix with no change leaves them as they are, and that receipt says why. The edge back out of CLOSEOUT takes it back. Written by `transition.py` when a ticket of any tier but DISCOVERY and FREE leaves CLASSIFY, kept through a pause, a resume and a split, and `null` in IDLE; the hook refuses it dropped or changed. Absent or `null`: a ticket classified before, or of another tier, with no step and a change the user archives. Never write it by hand. |
 | `graph` | `string \| null` | `"2"`, `null` | The version of the transition graph this ticket walks (#259). `"2"` is `transition-graph-2.json`, for a ticket opened with a type; absent or `null` is version 1, `transition-graph.json`, for one opened with a tier. Written by `transition.py` when a type leaves CLASSIFY, stamped on every history entry from there, kept through a pause, a resume and a split, and `null` in IDLE; the hook refuses it dropped or changed, and a version whose file is missing. Never write it by hand. |
-| `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`, and `graph` on a type's. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
+| `steps` | `object \| null` | `{"files": [path], "added": [step]}`, `null` | What the box named when a type left CLASSIFY (#260): the files it changes (`--file`) and the steps added to the ones it owes (`--owe`). `daw steps <ID>` computes what the ticket owes from it, from the cause of a BUG and from the Spec; what is computed is never stored. Written by `transition.py`, stamped, kept and reset as `graph` is; the hook refuses it changed. Absent or `null` in a type's ticket opened before it, which owes every step. Never write it by hand. |
+| `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`, and `graph` and `steps` on a type's, with `passed` when its edge passed a gate. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
 
 ### The history entry
+
+A type's forward edge asks for the gates the ticket owes by the files it names, and its entry says
+which it passed: `"passed": [{"gate": "define", "reason": "a DOC owes no `change` for the files it
+names"}]`. `transition.py` writes it, and the hooks and `daw verify` compute it again and refuse one
+that differs. No `passed` means that every gate of the edge was owed.
 
 ```json
 { "timestamp": "2026-07-28T14:02:11Z", "from": "CODE", "to": "VERIFY",

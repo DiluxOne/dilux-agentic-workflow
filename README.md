@@ -146,9 +146,11 @@ an organization asks for a level that its repositories can not drop
 and a spec that changes a file asking for a level and names no test of it is refused (F-SPEC-27).
 VERIFY (F-VER-10) refuses by name a test that this change removes or skips, unless a criterion asks for
 it. `daw test` runs each test of a spec with its level's own command, and VERIFY (F-VER-09) refuses one
-outside its level's folders, or with no failing and then passing run there. `daw steps` says which steps a change
-owes by its type and the files it touches
-([`docs/INSTALL.md`](docs/INSTALL.md#the-steps-a-change-owes-daw-steps)); it only informs, and no gate reads it yet. The counts are still the model's report: the `tests` receipt says
+outside its level's folders, or with no failing and then passing run there. `daw steps` says which
+steps a change owes by its type and the files it touches
+([`docs/INSTALL.md`](docs/INSTALL.md#the-steps-a-change-owes-daw-steps)); a ticket opened with a
+type passes the gates of the steps it does not owe, and its history says which. The counts are still
+the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
 identified, three coverage numbers against a floor quoted from your project, every skip explained.
 The `sast` receipt says the report judged every catalogued category, located what it found, and did

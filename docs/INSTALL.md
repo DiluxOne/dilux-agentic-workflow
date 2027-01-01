@@ -665,13 +665,14 @@ F-VER-09 refuses: run green again, and red with the block's code set aside.
 ```bash
 python3 .daw/scripts/daw.py steps --type BUG --file src/auth.py --file docs/guide.md
 python3 .daw/scripts/daw.py steps --type FEAT --owe threat
+python3 .daw/scripts/daw.py steps FEAT-007          # what that ticket owes
 ```
 
 It prints each step the change owes, with the rule that asks for it and, when a path does, that path
 in brackets. `--type` is `FEAT`, `BUG`, `DOC` or `TASK`; `--file` is a path from the repository's
-root, once per file; `--owe` adds a step, and no flag takes one away. **It only informs**: no ticket,
-gate or tier reads it yet, so a ticket walks the path of its tier as before. Exit 0 = printed, 2 =
-the settings or the built-in rules cannot be read, or an argument is wrong (the reason on stderr).
+root, once per file; `--owe` adds a step, and no flag takes one away. An ID goes alone: the ticket's
+state says the rest ([What a ticket owes](#what-a-ticket-owes)). Exit 0 = printed, 2 = the ticket, the
+settings or the built-in rules cannot be read, or an argument is wrong (the reason on stderr).
 
 The steps, in their order: `cause`, `change`, `spec`, `threat`, `test-first`, `bug-test`, `sast`,
 `verify`, `commit`, `pr`. What asks for each:
@@ -719,6 +720,46 @@ refused. Both keys are set at the `organization` and `repository` levels: a repo
 and never take one out (`superset`), and may only lower `bug-files` (`lower`). Outside a ticket the
 command reads the files on this disk, so in a member of a family it does not see the workspace's
 rules; inside one it reads the settings the ticket recorded.
+
+### What a ticket owes
+
+A ticket opened with a type (`FEAT`, `BUG`, `DOC`, `TASK`) is asked for the gates whose steps it
+owes, and passes the others. One opened with a tier (`QUICK-FIX`, `FIX`, `FEATURE`), or with a type
+before DAW had this, is asked for every gate of its path, as before.
+
+| Gate | Its steps |
+|---|---|
+| `define` | `change`; in a `BUG`, `cause` too |
+| `spec`, `threat`, `sast`, `verify`, `commit`, `pr` | the step of that name |
+| `tests` | `test-first`; in a `BUG`, `bug-test` too |
+
+Its files come from three places, added together:
+
+- **The box**: `transition.py --to DEFINE --type DOC --file docs/guide.md …`, once per file, and
+  `--owe <step>` for a step you want besides. They go on the edge out of CLASSIFY and hold until the
+  ticket closes, in the state's `steps`.
+- **The cause of a `BUG`**: in `docs/daw/specs/rca-<ID>.md`, a `## Files` heading and under it one
+  line per file, `- <path>`, and nothing else.
+- **The Spec**: the **Files** of its blocks, or the path each step of a fix-plan names.
+
+It owes every step, and `daw steps <ID>` says why, when nobody can tell which files it changes: a
+`DOC` or a `TASK` with no `--file`, a `BUG` whose cause names none, a `FEAT` past DEFINE with no
+Spec; a cause or a Spec that is there and names no file or cannot be read; or a recorded config that
+was edited.
+
+On each edge, the gates the ticket passed are in the history entry, in the journal and in
+`history.md`, with the reason: `passed: define (a DOC owes no `change` for the files it names)`. The
+hooks and `daw verify` compute them again, so an entry written by hand is refused. When a Spec names
+a file that makes an earlier step owed, the next edge is refused and names the phase to go back to.
+
+Three limits, on purpose:
+
+- **Only the files that are named count.** A `DOC` that names `docs/` and then edits code has passed
+  the gates that code would ask for: the review of its pull request is what sees it.
+- A `DOC` or a `TASK` that owes `spec` and not `change` (a `SKILL.md`, say) still needs an OpenSpec
+  change, because the Spec's validator asks for one.
+- A threat model is checked against the Spec. Only a `BUG` with no Spec has it checked against the
+  files of its cause: a `TASK` with `--owe threat` and no Spec cannot earn that gate.
 
 ## A required pull request check: `daw verify`
 
