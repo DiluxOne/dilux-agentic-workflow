@@ -1,0 +1,2 @@
+# #251: a test says its level and F-SPEC-27 judges it. One fault for each branch of the rule, for the mark after a test's name and for the receipt's `levels:` line (tests/test_levels.py).
+mutations +19

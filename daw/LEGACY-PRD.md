@@ -142,8 +142,10 @@ list the same file declare an order between them (F-SPEC-19).]
   arrives can arrive wrong.]
 
 **Required tests**
-- [ ] [test name] — validates AC-xx
-- [ ] [sad path test] — invalid input
+[One bullet per test: `<file>::<name>`, then its level, `(unit)`, `(integration)` or `(e2e)`
+(F-SPEC-27).]
+- [ ] `path/to/file.test.ts::[test name]` (unit) — validates AC-xx
+- [ ] `path/to/file.test.ts::[sad path test]` (unit) — invalid input
 
 **Completion criterion**
 [Verifiable, e.g. "tests X and Y pass and the endpoint returns 201 with the created id".]
@@ -227,9 +229,9 @@ Implements FR-01: the anonymous form posts a ticket and receives its id.
 - email malformado — 422; nothing persisted.
 
 **Required tests**
-- [ ] test_alta_devuelve_id — validates AC-01
-- [ ] test_titulo_faltante_400 — the missing field is refused (sad path)
-- [ ] test_email_invalido_422 — the malformed email is refused (sad path)
+- [ ] `tests/test_public.py::test_alta_devuelve_id` (unit) — validates AC-01
+- [ ] `tests/test_public.py::test_titulo_faltante_400` (unit) — the missing field is refused (sad path)
+- [ ] `tests/test_public.py::test_email_invalido_422` (unit) — the malformed email is refused (sad path)
 
 **Completion criterion**
 The three tests pass and `POST /tickets` returns 201 with the created id.
@@ -252,8 +254,8 @@ Implements FR-02: the listing reads the tickets Block 2 persists.
 - estado desconocido — 422; the list is not computed.
 
 **Required tests**
-- [ ] test_listado_por_estado — validates AC-02
-- [ ] test_estado_invalido_422 — the unknown state is refused (sad path)
+- [ ] `tests/test_listing.py::test_listado_por_estado` (unit) — validates AC-02
+- [ ] `tests/test_listing.py::test_estado_invalido_422` (unit) — the unknown state is refused (sad path)
 
 **Completion criterion**
 Both tests pass and the listing filters by estado.

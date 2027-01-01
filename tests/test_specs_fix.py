@@ -149,9 +149,9 @@ def fix_plan(named=""):
         text = fh.read()
     at = text.index("### The fix-plan, in the shape the validator reads")
     text = re.search(r"```markdown\n(.*?)```", text[at:], re.S).group(1).replace("{ticket}", TICKET)
-    text = text.replace("- [ ] **Regression test** —",
-                        "- [ ] **Regression test** `%s::test_header` —" % TEST).replace(
-        "- [ ] An unreadable file", "- [ ] `%s::test_empty`: an unreadable file" % TEST)
+    text = text.replace("src/config/loader.test.ts::keeps the trailing newline",
+                        "%s::test_header" % TEST).replace(
+        "src/config/loader.test.ts::falls back when unreadable", "%s::test_empty" % TEST)
     head, rest = text.split("\n", 1)
     return head + "\n" + named + rest
 

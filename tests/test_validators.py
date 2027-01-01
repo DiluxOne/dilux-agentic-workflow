@@ -1611,13 +1611,13 @@ def test_a_fix_step_reported_failing_is_not_done(tmp_path):
 
 
 def test_a_promised_fix_test_missing_from_the_report_is_named(tmp_path):
-    """C2: the second test of the plan is a sentence, and it is named by its
-    position and its opening words, so the reader knows which one is owed."""
+    """C2: the second test of the plan opens with no `test_x`, and it is named by
+    its position and its opening words, so the reader knows which one is owed."""
     report = FIX_REPORT.replace("- Test 2 ✅ an unreadable file falls back to the defaults\n", "")
     r = _verify_fix(tmp_path, report, _fix_plan_example(), "--tier", "FIX")
     assert r.returncode == 2, r.stdout
     rows = _rows(r, "F-VER-06")
-    assert any("❌" in ln and 'Test 2 — "An unreadable file' in ln and "Test 1" not in ln
+    assert any("❌" in ln and 'Test 2 — "src/config/loader.test.ts::falls' in ln and "Test 1" not in ln
                for ln in rows), r.stdout
 
 
@@ -1631,8 +1631,9 @@ def test_a_promised_fix_test_reported_failing_is_refused(tmp_path):
 
 def test_a_fix_test_named_by_identifier_is_held_to_that_name(tmp_path):
     """A bullet that opens with `test_x` is a name, read as a spec's is."""
-    plan = _fix_plan_example().replace("- [ ] An unreadable file",
-                                       "- [ ] `test_unreadable_file_falls_back` — an unreadable file")
+    plan = _fix_plan_example().replace(
+        "`src/config/loader.test.ts::falls back when unreadable`",
+        "`test_unreadable_file_falls_back`")
     r = _verify_fix(tmp_path, FIX_REPORT, plan, "--tier", "FIX")
     assert r.returncode == 2, r.stdout
     assert any("❌" in ln and "test_unreadable_file_falls_back" in ln

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.23.0
+version: 1.24.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -117,6 +117,9 @@ because:
    the numbers of blocks this spec has (F-SPEC-17), with no cycle (F-SPEC-18). Declare only what the
    block really needs to be there first: CODE may run at once the blocks that do not wait for each
    other (`parallel.blocks`), so two blocks that list the same file declare an order (F-SPEC-19).
+   Each test a block requires says its level right after its name, `` `<file>::<name>` (unit) ``,
+   `(integration)` or `(e2e)`: with `tests.levels` set, a file that asks for a level needs a test of it
+   somewhere in the spec (F-SPEC-27).
    **Then ask what step 3 decided that a reader six months from now could not reconstruct**, and
    write an ADR for each one through the `daw-create-adr` skill (`docs/adr/adr-NNN-title.md`,
    outside `docs/daw/`, because the decision belongs to the project and not to the tool that helped
@@ -316,7 +319,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 
 ### Post-write validation
 - The skill automatically runs `daw-validate-spec` at the end of its execution, applying **every
-  rule in section 2 of `.daw/rules/validation-rules.instructions.md`** (F-SPEC-01 to F-SPEC-26,
+  rule in section 2 of `.daw/rules/validation-rules.instructions.md`** (F-SPEC-01 to F-SPEC-27,
   W-SPEC-01 to W-SPEC-03). The rules are evaluated mechanically — no subjective interpretation.
   **100% coverage of the PRD's FRs is mandatory (F-SPEC-01): if an FR is not covered by any block →
   FAIL, not WARNING.**
@@ -375,7 +378,7 @@ path is `docs/daw/specs/fix-{ticket}.md`.
 ### Post-write validation
 - The skill automatically runs `daw-validate-spec`, applying the applicable rules from section 2 of
   `.daw/rules/validation-rules.instructions.md` (F-SPEC-10, F-SPEC-11, F-SPEC-14 and F-SPEC-15 are
-  mandatory for fix-plans).
+  mandatory for fix-plans, and F-SPEC-27 where the project sets `tests.levels`).
 - **If FAILED:** present the FAILs and re-invoke the skill via the Skill tool with
   `skill="daw-create-spec"` in update mode to fold in the corrections (do NOT modify inline). Repeat
   until PASSED.
@@ -387,7 +390,7 @@ path is `docs/daw/specs/fix-{ticket}.md`.
 
 Requirements to advance:
 1. The spec/fix-plan file exists on disk.
-2. `daw-validate-spec` returned **PASSED** (0 FAILs per rules F-SPEC-01 to F-SPEC-26 of
+2. `daw-validate-spec` returned **PASSED** (0 FAILs per rules F-SPEC-01 to F-SPEC-27 of
    `.daw/rules/validation-rules.instructions.md`), which leaves
    `.daw-sessions/spec-validated-<hash>` — and the `spec` gate asks for a receipt matching the
    spec's **current** bytes, so an edit after validating means validating again.
