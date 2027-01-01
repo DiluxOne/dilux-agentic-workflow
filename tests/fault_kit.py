@@ -69,7 +69,7 @@ def suite_source(units):
     body = ["#!/usr/bin/env bash", "set -uo pipefail",
             'SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
             _between(real, "# ── totals: begin ──", "# ── totals: end ──"),
-            "FAILS=0; CHECKS=0",
+            'FAILS=0; CHECKS=0; FAILED_NAMES=""',
             _between(real, "ok()   {", "skip() {"),
             'SUITE_SHARDS="$SELF/scripts/suite_shards.py"',
             _between(real, "# ── units: begin ──", "# ── units: end ──"),

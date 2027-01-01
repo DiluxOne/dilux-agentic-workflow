@@ -73,6 +73,13 @@ FAILS=0
 CHECKS=0
 SKIPS=0
 
+# The names the verdict repeats right before its counts (#270): a log cut to its
+# end, which is what a pull request quotes, has to say which check it was. The
+# first line of each, with no mark of their own: `mutate.py` and `catchers.py`
+# read a `✗` as a check that went red.
+FAILED_NAMES=""
+SKIPPED_NAMES=""
+
 ok()   { CHECKS=$((CHECKS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
 # `DAW_STOP_ON_FIRST_FAILURE` stops the run at the first ✗, and it exists for one
 # caller: `scripts/mutate.py`, which asks a yes/no question — did the suite go
@@ -85,6 +92,7 @@ ok()   { CHECKS=$((CHECKS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
 # file refuses to read from the environment.
 bad()  {
   CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); printf '  \033[31m✗\033[0m %s\n' "$1"
+  FAILED_NAMES="$FAILED_NAMES  FAILED: "${1%%$'\n'*}$'\n'
   if [ -n "${DAW_STOP_ON_FIRST_FAILURE:-}" ]; then
     printf '\n\033[31mStopped at the first failure (DAW_STOP_ON_FIRST_FAILURE), in unit %s, after %d checks.\033[0m\n' "${CUR_UNIT:-none}" "$CHECKS"
     printf 'This run answers "did the suite go red", not "how many checks pass". Unset the\n'
@@ -92,7 +100,7 @@ bad()  {
     exit 1
   fi
 }
-skip() { CHECKS=$((CHECKS+1)); SKIPS=$((SKIPS+1)); printf "  \033[33m—\033[0m %s\n" "$1"; }   # counted, and counted SEPARATELY: a check that did not run is not a check that passed, and the verdict has to say so
+skip() { CHECKS=$((CHECKS+1)); SKIPS=$((SKIPS+1)); SKIPPED_NAMES="$SKIPPED_NAMES  did not run: "${1%%$'\n'*}$'\n'; printf "  \033[33m—\033[0m %s\n" "$1"; }   # counted, and counted SEPARATELY: a check that did not run is not a check that passed, and the verdict has to say so
 have() { [ -e "$1" ] && ok "${2:-$1}" || bad "${2:-$1} — MISSING"; }
 
 section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
@@ -14725,6 +14733,7 @@ settle_units
 
 # ── Verdict ───────────────────────────────────────────────────────────────────
 printf '\n\033[1m%s\033[0m\n' "──────────────────────────────────────────"
+printf '%s' "$SKIPPED_NAMES$FAILED_NAMES"
 if [ "$SKIPS" -gt 0 ]; then
   printf '\033[33m%d of %d checks did not run.\033[0m\n' "$SKIPS" "$CHECKS"
 fi
