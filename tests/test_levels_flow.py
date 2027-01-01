@@ -9,8 +9,10 @@ Every test builds a small project in a temporary directory. The suite and each
 level have a runner of their own, a Python script of that directory that writes
 down what it was asked. No real runner, no network, no model.
 """
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -276,6 +278,15 @@ def test_a_receipt_written_by_hand_proves_no_level(project, kind):
     assert any(ln.startswith("❌") and "test %s 1" % kind in ln for ln in found), found
 
 
+@pytest.mark.parametrize("kind", ["red", "green"])
+def test_a_receipt_that_says_another_result_proves_no_level(project, kind):
+    import daw_tests
+    earned(project)
+    daw_tests.write_receipt(str(project), TICKET, "test-%s-1.json" % kind,
+                            dict(receipt(project, kind), result="unknown"))
+    assert "test %s 1" % kind in refused(project)
+
+
 def test_a_receipt_from_before_the_levels_ran_is_refused(project):
     write(project, NO_LEVELS)
     earned(project)
@@ -337,9 +348,10 @@ def test_a_fix_plans_runs_are_reported_as_not_proven(project):
 
 # ── A test with no level, and a project with none ────────────────────────────
 
-def test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named(project):
+@pytest.mark.parametrize("mark", [None, "e2e) (unit"])
+def test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named(project, mark):
     """Only a Spec approved before the mark was asked for gets here with one."""
-    approve(project, spec((UNIT, "unit"), (WEB, None)))
+    approve(project, spec((UNIT, "unit"), (WEB, mark)))
     earned(project)
     assert ran(project) == [[AT_UNIT, UNIT], [SUITE, "-run", "logs_in"],
                             [AT_UNIT, UNIT], [SUITE, "-run", "logs_in"], [SUITE]]
@@ -422,3 +434,55 @@ def test_a_failure_at_green_names_its_level(project):
     r = daw_test(project, "green")
     assert r.returncode == 2 and "`e2e`" in r.stderr and "logs_in" in r.stderr, r.stderr
     assert not receipt_path(project, "green").exists()
+
+
+# ── C7: every rule has a fault the suite catches ─────────────────────────────
+
+CATALOG = os.path.join(ROOT, "daw", "rules", "validation-rules.instructions.md")
+# What holds of the levels and is no row of the catalog: how an organization's
+# `asks` is merged, and the runs the receipts record.
+BESIDE_THE_CATALOG = ["unasked", "red", "green"]
+
+
+def rules_of_the_levels():
+    """Each rule of the catalog whose row names `tests.levels`, and the ones beside it."""
+    with open(CATALOG, encoding="utf-8") as fh:
+        return re.findall(r"^\| ([FW]-[A-Z-]+-\d+) \|.*`tests\.levels`", fh.read(),
+                          re.M) + BESIDE_THE_CATALOG
+
+
+def caught(rule, catchers):
+    """The tests that catch the faults of `rule`, `#<issue> <rule>: <what breaks>`."""
+    return [c.what for label, lines in catchers.items()
+            if re.match(r"#\d+ %s: " % re.escape(rule), label)
+            for c in lines if c.kind == "test"]
+
+
+@pytest.fixture(scope="module")
+def catchers():
+    """`{fault: its catchers}`, of the faults in `scripts/mutate.py` alone: the
+    reader refuses a line that names another, or a test that is not there."""
+    loader = importlib.util.spec_from_file_location(
+        "daw_mutate_levels_flow", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(mutate)
+    return mutate.read_catchers()
+
+
+def test_c7_each_rule_of_the_levels_has_a_fault_a_test_catches(catchers):
+    rules = rules_of_the_levels()
+    assert {"F-SPEC-27", "F-VER-09", "F-VER-10"} <= set(rules), rules
+    assert [rule for rule in rules if not caught(rule, catchers)] == []
+    assert caught("F-VER-99", catchers) == [], "a rule with no fault would pass"
+
+
+def test_c7_what_catches_them_asks_no_network_and_no_model(catchers):
+    """A test of `tests/`, whose runners are scripts it wrote."""
+    files = {what.split("::")[0] for rule in rules_of_the_levels()
+             for what in caught(rule, catchers)}
+    assert "tests/test_levels_flow.py" in files
+    for path in files:
+        with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+            above = fh.read().split("# ── C7: every rule has a fault")[0].lower()
+        for word in ("anthropic", "openai", "claude -p", "api_key", "urlopen", "requests."):
+            assert word not in above, "%s: %s" % (path, word)

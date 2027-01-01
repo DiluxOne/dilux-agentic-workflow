@@ -582,6 +582,7 @@ def test_each_block_is_tested_at_the_level_of_its_tests(tmp_path, env):
     again = [s for s in p.starts() if s["block"] == "1"]
     assert len(again) == 2 and "`e2e`" in again[1]["feedback"], again
     assert "--grep=test_part1" in again[1]["feedback"], again
+    assert len([s for s in p.starts("verifier") if s["block"] == "1"]) == 1, "it was reviewed"
     for kind in ("red", "green"):
         got = daw_tests.read_receipt(str(p.repo), TICKET, kind, 1)
         assert got["levels"]["e2e"]["tests"] == ["tests/test_a.py::test_part1"], got

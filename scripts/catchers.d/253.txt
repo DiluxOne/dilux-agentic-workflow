@@ -1,0 +1,31 @@
+# What catches each fault #253 adds.
+#253 level: its tests run with the project's own command	test	tests/test_levels_flow.py::test_each_test_runs_and_is_proven_at_its_level
+#253 level: its command takes the other runner's select	test	tests/test_levels_flow.py::test_the_settings_a_level_runs_with
+#253 level: a bare name is looked for under any level's paths	test	tests/test_levels_flow.py::test_a_bare_name_is_looked_for_under_its_own_levels_paths
+#253 level: a test with no single level is run by nobody	test	tests/test_levels_flow.py::test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named
+#253 level: a test with two levels runs at its first	test	tests/test_levels_flow.py::test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named
+#253 level: a skip does not say whose command could not start	test	tests/test_levels_flow.py::test_a_level_whose_runner_cannot_start_is_not_proven
+#253 red: a level that cannot start hides a test that already passes	test	tests/test_levels_flow.py::test_a_runner_that_cannot_start_hides_no_other_levels_answer
+#253 red: a level that cannot start leaves a red receipt	test	tests/test_levels_flow.py::test_a_level_whose_runner_cannot_start_is_not_proven
+#253 red: a run does not say at which level it was	test	tests/test_levels_flow.py::test_each_test_runs_and_is_proven_at_its_level
+#253 red: with no tests.levels the receipt is not the one it was	test	tests/test_levels_flow.py::test_with_no_levels_the_receipts_are_the_ones_they_were
+#253 green: a level that cannot start hides a failure of the others	test	tests/test_levels_flow.py::test_a_runner_that_cannot_start_hides_no_other_levels_answer
+#253 green: a level that cannot start leaves a green receipt	test	tests/test_levels_flow.py::test_a_level_whose_runner_cannot_start_is_not_proven
+#253 green: a failure does not say at which level it was	test	tests/test_levels_flow.py::test_a_failure_at_green_names_its_level
+#253 green: with no tests.levels the receipt is not the one it was	test	tests/test_levels_flow.py::test_with_no_levels_the_receipts_are_the_ones_they_were
+#253 green: the run of the tests with no level is not recorded	test	tests/test_levels_flow.py::test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named
+#253 blocks: an attempt runs every test with the project's own command	test	tests/test_parallel_blocks.py::test_each_block_is_tested_at_the_level_of_its_tests
+#253 blocks: the last run of every block records no level	test	tests/test_parallel_blocks.py::test_each_block_is_tested_at_the_level_of_its_tests
+#253 F-VER-09: a test outside its level's paths passes	test	tests/test_levels_flow.py::test_c2_a_test_outside_its_levels_paths_is_refused_at_verify
+#253 F-VER-09: nothing is said of a fix-plan's runs	test	tests/test_levels_flow.py::test_a_fix_plans_runs_are_reported_as_not_proven
+#253 F-VER-09: a test with no red run passes	test	tests/test_levels_flow.py::test_a_test_with_no_red_run_is_refused
+#253 F-VER-09: a test with no green run passes	test	tests/test_levels_flow.py::test_a_test_with_no_green_run_is_refused
+#253 F-VER-09: a run at another level is taken for one at its own	test	tests/test_levels_flow.py::test_a_run_at_another_level_proves_nothing
+#253 F-VER-09: a receipt with another result proves the level	test	tests/test_levels_flow.py::test_a_receipt_that_says_another_result_proves_no_level
+#253 F-VER-09: a skipped run is not said	test	tests/test_levels_flow.py::test_a_level_whose_runner_cannot_start_is_not_proven
+#253 F-VER-09: tests.local.required refuses no skipped run	test	tests/test_levels_flow.py::test_a_level_whose_runner_cannot_start_is_not_proven
+#253 F-VER-09: a test with no single level is not named	test	tests/test_levels_flow.py::test_a_test_with_no_single_level_runs_with_the_projects_command_and_is_named
+#253 F-VER-09: a test proven at its level is not said	test	tests/test_levels_flow.py::test_each_test_runs_and_is_proven_at_its_level
+# Two of #114 this change moved the text of.
+daw test red writes a receipt for a test that does not exist	test	tests/test_local_tests.py::test_c1_red_refuses_a_missing_test_and_writes_no_receipt
+daw test green runs only the block's tests, never the whole suite	test	tests/test_local_tests.py::test_c4_green_fails_naming_another_failing_test
