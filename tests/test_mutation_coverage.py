@@ -1789,6 +1789,8 @@ def test_156_the_tests_reach_no_forge_no_network_and_no_model():
     # The flow's `gh` is the fake of the parts' tests, and its tool the fixtures'.
     assert re.search(r"from test_split_parts import \([^)]*\bforge\b", define)
     assert '"fixtures", "fake_tool.py"' in define
+    # Both forges are fakes: an Azure DevOps part asks the `az` of `fakecli.py`.
+    assert "from fakecli import FakeCLI" in define and '.add("az", ' in define
     for text in (parts, define):
         assert "from blockers_kit import" in text
         assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)

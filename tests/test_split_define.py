@@ -4,9 +4,9 @@ Over `split.criteria` or `split.modules`, the split is shown in the box that
 approves the PRD. The person takes it, corrects it or keeps the ticket whole
 with `daw split <ID> --keep "<why>"`; a run splits alone and writes why. The
 edge DEFINE to PLAN is refused until one of the two is there, by the helper and
-by the hook. The last test walks the whole flow of #156, from DEFINE to the end
+by the hook. One test walks the whole flow of #156, from DEFINE to the end
 of the parent. Every test runs on local bare repositories, with the fake `gh`
-of `fakecli.py` and the fake tool of `tests/fixtures/`: no model, no network.
+and `az` of `fakecli.py` and the fake tool of `tests/fixtures/`: no model, no network.
 """
 import hashlib
 import json
@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blockers_kit import (ROOT, SCRIPTS, branch, env, git, raw,  # noqa: E402,F401
                           registry_text, registry_tip, repo)
+from fakecli import FakeCLI  # noqa: E402
 from test_split_parts import (CHANGE, HERE, TICKET, ac, born, classify, daw, family_next,  # noqa: E402
                               forge, judge, loaded, part, plan_of_eleven, split, state_of, write,
                               write_plan)
@@ -86,7 +87,7 @@ def defined(root, count=11, ticket=TICKET, change=CHANGE, first=1, **said):
 
 def validated(root, change=CHANGE, *more):
     return subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), change,
-                           "--tier", "FEATURE", *more], capture_output=True, text=True,
+                           "--tier", "FEAT", *more], capture_output=True, text=True,
                           cwd=str(root))
 
 
@@ -107,7 +108,7 @@ def to_plan(root):
 def in_define(tmp_path, config=None, autonomy=None):
     clone = repo(tmp_path, "shop", config=config)
     born(clone)
-    r = classify(clone, TICKET, "--tier", "FEATURE", "--title", "the catalog",
+    r = classify(clone, TICKET, "--tier", "FEAT", "--title", "the catalog",
                  *(["--autonomy", autonomy] if autonomy else []))
     assert r.returncode == 0, r.stderr
     return clone
@@ -162,7 +163,7 @@ def test_c3_the_split_is_in_the_box_that_approves_the_prd_and_nothing_else_asks(
     # Over a limit the same one line asks for both, and offers the other two answers.
     both, = re.findall(r"```\n(│  → Do you approve.*?)```", text, re.S)
     assert both.count("?") == 1 and "correct" in both and "keep it whole" in both, both
-    scope = text[text.index("### For FEATURE — mandatory assessment"):text.index(
+    scope = text[text.index("### For FEAT — mandatory assessment"):text.index(
         "### Split Protocol")]
     for command in ("--from .daw-work/plan.json --check", '--keep "<their reason>"',
                     "no further question"):
@@ -326,7 +327,7 @@ def planned(root, **more):
     old = state_of(root, TICKET)
     entry = dict({"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "PLAN",
                   "tier": old["tier"], "ticket": TICKET, "action": "defined", "what": "openspec",
-                  "specs": "daw"}, **more)
+                  "specs": "daw", "graph": old["graph"], "steps": old["steps"]}, **more)
     return old, dict(old, phase="PLAN", gates={"define": True}, history=old["history"] + [entry])
 
 
@@ -384,7 +385,7 @@ def test_c3_the_persons_reason_is_in_the_prd_and_opens_plan_once_validated(shop)
     before = registry_tip(shop)
     r = daw(shop, "split", TICKET, "--keep", WHY)
     assert r.returncode == 0, r.stderr
-    assert "validate_prd.py %s --tier FEATURE` again before PLAN" % CHANGE in r.stdout, r.stdout
+    assert "validate_prd.py %s --tier FEAT` again before PLAN" % CHANGE in r.stdout, r.stdout
     with open(os.path.join(str(shop), PROPOSAL), encoding="utf-8") as fh:
         text = fh.read()
     assert text == proposal(modules="- Modules: catalog, orders\n- Kept whole: " + WHY)
@@ -526,7 +527,7 @@ def graph():
     return os.path.join(ROOT, "daw", "rules", "transition-graph.json")
 
 
-SPLITS = ([os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"],
+SPLITS = ([os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEAT"],
           [os.path.join(SCRIPTS, "daw.py"), "split", TICKET, "--from", ".daw-work/plan.json"],
           [os.path.join(SCRIPTS, "transition.py"), "--graph", graph(), "--write", "--session",
            "SESSION", "--to", "IDLE", "--action", "pause: split into FEAT-009a, FEAT-009b, FEAT-009c"])
@@ -563,9 +564,9 @@ def test_c4_the_prompt_of_define_says_to_split_with_no_question(tmp_path, shop):
 def test_c4_only_a_ticket_whose_size_is_asked_is_told_to_split(monkeypatch, tmp_path):
     import daw_run
     told = {}
-    for ticket, phase, tier in ((TICKET, "DEFINE", "FEATURE"), ("TASK-001", "DEFINE", "TASK"),
-                                ("FEAT-009a", "DEFINE", "FEATURE"), ("FIX-001", "DEFINE", "FIX"),
-                                (TICKET, "PLAN", "FEATURE")):
+    for ticket, phase, tier in ((TICKET, "DEFINE", "FEAT"), ("TASK-001", "DEFINE", "TASK"),
+                                ("FEAT-009a", "DEFINE", "FEAT"), ("FIX-001", "DEFINE", "FIX"),
+                                (TICKET, "PLAN", "FEAT")):
         state = {"what": "openspec", "tier": tier, "phase": phase}
         told[ticket, phase] = bool(daw_run.split_note(ticket, phase, state, "run-1"))
     assert told == {(TICKET, "DEFINE"): True, ("TASK-001", "DEFINE"): True,
@@ -710,3 +711,24 @@ def test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent(shop, tmp_path,
     rec = loaded(shop)
     assert [(p["status"], len(p["criteria"])) for p in rec["parts"]] == [
         ("done", 4), ("done", 7), ("dropped: no time", 0)]
+
+
+def test_c8_a_part_on_azure_devops_waits_for_its_own_merge_too(shop, tmp_path, monkeypatch):
+    defined(shop)
+    plan = plan_of_eleven()
+    for row in plan["parts"]:
+        row["repo"] = "acme/web/shop"
+    assert split(shop, plan).returncode == 0
+
+    def az(*heads):
+        return FakeCLI(tmp_path, monkeypatch).add("gh").add("az", {"repos pr list": {
+            "out": json.dumps([{"pullRequestId": 40 + n, "status": "completed",
+                                "mergeStatus": "succeeded", "sourceRefName": "refs/heads/" + head}
+                               for n, head in enumerate(heads)])}})
+    az("feat/FEAT-009-the-page", "feat/FEAT-009b-the-page")
+    refused(daw(shop, "part", TICKET, "a", "--status", "done"), "FEAT-009a")
+    cli = az("feat/FEAT-009a-the-page")
+    r = daw(shop, "part", TICKET, "a", "--status", "done")
+    assert r.returncode == 0 and "#40" in r.stdout, r.stderr
+    said = family_next(shop).stdout.split("NEXT:")[1]
+    assert "part `b`, FEAT-009b" in said and cli.calls("gh") == [], said
