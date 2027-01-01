@@ -273,3 +273,99 @@ def test_c5_with_no_installer_it_names_the_tool_too(tree):
 def test_c5_the_steps_that_follow_are_told_nothing(tree):
     out, _log = run(tree, "bash", SCRIPT, FAKE_FAILS="pytest", GITHUB_ENV=str(tree / "env"))
     assert out.returncode == 1 and not (tree / "env").exists()
+
+
+# ── C6: the script's list is the only one ─────────────────────────────────────
+
+def names():
+    """Every name one of the tools is installed by, in lower case."""
+    found = set()
+    for _installer, package, _version, asks in tools():
+        package = package.lower()
+        found |= {package, package.split("/")[-1], "python3-" + package, "python3-" + asks}
+    return found
+
+
+def own_installs(text):
+    """The commands of TEXT, shell, that install one of the tools, whatever
+    installs it (pip, npm, brew, a variable of make): after a word that says
+    install, a word that is one of their names, its version apart."""
+    found = []
+    text = re.sub(r"\\\n\s*", " ", text)
+    for line in text.splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", line)
+        for command in re.split(r"&&|\|\||[;|&()`]", line):
+            words = [w.strip("'\"") for w in command.split()]
+            verbs = [n for n, w in enumerate(words) if w in ("install", "add", "i")]
+            after = words[verbs[0] + 1:] if verbs else []
+            if any(re.split(r"[=<>~!\[,]|(?<=.)@", w.lower())[0] in names() for w in after):
+                found.append(" ".join(command.split()))
+    return found
+
+
+def jobs(root=ROOT):
+    yaml = pytest.importorskip("yaml")
+    with open(os.path.join(root, ".github", "workflows", "verify.yml"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)["jobs"]
+
+
+def lists_of_their_own(root=ROOT):
+    """{file: the commands by which it installs one of the tools itself}."""
+    steps = [str(s.get("run") or "") for job in jobs(root).values() for s in job.get("steps") or []]
+    with open(os.path.join(root, "Makefile"), encoding="utf-8") as fh:
+        found = {"Makefile": own_installs(fh.read()), ".github/workflows/verify.yml":
+                 [c for run in steps for c in own_installs(run)]}
+    return {name: commands for name, commands in found.items() if commands}
+
+
+def test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself():
+    found = lists_of_their_own()
+    assert not found, "installed by a line of its own, not by %s: %s" % (SCRIPT, found)
+
+
+def test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first():
+    asks = [name for name, job in jobs().items() for s in job.get("steps") or []
+            if (s.get("run") or "").strip() == "bash scripts/suite_tools.sh"]
+    assert asks == ["prose", "shard"], "the jobs of verify.yml that run %s: %s" % (SCRIPT, asks)
+    for name in asks:
+        runs = [str(s.get("run") or "") for s in jobs()[name]["steps"]]
+        first = next(n for n, run in enumerate(runs) if "scripts/" in run)
+        assert SCRIPT in runs[first], "%s runs %r before the tools are there" % (name, runs[first])
+
+
+@pytest.mark.parametrize("line", [
+    "python3 -m pip install --quiet pyyaml pytest",
+    "pip3 install 'PyYAML>=6'",
+    "pip install \"pytest==9.2.0\"",
+    "pip install \\\n  --quiet \\\n  pytest",
+    "echo ready && npm install -g @anthropic-ai/claude-code",
+    "npm i -g @anthropic-ai/claude-code@2.1.358",
+    "sudo apt-get install -y python3-yaml",
+    "brew install --cask claude-code",
+    "$(PIP) install pytest",
+])
+def test_c6_a_line_that_installs_one_is_found_naming_its_file(tmp_path, line):
+    for name in ("Makefile", os.path.join(".github", "workflows", "verify.yml")):
+        root = tmp_path / os.path.basename(name)
+        for rel in ("Makefile", os.path.join(".github", "workflows", "verify.yml")):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            if rel == name == "Makefile":
+                text += "\nmore:\n\t" + line.replace("\n", "\n\t") + "\n"
+            elif rel == name:
+                text += "  more:\n    steps:\n      - run: |\n          %s\n" % line.replace(
+                    "\n", "\n          ")
+            write(root / rel, text)
+        assert list(lists_of_their_own(str(root))) == [name.replace(os.sep, "/")], line
+
+
+@pytest.mark.parametrize("line", [
+    "bash scripts/suite_tools.sh",
+    "command -v rsync >/dev/null || brew install rsync",
+    "python3 -m pytest tests",
+    "# pip install pytest is the script's",
+    "pip install pytest-xdist",
+    "brew install rsync && python3 -m pytest",
+])
+def test_c6_a_line_that_installs_none_of_them_is_left_alone(line):
+    assert own_installs(line) == []

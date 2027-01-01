@@ -2738,8 +2738,8 @@ MUTATIONS = [
     # machine as it was (#137).
     ("CI stops installing the CLI the manifest checks need, so they skip",
      edit(".github/workflows/verify.yml",
-          "          npm install -g @anthropic-ai/claude-code",
-          "          true", last=True)),
+          "        run: bash scripts/suite_tools.sh",
+          "        run: \"true\"", last=True)),
     ("a shard job runs the whole suite again, on one runner, into the time limit",
      edit(".github/workflows/verify.yml",
           "bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }}",

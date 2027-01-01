@@ -6850,8 +6850,17 @@ for needle in LOADBEARING:
         assert "|| true" not in str(s.get("run", "")), f"{needle}'s failure is swallowed by || true"
 # The suite's own dependency, which used to be skipped in silence: two plugin
 # manifests had never been validated against the real schema in CI, because the
-# CLI that does it was not installed and a skip counted as a pass.
-assert any("@anthropic-ai/claude-code" in str(s.get("run", "")) for s in steps), \
+# CLI that does it was not installed and a skip counted as a pass. This workflow
+# installs it through the one list, `scripts/suite_tools.sh` (#270); another may
+# still name the package itself.
+def installs_cli(path, steps):
+    ways = ("scripts/suite_tools.sh",)
+    if os.path.basename(path) != "verify.yml":
+        ways += ("@anthropic-ai/claude-code",)
+    return any(way in str(s.get("run", "")) for s in steps for way in ways)
+
+
+assert installs_cli("verify.yml", steps), \
     "CI does not install the CLI the manifest checks need, so they skip — and a skip is not a pass"
 
 # The release workflow: the one that publishes. Nothing checked it existed, so
@@ -6939,7 +6948,7 @@ if "claude" in loop.group(1).split():
             jsteps = job.get("steps", []) or []
             if not any(n in str(s.get("run", "")) for s in jsteps for n in RUNS_SUITE):
                 continue
-            assert any("@anthropic-ai/claude-code" in str(s.get("run", "")) for s in jsteps), \
+            assert installs_cli(path, jsteps), \
                 ("%s: job `%s` runs the suite without installing the CLI its preflight requires — "
                  "the suite exits non-zero on a clean tree, and in a mutation job that reads as "
                  "every fault caught" % (os.path.basename(path), job_name))
