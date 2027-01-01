@@ -1349,7 +1349,7 @@ def test_248_c5_every_rule_has_a_mutation_and_the_test_that_kills_it():
 #
 # The faults of scripts/mutate.py that start with `#156: `: what a record by
 # part promises, what a split's plan may say, the PRD's copy, `daw part` and
-# `daw notes` by letter, and the readers that refuse such a record.
+# `daw notes` by letter, each reader of a part, and the size DEFINE decides.
 RULES_156 = {
     "#156: record: a criterion may be in two parts":
         "test_c2_a_faulty_split_is_refused_naming_the_fault_and_nothing_is_pushed",
@@ -1647,6 +1647,124 @@ RULES_156 = {
         "test_c6_a_contracts_name_cannot_run_in_the_command_it_is_named_in",
     "#156: config: the ceiling with no config is another":
         "test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says",
+    "#156: scope: two lines of one name are read as one":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: a module named twice is two":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: the template's line says a module":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: an empty name is a module":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: a line that goes on is cut where it breaks":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: a line in a code fence says the modules":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: scope: a line of any section says the modules":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: size: the limits are not those of the ticket's config":
+        "test_c3_the_limits_are_the_organizations",
+    "#156: size: limits nobody can read are the defaults":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: size: as many criteria as the limit are over it":
+        "test_c3_a_prd_under_both_limits_goes_to_plan_as_before",
+    "#156: size: as many modules as the limit are over it":
+        "test_c3_a_prd_under_both_limits_goes_to_plan_as_before",
+    "#156: size: no number of modules is over the limit":
+        "test_c3_over_either_limit_the_helper_refuses_plan_naming_both_answers",
+    "#156: size: a ticket no registry gave is asked":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: size: a ticket of a PRD in one file is asked":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: size: a fix is asked":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: size: a DOC or a TASK is not asked":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: config: how many modules with no config is another":
+        "test_156_a_ticket_touches_three_modules_or_what_the_organization_says",
+    "#156: prd: a change in DEFINE says no modules and passes":
+        "test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact",
+    "#156: prd: the change of a fix owes its modules":
+        "test_c3_only_define_asks_for_the_modules_and_never_of_a_fix",
+    "#156: prd: a ticket past DEFINE is asked for its modules":
+        "test_c3_only_define_asks_for_the_modules_and_never_of_a_fix",
+    "#156: prd: a state nobody can read is past DEFINE":
+        "test_c3_only_define_asks_for_the_modules_and_never_of_a_fix",
+    "#156: prd: the warning takes a line nobody gave for a person's":
+        "test_c3_the_validator_names_the_limit_passed_and_the_persons_reason",
+    "#156: prd: the warning does not show the person's reason":
+        "test_c3_the_validator_names_the_limit_passed_and_the_persons_reason",
+    "#156: prd: the warning asks a part for a split":
+        "test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent",
+    "#156: gate: the helper does not hold the size":
+        "test_c3_over_either_limit_the_helper_refuses_plan_naming_both_answers",
+    "#156: gate: the hook does not hold the size":
+        "test_c3_over_a_limit_the_hook_refuses_plan_too",
+    "#156: gate: an edge that passes `define` is asked for the size":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: gate: an edge that does not claim `define` is asked for the size":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: gate: a size nobody knows is under the limits":
+        "test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides",
+    "#156: gate: a reason written by hand keeps the ticket whole":
+        "test_c3_a_line_nobody_gave_opens_nothing",
+    "#156: gate: a run is told it may keep the ticket whole":
+        "test_c4_a_run_that_does_not_split_gets_no_plan_and_cannot_keep_it_whole",
+    "#156: keep: any record of the journal witnesses any reason":
+        "test_c3_a_line_nobody_gave_opens_nothing",
+    "#156: keep: a run keeps the ticket whole":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a part is told that it is no ticket":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a reason is empty or writes a line of its own":
+        "test_c3_a_reason_that_is_none_is_refused",
+    "#156: keep: a ticket past DEFINE is kept whole":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a ticket whose size is not asked is kept whole":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a split ticket is kept whole":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a ticket under both limits is kept whole":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: a proposal is written through a symlink":
+        "test_c3_what_cannot_be_kept_whole_is_refused",
+    "#156: keep: it goes with a plan or a check":
+        "test_c3_a_reason_that_is_none_is_refused",
+    "#156: keep: a second reason is written beside the first":
+        "test_c3_another_reason_takes_the_place_of_the_first",
+    "#156: keep: the proposal stays changed when the journal cannot be written":
+        "test_c3_a_reason_the_journal_cannot_witness_is_not_in_the_prd",
+    "#156: keep: nobody is told to validate the change again":
+        "test_c3_the_persons_reason_is_in_the_prd_and_opens_plan_once_validated",
+    "#156: box: the limits passed are not shown":
+        "test_c3_the_box_of_a_split_says_which_limits_are_passed",
+    "#156: box: nobody is told that the modules are not said":
+        "test_c3_the_box_says_when_the_prd_does_not_name_its_modules",
+    "#156: box: the pause to take is not printed":
+        "test_c3_the_split_of_an_approved_prd_ends_with_the_pause_to_take",
+    "#156: rules: the size has a box and a question of its own":
+        "test_c3_the_split_is_in_the_box_that_approves_the_prd_and_nothing_else_asks",
+    "#156: rules: the box over a limit asks twice":
+        "test_c3_the_split_is_in_the_box_that_approves_the_prd_and_nothing_else_asks",
+    "#156: run: nobody tells DEFINE to split alone":
+        "test_c4_the_prompt_of_define_says_to_split_with_no_question",
+    "#156: run: a part or a fix is told to split":
+        "test_c4_only_a_ticket_whose_size_is_asked_is_told_to_split",
+    "#156: run: every phase is told to split":
+        "test_c4_only_a_ticket_whose_size_is_asked_is_told_to_split",
+    "#156: run: a ticket that was split is closed":
+        "test_c4_a_run_over_a_limit_ends_split_and_paused_with_nothing_asked",
+    "#156: run: a record nobody can read is a closed ticket's":
+        "test_c4_a_run_that_finds_its_ticket_closed_says_so",
+    "#156: run: the split ticket's state is gone before the run reads it":
+        "test_c4_a_run_over_a_limit_ends_split_and_paused_with_nothing_asked",
+    "#156: pause: one that announces a split nobody wrote is taken":
+        "test_c4_a_pause_that_announces_a_split_nobody_wrote_is_refused",
+    "#156: pause: a ticket of a PRD in one file is asked for its record":
+        "test_c4_a_pause_that_announces_a_split_nobody_wrote_is_refused",
+    "#156: pause: an ID no registry gave is asked for its record":
+        "test_c4_a_pause_that_announces_a_split_nobody_wrote_is_refused",
+    "#156: pause: a registry nobody could ask has the split":
+        "test_c4_a_pause_that_announces_a_split_nobody_wrote_is_refused",
 }
 
 
@@ -1666,9 +1784,25 @@ def test_156_every_rule_has_a_mutation_and_the_test_that_kills_it():
 
 
 def test_156_the_tests_reach_no_forge_no_network_and_no_model():
-    text = _source("test_split_parts.py")
-    assert "from fakecli import FakeCLI" in text and "from blockers_kit import" in text
-    assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
-    assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "https?://")), text)
-    for n in (1, 2, 5, 6, 7):
-        assert "\ndef test_c%d_" % n in text, "no test for C%d" % n
+    parts, define = _source("test_split_parts.py"), _source("test_split_define.py")
+    assert "from fakecli import FakeCLI" in parts
+    # The flow's `gh` is the fake of the parts' tests, and its tool the fixtures'.
+    assert re.search(r"from test_split_parts import \([^)]*\bforge\b", define)
+    assert '"fixtures", "fake_tool.py"' in define
+    for text in (parts, define):
+        assert "from blockers_kit import" in text
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
+        assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "https?://")),
+                             text)
+    # A test for each criterion of #156; C8 is this file's.
+    for n in range(1, 8):
+        assert "\ndef test_c%d_" % n in parts + define, "no test for C%d" % n
+
+
+def test_c8_each_part_of_156_has_its_faults_and_the_whole_flow_its_test():
+    define = {name for name, test in RULES_156.items()
+              if "\ndef %s(" % test in _source("test_split_define.py")}
+    for kind in ("scope", "size", "prd", "gate", "keep", "box", "rules", "run", "pause"):
+        assert any(name.startswith("#156: %s: " % kind) for name in define), "no fault of " + kind
+    assert "\ndef test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent(" in _source(
+        "test_split_define.py")

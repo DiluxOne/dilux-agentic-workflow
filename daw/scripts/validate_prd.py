@@ -374,6 +374,8 @@ def _quote(text, limit=200):
 def _in_define(root, ticket):
     """Is `ticket` in DEFINE in this checkout? A state nobody can read is taken
     for one that is: what DEFINE owes is then asked, never passed over."""
+    if not ticket:
+        return False                    # a change of no ticket
     try:
         path = daw_state.ticket_path(root, ticket)
         if not os.path.lexists(path):
@@ -1166,7 +1168,7 @@ def main():
         # of a split that is no smaller than the whole says so too.
         if rules == "FEATURE":
             _size_rule(root, ticket, len(acs), None, warn,
-                       part=bool(_split_parent(args.prd)))
+                       part=bool(_split_parent(args.prd) or daw_tickets.PART_ID.match(ticket or "")))
 
         # W-PRD-05: risks section empty.
         if not _section_body(text, ("risks", "riesgos")):

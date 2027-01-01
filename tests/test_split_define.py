@@ -255,6 +255,20 @@ def test_c3_only_define_asks_for_the_modules_and_never_of_a_fix(shop):
     assert "Modules" not in str(said), said
 
 
+def test_c3_a_change_of_no_ticket_and_a_prd_in_one_file_are_judged(shop):
+    alone = "openspec/changes/tidy-up"
+    defined(shop, 8, change=alone, modules="")
+    r = validated(shop, alone)
+    assert "✅" in rows(r, "F-PRD-08")[0] and "over the 7" in warning(r), r.stdout + r.stderr
+    for name, said in (("FEAT-090", "the PRD's approval shows the split"),
+                       ("FEAT-090a", "the split of its parent decided")):
+        prd = "docs/daw/prd/prd-%s.md" % name
+        write(shop, {prd: "# PRD\n" + "".join("- AC-%02d (FR-01): WHEN asked, THE shop SHALL answer.\n"
+                                              % n for n in range(1, 9))})
+        assert "8 acceptance criteria" in warning(validated(shop, prd)), name
+        assert said in warning(validated(shop, prd)), name
+
+
 def warning(r):
     found = rows(r, "W-PRD-06")
     return found[0] if found else None
@@ -349,7 +363,7 @@ def test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides(shop):
     for tier in ("FEATURE", "FEAT", "DOC", "TASK"):
         assert gate(tier=tier), tier
     for other in ({"tier": "FIX"}, {"tier": "BUG"}, {"tier": "DISCOVERY"}, {"what": None},
-                  {"ticket": "FEAT-009a"}, {"ticket": "PROJ-12"}, {"to": "IDLE"},
+                  {"ticket": "FEAT-009a"}, {"ticket": "PROJ-12"}, {"to": "IDLE"}, {"gates": {}},
                   {"passed": [{"gate": "define", "reason": "it owes none"}]}):
         assert gate(**other) is None, other
     # What is not known is no ticket under the limits.
