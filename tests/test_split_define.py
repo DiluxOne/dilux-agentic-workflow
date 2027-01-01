@@ -1,0 +1,476 @@
+"""#156 (P3, #267): DEFINE decides the size of a ticket, once, with its PRD.
+
+Over `split.criteria` or `split.modules`, the split is shown in the box that
+approves the PRD. The person takes it, corrects it or keeps the ticket whole
+with `daw split <ID> --keep "<why>"`; a run splits alone and writes why. The
+edge DEFINE to PLAN is refused until one of the two is there, by the helper and
+by the hook. The last test walks the whole flow of #156, from DEFINE to the end
+of the parent. Every test runs on local bare repositories, with the fake `gh`
+of `fakecli.py` and the fake tool of `tests/fixtures/`: no model, no network.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from blockers_kit import (ROOT, SCRIPTS, branch, env, git, raw,  # noqa: E402,F401
+                          registry_text, registry_tip, repo)
+from test_split_parts import (CHANGE, HERE, TICKET, ac, born, classify, daw, family_next,  # noqa: E402
+                              forge, judge, loaded, part, plan_of_eleven, split, state_of, write,
+                              write_plan)
+
+RULES = os.path.join(ROOT, "daw", "rules", "define.instructions.md")
+PROPOSAL = CHANGE + "/proposal.md"
+WHY = "the catalog and its orders go live on one day"
+
+
+# ── What DEFINE writes, and the edges out of it ──────────────────────────────
+
+def proposal(modules="- Modules: catalog, orders", more=""):
+    return """# Change FEAT-009: the catalog
+
+| Field | Value |
+|-------|-------|
+| Ticket | FEAT-009 |
+| Define loops | 0 |
+| Loops since last human decision | 0 |
+
+## Why
+The shop has no catalog, and its orders are taken by phone.
+
+## Goals
+- A person buys with no call.
+
+## What Changes
+- The shop shows its products and takes orders.
+
+## Out of Scope
+- The payments.
+
+## Dependencies
+- None.
+
+## Risks and Mitigations
+- A product can run out: the order says so.
+
+## Impact
+- Affected specs: catalog, orders
+%s
+%s""" % (modules, more)
+
+
+def requirements(count, name="catalog", first=1):
+    """A capability whose `count` criteria start at AC-<first>, five for each
+    requirement, with its NFR."""
+    out = ["## ADDED Requirements", ""]
+    for n in range(first, first + count):
+        if (n - first) % 5 == 0:
+            out += ["### Requirement: FR-%02d list %d" % ((n - first) // 5 + 1, n),
+                    "THE shop SHALL list the products of page %d." % n, ""]
+        out += ["#### Scenario: AC-%02d page %d" % (n, n),
+                "- **%s** a person asks for page %d" % ("IF" if n == first else "WHEN", n),
+                "- **THEN** THE shop SHALL show %d products" % n, ""]
+    return "\n".join(out + [
+        "### Requirement: NFR-01 speed", "THE shop SHALL show a page in under 2 seconds.", ""])
+
+
+def defined(root, count=11, ticket=TICKET, change=CHANGE, **said):
+    write(root, {change + "/proposal.md": proposal(**said).replace(TICKET, ticket),
+                 change + "/specs/catalog/spec.md": requirements(count)})
+
+
+def validated(root, change=CHANGE, *more):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), change,
+                           "--tier", "FEATURE", *more], capture_output=True, text=True,
+                          cwd=str(root))
+
+
+def rows(r, rule):
+    return [line for line in r.stdout.splitlines() if rule + ":" in line]
+
+
+def transition(root, *args):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, "transition.py"), "--graph",
+                           os.path.join(ROOT, "daw", "rules", "transition-graph.json"), "--write",
+                           *args], capture_output=True, text=True, cwd=str(root))
+
+
+def to_plan(root):
+    return transition(root, "--to", "PLAN", "--gate", "define", "--action", "defined: approved")
+
+
+def in_define(tmp_path, ticket=TICKET, config=None):
+    clone = repo(tmp_path, "shop", config=config)
+    born(clone)
+    r = classify(clone, ticket, "--tier", "FEATURE", "--title", "the catalog")
+    assert r.returncode == 0, r.stderr
+    return clone
+
+
+@pytest.fixture()
+def shop(tmp_path, env):
+    """FEAT-009 in DEFINE on its branch, with no change yet."""
+    return in_define(tmp_path)
+
+
+def reason_of(root):
+    """The reason the proposal says, as its one reader reads it."""
+    import daw_change
+    with open(os.path.join(str(root), PROPOSAL), encoding="utf-8") as fh:
+        return daw_change.scope_of(fh.read())["kept"]
+
+
+def journal(root, kind):
+    with open(os.path.join(str(root), "daw", "tickets", TICKET, "journal.jsonl")) as fh:
+        return [rec for rec in map(json.loads, fh) if rec.get("record") == kind]
+
+
+def on_branch(root, ticket=TICKET):
+    """The state of `ticket` as its branch has it on origin: a pause leaves the
+    branch, and the checkout with it."""
+    origin = git(root, "config", "remote.origin.url")
+    return json.loads(git(origin, "show", "feat/%s-the-page:daw/tickets/%s/state.json"
+                          % (ticket, ticket)))
+
+
+def refused(r, *said):
+    assert r.returncode == 2 and r.stdout == "" and "Traceback" not in r.stderr, r.stdout + r.stderr
+    for text in said:
+        assert text in r.stderr, "%r is not in: %s" % (text, r.stderr)
+
+
+# ── C3: the split is part of the PRD's approval, with no second question ─────
+
+def boxes():
+    with open(RULES, encoding="utf-8") as fh:
+        text = fh.read()
+    return text, re.findall(r"```\n(┌.*?┘)\n```", text, re.S)
+
+
+def test_c3_the_split_is_in_the_box_that_approves_the_prd_and_nothing_else_asks():
+    text, drawn = boxes()
+    assert "Scope Check" not in text and "Do you want to split it" not in text
+    approval, = [b for b in drawn if "DEFINE — PRD Approved" in b]
+    assert "Split:" in approval and "daw split --check" in approval
+    assert approval.count("?") == 1, "the box asks more than once:\n" + approval
+    # Over a limit the same one line asks for both, and offers the other two answers.
+    both, = re.findall(r"```\n(│  → Do you approve.*?)```", text, re.S)
+    assert both.count("?") == 1 and "correct" in both and "keep it whole" in both, both
+    scope = text[text.index("### For FEATURE — mandatory assessment"):text.index(
+        "### Split Protocol")]
+    for command in ("--from .daw-work/plan.json --check", '--keep "<their reason>"',
+                    "no further question"):
+        assert command in scope, command
+    assert "┌" not in scope, "the size has a box of its own"
+
+
+@pytest.mark.parametrize("count,modules,said,silent", [
+    (11, "catalog, orders", "Limits passed: 11 acceptance criteria, over the 7 of `split.criteria`\n",
+     "split.modules"),
+    (4, "catalog, orders, stock, mail", "Limits passed: 4 modules (catalog, orders, stock, mail), "
+     "over the 3 of `split.modules`\n", "split.criteria"),
+    (4, "catalog", "Limits passed: none\n", "over the")])
+def test_c3_the_box_of_a_split_says_which_limits_are_passed(shop, count, modules, said, silent):
+    defined(shop, count, modules="- Modules: " + modules)
+    before = registry_tip(shop)
+    plan = {"why": "two ships", "contracts": [],
+            "parts": [part("a", ac(*range(1, 3))), part("b", ac(*range(3, count + 1)), ["a"],
+                                                        reason="they are one screen")]}
+    r = split(shop, plan, "--check")
+    assert r.returncode == 0 and said in r.stdout, r.stdout + r.stderr
+    assert silent not in r.stdout, r.stdout
+    assert registry_tip(shop) == before
+
+
+def test_c3_the_box_says_when_the_prd_does_not_name_its_modules(shop):
+    defined(shop, modules="")
+    r = split(shop, plan_of_eleven(), "--check")
+    assert r.returncode == 0 and "does not say which modules it touches" in r.stdout, r.stderr
+
+
+def test_c3_the_split_of_an_approved_prd_ends_with_the_pause_to_take(shop):
+    defined(shop)
+    assert validated(shop).returncode == 0
+    r = split(shop, plan_of_eleven())
+    assert r.returncode == 0, r.stderr
+    last = r.stdout.splitlines()[-1]
+    action = re.search(r'--to IDLE --action "([^"]+)" --write', last).group(1)
+    assert action == "pause: split into FEAT-009a, FEAT-009b, FEAT-009c", last
+    # Once split it goes to no PLAN, whatever the limits say: its parts do.
+    refused(to_plan(shop), "FEAT-009a, FEAT-009b, FEAT-009c")
+    r = transition(shop, "--to", "IDLE", "--action", action)
+    assert r.returncode == 0, r.stderr
+    assert on_branch(shop)["phase"] == "IDLE"
+
+
+# The size, as DEFINE says it and the validator counts it
+
+@pytest.mark.parametrize("modules,said", [
+    ("", "does not say which modules"), ("- Modules:", "says nothing"),
+    ("- Modules: [module, …]", "still the template's"), ("- Modules: catalog, , mail", "empty name"),
+    ("- Modules: catalog, [module]", "empty name"), ("- Modules: catalog, `Catalog`", "twice"),
+    ("- Modules: catalog\n- Modules: mail", "two `Modules:` lines"),
+    ("- Modules: catalog,\n  orders", "goes on over the next one"),
+    ("- Modules:\n  - catalog\n  - orders", "goes on over the next one"),
+    ("```\n- Modules: catalog\n```", "does not say which modules"),
+    ("\n## Notes\n- Modules: catalog", "does not say which modules")])
+def test_c3_a_change_in_define_says_its_modules_in_one_line_of_its_impact(shop, modules, said):
+    defined(shop, 4, modules=modules)
+    row, = rows(validated(shop, CHANGE), "F-PRD-08")
+    assert "❌" in row and said in row and "- Modules: <name>, <name>" in row, row
+
+
+def test_c3_the_modules_are_read_as_a_person_writes_them(shop):
+    import daw_change
+    for line in ("- Modules: the catalog, `orders`, mail.", "* **Modules:** the  catalog, orders, mail",
+                 "- modules : the catalog, orders, mail\n\n- Risk: none"):
+        said = daw_change.scope_of(proposal(modules=line))
+        assert said["modules"] == ["the catalog", "orders", "mail"], line
+    assert daw_change.scope_of("## Why\n\n- Modules: catalog\n")["modules"] is None
+
+
+def test_c3_only_define_asks_for_the_modules_and_never_of_a_fix(shop):
+    """`daw verify` validates again a ticket long past DEFINE: its answer stays."""
+    defined(shop, 4, modules="")
+    path = os.path.join(str(shop), "daw", "tickets", TICKET, "state.json")
+    state = state_of(shop, TICKET)
+    for phase, mark in (("DEFINE", "❌"), ("CODE", "✅")):
+        write(shop, {"daw/tickets/%s/state.json" % TICKET: json.dumps(dict(state, phase=phase))})
+        assert mark in rows(validated(shop, CHANGE, "--check"), "F-PRD-08")[0], phase
+    write(shop, {"daw/tickets/%s/state.json" % TICKET: "{"})
+    assert "❌" in rows(validated(shop, CHANGE, "--check"), "F-PRD-08")[0], "unknown is no CODE"
+    os.unlink(path)
+    import validate_prd
+    said = []
+    parsed = {"proposal": proposal(modules=""), "sections": {}, "requirements": [], "files": []}
+    parsed["sections"] = {name: "- x" for name in validate_prd.CHANGE_REQUIRED}
+    validate_prd._judge_change(parsed, "FIX", lambda *row: said.append(row), lambda *row: None,
+                               lambda *row: None, [], str(shop), "FIX-001")
+    assert "Modules" not in str(said), said
+
+
+def warning(r):
+    found = rows(r, "W-PRD-06")
+    return found[0] if found else None
+
+
+def test_c3_the_validator_names_the_limit_passed_and_the_persons_reason(shop):
+    defined(shop, 7, modules="- Modules: catalog, orders, mail")
+    r = validated(shop)
+    assert r.returncode == 0 and warning(r) is None, r.stdout
+    defined(shop, 8, modules="- Modules: catalog, orders, mail, stock")
+    r = validated(shop)
+    assert r.returncode == 0, "the size is no FAIL: the PRD is shown as passed beside its split"
+    assert "8 acceptance criteria, over the 7 of `split.criteria`" in warning(r), warning(r)
+    assert "4 modules (catalog, orders, mail, stock), over the 3 of `split.modules`" in warning(r)
+    assert "the PRD's approval shows the split" in warning(r)
+    assert daw(shop, "split", TICKET, "--keep", WHY).returncode == 0
+    assert "a person keeps the ticket whole: " + WHY in warning(validated(shop))
+    defined(shop, 8, more="- Kept whole: nobody said this")
+    assert "opens nothing" in warning(validated(shop)), warning(validated(shop))
+
+
+def test_c3_the_limits_are_the_organizations(tmp_path, env):
+    shop = in_define(tmp_path, config="version: 2\nsplit:\n  criteria: 20\n  modules: 1\n")
+    defined(shop)
+    r = validated(shop)
+    assert "split.criteria" not in warning(r) and "over the 1 of `split.modules`" in warning(r)
+    refused(to_plan(shop), "2 modules (catalog, orders), over the 1 of `split.modules`")
+    defined(shop, modules="- Modules: catalog")
+    assert warning(validated(shop)) is None
+    assert to_plan(shop).returncode == 0
+
+
+# The gate on DEFINE to PLAN
+
+def test_c3_a_prd_under_both_limits_goes_to_plan_as_before(shop):
+    defined(shop, 7, modules="- Modules: catalog, orders, mail")
+    assert validated(shop).returncode == 0
+    r = to_plan(shop)
+    assert r.returncode == 0 and state_of(shop, TICKET)["phase"] == "PLAN", r.stderr
+
+
+@pytest.mark.parametrize("count,modules,said", [
+    (8, "catalog", "8 acceptance criteria, over the 7 of `split.criteria`"),
+    (4, "catalog, orders, mail, stock", "over the 3 of `split.modules`")])
+def test_c3_over_either_limit_the_helper_refuses_plan_naming_both_answers(shop, count, modules, said):
+    defined(shop, count, modules="- Modules: " + modules)
+    assert validated(shop).returncode == 0
+    refused(to_plan(shop), said, "daw.py split FEAT-009 --from <plan.json>",
+            "daw.py split FEAT-009 --keep")
+    assert state_of(shop, TICKET)["phase"] == "DEFINE"
+
+
+def planned(root, **more):
+    """(old, new) of the edge DEFINE to PLAN of the ticket in `root`."""
+    old = state_of(root, TICKET)
+    entry = dict({"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "PLAN",
+                  "tier": old["tier"], "ticket": TICKET, "action": "defined", "what": "openspec",
+                  "specs": "daw"}, **more)
+    return old, dict(old, phase="PLAN", gates={"define": True}, history=old["history"] + [entry])
+
+
+def test_c3_over_a_limit_the_hook_refuses_plan_too(shop):
+    defined(shop)
+    assert validated(shop).returncode == 0
+    path = os.path.join(str(shop), "daw", "tickets", TICKET, "state.json")
+    # The hook refuses the write of a ticket's state first; what it asks of the
+    # edge has to hold without that.
+    vt = judge()
+    vt.ticket_folder_write_denied = lambda *args: None
+    graph = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+    old, new = planned(shop)
+
+    def hook():
+        return vt.decide_pre(path, graph, "Write", {"file_path": path, "content": json.dumps(new)},
+                             [path], repo=str(shop))
+    assert "over the 7 of `split.criteria`" in (hook() or ""), hook()
+    assert daw(shop, "split", TICKET, "--keep", WHY).returncode == 0
+    assert validated(shop).returncode == 0
+    assert hook() is None, hook()
+
+
+def test_c3_the_gate_asks_only_the_ticket_whose_size_define_decides(shop):
+    defined(shop)
+    vt = judge()
+
+    def gate(**more):
+        old, new = planned(shop)
+        entry = new["history"][-1]
+        for key, value in more.items():
+            (entry if key in ("to", "passed") else new)[key] = value
+        return vt.scope_undecided(str(shop), old, new)
+    for tier in ("FEATURE", "FEAT", "DOC", "TASK"):
+        assert gate(tier=tier), tier
+    for other in ({"tier": "FIX"}, {"tier": "BUG"}, {"tier": "DISCOVERY"}, {"what": None},
+                  {"ticket": "FEAT-009a"}, {"ticket": "PROJ-12"}, {"to": "IDLE"},
+                  {"passed": [{"gate": "define", "reason": "it owes none"}]}):
+        assert gate(**other) is None, other
+    # What is not known is no ticket under the limits.
+    defined(shop, 4, modules="")
+    assert "does not say which modules" in gate()
+    defined(shop, 4)
+    assert gate() is None
+    record = os.path.join(str(shop), "daw", "tickets", TICKET, "config.json")
+    os.unlink(record)
+    assert "cannot be read" in gate()
+
+
+# The person keeps it whole
+
+def test_c3_the_persons_reason_is_in_the_prd_and_opens_plan_once_validated(shop):
+    defined(shop)
+    assert validated(shop).returncode == 0
+    before = registry_tip(shop)
+    r = daw(shop, "split", TICKET, "--keep", WHY)
+    assert r.returncode == 0 and "validate_prd.py %s --tier FEATURE" % CHANGE in r.stdout, r.stderr
+    with open(os.path.join(str(shop), PROPOSAL), encoding="utf-8") as fh:
+        text = fh.read()
+    assert text == proposal(modules="- Modules: catalog, orders\n- Kept whole: " + WHY)
+    kept, = journal(shop, "kept")
+    assert kept["digest"] == hashlib.sha256(WHY.encode()).hexdigest()
+    assert kept["by"] == "Tess T <tess@example.test>" and kept["at"] and kept["ticket"] == TICKET
+    assert registry_tip(shop) == before, "it is written in the checkout only"
+    # The approval was of the text before it.
+    refused(to_plan(shop), "define")
+    assert validated(shop).returncode == 0
+    r = to_plan(shop)
+    assert r.returncode == 0 and state_of(shop, TICKET)["phase"] == "PLAN", r.stderr
+
+
+def test_c3_another_reason_takes_the_place_of_the_first(shop):
+    defined(shop)
+    for why in ("the first reason", WHY):
+        assert daw(shop, "split", TICKET, "--keep", why).returncode == 0
+        assert reason_of(shop) == why
+    assert len(journal(shop, "kept")) == 2
+
+
+def test_c3_the_rest_of_the_proposal_keeps_its_bytes(shop):
+    defined(shop)
+    path = os.path.join(str(shop), PROPOSAL)
+    with open(path, "rb") as fh:
+        text = fh.read().rstrip().replace(b"\n", b"\r\n")
+    with open(path, "wb") as fh:
+        fh.write(text)
+    assert daw(shop, "split", TICKET, "--keep", WHY).returncode == 0
+    with open(path, "rb") as fh:
+        now = fh.read()
+    assert now == text + b"\r\n- Kept whole: " + WHY.encode() + b"\r\n"
+
+
+def test_c3_a_line_nobody_gave_opens_nothing(shop):
+    """The line alone is one a run could write: the journal says who kept it."""
+    defined(shop, more="- Kept whole: " + WHY)
+    assert validated(shop).returncode == 0
+    refused(to_plan(shop), "`Kept whole` line is not one `daw split --keep` wrote")
+    assert daw(shop, "split", TICKET, "--keep", "another reason").returncode == 0
+    defined(shop, more="- Kept whole: " + WHY)
+    assert validated(shop).returncode == 0
+    refused(to_plan(shop), "`Kept whole` line is not one")
+
+
+@pytest.mark.parametrize("more,said", [
+    (("--keep", " "), "the reason of --keep is empty"),
+    (("--keep", "a\n- Modules: one"), "the reason of --keep has a `|`, a newline"),
+    (("--keep", "a | b"), "the reason of --keep has a `|`"),
+    (("--keep", "<why>"), "still the template's"),
+    (("--keep", WHY, "--check"), "--keep says that FEAT-009 is not split"),
+    (("--keep", WHY, "--from", ".daw-work/plan.json"), "--keep says that FEAT-009 is not split")])
+def test_c3_a_reason_that_is_none_is_refused(shop, more, said):
+    defined(shop)
+    write_plan(shop, plan_of_eleven())
+    refused(daw(shop, "split", TICKET, *more), said)
+    assert reason_of(shop) is None and journal(shop, "kept") == []
+
+
+def test_c3_what_cannot_be_kept_whole_is_refused(shop, tmp_path, monkeypatch):
+    def no(*said, ticket=TICKET):
+        refused(daw(shop, "split", ticket, "--keep", WHY), *said)
+        assert journal(shop, "kept") == []
+    no("has no OpenSpec change")
+    defined(shop, 4)
+    no("is under both limits (4 criteria, 2 modules)")
+    defined(shop, 11, modules="")
+    no("does not say which modules")
+    defined(shop)
+    no("is a part of a split ticket", ticket="FEAT-009a")
+    no("is not a ticket ID", ticket="PROJ-9")
+    no("FEAT-010 is not in DEFINE in this checkout", ticket="FEAT-010")
+    monkeypatch.setenv("DAW_RUN_TICKET", TICKET)
+    no("this is a run", "a person's")
+    monkeypatch.delenv("DAW_RUN_TICKET")
+    state = state_of(shop, TICKET)
+    for change, said in (({"phase": "PLAN"}, "is not in DEFINE in this checkout (PLAN)"),
+                         ({"tier": "FIX"}, "the size of FEAT-009 is not asked")):
+        write(shop, {"daw/tickets/%s/state.json" % TICKET: json.dumps(dict(state, **change))})
+        no(said)
+    write(shop, {"daw/tickets/%s/state.json" % TICKET: json.dumps(state)})
+    outside = tmp_path / "proposal.md"
+    path = os.path.join(str(shop), PROPOSAL)
+    os.rename(path, str(outside))
+    os.symlink(str(outside), path)
+    no("through a symlink")
+    assert outside.read_text() == proposal()
+    os.unlink(path)
+    defined(shop)
+    assert split(shop, plan_of_eleven()).returncode == 0
+    no("is split already")
+
+
+def test_c3_a_reason_the_journal_cannot_witness_is_not_in_the_prd(shop, monkeypatch):
+    import daw_split
+    defined(shop)
+    real = daw_split.daw_state.ticket_journal_path
+    monkeypatch.setattr(daw_split.daw_state, "ticket_journal_path",
+                        lambda *args: os.path.join(real(*args), "not", "a", "folder"))
+    with pytest.raises(daw_split.Failed) as why:
+        daw_split.keep(str(shop), TICKET, WHY)
+    assert "stays as it was" in str(why.value), why.value
+    with open(os.path.join(str(shop), PROPOSAL), encoding="utf-8") as fh:
+        assert fh.read() == proposal()

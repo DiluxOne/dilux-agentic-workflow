@@ -407,20 +407,25 @@ blocks force pushes and deletion and requires no pull request; on Azure DevOps a
 push (rewrite history and delete branches)" and no required-reviewer policy. `daw new` creates the
 branch too when it is missing, so skipping this step loses only the printed protection.
 
-### How big a part may be: `split.criteria`
+### How big a ticket may be: `split.criteria` and `split.modules`
 
-`daw split` gives each acceptance criterion of a PRD to one part
-([TICKET-RECORDS.md](TICKET-RECORDS.md#a-ticket-split-by-part-156)). A part that takes more of them than
-`split.criteria` needs a written reason in the plan, which the record keeps:
+A PRD with more acceptance criteria than `split.criteria`, or that touches more modules than
+`split.modules` (the `- Modules: <name>, <name>` line of its proposal's Impact), is too big for one
+ticket. DEFINE shows its split in the box that approves it, and the ticket does not go to PLAN until it
+is split or a person keeps it whole, with their reason in the PRD
+([TICKET-RECORDS.md](TICKET-RECORDS.md#when-a-ticket-is-split)). `split.criteria` is also how many
+criteria one part takes with no written reason in the plan, which the record keeps.
 
 ```yaml
 version: 2
 split:
   criteria: 7   # the default; any number from 1
+  modules: 3    # the default; any number from 1
 ```
 
-Only the organization sets it (`fixed`): a repository cannot raise its own ceiling. It is asked when a
-split is written and never when one is read, so lowering it breaks no split already made.
+Only the organization sets them (`fixed`): a repository cannot raise its own ceiling. They are asked in
+DEFINE, from the config the ticket recorded when it left CLASSIFY, and when a split is written, and never
+when one is read, so lowering them breaks no split already made and sends no ticket back from PLAN.
 
 ### The worker's identity: `worker.identity` and `run.full-access`
 

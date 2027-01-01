@@ -40,7 +40,7 @@ Summary of what each ID covers, so you know what you are looking for:
 | F-PRD-05 | Duplicate or missing FR/NFR/AC IDs — a split child (a sibling `prd-{TICKET}.md` with `Status: Split` and a row for it) carries exactly the ACs its row assigns, not AC-01 onwards, and so does a part of a ticket split by part (`FEAT-009a`), whose row is in its parent's record |
 | F-PRD-06 | A requirement uses "should"/"could"/"ideally" instead of "must" |
 | F-PRD-07 | A cross-reference is not declared under "Dependencies" |
-| F-PRD-08 | A mandatory structural section is missing |
+| F-PRD-08 | A mandatory structural section is missing, or, in DEFINE, the Impact's `- Modules:` line |
 | F-PRD-09 | An AC matches none of the five EARS patterns (not DISCOVERY, kept for tickets opened before `/daw-explore`; not QUICK-FIX) |
 | F-PRD-13 | The change does not apply to `openspec/specs/`, tried in DEFINE: it names a requirement that is not there, or adds one that is |
 | F-PRD-14 | A FIX says neither `**Described behaviour:** unchanged — <why>` nor has a change, or has both; a QUICK-FIX has no such line, or has a change; a FEATURE has the line |

@@ -1750,6 +1750,8 @@ def main():
         _reason = _reason or vt.facts_recheck_missing(_root, old_state, new_state)
         _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         _reason = _reason or vt.specs_missing(_root, old_state, new_state, args.state)
+        # #156: over a limit, a ticket leaves DEFINE split or kept whole by a person.
+        _reason = _reason or vt.scope_undecided(_root, old_state, new_state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)
             sys.exit(2)

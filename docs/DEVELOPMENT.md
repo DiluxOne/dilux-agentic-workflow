@@ -122,6 +122,13 @@ it is asked again on the tip the write lands on. The parent's hold is `split_par
 `validate-transition.py`, an edge gate the hook and `transition.py` both call, and `daw run` asks its
 `split_parent_reason`.
 
+Whether a ticket is too big for one (#156) is `daw_split.py`'s to say: `limits` reads the two keys of the
+config the ticket recorded, offline, and `over` says which are passed. The validator (`W-PRD-06`), the box
+of `daw split`, `keep` and the gate `scope_undecided` in `validate-transition.py`, which the hook and
+`transition.py` both call, ask them and add no number. `daw_change.scope_of` is the one reader of the
+`Modules` and `Kept whole` lines of a proposal, and `kept_by_person` holds the second to its journal
+record.
+
 Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
 `transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read
 and written in `daw_tickets.py`, the forge is asked in `forge.py`, and what counts as a forward edge

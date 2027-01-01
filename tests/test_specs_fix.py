@@ -119,6 +119,7 @@ An empty list exports an empty file, and what is described asks for no better.
 
 ## Impact
 - Affected specs: invoices
+- Modules: invoices
 """
 DELTA_TEXT = """## MODIFIED Requirements
 

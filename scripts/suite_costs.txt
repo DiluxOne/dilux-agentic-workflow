@@ -121,6 +121,7 @@ test tests/test_specs_flow.py 0.49
 test tests/test_specs_merge.py 0.80
 test tests/test_specs_upgrade.py 0.32
 test tests/test_specs_verify.py 0.34
+test tests/test_split_define.py 0.90
 test tests/test_state_hooks.py 0.68
 test tests/test_state_legacy.py 0.04
 test tests/test_state_literal.py 0.00

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.7.0
+version: 2.8.0
 ---
 
 # Branch Conventions
@@ -70,7 +70,7 @@ feat/FEAT-002b-bot-integration         ← sibling sub-ticket
 
 ### Sub-tickets (split tickets)
 
-When a PRD is split in DEFINE (scope check), each sub-ticket uses the same prefix as the parent
+When a PRD is split in DEFINE, each part uses the same prefix as the parent
 ticket with a lowercase letter suffix:
 - `feat/{TICKET}a-short-name`, `feat/{TICKET}b-short-name`, etc.
 - The first is ALWAYS `a`. **NEVER without a letter suffix.**
@@ -226,7 +226,7 @@ Paths are derived from the ticket; they are not saved in the state:
 | Artifact | Path |
 |---|---|
 | PRD | `docs/daw/prd/prd-{ticket}.md` |
-| Parent PRD (split) | `docs/daw/prd/prd-{ticket}.md` (becomes an index) |
+| Parent PRD (split in an index, before the record held the parts) | `docs/daw/prd/prd-{ticket}.md` (becomes an index) |
 | Sub-ticket PRD | `docs/daw/prd/prd-{ticket}a.md`, `prd-{ticket}b.md`, etc. |
 | PRD (DISCOVERY, opened before `/daw-explore`) | `docs/daw/prd/prd-{ticket}-{NN}.md` (e.g. `prd-DISC-001-01.md`) |
 | Concept (DISCOVERY, opened before `/daw-explore`) | `docs/daw/discovery/concept-{ticket}.md` |

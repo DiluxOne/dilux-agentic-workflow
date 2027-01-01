@@ -16,6 +16,7 @@
                                      [--tier T] [--blocked] [--blocked-by <TICKET>]
                                      [--json] [--repos A,B,C] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --from <plan.json> [--check] [--root .]
+    python3 .daw/scripts/daw.py split <ID> --keep "<why>" [--root .]
     python3 .daw/scripts/daw.py part <ID> <part|repo> --status <status> [--root .]
                                      [--give AC-NN=<part>]… [--drop "AC-NN=<reason>"]…
                                      [--reason "<text>"]
@@ -87,6 +88,9 @@ repository and its own ticket, and copies the PRD beside it, in one commit
 the same checks, prints the split and writes nothing. The plan and its rules
 are `daw_split.py`'s. It is refused when the record is already split. Exit: 0 =
 written, or it could be · 2 = refused (the fault on stderr), nothing pushed.
+`--keep "<why>"` is a person's answer that a ticket over `split.criteria` or
+`split.modules` stays whole: it writes the reason in the proposal's Impact and a
+record in the ticket's journal, in DEFINE and never in a run, and pushes nothing.
 
 `part` sets one part's status in the record, named by its letter, or by its
 repository in a record split by repository (#107): `pending`, `active`,
@@ -865,6 +869,8 @@ def main(argv=None):
                      help="the plan, a JSON file inside this checkout (.daw-work/plan.json)")
     spl.add_argument("--check", action="store_true",
                      help="run every check, print the split and write nothing")
+    spl.add_argument("--keep", default=None, metavar="WHY",
+                     help="instead of --from: why a person keeps the ticket whole over a limit")
     # Taken only to be refused, naming `--from`.
     spl.add_argument("--part", action="append", default=None, help=argparse.SUPPRESS)
     spl.add_argument("--root", default=".", help="the repository (default: .)")
@@ -1008,7 +1014,8 @@ def main(argv=None):
     if args.cmd == "split":
         sys.path.insert(0, _HERE)
         import daw_split  # same directory
-        return daw_split.main_split(args.root, args.ticket, args.plan, args.check, args.part)
+        return daw_split.main_split(args.root, args.ticket, args.plan, args.check, args.part,
+                                    args.keep)
     if args.cmd == "part":
         sys.path.insert(0, _HERE)
         import daw_split  # same directory

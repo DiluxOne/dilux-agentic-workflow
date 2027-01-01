@@ -524,8 +524,8 @@ MUTATIONS = [
           "ask however you like")),
     ("a sub-ticket bigger than the whole stops being reported",
      edit("daw/scripts/validate_prd.py",
-          '        if rules == "FEATURE" and len(acs) > 7:',
-          '        if rules == "FEATURE" and len(acs) > 99999:')),
+          "            _size_rule(root, ticket, len(acs), None, warn,",
+          "            _size_rule(root, ticket, 0, None, warn,")),
     # ── The gate the six tools run ───────────────────────────────────────────
     ("the shared gate stops capping transitions per write",
      edit("daw/scripts/hook-gate.py", "vt.decide_pre(", "vt.decide_pre_UNCAPPED(")),
@@ -7556,7 +7556,7 @@ MUTATIONS = [
     ("#211: the change of a FIX is not judged with its RCA",
      edit("daw/scripts/validate_prd.py",
           "    _judge_change(parsed, \"FIX\", of_the_change(fail), of_the_change(ok), of_the_change(warn), [],\n"
-          "                  ticket, _part_row(root, ticket, fail, warn))\n",
+          "                  root, ticket, _part_row(root, ticket, fail, warn))\n",
           "")),
     ("#211: a fix is asked to invent an NFR",
      edit("daw/scripts/validate_prd.py",

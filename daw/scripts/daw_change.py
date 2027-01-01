@@ -60,6 +60,11 @@ DESCRIBED_LINE = "**Described behaviour:** unchanged — <why>"
 _DESCRIBED = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\*\*Described behaviou?r\b", re.I)
 _UNCHANGED = re.compile(r"^(?:[-*][ \t]+)?\*\*Described behaviour:\*\*[ \t]+unchanged[ \t]+—(.*)$")
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]|<[^<>]*>")
+# What a proposal's `## Impact` says of the size of the ticket (#156): the
+# modules it touches, and why a person keeps it whole over a limit.
+MODULES_LINE = "- Modules: <name>, <name>"
+KEPT_LINE = "- Kept whole: %s"
+_SCOPE = re.compile(r"^([ \t]*)(?:[-*][ \t]+)?\**(Modules|Kept whole)\**[ \t]*:\**(.*)$", re.I)
 
 
 class ChangeError(ValueError):
@@ -361,6 +366,56 @@ def unchanged_reason(text):
         raise ChangeError("its line `%s` gives no reason: say why the behaviour described stays "
                           "as it is" % DESCRIBED_LINE)
     return m.group(1).strip()
+
+
+def scope_of(proposal):
+    """What the `## Impact` of a proposal says of the ticket's size:
+    `{"modules": [name, …] or None, "kept": why or None, "at": {"modules": line,
+    "kept": line}}`, a line counted from 0. The one reader of both lines: the
+    validator, the gate on DEFINE to PLAN, the split's box and `daw split
+    --keep` ask here. A line inside a code fence or in another section says
+    nothing.
+
+    Raises ChangeError for two lines of one name, a module named twice, a value
+    that is empty or still the template's placeholder, and one that goes on over
+    the next line: what is not read would be a module nobody counts."""
+    lines = proposal.splitlines()
+    found, inside = {}, False
+    for n, (ln, code) in enumerate(zip(lines, fenced(lines))):
+        if code:
+            continue
+        if re.match(r"[ \t]*#{1,3}[ \t]", ln):
+            inside = ln.strip().lstrip("#").strip().lower().startswith("impact")
+            continue
+        m = _SCOPE.match(ln) if inside else None
+        if not m:
+            continue
+        name = m.group(2).capitalize()
+        if name in found:
+            raise ChangeError("its Impact has two `%s:` lines, and it says it once" % name)
+        after = lines[n + 1] if n + 1 < len(lines) else ""
+        bullet = re.match(r"([ \t]*)(?:[-*+][ \t]|#{1,6}[ \t]|[`~]{3})", after)
+        if after.strip() and not (bullet and len(bullet.group(1)) <= len(m.group(1))):
+            raise ChangeError("its `%s:` line goes on over the next one, which is not read: write "
+                              "it on one line" % name)
+        value = m.group(3).strip()
+        if not any(c.isalnum() for c in _PLACEHOLDER.sub("", value)):
+            raise ChangeError("its `%s:` line says nothing, or is still the template's" % name)
+        found[name] = (n, value)
+    at = {key: found[name][0] for key, name in (("modules", "Modules"), ("kept", "Kept whole"))
+          if name in found}
+    modules, seen = None, set()
+    if "modules" in at:
+        modules = [" ".join(name.split()).strip("`* ").rstrip(".")
+                   for name in found["Modules"][1].split(",")]
+        for name in modules:
+            if not any(c.isalnum() for c in _PLACEHOLDER.sub("", name)):
+                raise ChangeError("its `Modules:` line has an empty name; it is `%s`" % MODULES_LINE)
+            if name.casefold() in seen:
+                raise ChangeError("its `Modules:` line names `%s` twice" % name)
+            seen.add(name.casefold())
+    return {"modules": modules, "kept": found["Kept whole"][1] if "kept" in at else None,
+            "at": at}
 
 
 def _rename_name(value):

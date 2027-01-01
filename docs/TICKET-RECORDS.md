@@ -124,6 +124,38 @@ python3 .daw/scripts/daw.py notes FEAT-009a
 python3 .daw/scripts/daw.py part FEAT-009 a --status done
 ```
 
+### When a ticket is split
+
+In DEFINE, once, with the approval of its PRD. A FEATURE, FEAT, DOC or TASK is too big for one ticket
+when its PRD has more criteria than `split.criteria` or touches more modules than `split.modules`
+([INSTALL.md](INSTALL.md#how-big-a-ticket-may-be-splitcriteria-and-splitmodules)). Its proposal says the
+modules in one line of its Impact, and `validate_prd.py` fails a change in DEFINE without it (`F-PRD-08`)
+and names the limits passed (`W-PRD-06`):
+
+```markdown
+## Impact
+- Affected specs: catalog, orders
+- Modules: catalog, orders, mail, stock
+```
+
+- **A person sees the split in the box that approves the PRD**: what `daw split --check` prints, with the
+  limits passed. One question takes both. They may correct it, and the box is shown again.
+- **Or they keep the ticket whole**, and say why:
+
+  ```bash
+  python3 .daw/scripts/daw.py split FEAT-009 --keep "the catalog and its orders go live on one day"
+  ```
+
+  It writes `- Kept whole: <why>` in the Impact and a `kept` record in the ticket's journal, and pushes
+  nothing. Validate the change again after it. It is refused in a run, outside DEFINE, for a part, for a
+  ticket already split, for one under both limits, with no change, and with a reason that is empty or
+  holds a `|` or a newline. The line written by hand counts for nothing: the journal is asked.
+- **A run splits alone** ([HEADLESS.md](HEADLESS.md#daw-run)), and the record says `headless` and why.
+- **The edge DEFINE to PLAN is refused**, by the helper and by the hook, until one of the two is there. So
+  it is when the modules are not said or the limits cannot be read. Nothing holds a pause or an abandon.
+
+### The plan and the record
+
 **The plan** is a JSON file:
 
 ```json
@@ -147,7 +179,8 @@ holds a `|`, a newline or a control character, because each one becomes a cell o
 part or in two, or one the PRD does not have; fewer than two parts, or letters that are not `a`, `b`,
 `c`… in order; a dependency on no other part, or a cycle; the use of something no contract offers, or a
 contract whose owner is not a part; a repository that is not a slug; and a part with more criteria than
-`split.criteria` ([INSTALL.md](INSTALL.md#how-big-a-part-may-be-splitcriteria)) with no `reason`.
+`split.criteria` ([INSTALL.md](INSTALL.md#how-big-a-ticket-may-be-splitcriteria-and-splitmodules)) with no
+`reason`.
 `--check` runs the same checks and prints the split without writing it. A split is written once.
 
 **The record** it writes, in one commit:

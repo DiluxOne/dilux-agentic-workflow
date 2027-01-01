@@ -27,6 +27,7 @@ import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402 — same directory, resolved above
 import daw_change  # noqa: E402 — the change model, beside it
 import daw_park  # noqa: E402 — the counters and the limits (#109)
+import daw_split  # noqa: E402 — when a ticket is too big for one (#156)
 import daw_specs  # noqa: E402 — what a ticket does to `openspec/specs/` (#207, #211)
 import daw_state  # noqa: E402 — which names can be a ticket's
 import daw_tickets  # noqa: E402 — the criteria a part takes (#156)
@@ -370,7 +371,44 @@ def _quote(text, limit=200):
     return "\"%s\"" % (text if len(text) <= limit else text[:limit - 1] + "…")
 
 
-def _judge_change(parsed, tier, fail, ok, warn, rows, ticket=None, row=None):
+def _in_define(root, ticket):
+    """Is `ticket` in DEFINE in this checkout? A state nobody can read is taken
+    for one that is: what DEFINE owes is then asked, never passed over."""
+    try:
+        path = daw_state.ticket_path(root, ticket)
+        if not os.path.lexists(path):
+            path = daw_state.state_path(root)
+        state = daw_state.load(path) or {}
+    except (OSError, ValueError, ask.CouldNotAsk):
+        return True
+    return state.get("ticket") == ticket and state.get("phase") == "DEFINE"
+
+
+def _size_rule(root, ticket, criteria, modules, warn, kept=None, part=False):
+    """W-PRD-06: which limits of one ticket's size the document passes, and what
+    decides it. A warning, because a person sees the PRD as passed beside its
+    split; the gate on DEFINE to PLAN is what holds it."""
+    try:
+        passed = daw_split.over(criteria, modules, daw_split.limits(root))
+    except daw_tickets.Failed as why:
+        warn("W-PRD-06", str(why))
+        return
+    if not passed:
+        return
+    if part:
+        end = "the split of its parent decided the size of this part"
+    elif kept and daw_split.kept_by_person(root, ticket, kept):
+        end = "a person keeps the ticket whole: %s" % kept
+    elif kept:
+        end = ("its `Kept whole` line opens nothing, because `daw split %s --keep` did not write "
+               "it" % ticket)
+    else:
+        end = ("the PRD's approval shows the split (`daw split --check`), and the person takes it "
+               "or keeps the ticket whole")
+    warn("W-PRD-06", "%s: %s" % ("; ".join(passed), end))
+
+
+def _judge_change(parsed, tier, fail, ok, warn, rows, root, ticket=None, row=None):
     """F-PRD-01…09 and W-PRD-01…06 on a parsed change — the PRD's rules, with
     their ids, on the elements that now carry what the PRD carried (the
     catalog's §1 table says which). `row` is `_part_row` of `ticket`, whose
@@ -386,11 +424,21 @@ def _judge_change(parsed, tier, fail, ok, warn, rows, ticket=None, row=None):
     needed = [n for n in CHANGE_REQUIRED if tier == "FEATURE" or n != "Out of Scope"]
     missing = [n for n in needed if not sections.get(n)]
     unwritten = [n for n in needed if n not in missing and _unfilled(sections.get(n))]
+    size, unsaid = {"modules": None, "kept": None}, None
+    try:
+        size = daw_change.scope_of(parsed["proposal"])
+        if size["modules"] is None:
+            unsaid = "its Impact does not say which modules the ticket touches"
+    except daw_change.ChangeError as why:
+        unsaid = str(why)
     if missing:
         fail("F-PRD-08", "proposal.md is missing section(s): %s" % ", ".join(missing))
     elif unwritten:
         fail("F-PRD-08", "proposal.md section(s) still carrying the template's placeholder and "
                          "nothing else: " + ", ".join(unwritten))
+    elif unsaid and tier == "FEATURE" and _in_define(root, ticket):
+        fail("F-PRD-08", "proposal.md: %s. It is one line, `%s`, and the size of the ticket is "
+                         "decided from it" % (unsaid, daw_change.MODULES_LINE))
     elif not reqs:
         fail("F-PRD-08", "the change has no `### Requirement:` under specs/<capability>/spec.md, "
                          "so it says nothing anyone can build or test")
@@ -512,9 +560,8 @@ def _judge_change(parsed, tier, fail, ok, warn, rows, ticket=None, row=None):
         warn("W-PRD-02", "more than 5 scenarios on: " + ", ".join(heavy))
     if not any(UNWANTED.search(s["sentence"]) for s in scenarios):
         warn("W-PRD-04", "no IF…THEN…SHALL scenario — nobody wrote the failure modes down")
-    if tier == "FEATURE" and len(scenarios) > 7:
-        warn("W-PRD-06", "%d acceptance criteria, over the 5–7 that Scope Control names as the "
-                         "point to reassess" % len(scenarios))
+    if tier == "FEATURE":
+        _size_rule(root, ticket, len(scenarios), size["modules"], warn, size["kept"], bool(row))
     if not sections.get("Risks and Mitigations") or _unfilled(sections.get("Risks and Mitigations")):
         warn("W-PRD-05", "proposal.md's Risks and Mitigations missing or empty")
 
@@ -616,7 +663,7 @@ def _fix_rules(root, ticket, state, text, fail, ok, warn, rows):
         return lambda rule, msg: add(rule, "the change: " + msg)
     # The rules the script leaves to the reader are printed once, with the RCA's.
     _judge_change(parsed, "FIX", of_the_change(fail), of_the_change(ok), of_the_change(warn), [],
-                  ticket, _part_row(root, ticket, fail, warn))
+                  root, ticket, _part_row(root, ticket, fail, warn))
     _trial(root, ticket, state, fail, ok, warn, rows)
     return change, sealed
 
@@ -694,7 +741,7 @@ def _main_change(args, root, change):
                  else "a QUICK-FIX has no change"), file=sys.stderr)
         return 3
     _judge_change(parsed, daw_receipt.rules_tier(args.tier), fail, ok, warn, rows,
-                  owner, _part_row(root, owner, fail, warn))
+                  root, owner, _part_row(root, owner, fail, warn))
     if state:
         try:
             said = daw_change.unchanged_reason(parsed["proposal"]) is not None
@@ -1115,24 +1162,11 @@ def main():
         if not any(UNWANTED.search(t) for _, t in acs):
             warn("W-PRD-04", "no IF…THEN…SHALL criterion — nobody wrote the failure modes down")
 
-        # W-PRD-06: over the ceiling scope control names, on THIS document.
-        #
-        # The scope check runs once, on the parent, and nothing looked at the
-        # parts it produced. Measured across three runs of one source PRD: a
-        # split into four left children of 11, 12, 16 and 12 ACs — every one
-        # above the threshold that caused the split — and the box reported "4
-        # sub-tickets" without saying so. The user approved a cut that had not
-        # solved the problem, because the number that would have said it was on
-        # nobody's screen.
-        #
-        # A warning, not a failure: deciding to keep a ticket whole is the
-        # user's to make, and `define.instructions.md` says so. What is not
-        # theirs to lose is the number.
-        if rules == "FEATURE" and len(acs) > 7:
-            warn("W-PRD-06", f"{len(acs)} acceptance criteria, over the 5–7 that Scope Control "
-                             "names as the point to reassess. Legitimate if it was decided; a "
-                             "sub-ticket of a split arriving here means the split did not make "
-                             "the parts smaller than the whole")
+        # W-PRD-06: over a limit of one ticket's size, on THIS document, so a part
+        # of a split that is no smaller than the whole says so too.
+        if rules == "FEATURE":
+            _size_rule(root, ticket, len(acs), None, warn,
+                       part=bool(_split_parent(args.prd)))
 
         # W-PRD-05: risks section empty.
         if not _section_body(text, ("risks", "riesgos")):

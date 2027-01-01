@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.25.0
+version: 2.26.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -158,14 +158,15 @@ encapsulates the template, naming, file location, `PRD loops` handling and outpu
      since last human decision` to 0 — the user just decided — and re-runs `daw-validate-prd`).
    - Repeat until PASSED.
 8. **Scope control** (the section below). A ⚠️ W-PRD-06 in the report you just showed IS this
-   step's trigger, not a line to gloss: its own text says "legitimate if it was decided", and the
-   one who decides is the USER, at the Scope Check box. Measured on a live run: 17 ACs, the
-   warning shown verbatim, and the model answered it itself — "does not block" — asking for
-   approval as if the report were clean. A warning that names a human decision is not the model's
-   to wave through.
-9. Present the PRD **and its validation report** (name the report file and
-   quote its `Result:` line) to the user for explicit approval. An approval
-   request that shows no validation result is asking for a blind signature.
+   step's trigger, not a line to gloss: the one who decides is the USER, in the box that approves the
+   PRD, where the split is shown. Measured on a live run: 17 ACs, the warning shown verbatim, and the
+   model answered it itself — "does not block" — asking for approval as if the report were clean. A
+   warning that names a human decision is not the model's to wave through, and DAW refuses
+   `DEFINE → PLAN` until the ticket is split or the person keeps it whole.
+9. Present the PRD, **its validation report** (name the report file and quote its `Result:` line)
+   and, over a limit, its split, to the user for explicit approval: **one box, one question**
+   (§ Transition). An approval request that shows no validation result is asking for a blind
+   signature, and a question about the size before or after that box is one question too many.
 
 > **Impatience is not approval.** "Just start already", "forget the spec", "hurry up" say the user
 > wants this to move — not that they read the PRD and agree with it. Reading them as consent is how
@@ -196,8 +197,7 @@ keeps its PRD, `docs/daw/prd/prd-{ticket}.md`, until its CLOSEOUT, with the rule
 had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
 The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
 sources. A FIX has a change only when it alters what is described (below); QUICK-FIX, DISCOVERY and
-FREE have none, and the split and multirepo indexes are unchanged (each sub-ticket of a split writes
-its own change).
+FREE have none. Each part of a split writes its own change.
 
 **Who applies the change.** A ticket whose state has `specs: "daw"` (written when it leaves
 CLASSIFY) has its change applied to `openspec/specs/` and archived by DAW on the way into CLOSEOUT,
@@ -325,15 +325,20 @@ production.**
 
 ### For FEATURE — mandatory assessment
 
-After drafting the PRD, assess:
+It is asked of every ticket whose what is an OpenSpec change judged by FEATURE's rules: FEATURE, FEAT,
+DOC and TASK. After drafting the PRD, assess:
 
-1. **Number of acceptance criteria:** more than 5–7 ACs and it is probably too big.
-2. **Modules affected:** if it touches more than 2–3 distinct modules/areas, consider splitting.
+1. **Number of acceptance criteria:** over `split.criteria` (7 by default) it is too big for one ticket.
+2. **Modules affected:** the line `- Modules: <name>, <name>` of the proposal's Impact, the distinct
+   modules or areas the change touches. Over `split.modules` (3 by default) it is too big. Name them
+   all: F-PRD-08 fails a change that does not say them.
 3. **Independence:** can each part reach production without the others?
 
+The organisation sets both limits, and `daw-validate-prd` counts them (W-PRD-06).
+
 **Apply the same three to every part you are about to propose, and put each part's numbers in the
-box.** The assessment ran once, on the parent, and nothing looked at what the split produced.
-Measured across three runs of one source PRD: a split into four left children of 11, 12, 16 and 12
+box** (`daw split --check` prints them). The assessment ran once, on the parent, and nothing looked
+at what the split produced. Measured across three runs of one source PRD: a split into four left children of 11, 12, 16 and 12
 ACs — every one above the threshold that caused the split — and the box said "4 sub-tickets" without
 saying that. The user approved a cut that had not made anything smaller, because the number that
 would have told them was on nobody's screen. The decision to split, and how, stays theirs; the
@@ -351,44 +356,98 @@ is not a part, it is a layer. Splitting a feature into "the models", "the routes
 templates" satisfies both counts and delivers nothing at any point.
 
 **If the scope is too large — and a ⚠️ W-PRD-06 in the validation report means it is, until the
-user says otherwise:**
+user says otherwise — write the split before you ask for the approval, and ask once for both:**
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  DEFINE — Scope Check                                    │
-├─────────────────────────────────────────────────────────┤
-│                                                          │
-│  ⚠️  The PRD looks too big for a single ticket.           │
-│                                                          │
-│  Acceptance criteria: [N]                                │
-│  Modules affected: [list]                                │
-│                                                          │
-│  Proposed split:                                         │
-│    a. [sub-deliverable] — [ACs it covers] ([N] ACs)      │
-│       ships alone: [what a user can do if we stop here]  │
-│    b. [sub-deliverable] — [ACs it covers] ([N] ACs)      │
-│       ships alone: [...]                                 │
-│    c. [sub-deliverable] — [ACs it covers] ([N] ACs)      │
-│       ships alone: [...]                                 │
-│                                                          │
-│  Every AC of the original is taken by exactly one part.  │
-│  Parts still over 7 ACs: [none | which, and why]         │
-│                                                          │
-│  Dependencies: [b depends on a, c is independent]        │
-│  Suggested order: a → b → c                              │
-│                                                          │
-│  Each sub-deliverable becomes a sub-ticket with its own  │
-│  complete pipeline.                                      │
-│                                                          │
-│  Do you want to split it, or keep it as is?              │
-└─────────────────────────────────────────────────────────┘
-```
+1. Write the plan, `.daw-work/plan.json` (§ Split Protocol).
+2. Check it: `python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check`. Fix what
+   it refuses.
+3. Put what it prints, as it prints it, in the box that approves the PRD (§ Transition): the limits
+   passed, each part with its criteria and what it ships alone, what it waits on, and the contracts
+   the parts share.
 
-- If the user decides to keep it → continue, and document the decision IN THE PRD — so the next
-  reader of its W-PRD-06 finds it decided, not pending.
-- If the user accepts the split → apply the **Split Protocol** (below).
+**The user answers that box once:**
+
+- **Yes.** The PRD and its split are approved: run the same command without `--check`, commit the change
+  as any DEFINE does (§ On confirmation), and take the pause the command's last line prints. The ticket
+  does not go to PLAN, its parts do.
+- **A correction.** Change the plan (or the PRD, and validate it again), run `--check` and show the
+  box again.
+- **Keep it whole, and why.** `python3 .daw/scripts/daw.py split <TICKET> --keep "<their reason>"`
+  writes the reason in the proposal (`- Kept whole: <why>`), then run `daw-validate-prd` on the change
+  again and go on to PLAN **with no further question**: the only new line is their own answer. The
+  reason is theirs, in their words. When they gave none, ask for it; never make one up, and never
+  write that line by hand: only the command's counts.
+
+**Under `autopilot`** the box is shown and the split is taken without waiting, as every arrow is. To keep
+the ticket whole is still the person's alone. **In a run (`daw run`) nobody reads the box**: over a limit,
+split with no question, take the pause and stop. The record says `headless` and why, and `--keep` is
+refused.
+
+**A part (`FEAT-009a`) is not asked**: its size was approved with the split. A W-PRD-06 on it is shown
+and decides nothing.
 
 ### Split Protocol
+
+**A ticket is split in its ticket record, in one repository or in several**, and no index file is written
+(docs/TICKET-RECORDS.md). Its parts take the ticket's acceptance criteria, so its change is written and
+validated first. Then write the plan, `.daw-work/plan.json`: why it is split (the limits it passes, or
+the repositories it spans); two parts or more, with letters from `a`, each with its repository as a slug
+(`owner/repo` on GitHub, `org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the
+contracts it uses and what it ships alone; and the contracts, what the parts share, each with its owner
+and the test that holds it. `.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
+what the check prints in the PRD's approval box, and on approval write it:
+
+```bash
+python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check
+python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json
+```
+
+Every criterion is in exactly one part, under its own number, and a part over `split.criteria` (7
+by default) needs its `reason`. A fault is refused by its name and nothing is written; fix the plan,
+never the record. The split is written once, with a copy of the PRD beside it, so
+`python3 .daw/scripts/daw.py notes <TICKET>a` prints part `a`'s row, contracts and criteria in any
+clone. Then **pause the parent** with the action the command prints (`pause: split into <TICKET>a,
+<TICKET>b`): the record is its proof, and DAW refuses a pause that announces a split the record does
+not have. From then on a part's status changes with `python3 .daw/scripts/daw.py part <TICKET> <letter> --status <s>` (`pending`, `active`, or `done`,
+which it writes only once the forge names a merged pull request of that repository whose branch
+names the part's ticket, `<TICKET>a`; a done part never goes back).
+
+**Each part is then worked as a ticket of its own**, through CLASSIFY (`classify.instructions.md`
+§ Step 3) and with its own branch and pull request. `/daw-family-status` says which is next: a part
+waits for the own merge of each part it depends on, in the same repository too. In the part's DEFINE,
+start from `daw notes <TICKET>a` and write its own change (`openspec/changes/<ticket>a-<name>`) with
+**exactly the criteria of its row, under the numbers they have there**: F-PRD-05 fails one left out,
+added or repeated. FR and NFR are the part's own and count from 01. A contract it owns needs its test
+written and passing: `daw verify` looks for it (`V8-contracts`).
+
+**The parent has no code and stays open.** While a part is open only its pause is taken: a resume, an
+abandon and a run of it are refused. Once every part is done or dropped it is resumed and abandoned
+(`abandon: its parts are over`), and it never reaches PLAN or CODE.
+
+**To give a part up**, `daw part <TICKET> <letter> --status "dropped: <why>"` needs a destination for
+each of its criteria: `--give AC-02=b`, another open part, or `--drop "AC-03=<reason>"`, which is the
+user's decision, never yours (a run is refused it). Name the criteria it lists, ask where each goes,
+and never make a reason up. A part that goes over `split.criteria` with what it takes needs
+`--reason`. A part that owns a contract an open part uses is refused until the contract has another
+owner.
+
+**A contract found wrong is corrected once, for every part**, never in one part's code alone: say
+what is wrong, and with the user's yes run `python3 .daw/scripts/daw.py contract <TICKET> "<name>"`
+with what changes (`--shape`, `--owner`, `--test`) and `--reason`. It prints the parts that rest on
+it: say which of them are done already.
+
+**When CLASSIFY set the scope to multi-repo** (`classify.instructions.md` § Repo family), this repo is the
+family's **workspace**: the parts go to the repositories its verdict names, and each is run in its own
+repository, by whoever stands there.
+
+**A record split by repository before this** (`| Repo | Depends on | Status |`)
+keeps working as it did: `daw part <TICKET> <repo> --status <s>`, `dropped: <why>` included, and
+`/daw-family-status` and `daw verify` read it.
+
+### Legacy: the index by sub-PRD
+
+**Only for a ticket opened before, with no `what` in its state**, whose what is a PRD in
+`docs/daw/prd/`. Every other ticket is split in its record, as above.
 
 **Sub-ticket naming:**
 - ALWAYS with a lowercase letter suffix: `{TICKET}a`, `{TICKET}b`, `{TICKET}c`, …
@@ -468,64 +527,70 @@ standing between a split and an acceptance criterion nobody noticed was dropped 
 Re-validate the index LAST, after the sub-PRDs exist: F-PRD-11 reads the parts off the disk, so an
 index validated before its parts has been asked only half the question.
 
-### Multirepo split — an initiative that spans repositories
+**4. Close the parent run, then open sub-ticket `a` as its own run:**
 
-When CLASSIFY set the scope to **multi-repo** (see `classify.instructions.md` § Repo family), this
-repo is the family's **workspace** and the DEFINE artifact is a **multirepo index**, not a PRD with
-ACs. The children are not sub-tickets of this repo — they are ordinary tickets each run IN its own
-repository, by whoever stands there, with the full pipeline of that repo's tier.
+The parent ticket is finished as a unit of work — it became an index. So it is **left**, not
+edited into something else.
 
-**A ticket born in the registry (`daw new`) is split in its ticket record, and writes no index
-file** (docs/TICKET-RECORDS.md). Its parts take the ticket's acceptance criteria, so write its
-change first, as for any FEATURE. Then write the plan, `.daw-work/plan.json`: two parts or more,
-with letters from `a`, each with its repository as a slug (`owner/repo` on GitHub,
-`org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the contracts it uses
-and what it ships alone; and the contracts, what the parts share, each with its owner and the test
-that holds it. `.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
-what the check prints, and on approval write it:
+Two writes, and under `step-by-step` each one is A TURN — one arrow per response is the hook's rule,
+so the banner that closes each turn promises exactly the one arrow the next ok will take, never
+the chain. Measured before this sentence existed: one banner promised "commit + close + open in
+DEFINE", the hook (correctly) landed the first arrow, and the user paid two extra oks for a
+promise the enforcement could never let the model keep.
 
-```bash
-python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check
-python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json
-```
+1. **Leave the parent.** One transition to `IDLE` whose entry declares the walk-away:
+   `"action": "pause: split into {TICKET}a/b/c"`, stamped `"ticket": "{TICKET}"`. At IDLE, `tier`
+   is null and `gates` is `{}` — that is the invariant, and `transition.py` writes it for you.
+   The phase commit (the PRDs and their reports) goes in this same turn — a commit is not an
+   arrow. End the turn; the banner offers opening `{TICKET}a`.
+2. **Open the sub-ticket, directly in the phase the split paused from.** A split child does NOT
+   pass through CLASSIFY: that phase exists to produce tier, ticket and autonomy, and all three
+   already exist — the parent's run produced them and the user approved the split that named this
+   child. Sending it through CLASSIFY re-decides nothing and costs the user a turn that decides
+   nothing. One transition, built with the helper:
 
-Every criterion is in exactly one part, under its own number, and a part over `split.criteria` (7
-by default) needs its `reason`. A fault is refused by its name and nothing is written; fix the plan,
-never the record. The split is written once, with a copy of the PRD beside it, so
-`python3 .daw/scripts/daw.py notes <TICKET>a` prints part `a`'s row, contracts and criteria in any
-clone. Then **pause the parent** (`pause: multirepo split into <repos>`): with no index file, the
-pause takes the record's parts as its proof. From then on a part's status changes with
-`python3 .daw/scripts/daw.py part <TICKET> <letter> --status <s>` (`pending`, `active`, or `done`,
-which it writes only once the forge names a merged pull request of that repository whose branch
-names the part's ticket, `<TICKET>a`; a done part never goes back).
+   ```bash
+   .daw/scripts/transition.py --to DEFINE --tier <TIER> --ticket {TICKET}a \
+       --title "<the child's name, one line>" \
+       --autonomy <the mode this child runs under> \
+       --action "split: abrir {TICKET}a — <title>"
+   ```
 
-**Each part is then worked as a ticket of its own**, through CLASSIFY (`classify.instructions.md`
-§ Step 3) and with its own branch and pull request. `/daw-family-status` says which is next: a part
-waits for the own merge of each part it depends on, in the same repository too. In the part's DEFINE,
-start from `daw notes <TICKET>a` and write its own change (`openspec/changes/<ticket>a-<name>`) with
-**exactly the criteria of its row, under the numbers they have there**: F-PRD-05 fails one left out,
-added or repeated. FR and NFR are the part's own and count from 01. A contract it owns needs its test
-written and passing: `daw verify` looks for it (`V8-contracts`).
+   The `split:` verb is the declaration the hook verifies: the parent's newest entry must be its
+   own `pause: split into …`, the destination must be the phase that pause left, the child's name
+   must derive from the parent's (`{TICKET}` + one lowercase letter), the tier must be the
+   pause's, and the journal must have seen the pause land. The child opens with `gates: {}` —
+   whatever the parent earned closed with the parent.
 
-**The parent has no code and stays open.** While a part is open only its pause is taken: a resume, an
-abandon and a run of it are refused. Once every part is done or dropped it is resumed and abandoned
-(`abandon: its parts are over`), and it never reaches PLAN or CODE.
+   **Paste the helper's output VERBATIM**, filling in only `title`/`tracker` in that same write.
+   Never touch an existing history entry — editing the pause's stamp to "fit" the child is
+   exactly the mutation the append-only check refuses, and it was tried.
 
-**To give a part up**, `daw part <TICKET> <letter> --status "dropped: <why>"` needs a destination for
-each of its criteria: `--give AC-02=b`, another open part, or `--drop "AC-03=<reason>"`, which is the
-user's decision, never yours (a run is refused it). Name the criteria it lists, ask where each goes,
-and never make a reason up. A part that goes over `split.criteria` with what it takes needs
-`--reason`. A part that owns a contract an open part uses is refused until the contract has another
-owner.
+Then rename the branch to `feat/{TICKET}a-short-name` (or create it and discard the previous).
 
-**A contract found wrong is corrected once, for every part**, never in one part's code alone: say
-what is wrong, and with the user's yes run `python3 .daw/scripts/daw.py contract <TICKET> "<name>"`
-with what changes (`--shape`, `--owner`, `--test`) and `--reason`. It prints the parts that rest on
-it: say which of them are done already.
+> **Do NOT change `ticket` in the header of a run that is still open.** A run belongs to one
+> ticket: its history entries are stamped with the parent, and a header naming the sub-ticket
+> makes every one of them unattributable. The pre-write hook refuses it and names this path.
+>
+> It used to say "update `daw/tickets/<ID>/state.json`: `ticket` → `{TICKET}a`", and that instruction is what
+> produced the worst failure this method has had. The write was accepted at the time and condemned
+> a moment later by the post-write net, on every subsequent tool call, with no legal way back — the
+> header could not return without a history entry, and the entry it needed was not an edge in the
+> graph. The model tried eight times and escaped the only way left: deleting the state, and the
+> run's history with it.
 
-**A record split by repository before this** (`| Repo | Depends on | Status |`)
-keeps working as it did: `daw part <TICKET> <repo> --status <s>`, `dropped: <why>` included, and
-`/daw-family-status` and `daw verify` read it.
+**5. Continue the pipeline with sub-ticket `a`.**
+
+Sub-tickets b, c, d are independent future pipelines. When they start, they open the same way `a`
+did — `split:` directly into the phase the split paused from; the parent's pause is every child's
+proof, and closing one child does not spend it. In DEFINE, the PRD already exists — it gets
+re-validated (non-negotiable rule) and work continues.
+
+### Legacy: the multirepo index
+
+When such a ticket is an initiative that spans repositories, the DEFINE artifact in the workspace is a
+**multirepo index**, not a PRD with ACs. The children are not sub-tickets of this repo — they are
+ordinary tickets each run IN its own repository, with the full pipeline of that repo's tier.
 
 **Legacy: an initiative opened before the record held its parts** keeps its index and today's flow
 until it closes, as below: `daw part` on such a ticket writes nothing and names the
@@ -599,66 +664,6 @@ The legacy index (`docs/daw/prd/prd-{TICKET}.md`):
   reconstruct from a table is a reparto that stalls at every handoff — the owner asked for this
   after walking the first live initiative.
 
-
-**4. Close the parent run, then open sub-ticket `a` as its own run:**
-
-The parent ticket is finished as a unit of work — it became an index. So it is **left**, not
-edited into something else.
-
-Two writes, and under `step-by-step` each one is A TURN — one arrow per response is the hook's rule,
-so the banner that closes each turn promises exactly the one arrow the next ok will take, never
-the chain. Measured before this sentence existed: one banner promised "commit + close + open in
-DEFINE", the hook (correctly) landed the first arrow, and the user paid two extra oks for a
-promise the enforcement could never let the model keep.
-
-1. **Leave the parent.** One transition to `IDLE` whose entry declares the walk-away:
-   `"action": "pause: split into {TICKET}a/b/c"`, stamped `"ticket": "{TICKET}"`. At IDLE, `tier`
-   is null and `gates` is `{}` — that is the invariant, and `transition.py` writes it for you.
-   The phase commit (the PRDs and their reports) goes in this same turn — a commit is not an
-   arrow. End the turn; the banner offers opening `{TICKET}a`.
-2. **Open the sub-ticket, directly in the phase the split paused from.** A split child does NOT
-   pass through CLASSIFY: that phase exists to produce tier, ticket and autonomy, and all three
-   already exist — the parent's run produced them and the user approved the split that named this
-   child. Sending it through CLASSIFY re-decides nothing and costs the user a turn that decides
-   nothing. One transition, built with the helper:
-
-   ```bash
-   .daw/scripts/transition.py --to DEFINE --tier <TIER> --ticket {TICKET}a \
-       --title "<the child's name, one line>" \
-       --autonomy <the mode this child runs under> \
-       --action "split: abrir {TICKET}a — <title>"
-   ```
-
-   The `split:` verb is the declaration the hook verifies: the parent's newest entry must be its
-   own `pause: split into …`, the destination must be the phase that pause left, the child's name
-   must derive from the parent's (`{TICKET}` + one lowercase letter), the tier must be the
-   pause's, and the journal must have seen the pause land. The child opens with `gates: {}` —
-   whatever the parent earned closed with the parent.
-
-   **Paste the helper's output VERBATIM**, filling in only `title`/`tracker` in that same write.
-   Never touch an existing history entry — editing the pause's stamp to "fit" the child is
-   exactly the mutation the append-only check refuses, and it was tried.
-
-Then rename the branch to `feat/{TICKET}a-short-name` (or create it and discard the previous).
-
-> **Do NOT change `ticket` in the header of a run that is still open.** A run belongs to one
-> ticket: its history entries are stamped with the parent, and a header naming the sub-ticket
-> makes every one of them unattributable. The pre-write hook refuses it and names this path.
->
-> It used to say "update `daw/tickets/<ID>/state.json`: `ticket` → `{TICKET}a`", and that instruction is what
-> produced the worst failure this method has had. The write was accepted at the time and condemned
-> a moment later by the post-write net, on every subsequent tool call, with no legal way back — the
-> header could not return without a history entry, and the entry it needed was not an edge in the
-> graph. The model tried eight times and escaped the only way left: deleting the state, and the
-> run's history with it.
-
-**5. Continue the pipeline with sub-ticket `a`.**
-
-Sub-tickets b, c, d are independent future pipelines. When they start, they open the same way `a`
-did — `split:` directly into the phase the split paused from; the parent's pause is every child's
-proof, and closing one child does not spend it. In DEFINE, the PRD already exists — it gets
-re-validated (non-negotiable rule) and work continues.
-
 ### For FIX
 
 Fixes are naturally bounded. If a fix requires changes across many files or modules, ask: "Is this
@@ -698,11 +703,22 @@ Present to the user:
 │                                                          │
 │  Validation: ✅ PASSED ([N] checks, [N] warnings)        │
 │                                                          │
+│  Split: [only over a limit: what `daw split --check`     │
+│     prints, as it is]                                    │
+│                                                          │
 │  📄 You can review the full PRD here:                    │
-│     docs/daw/prd/prd-[ticket].md                         │
+│     openspec/changes/{ticket-lowercase}-{short-name}/    │
 │                                                          │
 │  → Shall we move on to the PLAN phase?                   │
 └─────────────────────────────────────────────────────────┘
+```
+
+**Over a limit, the last line is another and is still the only question**, because the same yes approves
+the PRD and its split:
+
+```
+│  → Do you approve this PRD, split this way? You can      │
+│    correct the split, or keep it whole and say why.      │
 ```
 
 For FIX (no new PRD, or a PRD with no changes):

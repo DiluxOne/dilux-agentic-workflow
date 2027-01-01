@@ -99,7 +99,10 @@ The proposal never has a `**Described behaviour:**` line: its requirements say w
   template below.
 
 Write **no `tasks.md`**: the how stays in DAW's spec, written in PLAN. Ask the questions before
-writing (the Socratic protocol in `.daw/rules/define.instructions.md`) and keep to Scope Control.
+writing (the Socratic protocol in `.daw/rules/define.instructions.md`) and keep to Scope Control:
+name in the Impact's `- Modules:` line every module the change touches, on one line, because the size of
+the ticket is decided from it. Never write a `- Kept whole:` line: `daw split <ID> --keep` does, with the
+person's reason.
 A question that has to wait on a person is parked through DAW, never left in the conversation:
 `python3 .daw/scripts/daw.py park <ID> --question "<the question>"`, answered with
 `daw.py unpark <ID> --answer "<the answer>"`, which the next session reads from the journal.
@@ -181,6 +184,7 @@ For a FEATURE, and for a FIX that alters what is described (the branches above).
 
 ## Impact
 - Affected specs: [capability, …]
+- Modules: [module, …]
 ```
 
 ### Capability template (`specs/{capability}/spec.md`)

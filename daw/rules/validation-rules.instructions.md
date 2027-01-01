@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.34.0
+version: 1.35.0
 ---
 
 # Validation Rules — Central Catalog
@@ -104,7 +104,7 @@ in `.daw/LEGACY-PRD.md`), and to the split and multirepo index files.
 | W-PRD-03 | Passive voice | A requirement uses the passive voice ("the data is validated" instead of "the system must validate the data"). The passive voice hides the responsible actor. | Clarity. Does not block, because the meaning may be inferable from context. |
 | W-PRD-04 | No unwanted-behaviour AC | **No acceptance criterion uses the EARS unwanted-behaviour pattern** (`IF … THEN … SHALL`). Count them: zero → WARNING naming the FRs whose failure modes nobody wrote down. | Completeness, made checkable. Phrased as "an FR does not mention what happens if it fails" this was a judgement the reader had to make and could quietly not make; as a count of a pattern it is either there or it is not. Still does not block at PRD level — a feature can legitimately have no error path, and the rule that *does* block is F-SPEC-16, one phase later, where the answer is actionable. |
 | W-PRD-05 | Empty "Risks and Mitigations" | The section exists but has no content, or does not exist. | Planning. Does not block, because technical risks are explored further in the spec and threat model. |
-| W-PRD-06 | More acceptance criteria than Scope Control names | More than 7 ACs on one FEATURE PRD. Reported, never blocking. | Keeping a ticket whole is the user's decision and `define.instructions.md` says so. But a split into four that left children of 11, 12, 16 and 12 ACs was reported as "4 sub-tickets" and approved, because the number that would have said the split changed nothing was on nobody's screen. |
+| W-PRD-06 | Over the size of one ticket | A FEATURE PRD with more acceptance criteria than `split.criteria` (7 by default) or, in a change, more modules in its Impact than `split.modules` (3). It names which limit is passed and, when a person keeps the ticket whole, their reason (`- Kept whole: <why>`, which counts only when `daw split <ID> --keep` wrote it). Reported, never blocking here: the edge DEFINE → PLAN is refused until the ticket is split or kept whole. On a part of a split ticket it decides nothing. | The person has to see a PRD that passed together with its split, so the size is not a FAIL. But a split into four that left children of 11, 12, 16 and 12 ACs was reported as "4 sub-tickets" and approved, because the number that would have said the split changed nothing was on nobody's screen. |
 | W-PRD-07 | Dropped scenario | A MODIFIED requirement of the change leaves out a scenario the described one has (names compared without their numbers, through a rename in the same change). It names the capability, the requirement and the scenario. A REMOVED requirement drops nothing: it says it goes. Run with F-PRD-13. | A MODIFIED text replaces the one described whole, so a scenario nobody copied is behaviour nobody described any more. Does not block, because dropping it can be the point. |
 
 ### The five EARS patterns (for F-PRD-09 and W-PRD-04)
@@ -149,7 +149,7 @@ holds; each judges, in the change:
 | `F-PRD-05` | FR, NFR and AC identifiers are unique across the change |
 | `F-PRD-06` | requirement statements bind with SHALL, MUST, SHALL NOT or MUST NOT, never should, could or may |
 | `F-PRD-07` | what a requirement depends on is listed under the proposal's Dependencies |
-| `F-PRD-08` | the proposal's sections (Why, Goals, What Changes, Out of Scope, Dependencies, Impact) and at least one requirement exist |
+| `F-PRD-08` | the proposal's sections (Why, Goals, What Changes, Out of Scope, Dependencies, Impact) and at least one requirement exist; while the ticket is in DEFINE, and not for a FIX, its Impact also has one line `- Modules: <name>, <name>`: none, two, a module named twice or an empty name → FAIL |
 | F-PRD-LOOP | the validation-round counter, the same ceiling, read from `proposal.md`'s header (`Define loops`, `Loops since last human decision`) |
 | W-PRD-01 to 06 | the same warnings, on the same elements; W-PRD-04's unwanted-behaviour check runs on the scenarios, where the ACs are |
 | `F-PRD-13`, W-PRD-07 | the change, tried over `openspec/specs/` as the branch rests on it |
