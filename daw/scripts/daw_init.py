@@ -490,8 +490,9 @@ def levels_main(repo):
     code = _said(lambda: write_levels(repo, levels), "tests.levels")
     if code:
         return code
-    print("Wrote `tests.levels` to %s: %s. Their files count as test files once "
-          "`tests.local.command` is set." % (daw_config.CONFIG, ", ".join(levels)))
+    print("Wrote `tests.levels` to %s: %s. Once `tests.local.command` is set, their files count as "
+          "test files, and `daw test` runs each test with its level's command."
+          % (daw_config.CONFIG, ", ".join(levels)))
     return 0
 
 

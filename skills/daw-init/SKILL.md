@@ -77,7 +77,8 @@ file by hand from this skill: the script is what the schema holds to.
    theirs to add by hand: never make one up. Say too what declaring the
    levels does: their files count as test files, and from then on every test of a new spec says its
    level and is held to it (F-SPEC-27), with a file that matches an `asks` refused when no test is of
-   that level. DAW does not run a level's command yet.
+   that level. `daw test` runs each of those tests with its level's command, and VERIFY refuses one with no
+   red and green run there (F-VER-09), so the command has to work on the machine CODE runs on.
 
 4. **Ask whether this repository works alone or in a family.** In a family, the organization's
    rules live in the workspace's `.daw/config.yml`, which is read and recorded when each ticket

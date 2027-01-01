@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.5.0
+version: 2.6.0
 ---
 
 # Phase 4: VERIFY
@@ -32,8 +32,13 @@ Read the state's `tier` to determine your behavior.
    - With `tests.levels` set, no test that was there at the merge base is removed or newly skipped
      (F-VER-10 — FAIL naming each), unless a criterion of the ticket names the test and asks for
      it. Put the test back, or go back to DEFINE for that criterion: never write it yourself to pass.
-     Without `tests.levels`, a WARNING that the levels were not checked (F-VER-09); with it, one
-     that a run of each level is not proven yet.
+   - With `tests.levels` set, each test of the spec is under its level's `paths` and failed first and
+     passed after at that level (F-VER-09 — FAIL naming the test and the level), as the receipts of
+     `daw test red <N>` and `daw test green <N>` record it. A missing green is earned by running it. A
+     missing red is earned in CODE: set the block's code aside, run `daw test red <N>`, put the code
+     back. Never change a test's level in the spec to pass. A run that could not start, and a
+     fix-plan's, are a WARNING, not proven (the first FAILs under `tests.local.required: true`). Without
+     `tests.levels`, a WARNING that the levels were not checked.
    - Every endpoint/function taking input has at least one sad-path test (F-VER-04 — FAIL if only
      happy path).
    - Lint/type checker passes with no errors (F-VER-05 — FAIL on errors).

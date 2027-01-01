@@ -132,8 +132,8 @@ forged by the party doing the work. A required status check is the same idea in 
 uses daily: you cannot merge until CI reports the check, and you cannot report it for CI.
 
 **What none of them attest is that the work is right, and the distinction is the whole design.**
-DAW does not scan your code. It runs your tests only through the command your project declares
-(`tests.local` in `.daw/config.yml`): `daw test red <block>` shows a block's tests exist and fail
+DAW does not scan your code. It runs your tests only through the commands your project declares
+(`tests.local` in `.daw/config.yml`, and each level's in `tests.levels`): `daw test red <block>` shows a block's tests exist and fail
 before its code is written, which the pre hook asks for, and `daw test green <block>` shows they and
 the whole suite pass, which VERIFY asks for (F-VER-07) and calls stale once a production file
 changes after it. With `tests.coverage` naming the report that command writes (LCOV or
@@ -145,7 +145,8 @@ an organization asks for a level that its repositories can not drop
 ([`docs/INSTALL.md`](docs/INSTALL.md#test-levels-testslevels)). Each test of a spec then says its level,
 and a spec that changes a file asking for a level and names no test of it is refused (F-SPEC-27).
 VERIFY (F-VER-10) refuses by name a test that this change removes or skips, unless a criterion asks for
-it. A run of each level is not proven yet, and the verdict says so. `daw steps` says which steps a change
+it. `daw test` runs each test of a spec with its level's own command, and VERIFY (F-VER-09) refuses one
+outside its level's folders, or with no failing and then passing run there. `daw steps` says which steps a change
 owes by its type and the files it touches
 ([`docs/INSTALL.md`](docs/INSTALL.md#the-steps-a-change-owes-daw-steps)); it only informs, and no gate reads it yet. The counts are still the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
