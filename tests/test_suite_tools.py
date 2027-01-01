@@ -6,6 +6,7 @@ Makefile and the real script over stand-ins of every check, with a `python3`
 (and so its `pip`) and an `npm` that write down what they are asked and install
 an empty file. Every stand-in writes down which of the tools it finds.
 """
+import importlib.util
 import os
 import re
 import shutil
@@ -369,3 +370,79 @@ def test_c6_a_line_that_installs_one_is_found_naming_its_file(tmp_path, line):
 ])
 def test_c6_a_line_that_installs_none_of_them_is_left_alone(line):
     assert own_installs(line) == []
+
+
+# ── C8: each rule has a fault in scripts/mutate.py, and the test that catches it ─
+
+TOOLS, VERDICT = "tests/test_suite_tools.py::", "tests/test_suite_verdict.py::"
+RULES_270 = {
+    "#270 list: pytest is not in it":
+        TOOLS + "test_c1_the_list_has_each_tool_at_a_fixed_version",
+    "#270 list: a version may move by itself":
+        TOOLS + "test_c1_the_list_has_each_tool_at_a_fixed_version",
+    "#270 install: pip takes whatever is newest":
+        TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
+    "#270 install: npm takes whatever is newest":
+        TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
+    "#270 make: the script runs after the first checks":
+        TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
+    "#270 make: nothing is installed in CI":
+        TOOLS + "test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check",
+    "#270 install: what is there is installed again":
+        TOOLS + "test_c2_in_ci_with_the_three_present_nothing_is_installed",
+    "#270 make: a person's machine is written to":
+        TOOLS + "test_c3_with_no_ci_nothing_is_installed",
+    "#270 folder: npm writes to the system's":
+        TOOLS + "test_c4_the_checks_that_follow_find_what_went_to_the_users_folder",
+    "#270 folder: pip is refused on a Python the system manages":
+        TOOLS + "test_c4_the_checks_that_follow_find_what_went_to_the_users_folder",
+    "#270 folder: its bin is not on the PATH of the checks":
+        TOOLS + "test_c4_the_checks_that_follow_find_what_went_to_the_users_folder",
+    "#270 folder: Python looks for it under the HOME of the moment":
+        TOOLS + "test_c4_the_checks_that_follow_find_what_went_to_the_users_folder",
+    "#270 folder: its bin hides a tool of the machine":
+        TOOLS + "test_c4_nothing_in_the_users_folder_hides_a_tool_of_the_machine",
+    "#270 folder: its bin hides a tool from the script":
+        TOOLS + "test_c4_nothing_in_the_users_folder_hides_a_tool_of_the_machine",
+    "#270 folder: the next step's PATH is not told":
+        TOOLS + "test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder",
+    "#270 folder: the next step's Python is not told":
+        TOOLS + "test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder",
+    "#270 failure: it goes on":
+        TOOLS + "test_c5_an_install_that_fails_names_the_tool_and_no_check_runs",
+    "#270 failure: the tool is not named":
+        TOOLS + "test_c5_an_install_that_fails_names_the_tool_and_no_check_runs",
+    "#270 failure: an install that leaves no tool passes":
+        TOOLS + "test_c5_an_install_that_fails_names_the_tool_and_no_check_runs",
+    "#270 one list: verify.yml installs one by itself":
+        TOOLS + "test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself",
+    "#270 one list: the Makefile installs one by itself":
+        TOOLS + "test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself",
+    "#270 one list: the prose job does not take it":
+        TOOLS + "test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first",
+    "#270 verdict: what failed is not named":
+        VERDICT + "test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts",
+    "#270 verdict: what did not run is not named":
+        VERDICT + "test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts",
+    "#270 verdict: the names come after the counts":
+        VERDICT + "test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts",
+    "#270 verdict: a name brings every line it printed":
+        VERDICT + "test_c7_a_name_of_several_lines_gives_its_first",
+    "#270 verdict: a list with nothing in it is printed":
+        VERDICT + "test_c7_a_run_with_neither_prints_no_list",
+    "#270 verdict: a name is read as a second check that failed":
+        VERDICT + "test_c7_a_check_named_in_the_verdict_is_not_read_as_a_second_one",
+}
+
+
+def test_c8_every_rule_has_a_fault_and_the_line_that_names_the_test_that_catches_it():
+    spec = importlib.util.spec_from_file_location(
+        "mutate_270", os.path.join(ROOT, "scripts", "mutate.py"))
+    mutate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate)
+    mine = {label for label, _fault in mutate.MUTATIONS if label.startswith("#270 ")}
+    assert mine == set(RULES_270), "only in one of the two lists: %s" % (mine ^ set(RULES_270))
+    # The reader refuses a line whose test is not in the tree.
+    lines = mutate.read_catchers()
+    for label, test in RULES_270.items():
+        assert [c.what for c in lines.get(label, ())] == [test], label

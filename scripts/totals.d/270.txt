@@ -1,0 +1,2 @@
+# #270: in CI, `make pre-pr` and verify.yml install what the suite needs from one list, scripts/suite_tools.sh, and the verdict names what failed and what did not run. One fault for each rule (tests/test_suite_tools.py, tests/test_suite_verdict.py; listed in the first, RULES_270).
+mutations +28
