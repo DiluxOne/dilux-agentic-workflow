@@ -1424,7 +1424,7 @@ RULES_156 = {
     "#156: part: done by letter asks for the parent's merge":
         "test_c1_daw_part_moves_one_letter_and_done_needs_its_own_merge",
     "#156: part: a part is dropped by its letter with its criteria in it":
-        "test_c2_a_letter_is_not_dropped_and_takes_only_a_status",
+        "test_c6_no_writer_drops_a_part_with_its_criteria_in_it",
     "#156: part: a repository's name moves every part in it":
         "test_c2_daw_part_names_the_letters_when_it_is_given_another_name",
     "#156: split: the PRD's copy is not in the record's commit":
@@ -1589,6 +1589,60 @@ RULES_156 = {
         "test_c5_verify_says_the_contract_of_another_repository_or_still_to_merge",
     "#156: verify: a contract whose owner has not merged has its test here":
         "test_c5_verify_says_the_contract_of_another_repository_or_still_to_merge",
+    "#156: drop: a criterion may be left with nobody":
+        "test_c6_a_part_is_dropped_only_with_a_destination_for_each_criterion",
+    "#156: drop: what is given is not written in the other part":
+        "test_c6_a_part_is_dropped_only_with_a_destination_for_each_criterion",
+    "#156: drop: a person's reason is not written":
+        "test_c6_a_part_is_dropped_only_with_a_destination_for_each_criterion",
+    "#156: drop: a criterion may have two destinations":
+        "test_c6_a_destination_that_is_none_is_refused",
+    "#156: drop: another part's criterion may be given":
+        "test_c6_a_destination_that_is_none_is_refused",
+    "#156: drop: a criterion may go to what is no other open part":
+        "test_c6_a_destination_that_is_none_is_refused",
+    "#156: drop: a criterion may go to a part that is over":
+        "test_c6_a_criterion_is_not_given_to_a_part_that_is_over",
+    "#156: drop: a reason may be empty or hold a `|`":
+        "test_c6_a_destination_that_is_none_is_refused",
+    "#156: drop: a part goes over the ceiling with no reason":
+        "test_c6_a_part_that_grows_over_the_ceiling_needs_its_reason",
+    "#156: drop: a part that has its reason is asked for another":
+        "test_c6_a_part_that_grows_over_the_ceiling_needs_its_reason",
+    "#156: drop: a reason nobody needs is passed over":
+        "test_c6_a_part_that_grows_over_the_ceiling_needs_its_reason",
+    "#156: drop: the organization's ceiling is not read":
+        "test_c6_the_ceiling_of_a_drop_is_the_organizations",
+    "#156: drop: a run drops a criterion":
+        "test_c6_a_run_gives_a_criterion_to_a_part_and_drops_none",
+    "#156: drop: a run gives no criterion away":
+        "test_c6_a_run_gives_a_criterion_to_a_part_and_drops_none",
+    "#156: drop: a contract an open part uses is left with no owner":
+        "test_c6_a_part_that_owns_what_an_open_part_uses_is_not_dropped",
+    "#156: drop: a contract only parts that are over use holds its owner":
+        "test_c6_a_contract_nobody_open_uses_goes_with_its_owner_and_its_reasons",
+    "#156: drop: the reasons of a contract that went are left behind":
+        "test_c6_a_contract_nobody_open_uses_goes_with_its_owner_and_its_reasons",
+    "#156: drop: what waited on the part waits for a merge that never comes":
+        "test_c6_what_waited_on_a_dropped_part_waits_on_who_took_its_criteria",
+    "#156: drop: what waited on the part does not wait on who took its criteria":
+        "test_c6_what_waited_on_a_dropped_part_waits_on_who_took_its_criteria",
+    "#156: drop: its flags are passed over with another status":
+        "test_c6_the_flags_of_a_drop_go_with_nothing_else",
+    "#156: contract: a run corrects one":
+        "test_c6_only_a_person_corrects_a_contract_that_is_there",
+    "#156: contract: one is corrected with no change":
+        "test_c6_a_correction_that_says_nothing_or_breaks_the_record_is_refused",
+    "#156: contract: one is corrected with no reason":
+        "test_c6_a_correction_that_says_nothing_or_breaks_the_record_is_refused",
+    "#156: contract: its new owner may be over":
+        "test_c6_a_correction_that_says_nothing_or_breaks_the_record_is_refused",
+    "#156: contract: the same correction is written again":
+        "test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads",
+    "#156: contract: why it was corrected is not written":
+        "test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads",
+    "#156: contract: a part that is over is not told apart":
+        "test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads",
     "#156: config: the ceiling with no config is another":
         "test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says",
 }
@@ -1614,5 +1668,5 @@ def test_156_the_tests_reach_no_forge_no_network_and_no_model():
     assert "from fakecli import FakeCLI" in text and "from blockers_kit import" in text
     assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
     assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "https?://")), text)
-    for n in (1, 2, 5, 7):
+    for n in (1, 2, 5, 6, 7):
         assert "\ndef test_c%d_" % n in text, "no test for C%d" % n

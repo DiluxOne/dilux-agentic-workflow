@@ -13,6 +13,12 @@ against the PRD and writes, in one commit on the registry branch:
 `--check` does all of it but the commit. The record itself is `daw_tickets`',
 its one reader and writer, and this module imports it, never the other way.
 
+What corrects a split is here too, each written through `daw_tickets._rewrite`,
+so its rules are asked again on the tip the write lands on: `drop` (`daw part
+<ID> <letter> --status "dropped: <why>"`), which needs a destination for each
+criterion of the part, and `correct` (`daw contract`), which changes what the
+parts share in the one row they all read.
+
 The plan:
 
     {"why": "11 criteria, over the 7 of a ticket",
@@ -397,6 +403,230 @@ def main_split(root, ticket, plan_path, check=False, by_repo=None, out=None, err
     out.write("daw split: the plan can be written; nothing was written.\n" if check else
               "daw split: %s is split on `%s`, with its PRD at %s.\n"
               % (ticket, daw_tickets.BRANCH, daw_tickets.prd_path(ticket)))
+    return 0
+
+
+# ── `daw part <ID> <letter> --status "dropped: <why>"` ───────────────────────
+
+DROPPED = "dropped: "
+
+
+def _destinations(give, away):
+    """`({criterion: the letter that takes it}, {criterion: why it is dropped})`
+    from the values of `--give` and `--drop`. Each criterion once."""
+    to, gone = {}, {}
+    for values, into, what in ((give, to, "part"), (away, gone, "reason")):
+        for value in values or []:
+            name, sign, rest = value.partition("=")
+            name, rest = name.strip(), rest.strip()
+            if not name or not sign or (what == "part" and not rest):
+                raise Failed("`%s` is not `<criterion>=<%s>`" % (value, what))
+            if name in to or name in gone:
+                raise Failed("%s is given twice: a criterion has one destination" % name)
+            if what == "reason":
+                _text(rest, "the reason of %s" % name)
+            into[name] = rest
+    return to, gone
+
+
+def _dropped_from(rec, letter, status, to, gone, reason, limit, who):
+    """The record by part `rec` with the part `letter` dropped, each of its
+    criteria where `to` or `gone` says, or `Failed` naming what is missing."""
+    ticket, rows = rec["id"], {p["part"]: p for p in rec["parts"]}
+    row = rows.get(letter)
+    if row is None:
+        raise Failed("%s has no part `%s`: its parts are %s" % (ticket, letter, ", ".join(rows)))
+    alien = [c for c in list(to) + list(gone) if c not in row["criteria"]]
+    if alien:
+        raise Failed("%s, which the part `%s` does not take (it takes %s)"
+                     % (", ".join(alien), letter, ", ".join(row["criteria"]) or "none"))
+    able = [p["part"] for p in daw_tickets.open_parts(rec) if p["part"] != letter]
+    for name, other in to.items():
+        if other not in able:
+            raise Failed("%s is given to `%s`, which is not another open part of %s (%s)"
+                         % (name, other, ticket, ", ".join(able) or "there is none"))
+    left = [c for c in row["criteria"] if c not in to and c not in gone]
+    if left:
+        raise Failed("the part `%s` takes %s, and each criterion needs a destination before it is "
+                     "dropped: another open part, `--give %s=<part>`, or a person's reason, "
+                     "`--drop \"%s=<reason>\"`" % (letter, ", ".join(left), left[0], left[0]))
+    lost = []
+    for contract in rec.get("contracts") or []:
+        if contract["owner"] != letter:
+            continue
+        users = [u for u in contract["used"] if u in able]
+        if users:
+            raise Failed("the part `%s` owns the contract `%s`, which open parts use (%s): give it "
+                         "another owner first, `daw contract %s \"%s\" --owner <part> --reason "
+                         "\"<why>\"`" % (letter, contract["name"], ", ".join(users), ticket,
+                                         contract["name"]))
+        lost.append(contract["name"])
+
+    takers = [p for p in able if p in to.values()]
+    parts, over = [], []
+    said = {r["about"] for r in rec.get("reasons") or []}
+    for part in rec["parts"]:
+        part = dict(part)
+        name = part["part"]
+        if name == letter:
+            part.update(status=status, criteria=[])
+            part.pop("parked", None)
+        elif name in able:
+            if name in takers:
+                part["criteria"] = sorted(part["criteria"] + [c for c in to if to[c] == name],
+                                          key=lambda c: int(c.split("-")[1]))
+                if len(part["criteria"]) > limit and name not in said:
+                    over.append(part)
+            if letter in part["depends"]:
+                # Nobody will merge the dropped part: who took its criteria will.
+                part["depends"] = [d for d in rows if d != name and d != letter
+                                   and (d in part["depends"] or d in takers)]
+        parts.append(part)
+    if over and not reason:
+        raise Failed("the part `%s` would take %d criteria, over the %d of `split.criteria`: give "
+                     "some to another, or say why no smaller part ships with `--reason \"<why>\"`"
+                     % (over[0]["part"], len(over[0]["criteria"]), limit))
+    if reason and not over:
+        raise Failed("--reason says why a part goes over `split.criteria`, and no part that takes "
+                     "a criterion here needs one")
+    reasons = [r for r in rec.get("reasons") or [] if r["about"] in rows or r["about"] not in lost]
+    reasons += [{"about": p["part"], "reason": reason, "by": who} for p in over]
+    reasons += [{"about": name, "reason": why, "by": who} for name, why in gone.items()]
+    return dict(rec, parts=parts, reasons=reasons, contracts=[
+        c for c in rec.get("contracts") or [] if c["name"] not in lost])
+
+
+def drop(root, ticket, letter, status, give, away, reason):
+    """Write that the part `letter` of `ticket` is dropped, with the destination of
+    each of its criteria. `(the record before, the record written)`. Raises
+    `Failed` or `Invalid` with the reason, and nothing is written then."""
+    root = os.path.abspath(root)
+    _text(status, "the status")
+    if away and daw_state.run_scope():
+        raise Failed("this is a run, and to drop a criterion of the PRD is a person's to decide: "
+                     "give each one to an open part, or say what you found, and end")
+    to, gone = _destinations(give, away)
+    reason = None if reason is None else _text(reason, "--reason")
+    limit, who, seen = ceiling(root), daw_tickets._author(root), {}
+
+    def change(rec):
+        if not daw_tickets.by_part(rec):
+            raise Failed("%s is not split by part" % ticket)
+        seen["before"] = rec
+        return _dropped_from(rec, letter, status, to, gone, reason, limit, who)
+
+    rec = daw_tickets._rewrite(root, ticket, change, "daw: %s%s -> %s" % (ticket, letter, status))
+    return seen["before"], rec
+
+
+def _drop_said(before, rec, letter):
+    """What a drop changed, as sentences."""
+    was, now = ({p["part"]: p for p in r["parts"]} for r in (before, rec))
+    out = []
+    for name in was[letter]["criteria"]:
+        taker = next((p["part"] for p in rec["parts"] if name in p["criteria"]), None)
+        out.append("%s is the part `%s`'s now" % (name, taker) if taker else "%s is dropped: %s" % (
+            name, next(r["reason"] for r in rec["reasons"] if r["about"] == name)))
+    for part in rec["parts"]:
+        if part["depends"] != was[part["part"]]["depends"]:
+            out.append("the part `%s` waits on %s now"
+                       % (part["part"], ", ".join(part["depends"]) or "no other part"))
+    kept = [c["name"] for c in rec.get("contracts") or []]
+    return out + ["the contract `%s` goes with it: no open part uses it" % c["name"]
+                  for c in before.get("contracts") or [] if c["name"] not in kept]
+
+
+def _splits_by_part(root, ticket):
+    """Is the record of `ticket`, fetched now, one by part? What is no ticket, or
+    has no record, is `daw_tickets.part`'s to refuse."""
+    root = os.path.abspath(root)
+    if not daw_tickets._ID.match(ticket or ""):
+        return False
+    remote, ref = daw_tickets.registry(root)
+    return bool(daw_tickets.fetch(root, remote, ref)
+                and daw_tickets.by_part(daw_tickets.load(root, ticket, ref)))
+
+
+def main_part(root, ticket, name, status, give=None, away=None, reason=None, out=None, err=None):
+    """`daw part`: exit 0 once the row's status is pushed, or 2 with the reason."""
+    out, err = out or sys.stdout, err or sys.stderr
+    status = (status or "").strip()
+    flags = bool(give or away or reason is not None)
+    try:
+        drops = status.startswith(DROPPED) and _splits_by_part(root, ticket)
+        if flags and not drops:
+            raise Failed("--give, --drop and --reason say where the criteria of a part go when its "
+                         "status is `dropped: <why>`, in a ticket split by part")
+        if drops:
+            before, rec = drop(root, ticket, name, status, give, away, reason)
+    except (Failed, Invalid) as why:
+        print("daw part: %s" % why, file=err)
+        return 2
+    if not drops:
+        return daw_tickets.main_part(root, ticket, name, status, out=out, err=err)
+    out.write("daw part: %s's part %s is `%s` on `%s`.\n"
+              % (ticket, name, status, daw_tickets.BRANCH))
+    out.write("".join("- %s.\n" % line for line in _drop_said(before, rec, name)))
+    return 0
+
+
+# ── `daw contract <ID> "<name>"` ─────────────────────────────────────────────
+
+def correct(root, ticket, name, new, reason):
+    """Change the contract `name` of `ticket` to what `new` says of its `shape`,
+    `owner` or `test`, in the one row every part reads, with the reason beside
+    it. The record written. Raises `Failed` or `Invalid`, with nothing written."""
+    root = os.path.abspath(root)
+    if daw_state.run_scope():
+        raise Failed("this is a run, and a contract binds the tickets of the other parts, so a "
+                     "person corrects it: say what is wrong with it, and end")
+    new = {key: _text(value, "--" + key) for key, value in new.items() if value is not None}
+    if not new:
+        raise Failed("say what changes: --shape, --owner or --test")
+    if reason is None:
+        raise Failed("say why with --reason: the other parts read it")
+    reason, who = _text(reason, "--reason"), daw_tickets._author(root)
+
+    def change(rec):
+        if not daw_tickets.by_part(rec):
+            raise Failed("%s is not split by part, so it has no contract" % ticket)
+        contracts = rec.get("contracts") or []
+        old = next((c for c in contracts if c["name"] == name), None)
+        if old is None:
+            raise Failed("%s has no contract `%s` (it has: %s)"
+                         % (ticket, name, ", ".join(c["name"] for c in contracts) or "none"))
+        if all(old[key] == value for key, value in new.items()):
+            raise Failed("the contract `%s` says so already" % name)
+        able = [p["part"] for p in daw_tickets.open_parts(rec)]
+        if "owner" in new and new["owner"] not in able:
+            raise Failed("`%s` is not an open part of %s (%s), and the owner of a contract has it "
+                         "to bring" % (new["owner"], ticket, ", ".join(able) or "there is none"))
+        return dict(rec, contracts=[dict(c, **new) if c is old else c for c in contracts],
+                    reasons=(rec.get("reasons") or []) + [
+                        {"about": name, "reason": reason, "by": who}])
+
+    return daw_tickets._rewrite(root, ticket, change,
+                                "daw: %s contract %s corrected" % (ticket, name))
+
+
+def main_contract(root, ticket, name, new, reason, out=None, err=None):
+    """`daw contract`: exit 0 once the row is pushed, or 2 with the reason."""
+    out, err = out or sys.stdout, err or sys.stderr
+    try:
+        rec = correct(root, ticket, name, new, reason)
+    except (Failed, Invalid) as why:
+        print("daw contract: %s" % why, file=err)
+        return 2
+    contract = next(c for c in rec["contracts"] if c["name"] == name)
+    out.write("daw contract: `%s` of %s is corrected on `%s`. These parts read it:\n"
+              % (name, ticket, daw_tickets.BRANCH))
+    for part in rec["parts"]:
+        does = [word for word, so in (("owns it", part["part"] == contract["owner"]),
+                                      ("uses it", part["part"] in contract["used"])) if so]
+        if does:
+            over = part["status"].split(":")[0]
+            out.write("- %s %s%s\n" % (part["ticket"], " and ".join(does), "" if over in
+                                       daw_tickets.OPEN else ", and is %s" % over))
     return 0
 
 

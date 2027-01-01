@@ -784,7 +784,7 @@ def test_c2_a_record_by_part_that_breaks_a_rule_is_refused_by_line(name):
 
 
 def test_c2_a_dropped_part_gives_its_criteria_away_and_a_dropped_criterion_has_its_reason():
-    """What P2 writes when it drops: the count still adds up, so nothing of the
+    """What a drop writes: the count still adds up, so nothing of the
     PRD is lost in silence."""
     dt = tickets()
     text = by_hand("| c | acme/shop | FEAT-009c | AC-09, AC-10, AC-11 | a | pending |",
@@ -825,16 +825,6 @@ def test_c2_a_record_by_repository_takes_nothing_of_one_by_part(change):
                 dt.parse(text.replace("\n\n| Repo", "\n- %s: %s\n\n| Repo" % (label, change[key])),
                          "r.md")
             assert "only a record by part" in str(why.value)
-
-
-@pytest.mark.parametrize("status,said", [("dropped: no time", "cannot be dropped"),
-                                         ("merged", "not pending, active, done")])
-def test_c2_a_letter_is_not_dropped_and_takes_only_a_status(shop, status, said):
-    assert split(shop, plan_of_eleven()).returncode == 0
-    before = registry_tip(shop)
-    r = daw(shop, "part", TICKET, "b", "--status", status)
-    assert r.returncode == 2 and said in r.stderr, r.stderr
-    assert registry_tip(shop) == before
 
 
 @pytest.mark.parametrize("name", [HERE, "d", "FEAT-009b"])
@@ -1615,3 +1605,280 @@ def test_c5_no_run_starts_on_the_parent(shop, tmp_path, monkeypatch):
         with pytest.raises(daw_run.Refused) as why:
             daw_run.run(str(shop), TICKET)
         assert "its parts" in str(why.value), why.value
+
+
+# ── C6: a part is dropped once each of its criteria has a part or a reason ───
+
+def drop(root, letter, *more, why="no time"):
+    return daw(root, "part", TICKET, letter, "--status", "dropped: " + why, *more)
+
+
+def refused(root, r, *said):
+    """`r` was refused naming each of `said`, and the registry did not move."""
+    assert r.returncode == 2 and r.stdout == "" and "Traceback" not in r.stderr, r.stdout + r.stderr
+    for text in said:
+        assert text in r.stderr, "%r is not in: %s" % (text, r.stderr)
+    return True
+
+
+ME = "Tess T <tess@example.test>"
+
+
+def test_c6_a_part_is_dropped_only_with_a_destination_for_each_criterion(shop):
+    record_by_part(shop)
+    before = registry_tip(shop)
+    refused(shop, drop(shop, "c"), "AC-09, AC-10, AC-11", "--give", "--drop")
+    r = drop(shop, "c", "--give", "AC-10=b")
+    refused(shop, r, "AC-09, AC-11")
+    assert "AC-10 " not in r.stderr, r.stderr
+    refused(shop, drop(shop, "c", "--give", "AC-10=b", "--drop", "AC-09=nobody asked"), "AC-11")
+    assert registry_tip(shop) == before
+
+    r = drop(shop, "c", "--give", "AC-11=a", "--give", "AC-10=b", "--drop", "AC-09=nobody asked")
+    assert r.returncode == 0, r.stderr
+    for said in ("AC-11 is the part `a`'s now", "AC-10 is the part `b`'s now",
+                 "AC-09 is dropped: nobody asked"):
+        assert said in r.stdout, r.stdout
+    assert registry_text(shop, TICKET) == SPLIT_RECORD.replace(
+        "AC-04 |", "AC-04, AC-11 |").replace("AC-08 |", "AC-08, AC-10 |").replace(
+        *C_DROPPED) + "\n\n## Reasons\n\n| About | Reason | By |\n|-------|--------|----|\n" \
+        "| AC-09 | nobody asked | %s |" % ME
+    # Written once: the same command again finds nothing left to give.
+    refused(shop, drop(shop, "c", "--give", "AC-10=b"), "AC-10", "`c` does not take")
+
+
+@pytest.mark.parametrize("more,said", [
+    (("--give", "AC-09=b", "--give", "AC-09=a"), "AC-09 is given twice"),
+    (("--give", "AC-09=b", "--drop", "AC-09=no use"), "AC-09 is given twice"),
+    (("--give", "AC-09=b", "--give", "AC-05=b"), "AC-05, which the part `c` does not take"),
+    (("--drop", "AC-12=no use"), "AC-12, which the part `c` does not take"),
+    (("--give", "AC-09=c"), "`c`, which is not another open part of FEAT-009"),
+    (("--give", "AC-09=d"), "`d`, which is not another open part of FEAT-009"),
+    (("--give", "AC-09"), "`AC-09` is not `<criterion>=<part>`"),
+    (("--give", "AC-09="), "`AC-09=` is not `<criterion>=<part>`"),
+    (("--give", "=b"), "`=b` is not `<criterion>=<part>`"),
+    (("--drop", "AC-09"), "`AC-09` is not `<criterion>=<reason>`"),
+    (("--drop", "AC-09= "), "the reason of AC-09 is empty"),
+    (("--drop", "AC-09=a | b"), "the reason of AC-09 has a `|`"),
+    (("--drop", "AC-09=a\n## Contracts"), "the reason of AC-09 has a `|`, a newline")])
+def test_c6_a_destination_that_is_none_is_refused(shop, more, said):
+    record_by_part(shop)
+    before = registry_tip(shop)
+    full = ["--give", "AC-09=b", "--give", "AC-10=b", "--give", "AC-11=b"]
+    rest = [a for n in range(0, 6, 2) if full[n + 1][:5] not in " ".join(more)
+            for a in full[n:n + 2]]
+    refused(shop, drop(shop, "c", *more, *rest), said)
+    assert registry_tip(shop) == before
+
+
+def test_c6_a_criterion_is_not_given_to_a_part_that_is_over(shop):
+    record_by_part(shop, A_DONE, ("| AC-05, AC-06, AC-07, AC-08 | a | pending |",
+                                  "| - | a | dropped: no time |"),
+                   ("AC-09, AC-10, AC-11", ", ".join(ac(*range(5, 12)))))
+    for letter in "ab":
+        refused(shop, drop(shop, "c", "--give", "AC-09=" + letter),
+                "`%s`, which is not another open part" % letter)
+
+
+def test_c6_a_part_that_grows_over_the_ceiling_needs_its_reason(shop):
+    record_by_part(shop, C_AFTER_B, B_ACTIVE)
+    give = [x for n in range(5, 9) for x in ("--give", "AC-%02d=a" % n)]
+    before = registry_tip(shop)
+    refused(shop, drop(shop, "b", *give), "the part `a` would take 8 criteria, over the 7 of "
+            "`split.criteria`", "--reason")
+    refused(shop, drop(shop, "b", *give, "--reason", "a | b"), "--reason has a `|`")
+    assert registry_tip(shop) == before
+    r = drop(shop, "b", *give, "--reason", "the eight are one screen")
+    assert r.returncode == 0, r.stderr
+    rec = loaded(shop)
+    assert rec["parts"][0]["criteria"] == ac(*range(1, 9))
+    assert rec["reasons"] == [{"about": "a", "reason": "the eight are one screen", "by": ME}]
+    # It has its reason: the next one it takes asks for no other, and takes none.
+    more = [x for n in (9, 10, 11) for x in ("--give", "AC-%02d=a" % n)]
+    refused(shop, drop(shop, "c", *more, "--reason", "again"), "--reason", "no part")
+    assert drop(shop, "c", *more).returncode == 0
+    assert loaded(shop)["reasons"] == rec["reasons"]
+
+
+def test_c6_the_ceiling_of_a_drop_is_the_organizations(tmp_path, env):
+    clone = repo(tmp_path, "shop", config="version: 2\nsplit:\n  criteria: 4\n")
+    record_by_part(clone)
+    refused(clone, drop(clone, "c", "--give", "AC-09=b", "--drop", "AC-10=x", "--drop", "AC-11=x"),
+            "the part `b` would take 5 criteria, over the 4")
+
+
+def test_c6_a_run_gives_a_criterion_to_a_part_and_drops_none(shop, monkeypatch):
+    record_by_part(shop)
+    monkeypatch.setenv("DAW_RUN_TICKET", TICKET)
+    before = registry_tip(shop)
+    give = ["--give", "AC-09=b", "--give", "AC-10=b"]
+    refused(shop, drop(shop, "c", *give, "--drop", "AC-11=no use"), "a run", "a person's")
+    assert registry_tip(shop) == before
+    assert drop(shop, "c", *give, "--give", "AC-11=b").returncode == 0
+
+
+def test_c6_a_part_that_owns_what_an_open_part_uses_is_not_dropped(shop, tmp_path, monkeypatch):
+    record_by_part(shop)
+    gone = [x for n in range(1, 5) for x in ("--drop", "AC-%02d=no use" % n)]
+    before = registry_tip(shop)
+    refused(shop, drop(shop, "a", *gone), "owns the contract `catalog api`", "b, c",
+            'daw contract FEAT-009 "catalog api" --owner <part> --reason "<why>"')
+    assert registry_tip(shop) == before
+    r = daw(shop, "contract", TICKET, "catalog api", "--owner", "b", "--reason", "`a` is going")
+    assert r.returncode == 0, r.stderr
+    r = drop(shop, "a", *gone)
+    assert r.returncode == 0, r.stderr
+    rec = loaded(shop)
+    assert rec["contracts"][0]["owner"] == "b"
+    # What waited on `a` waits on nobody: it would wait for a merge that never comes.
+    assert [p["depends"] for p in rec["parts"]] == [[], [], []]
+    forge(tmp_path, monkeypatch)
+    assert waits(shop, "FEAT-009b")["state"] == "clear"
+    assert "NEXT: part `b`" in family_next(shop).stdout
+
+
+def test_c6_a_contract_nobody_open_uses_goes_with_its_owner_and_its_reasons(shop):
+    done = [("AC-08 | a | pending |", "AC-08 | a | done |"), ("AC-11 | a | pending |",
+                                                              "AC-11 | a | done |")]
+    record_by_part(shop, *done)
+    assert daw(shop, "contract", TICKET, "catalog api", "--shape", "GET /v2", "--reason",
+               "it moved").returncode == 0
+    gone = [x for n in range(1, 5) for x in ("--drop", "AC-%02d=no use" % n)]
+    r = drop(shop, "a", *gone)
+    assert r.returncode == 0 and "the contract `catalog api` goes with it" in r.stdout, r.stderr
+    rec = loaded(shop)
+    assert not rec.get("contracts") and [x["about"] for x in rec["reasons"]] == ac(1, 2, 3, 4)
+
+
+def test_c6_what_waited_on_a_dropped_part_waits_on_who_took_its_criteria(shop):
+    give = ["--give", "AC-05=a", "--give", "AC-06=c", "--drop", "AC-07=x", "--drop", "AC-08=x"]
+    record_by_part(shop, C_AFTER_B)
+    r = drop(shop, "b", *give)
+    assert r.returncode == 0 and "the part `c` waits on a now" in r.stdout, r.stdout + r.stderr
+    rec = loaded(shop)
+    assert [p["depends"] for p in rec["parts"]] == [[], ["a"], ["a"]]
+    assert rec["parts"][1]["criteria"] == [] and rec["parts"][1]["status"] == "dropped: no time"
+
+
+def test_c6_a_drop_that_makes_a_cycle_is_refused(shop):
+    # `a` waits on `c`, which waits on `b`: who takes what `b` had may not be `a`.
+    record_by_part(shop, C_AFTER_B, ("AC-04 | - | active |", "AC-04 | c | pending |"),
+                   ("AC-08 | a | pending |", "AC-08 | - | active |"))
+    before = registry_tip(shop)
+    give = [x for n in range(5, 8) for x in ("--give", "AC-%02d=a" % n)] + ["--drop", "AC-08=x"]
+    refused(shop, drop(shop, "b", *give), "the dependencies are a cycle")
+    assert registry_tip(shop) == before
+
+
+@pytest.mark.parametrize("flag", [("--give", "AC-09=b"), ("--drop", "AC-09=x"), ("--reason", "x")])
+def test_c6_the_flags_of_a_drop_go_with_nothing_else(shop, flag):
+    record_by_part(shop)
+    before = registry_tip(shop)
+    refused(shop, daw(shop, "part", TICKET, "c", "--status", "active", *flag), "--give", "dropped: ")
+    assert registry_tip(shop) == before
+    raw(shop, TICKET, BY_REPOSITORY)
+    before = registry_tip(shop)
+    refused(shop, daw(shop, "part", TICKET, "acme/web", "--status", "dropped: x", *flag), "--give",
+            "split by part")
+    assert registry_tip(shop) == before
+
+
+def test_c6_the_rules_are_asked_again_on_the_tip_the_drop_lands_on(shop, monkeypatch):
+    """Another clone finishes `b` while this one gives it a criterion."""
+    dt = tickets()
+    import daw_split
+    record_by_part(shop)
+    real, moved = dt._push, []
+
+    def push(root, remote, sha):
+        if not moved:
+            moved.append(sha)
+            record_by_part(shop, ("| a | pending |", "| a | done |"))
+        return real(root, remote, sha)
+    monkeypatch.setattr(dt, "_push", push)
+    with pytest.raises(dt.Failed) as why:
+        daw_split.drop(str(shop), TICKET, "c", "dropped: no time",
+                       ["AC-09=b", "AC-10=b", "AC-11=b"], [], None)
+    assert moved and "not another open part" in str(why.value), why.value
+    assert loaded(shop)["parts"][2]["status"] == "pending"
+
+
+def test_c6_no_writer_drops_a_part_with_its_criteria_in_it(shop):
+    """`daw_tickets.part` writes a status and nothing else, so it drops no part."""
+    dt = tickets()
+    record_by_part(shop)
+    before = registry_tip(shop)
+    with pytest.raises(dt.Failed) as why:
+        dt.part(str(shop), TICKET, "b", "dropped: no time")
+    assert "its criteria" in str(why.value) and registry_tip(shop) == before
+
+
+@pytest.mark.parametrize("letter,status,said", [
+    ("z", "dropped: x", "a, b, c"), ("FEAT-009b", "dropped: x", "a, b, c"),
+    ("b", "dropped:", "not pending, active, done"), ("b", "merged", "not pending, active, done"),
+    ("b", "dropped: a | b", "`|`")])
+def test_c6_what_is_no_part_or_no_status_is_refused(shop, letter, status, said):
+    record_by_part(shop)
+    before = registry_tip(shop)
+    refused(shop, daw(shop, "part", TICKET, letter, "--status", status), said)
+    assert registry_tip(shop) == before
+
+
+# One contract is corrected once, in the row every part reads
+
+def correct(root, *more, name="catalog api"):
+    return daw(root, "contract", TICKET, name, *more)
+
+
+def test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads(shop):
+    record_by_part(shop, ("AC-08 | a | pending |", "AC-08 | a | done |"))
+    r = correct(shop, "--shape", "GET /catalog -> [{id}]", "--test", "tests/test_api.py::test_ids",
+                "--reason", "the name is the page's")
+    assert r.returncode == 0, r.stderr
+    for said in ("FEAT-009a owns it", "FEAT-009b uses it, and is done", "FEAT-009c uses it\n"):
+        assert said in r.stdout, r.stdout
+    assert registry_text(shop, TICKET) == SPLIT_RECORD.replace(
+        "AC-08 | a | pending |", "AC-08 | a | done |").replace(
+        "| GET /catalog -> [{id, name}] | a | tests/test_catalog.py::test_shape |",
+        "| GET /catalog -> [{id}] | a | tests/test_api.py::test_ids |") + (
+        "\n\n## Reasons\n\n| About | Reason | By |\n|-------|--------|----|\n"
+        "| catalog api | the name is the page's | %s |" % ME)
+    before = registry_tip(shop)
+    refused(shop, correct(shop, "--shape", "GET /catalog -> [{id}]", "--reason", "again"),
+            "says so already")
+    assert registry_tip(shop) == before
+
+
+def test_c6_each_part_reads_the_contract_as_it_was_corrected(shop):
+    assert split(shop, plan_of_eleven()).returncode == 0
+    assert correct(shop, "--shape", "GET /v2", "--reason", "it moved").returncode == 0
+    for ticket in ("FEAT-009a", "FEAT-009b", "FEAT-009c"):
+        r = daw(shop, "notes", ticket)
+        assert r.returncode == 0 and "| catalog api | GET /v2 | a |" in r.stdout, r.stderr
+
+
+@pytest.mark.parametrize("args,said", [
+    (("--reason", "x"), "--shape, --owner or --test"), (("--shape", "s"), "--reason"),
+    (("--shape", "s", "--reason", " "), "--reason is empty"),
+    (("--shape", "a | b", "--reason", "x"), "--shape has a `|`"),
+    (("--owner", "z", "--reason", "x"), "`z` is not an open part of FEAT-009"),
+    (("--owner", "c", "--reason", "x"), "`c` is not an open part of FEAT-009"),
+    (("--test", "tests/test_api.py", "--reason", "x"), "is not `path::name`")])
+def test_c6_a_correction_that_says_nothing_or_breaks_the_record_is_refused(shop, args, said):
+    record_by_part(shop, *B_ALONE)
+    before = registry_tip(shop)
+    refused(shop, correct(shop, *args), said)
+    assert registry_tip(shop) == before
+
+
+def test_c6_only_a_person_corrects_a_contract_that_is_there(shop, monkeypatch):
+    record_by_part(shop)
+    before = registry_tip(shop)
+    new = ("--shape", "s", "--reason", "x")
+    refused(shop, correct(shop, *new, name="orders api"), "no contract `orders api`", "catalog api")
+    monkeypatch.setenv("DAW_RUN_TICKET", TICKET)
+    refused(shop, correct(shop, *new), "a run", "a person")
+    monkeypatch.delenv("DAW_RUN_TICKET")
+    assert registry_tip(shop) == before
+    raw(shop, TICKET, BY_REPOSITORY)
+    refused(shop, correct(shop, *new), "is not split by part")

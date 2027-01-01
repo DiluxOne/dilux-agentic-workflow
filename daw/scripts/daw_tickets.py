@@ -1448,9 +1448,9 @@ def part(root, ticket, repo, status):
                          % (ticket, legacy_index(root, ticket), ticket, shlex.quote(repo),
                             shlex.quote(status)))
         if by_part(rec) and status.startswith("dropped: "):
-            raise Failed("a part cannot be dropped by its letter yet: its criteria would be left "
-                         "with nobody, and the record gives each one to a part. Nothing was "
-                         "written")
+            # `daw_split.drop` writes it: this writes a status and nothing else.
+            raise Failed("a part is dropped with a destination for each criterion, and with this "
+                         "its criteria would be left with nobody. Nothing was written")
         rows = [p for p in rec["parts"] if key_of(p) == repo]
         if not rows:
             raise Failed("%s has no part `%s`: its parts are %s"
