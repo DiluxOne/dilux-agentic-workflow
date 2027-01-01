@@ -4,7 +4,8 @@
 `owed(type, files, rules, facts, added)` is the rule, and it is pure: no clock,
 file, network or model, so the same question always has the same answer. The
 rest of this module gathers what it is given: `rules_of`, the kinds of a path
-(`daw/rules/path-rules.json`); `facts_of`, what only the disk says; and `main`, `daw steps`.
+(`daw/rules/path-rules.json` and `steps.paths` of `.daw/config.yml`);
+`facts_of`, what only the disk and the config say; and `main`, `daw steps`.
 
 It only informs: no ticket, gate or tier reads it yet.
 
@@ -15,8 +16,9 @@ A step is owed for the first of these reasons that asks for it:
 2. every change owes `commit` and `pr`;
 3. the type, unless every file named is documentation (`OF_TYPE`);
 4. the strictest kind of each path (`OF_KIND`);
-5. a step somebody added;
-6. `verify` is owed exactly when `spec` is, whichever of the two was asked for.
+5. a BUG over more files than `steps.bug-files` owes `spec`;
+6. a step somebody added;
+7. `verify` is owed exactly when `spec` is, whichever of the two was asked for.
 
 docs/INSTALL.md has the table for the person who reads the answer.
 """
@@ -32,6 +34,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import daw_config  # noqa: E402 — the one reader of the settings
+import daw_levels  # noqa: E402 — the one reader of the test levels
 import daw_tests  # noqa: E402 — the one matcher of a glob
 
 RULES = os.path.join(os.path.dirname(_HERE), "rules", "path-rules.json")
@@ -50,12 +53,17 @@ OF_KIND = {
 }
 OF_TYPE = {"FEAT": ("change", "spec"), "BUG": ("cause", "bug-test"), "DOC": (), "TASK": ()}
 ONLY_BUG = ("cause", "bug-test")
+BUG_FILES = 3               # `steps.bug-files` when nobody sets it
 MAX_PATH = 4096             # characters of a path a glob is matched against
+# Test files by their usual names, beside the ones the config declares.
+TESTS = ("tests/**", "test/**", "**/tests/**", "**/test/**", "**/__tests__/**", "**/*.tests/**",
+         "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/*_test.go", "**/*_spec.rb",
+         "**/*.test.*", "**/*.spec.*")
 LATER = "decided when the Spec or the cause names the files"
 
 
 class Unreadable(ValueError):
-    """The built-in rules cannot be used."""
+    """The built-in rules, or a glob the config adds, cannot be used."""
 
 
 # ── The rule ─────────────────────────────────────────────────────────────────
@@ -66,7 +74,8 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
 
     `rules` is what `rules_of` gives: the built-in globs of each kind and the
     added ones, apart. `facts` is what `facts_of` gives: `unreadable`
-    (`{path: why}`). `added` are steps asked for by name: they only add. An unknown type or step
+    (`{path: why}`), `bug-files` and `tests` (globs), each with a default.
+    `added` are steps asked for by name: they only add. An unknown type or step
     is a `ValueError`.
     """
     known(type, added)
@@ -90,6 +99,13 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
     for path, kind in kinds.items():
         if kind:
             owe(OF_KIND[kind[0]], "%s: %s" % kind, path)
+    if type == "BUG":
+        limit = facts.get("bug-files", BUG_FILES)
+        counted = [p for p, k in kinds.items() if k and k[0] != "documentation"
+                   and not _match(p, facts.get("tests", TESTS))]
+        if len(counted) > limit:
+            owe(("spec",), "a BUG over %d files, more than `steps.bug-files` (%d)"
+                % (len(counted), limit))
     owe(added, "asked for by name (`--owe`)")
     for one, other in (("spec", "verify"), ("verify", "spec")):
         if one in out:
@@ -161,8 +177,12 @@ def shown(text):
 # ── What it is given ─────────────────────────────────────────────────────────
 
 def rules_of(data):
-    """`{"built-in": {kind: [glob]}, "added": {kind: [glob]}}`. Raises
-    `Unreadable` when the built-in ones cannot be read."""
+    """`{"built-in": {kind: [glob]}, "added": {kind: [glob]}}`: the built-in
+    rules and those of `steps.paths` in `data`, an effective config (or None).
+
+    Raises `Unreadable` when the built-in ones cannot be read, or when a glob
+    can never match: a rule that silently does nothing is worse than none.
+    """
     try:
         with open(RULES, encoding="utf-8") as fh:
             built_in = json.load(fh)
@@ -174,14 +194,30 @@ def rules_of(data):
             for globs in built_in.values()):
         raise Unreadable("the built-in rules %s do not have globs for each of %s"
                          % (RULES, ", ".join(KINDS)))
-    return {"built-in": built_in, "added": {}}
+    added = {kind: list(globs) for kind, globs in
+             (((data or {}).get("steps") or {}).get("paths") or {}).items()}
+    for rules, where in ((built_in, RULES + ": %s"), (added, "`steps.paths.%s`")):
+        for kind, globs in rules.items():
+            for glob in globs:
+                why = unjudged(glob)
+                if why:
+                    raise Unreadable("%s holds `%s`, which can never match a file: %s"
+                                     % (where % kind, shown(glob), why))
+    return {"built-in": built_in, "added": added}
 
 
 def facts_of(root, data, files):
     """What `owed` is told of the disk and of `data`, an effective config (or
-    None): why a file of `files` is unreadable. It opens no file."""
+    None): why a file of `files` is unreadable, the limit of a BUG's files, and
+    the globs of the test files. It opens no file."""
+    data = data or {}
+    tests = list(((data.get("tests") or {}).get("local") or {}).get("paths") or [])
+    for level in (daw_levels.levels_of(data) or {}).values():
+        tests += level["paths"]
     unreadable = {path: _unreadable(root, path) for path in files if not unjudged(path)}
-    return {"unreadable": {path: why for path, why in unreadable.items() if why}}
+    return {"unreadable": {path: why for path, why in unreadable.items() if why},
+            "bug-files": (data.get("steps") or {}).get("bug-files", BUG_FILES),
+            "tests": tests + list(TESTS)}
 
 
 def _unreadable(root, path):
