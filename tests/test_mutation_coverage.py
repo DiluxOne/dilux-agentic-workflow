@@ -1419,6 +1419,8 @@ RULES_156 = {
         "test_c1_part_of_is_the_record_and_the_row_of_a_parts_ticket",
     "#156: part_of: a record by repository has parts by letter":
         "test_c7_every_reader_of_a_record_of_107_answers_as_before",
+    "#156: part_of: a part of a DOC or a TASK is no part":
+        "test_c1_a_ticket_of_each_type_is_split_and_its_parts_are_found",
     "#156: part: done by letter asks for the parent's merge":
         "test_c1_daw_part_moves_one_letter_and_done_needs_its_own_merge",
     "#156: part: a part is dropped by its letter with its criteria in it":

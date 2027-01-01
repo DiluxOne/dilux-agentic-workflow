@@ -33,6 +33,7 @@
 #156: part_of: a registry nobody can name is `no part`	test	tests/test_split_parts.py::test_c1_part_of_raises_when_the_registry_cannot_be_named
 #156: part_of: a letter the record does not have is one of its parts	test	tests/test_split_parts.py::test_c1_part_of_is_the_record_and_the_row_of_a_parts_ticket
 #156: part_of: a record by repository has parts by letter	test	tests/test_split_parts.py::test_c7_every_reader_of_a_record_of_107_answers_as_before
+#156: part_of: a part of a DOC or a TASK is no part	test	tests/test_split_parts.py::test_c1_a_ticket_of_each_type_is_split_and_its_parts_are_found
 #156: part: done by letter asks for the parent's merge	test	tests/test_split_parts.py::test_c1_daw_part_moves_one_letter_and_done_needs_its_own_merge
 #156: part: a part is dropped by its letter with its criteria in it	test	tests/test_split_parts.py::test_c2_a_letter_is_not_dropped_and_takes_only_a_status
 #156: part: a repository's name moves every part in it	test	tests/test_split_parts.py::test_c2_daw_part_names_the_letters_when_it_is_given_another_name

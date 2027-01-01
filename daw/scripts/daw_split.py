@@ -281,7 +281,7 @@ def _may_split(ticket):
     that is not this ticket's own, or is one of its blocks'."""
     m = daw_tickets._ID.match(ticket or "")
     if not m or int(m.group(2)) == 0:
-        raise Failed("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)" % (ticket,))
+        raise Failed("`%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)" % (ticket,))
     scope = daw_state.run_scope()
     if scope and scope[0] != ticket:
         raise Failed("this run is scoped to %s, and a run splits only its own ticket, not %s"

@@ -1,4 +1,4 @@
 # #156: a ticket is split by part, P1 (#265). One fault for each rule of a record by part, of a split's plan, of the PRD's copy and of `daw part` and `daw notes` by letter, and for each reader by repository that refuses such a record (tests/test_split_parts.py, tests/test_daw_config_levels.py).
-mutations +77
+mutations +78
 # The suite checks that every script compiles, one check each: daw/scripts/daw_split.py is one more.
 checks source-integrity +1

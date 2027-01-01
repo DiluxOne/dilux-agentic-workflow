@@ -335,6 +335,26 @@ def test_c1_part_of_is_the_record_and_the_row_of_a_parts_ticket(shop):
         dt.part_of(str(shop), "FEAT-009b")
 
 
+@pytest.mark.parametrize("kind, ticket", [("FEAT", "FEAT-012"), ("BUG", "FIX-012"),
+                                          ("DOC", "DOC-012"), ("TASK", "TASK-012")])
+def test_c1_a_ticket_of_each_type_is_split_and_its_parts_are_found(shop, kind, ticket):
+    """#259's types: each has its own prefix, and a part has its letter under it."""
+    dt = tickets()
+    raw(shop, ticket, dt.render({
+        "id": ticket, "title": "one of its type", "tier": kind,
+        "created-by": "Tess T <tess@example.test>", "created": "2026-01-01T00:00:00Z",
+        "parts": [{"repo": "shop", "depends": [], "status": "active"}]}))
+    write(shop, {"openspec/changes/%s-more/%s" % (ticket.lower(), path): text
+                 for path, text in change_files(11).items()})
+    r = daw(shop, "split", ticket, "--from", write_plan(shop, plan_of_eleven()))
+    assert r.returncode == 0, r.stderr
+    dt.fetch(str(shop))
+    rec, row = dt.part_of(str(shop), ticket + "b")
+    assert rec["id"] == ticket and row["ticket"] == ticket + "b"
+    notes = daw(shop, "notes", ticket + "b")
+    assert notes.returncode == 0 and "AC-05 case 5" in notes.stdout, notes.stderr
+
+
 def test_c1_part_of_raises_when_the_registry_cannot_be_named(tmp_path, env):
     """A family member with no clone of its workspace has nowhere to ask, and
     that is not `no part`."""
@@ -615,6 +635,8 @@ def test_c2_a_split_is_written_once(shop):
 def test_c2_what_is_no_ticket_is_not_split(shop, ticket):
     r = daw(shop, "split", ticket, "--from", write_plan(shop, plan_of_eleven()))
     assert r.returncode == 2 and "is not a ticket ID" in r.stderr, r.stderr
+    for prefix in tickets().PREFIX.values():
+        assert prefix + "-" in r.stderr, r.stderr
 
 
 def test_c2_the_plan_is_a_file_this_checkout_would_publish(shop, tmp_path):

@@ -9334,6 +9334,10 @@ MUTATIONS = [
           "    if rec is None:\n"
           "        return None\n"
           "    row = next(")),
+    ("#156: part_of: a part of a DOC or a TASK is no part",
+     edit("daw/scripts/daw_tickets.py",
+          'PART_ID = re.compile(r"^((?:FEAT|FIX|DISC|DOC|TASK)-',
+          'PART_ID = re.compile(r"^((?:FEAT|FIX|DISC)-')),
     ("#156: part: done by letter asks for the parent's merge",
      edit("daw/scripts/daw_tickets.py",
           '_merged(root, rows[0].get("ticket", ticket), rows[0]["repo"])',
