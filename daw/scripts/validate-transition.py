@@ -5521,8 +5521,30 @@ def family_index_write_denied(target, root, tool_name, tool_input):
     return None
 
 
+_SPLIT_PAUSE = re.compile(r"paused?\s*:\s*split into\b")
+
+
+def _split_unwritten(root, ticket):
+    """Why `ticket` is not paused as split, when its record does not hold the
+    split; None when it does, and for an ID the registry does not give, which
+    has no record to split."""
+    daw_tickets = _daw_module("daw_tickets")
+    if not daw_tickets._ID.match(ticket or ""):
+        return None
+    try:
+        if _split_recorded(root, ticket):
+            return None
+    except daw_tickets.Failed as why:
+        return ("the pause says that %s is split, and whether its record says so is not known: %s"
+                % (ticket, why))
+    return ("the pause says that %s is split, and its record does not have that split. Write it "
+            "first: `python3 .daw/scripts/daw.py split %s --from <plan.json>`. A pause that is not "
+            "a split says another reason." % (ticket, ticket))
+
+
 def family_split_pause_missing(root, old_state, new_state):
-    """The multirepo pause spends the index's receipt — or does not happen.
+    """The pause that announces a split has the split as its proof — or does not
+    happen.
 
     The parent of a multirepo initiative leaves DEFINE by a pause, and a pause
     is gated by nothing — which left the one receipt this layer writes
@@ -5533,10 +5555,11 @@ def family_split_pause_missing(root, old_state, new_state):
     the exact shape `context_check_missing` and `decisions_record_missing`
     already have.
 
-    Fires only on the edge the multirepo protocol itself mandates —
-    `DEFINE → IDLE` with `pause: multirepo split into <repos>` — so an
-    ordinary pause ("lo retomo mañana") stays gated by nothing, as every
-    walkaway is.
+    Fires only on the edge a split itself mandates, `DEFINE → IDLE`:
+    `pause: multirepo split into <repos>`, and `pause: split into <parts>`
+    of a ticket of the registry whose what is an OpenSpec change (#156),
+    whose split is its record's and nothing else's. So an ordinary pause
+    ("lo retomo mañana") stays gated by nothing, as every walkaway is.
     """
     old_h = old_state.get("history") or []
     new_h = new_state.get("history") or []
@@ -5544,10 +5567,13 @@ def family_split_pause_missing(root, old_state, new_state):
         return None
     entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
     action = (entry.get("action") or "").strip().lower()
-    if (entry.get("from") != "DEFINE" or entry.get("to") != IDLE
-            or not action.startswith("pause") or "multirepo" not in action):
+    if entry.get("from") != "DEFINE" or entry.get("to") != IDLE or not action.startswith("pause"):
         return None
     ticket = entry.get("ticket") or old_state.get("ticket")
+    if _SPLIT_PAUSE.match(action) and old_state.get("what") == "openspec":
+        return _split_unwritten(root, ticket)
+    if "multirepo" not in action:
+        return None
     tier = entry.get("tier") or old_state.get("tier")
     if not ticket:
         return None                     # an unnamed pause is refused elsewhere, with its reason

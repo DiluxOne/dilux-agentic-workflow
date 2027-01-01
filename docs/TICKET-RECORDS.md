@@ -152,7 +152,9 @@ and names the limits passed (`W-PRD-06`):
   holds a `|` or a newline. The line written by hand counts for nothing: the journal is asked.
 - **A run splits alone** ([HEADLESS.md](HEADLESS.md#daw-run)), and the record says `headless` and why.
 - **The edge DEFINE to PLAN is refused**, by the helper and by the hook, until one of the two is there. So
-  it is when the modules are not said or the limits cannot be read. Nothing holds a pause or an abandon.
+  it is when the modules are not said or the limits cannot be read. The size holds no pause and no abandon.
+- **Once split, the parent is paused** with the action `daw split` prints, `pause: split into FEAT-009a,
+  FEAT-009b`. That action is refused while the record does not hold the split.
 
 ### The plan and the record
 

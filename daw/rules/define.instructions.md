@@ -380,7 +380,8 @@ user says otherwise — write the split before you ask for the approval, and ask
 
 **Under `autopilot`** the box is shown and the split is taken without waiting, as every arrow is. To keep
 the ticket whole is still the person's alone. **In a run (`daw run`) nobody reads the box**: over a limit,
-split with no question, take the pause and stop. The record says `headless` and why, and `--keep` is
+split with no question, take the pause with `--session <id>` and stop. Ask no approval for either, and
+commit the change only when that needs none. The record says `headless` and why, and `--keep` is
 refused.
 
 **A part (`FEAT-009a`) is not asked**: its size was approved with the split. A W-PRD-06 on it is shown

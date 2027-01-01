@@ -79,9 +79,9 @@ def requirements(count, name="catalog", first=1):
         "### Requirement: NFR-01 speed", "THE shop SHALL show a page in under 2 seconds.", ""])
 
 
-def defined(root, count=11, ticket=TICKET, change=CHANGE, **said):
+def defined(root, count=11, ticket=TICKET, change=CHANGE, first=1, **said):
     write(root, {change + "/proposal.md": proposal(**said).replace(TICKET, ticket),
-                 change + "/specs/catalog/spec.md": requirements(count)})
+                 change + "/specs/catalog/spec.md": requirements(count, first=first)})
 
 
 def validated(root, change=CHANGE, *more):
@@ -104,10 +104,11 @@ def to_plan(root):
     return transition(root, "--to", "PLAN", "--gate", "define", "--action", "defined: approved")
 
 
-def in_define(tmp_path, ticket=TICKET, config=None):
+def in_define(tmp_path, config=None, autonomy=None):
     clone = repo(tmp_path, "shop", config=config)
     born(clone)
-    r = classify(clone, ticket, "--tier", "FEATURE", "--title", "the catalog")
+    r = classify(clone, TICKET, "--tier", "FEATURE", "--title", "the catalog",
+                 *(["--autonomy", autonomy] if autonomy else []))
     assert r.returncode == 0, r.stderr
     return clone
 
@@ -474,3 +475,223 @@ def test_c3_a_reason_the_journal_cannot_witness_is_not_in_the_prd(shop, monkeypa
     assert "stays as it was" in str(why.value), why.value
     with open(os.path.join(str(shop), PROPOSAL), encoding="utf-8") as fh:
         assert fh.read() == proposal()
+
+
+# ── C4: a run over a limit splits alone, and the record says how and why ─────
+
+FAKE = os.path.join(ROOT, "tests", "fixtures", "fake_tool.py")
+
+
+def headless(tmp_path, root, *commands):
+    """`daw run FEAT-009` with a fake `claude`: the fake tool of
+    `tests/fixtures/`, which records its prompt, and then each of `commands`,
+    as the agent of DEFINE would run them. `SESSION` in one is the session its
+    prompt names. What the run said, and its prompt."""
+    bindir, log = tmp_path / "bin", tmp_path / "log"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "claude"
+    stub.write_text("""#!%s
+import re, subprocess, sys
+subprocess.run([sys.executable, %r], check=True)
+said = re.search(r"--session (run-[A-Za-z0-9._-]+)", open(%r).read())
+for argv in %r:
+    argv = [said.group(1) if a == "SESSION" and said else a for a in argv]
+    subprocess.run([sys.executable] + argv, stdin=subprocess.DEVNULL)
+""" % (sys.executable, FAKE, str(log / "stdin.txt"), [list(c) for c in commands]))
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("DAW_", "FAKE_TOOL_"))}
+    env.update(PATH=str(bindir) + os.pathsep + env.get("PATH", ""), FAKE_TOOL_LOG=str(log))
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "daw.py"), "run", TICKET, "--repo",
+                        str(root)], capture_output=True, text=True, cwd=str(root), env=env,
+                       timeout=120)
+    return r, (log / "stdin.txt").read_text()
+
+
+def graph():
+    return os.path.join(ROOT, "daw", "rules", "transition-graph.json")
+
+
+SPLITS = ([os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"],
+          [os.path.join(SCRIPTS, "daw.py"), "split", TICKET, "--from", ".daw-work/plan.json"],
+          [os.path.join(SCRIPTS, "transition.py"), "--graph", graph(), "--write", "--session",
+           "SESSION", "--to", "IDLE", "--action", "pause: split into FEAT-009a, FEAT-009b, FEAT-009c"])
+
+
+@pytest.mark.parametrize("autonomy", ["step-by-step", "autopilot"])
+def test_c4_a_run_over_a_limit_ends_split_and_paused_with_nothing_asked(tmp_path, env, autonomy):
+    shop = in_define(tmp_path, autonomy=autonomy)
+    defined(shop)
+    write_plan(shop, plan_of_eleven())
+    r, prompt = headless(tmp_path, shop, *SPLITS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = registry_text(shop, TICKET)
+    assert "- Split: headless: 11 criteria, over the 7 of a ticket\n" in text, text
+    assert [p["ticket"] for p in loaded(shop)["parts"]] == ["FEAT-009a", "FEAT-009b", "FEAT-009c"]
+    st = on_branch(shop)
+    assert st["phase"] == "IDLE" and st.get("parked") is None and st.get("owner") is None, st
+    assert st["history"][-1]["action"].startswith("pause: split into FEAT-009a")
+    said = r.stdout + r.stderr
+    assert "ended complete" in said and "parked" not in said, said
+    assert "is split by part (a, b, c)" in r.stdout and "family_next.py FEAT-009" in r.stdout, said
+    assert "is closed" not in r.stdout
+    assert journal(shop, "park") == []
+
+
+def test_c4_the_prompt_of_define_says_to_split_with_no_question(tmp_path, shop):
+    defined(shop)
+    _, prompt = headless(tmp_path, shop)
+    for said in ("split.criteria", "split.modules", "split FEAT-009 --from .daw-work/plan.json",
+                 "with no question", "--session run-", "`--keep`"):
+        assert said in prompt, "%r is not in:\n%s" % (said, prompt)
+
+
+def test_c4_only_a_ticket_whose_size_is_asked_is_told_to_split(monkeypatch, tmp_path):
+    import daw_run
+    told = {}
+    for ticket, phase, tier in ((TICKET, "DEFINE", "FEATURE"), ("TASK-001", "DEFINE", "TASK"),
+                                ("FEAT-009a", "DEFINE", "FEATURE"), ("FIX-001", "DEFINE", "FIX"),
+                                (TICKET, "PLAN", "FEATURE")):
+        state = {"what": "openspec", "tier": tier, "phase": phase}
+        told[ticket, phase] = bool(daw_run.split_note(ticket, phase, state, "run-1"))
+    assert told == {(TICKET, "DEFINE"): True, ("TASK-001", "DEFINE"): True,
+                    ("FEAT-009a", "DEFINE"): False, ("FIX-001", "DEFINE"): False,
+                    (TICKET, "PLAN"): False}
+
+
+def test_c4_a_run_that_does_not_split_gets_no_plan_and_cannot_keep_it_whole(tmp_path, shop):
+    """The gate holds when the tool does not do what its prompt says."""
+    defined(shop)
+    validate, _, _ = SPLITS
+    keep = [os.path.join(SCRIPTS, "daw.py"), "split", TICKET, "--keep", WHY]
+    plan = [os.path.join(SCRIPTS, "transition.py"), "--graph", graph(), "--write", "--session",
+            "SESSION", "--to", "PLAN", "--gate", "define", "--action", "defined"]
+    r, _ = headless(tmp_path, shop, validate, keep, plan)
+    with open(os.path.join(str(shop), ".daw-work", "runs", TICKET + "-1.log")) as fh:
+        log = fh.read()
+    assert "this is a run, and to keep a ticket whole over a limit is a person's" in log, log
+    refusal = log[log.index("daw-transition: "):]
+    assert "over the 7 of `split.criteria`" in refusal and "daw.py split FEAT-009 --from" in refusal
+    assert "--keep" not in refusal, refusal
+    assert on_branch(shop)["phase"] == "DEFINE" and journal(shop, "kept") == []
+
+
+def test_c4_a_run_that_finds_its_ticket_closed_says_so(tmp_path, shop, monkeypatch):
+    import daw_run
+    import daw_tickets
+    assert daw_run.ended(str(shop), TICKET) == "FEAT-009 is closed; the run ends."
+    defined(shop)
+    assert split(shop, plan_of_eleven()).returncode == 0
+    assert "family_next.py FEAT-009" in daw_run.ended(str(shop), TICKET)
+
+    def cannot(*args, **kw):
+        raise daw_tickets.Failed("git did not answer")
+    monkeypatch.setattr(daw_tickets, "load", cannot)
+    assert "git did not answer" in daw_run.ended(str(shop), TICKET)
+
+
+# The pause that announces a split has the split as its proof
+
+def paused(root, action, frm="DEFINE", ticket=TICKET, **more):
+    vt = judge()
+    old = dict(state_of(root, TICKET), phase=frm, ticket=ticket, **more)
+    entry = {"timestamp": "2099-01-01T00:00:00Z", "from": frm, "to": "IDLE", "tier": old["tier"],
+             "ticket": ticket, "action": action}
+    new = dict(old, phase="IDLE", tier=None, ticket=None, what=None, gates={},
+               history=old["history"] + [entry])
+    return vt.family_split_pause_missing(str(root), old, new)
+
+
+def test_c4_a_pause_that_announces_a_split_nobody_wrote_is_refused(shop, monkeypatch):
+    action = "pause: split into FEAT-009a, FEAT-009b"
+    refused(transition(shop, "--to", "IDLE", "--action", action), "does not have that split",
+            "daw.py split FEAT-009 --from")
+    assert paused(shop, action) and paused(shop, "Paused : Split into two")
+    # Every other pause asks nothing, and so does a ticket with no such record.
+    assert paused(shop, "pause: until Monday") is None
+    assert paused(shop, "pause: split the work with Ana") is None
+    assert paused(shop, action, frm="PLAN") is None
+    assert paused(shop, action, what=None) is None
+    assert paused(shop, action, ticket="PROJ-12") is None
+    assert paused(shop, action, ticket="FEAT-009a") is None
+    defined(shop)
+    assert split(shop, plan_of_eleven()).returncode == 0
+    assert paused(shop, action) is None
+    import daw_tickets
+
+    def cannot(*args, **kw):
+        raise daw_tickets.Failed("git did not answer")
+    monkeypatch.setattr(daw_tickets, "load", cannot)
+    assert "git did not answer" in paused(shop, action)
+
+
+# ── The whole flow of #156: one PRD, its parts, and the end of the parent ────
+
+def worked(root, ticket, count, first):
+    """A part from CLASSIFY to PLAN with the criteria of its row, and back on
+    `main`. More modules than one ticket takes: its size was decided already."""
+    r = classify(root, ticket)
+    assert r.returncode == 0, r.stderr
+    change = "openspec/changes/%s-page" % ticket.lower()
+    defined(root, count, ticket=ticket, change=change, first=first,
+            modules="- Modules: catalog, orders, mail, stock")
+    r = validated(root, change)
+    assert r.returncode == 0, r.stdout
+    assert "the split of its parent decided the size" in rows(r, "W-PRD-06")[0]
+    git(root, "add", "openspec")
+    git(root, "commit", "-q", "-m", "docs: the change of %s" % ticket)
+    r = to_plan(root)
+    assert r.returncode == 0 and state_of(root, ticket)["phase"] == "PLAN", r.stderr
+    git(root, "checkout", "-q", "main")
+
+
+def test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent(shop, tmp_path, monkeypatch):
+    defined(shop)
+    assert validated(shop).returncode == 0
+    refused(to_plan(shop), "over the 7 of `split.criteria`")
+    plan = plan_of_eleven()
+    plan["parts"][2]["depends"] = ["b"]
+    shown = split(shop, plan, "--check")
+    done = split(shop, plan)
+    assert done.returncode == 0 and "used by b, c" in done.stdout, done.stderr
+    assert done.stdout.splitlines()[:-1] == shown.stdout.splitlines()[:-1], "not what was approved"
+    git(shop, "add", "openspec")
+    git(shop, "commit", "-q", "-m", "docs: the change")
+    action = re.search(r'--action "([^"]+)"', done.stdout).group(1)
+    assert transition(shop, "--to", "IDLE", "--action", action).returncode == 0
+    assert git(shop, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+    # `a` is next, and it is worked as a ticket, which asks its size no more.
+    forge(tmp_path, monkeypatch)
+    assert "NEXT: part `a`, FEAT-009a in %s" % HERE in family_next(shop).stdout
+    worked(shop, "FEAT-009a", 4, first=1)
+    said = family_next(shop).stdout
+    assert "part `b`, FEAT-009b" not in said, "`a` has not merged:\n" + said
+
+    # `a` merged: `b` is next, and `c` waits for it.
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-the-page")
+    assert daw(shop, "part", TICKET, "a", "--status", "done").returncode == 0
+    said = family_next(shop).stdout.split("NEXT:")[1]
+    assert "part `b`, FEAT-009b" in said and "FEAT-009c" not in said, said
+
+    # `c` is dropped once `b` takes what it had, and `b` is worked with it.
+    gone = ("part", TICKET, "c", "--status", "dropped: no time")
+    refused(daw(shop, *gone), "AC-09, AC-10, AC-11")
+    r = daw(shop, *gone, *[x for n in (9, 10, 11) for x in ("--give", "AC-%02d=b" % n)])
+    assert r.returncode == 0, r.stderr
+    worked(shop, "FEAT-009b", 7, first=5)
+
+    # The parent ends with its last part, and not before.
+    def resume():
+        return transition(shop, "--resume", TICKET)
+    refused(resume(), "FEAT-009b")
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-the-page", "feat/FEAT-009b-the-page")
+    assert daw(shop, "part", TICKET, "b", "--status", "done").returncode == 0
+    assert "ready to close" in family_next(shop).stdout
+    r = resume()
+    assert r.returncode == 0 and state_of(shop, TICKET)["phase"] == "DEFINE", r.stderr
+    refused(to_plan(shop), "its parts")
+    r = transition(shop, "--to", "IDLE", "--action", "abandon: its parts are over")
+    assert r.returncode == 0, r.stderr
+    rec = loaded(shop)
+    assert [(p["status"], len(p["criteria"])) for p in rec["parts"]] == [
+        ("done", 4), ("done", 7), ("dropped: no time", 0)]

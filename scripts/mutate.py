@@ -1991,8 +1991,7 @@ MUTATIONS = [
           "    if not FAMILY_MARKER.search(content):\n        if False:")),
     ("the multirepo pause stops spending the receipt",
      edit("daw/scripts/validate-transition.py",
-          '    if (entry.get("from") != "DEFINE" or entry.get("to") != IDLE\n'
-          '            or not action.startswith("pause") or "multirepo" not in action):\n'
+          '    if "multirepo" not in action:\n'
           "        return None",
           "    if True:\n        return None")),
     ("the pause gate disappears from the sanctioned helper",
