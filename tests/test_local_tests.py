@@ -692,13 +692,13 @@ GUARDED = [
     # the pre hook's refusal (C3)
     ("daw/scripts/validate-transition.py", "reason = red_receipt_missing(target, root, disk)"),
     # red: each test has to exist (C1)
-    ("daw/scripts/daw_tests.py", "missing = missing_tests(root, block, paths)"),
+    ("daw/scripts/daw_tests.py", 'for t in missing_tests(root, part, how.get("paths") or [])]'),
     # red: each test has to fail (C2)
     ("daw/scripts/daw_tests.py", '(passing if got["exit_code"] == 0 else failing).append(tid)'),
     # red: a test id is never an option (threats)
     ("daw/scripts/daw_tests.py", 'if t.startswith("-") or "\\0" in t:'),
     # green: the whole suite runs (C4)
-    ("daw/scripts/daw_tests.py", '("the whole suite", None)'),
+    ("daw/scripts/daw_tests.py", '"the whole suite", None, should_stop)'),
     # a receipt counts only when the journal witnesses its bytes (C3, C6)
     ("daw/scripts/daw_tests.py", 'seen[-1].get("sha256") != _sha(data)'),
     # a command that cannot start is skipped (C5)

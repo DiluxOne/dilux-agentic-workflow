@@ -134,7 +134,8 @@ which then only closes the phase; in an interactive session, when it runs
 - **One attempt of a block** is up to three runs of the tool, in a detached worktree beside the
   repository, `<repository>--wt-<id>-block-<N>`: the implementer, the verifier and the architecture
   auditor. Between the first two, DAW commits the files the block lists and, with `tests.local` set,
-  runs the block's tests and the whole suite. A change to any other file fails the attempt and is put
+  runs the block's tests, each with its level's command where `tests.levels` is set, and the whole
+  suite. A change to any other file fails the attempt and is put
   back. A review ends with a line, `verifier: PASS — …` or `arch: FAIL — …`; with no clear `PASS` it
   failed, and whatever a reviewer changed is discarded.
 - **When a block starts.** When every block it depends on is integrated and fewer than
@@ -164,6 +165,8 @@ which then only closes the phase; in an interactive session, when it runs
 - **What it costs.** Every run's minutes count towards `limits.ticket-minutes`, and several run at
   once, so the limit arrives sooner on the clock. A project whose tests take a fixed port or one
   shared database can fail when two blocks test at the same time: leave `parallel.blocks` at 1 there.
+  The same goes for the command of a level of `tests.levels`: an e2e runner that opens a fixed port
+  clashes with itself, unless its command picks a free one.
 - **What the hook cannot see.** A shell can write past the pre hook, here as everywhere in DAW. So the
   scheduler compares what changed with the lists it read before the run, and integrates nothing else;
   the ticket's folder in a block's worktree is never integrated either.

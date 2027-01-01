@@ -124,11 +124,11 @@ hand does not get around it. Edit the document after validating and its receipt 
 hash is of the bytes, not of the filename.
 
 **What they do not attest is that the work is right, and that distinction is the whole design.** DAW
-does not scan your code, and runs your tests only through the command `tests.local` declares
-(`daw test red|green <block>`, read by the pre hook and VERIFY's F-VER-07), and measures coverage
+does not scan your code, and runs your tests only through the commands `tests.local` and
+`tests.levels` declare (`daw test red|green <block>`, read by the pre hook and VERIFY's F-VER-07), and measures coverage
 only from the report that command writes, when `tests.coverage` names it (VERIFY's F-VER-08: the
 change's lines against a floor, the total against the merge base). With `tests.levels`
-set, VERIFY's F-VER-10 reads the test files against the merge base, running nothing, and refuses a test removed or newly skipped that no criterion asks for. The `tests` receipt says the account of the run
+set, each test runs with its level's command and VERIFY's F-VER-09 refuses one not proven there, and F-VER-10 reads the test files against the merge base, running nothing, and refuses a test removed or newly skipped that no criterion asks for. The `tests` receipt says the account of the run
 is complete — runner, exact command, counts that add up, failures named, three coverage numbers
 against a floor quoted from your project, skips explained. The `sast` receipt says the report judged
 every catalogued category and did not declare PASSED above a Critical. **A complete report can still

@@ -64,6 +64,7 @@ if _HERE not in sys.path:
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import block_graph  # noqa: E402
 import daw_lease  # noqa: E402
+import daw_levels  # noqa: E402
 import daw_models  # noqa: E402
 import daw_park  # noqa: E402
 import daw_receipt  # noqa: E402
@@ -233,7 +234,7 @@ class _Blocks:
         self.stepwise = not daw_state.is_autopilot((daw_run._state(wt, ticket) or {})
                                                    .get("autonomy"))
         try:
-            self.local = daw_tests.settings(wt)
+            self.local, self.levels = daw_tests.settings(wt), daw_levels.settings(wt)
         except daw_tests.daw_config.Invalid as why:
             raise Refused("the settings cannot be read: %s" % why)
         main = _worktrees(wt)[0][0]
@@ -450,10 +451,8 @@ class _Blocks:
         tree, block = job["tree"], daw_tests.find_block(
             daw_tests.read_blocks(self.wt, self.ticket), job["block"])
         try:
-            for label, ids in (("the block's tests", daw_tests.selection(tree, block, self.local)),
-                               ("the whole suite", None)):
-                daw_tests.passes(tree, self.local, "Block %d" % job["block"], label, ids,
-                                 should_stop=lambda: self.halt)
+            daw_tests.run_green(tree, [block], self.local, self.levels, "Block %d" % job["block"],
+                                should_stop=lambda: self.halt)
         except daw_tests.Skipped as why:
             if self.local.get("required") is True:
                 raise _Ended("error", "the tests of block %d could not start, and "
@@ -899,7 +898,8 @@ class _Blocks:
         if found and found[-1][0] == "ok":
             return True                   # every green receipt is there, and fresh
         try:
-            daw_tests.green_all(self.wt, self.ticket, self.local, self._asked, self.say)
+            daw_tests.green_all(self.wt, self.ticket, self.local, self.levels, self._asked,
+                                self.say)
         except daw_tests.Skipped as why:
             if self.local.get("required") is True:
                 daw_run._must_park(self.wt, self.ticket, "error", "the blocks are integrated and "

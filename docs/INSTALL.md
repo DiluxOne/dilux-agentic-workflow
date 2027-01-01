@@ -588,7 +588,7 @@ level, and a level it sets up takes out the higher file's `none`.
 
 The `paths` of every level count as test files beside `tests.local.paths`: the pre hook lets an
 e2e file be written before the block's red receipt, `daw test red|green` finds a block's tests
-there, and one that changes after the green run does not make its receipt stale.
+under the `paths` of the level each one says, and one that changes after the green run does not make its receipt stale.
 
 `/daw-init` proposes a level for each folder it finds: `tests/<level>/` or `test/<level>/`, and
 `e2e/` for `e2e`, with the command it proposes for `tests.local`, or `npx playwright test` for
@@ -629,9 +629,36 @@ clone, or one with no `origin/HEAD`, `main` or `master`, is refused with what to
 `tests.levels`, nothing is refused, and the verdict says that the levels were not checked
 (F-VER-09).
 
-**What DAW does not do yet.** No level's `command` is run: with levels set, the verdict says that a run
-of each one is not proven yet. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
-needs another runner.
+**Each test runs, and is proven, at its level.** `daw test red <block>`, `daw test green <block>` and
+`daw blocks` run each test with the command of the level the spec marks it with:
+
+- the level's `command`, with its own `select` or, when it sets none, `{tests}` (never
+  `tests.local.select`, which is another runner's);
+- a level with no `command`: `tests.local.command`, with the level's `select` if it has one;
+- a test with no single level: `tests.local`, as without levels.
+
+`timeout-minutes` and `required` are always `tests.local`'s, and `tests.local.command` has to be set: after
+the block's tests, green runs the whole suite with it, once. Name there what you want every block to
+pay for; a level's whole command is never run. The receipts keep, under `levels`, each level's
+command, tests and result, and VERIFY (F-VER-09) refuses, naming the block, the test and the level:
+
+- a test whose file is not under its level's `paths`, in a spec or a fix-plan;
+- a test with no red run, or no green run, recorded at its level. A green is earned by running it. A
+  red needs the block's code away: set it aside, run `daw test red <block>`, put it back.
+
+So put each test in a block that adds code it needs, and run red before that code: an e2e test in a
+last block that only lists tests passes from the start, and never earns its red. A level whose command cannot
+start (the runner is not installed) leaves a `skipped` receipt that names the level: a warning that
+the tests are not proven, a refusal under `tests.local.required: true`. The other levels and the
+whole suite run all the same, and a failure there is a failure. A fix-plan has no blocks, so the
+verdict warns that its runs are not proven. Without `tests.levels`, nothing of this applies.
+
+With `parallel.blocks` above 1, a level's command may run in two worktrees at the same time. One that
+opens a fixed port, as many e2e runners do, can clash with itself: let the command pick a free
+port, or leave `parallel.blocks` at 1.
+
+A ticket already in CODE when DAW is updated to this version has receipts with no `levels`, which
+F-VER-09 refuses: run green again, and red with the block's code set aside.
 
 ## The steps a change owes: `daw steps`
 

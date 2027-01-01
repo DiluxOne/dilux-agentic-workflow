@@ -349,9 +349,14 @@ does, seen from outside, is in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-
 
 `daw/scripts/daw_levels.py` is the one reader of a project's test levels (#250, #251): `settings` reads
 `tests.levels`, and `tests_of` reads the mark a test carries in a spec or a fix-plan, `(unit)`,
-`(integration)` or `(e2e)` right after its name. It judges nothing: F-SPEC-27, in `validate_spec.py`,
-does. Whoever needs a test's level takes it from there, and matches a path with
-`daw_tests.is_test_file`, the one glob matcher.
+`(integration)` or `(e2e)` right after its name. `outside` says which tests are not where their
+level's are, for F-SPEC-27 in `validate_spec.py` and for F-VER-09, so PLAN and VERIFY cannot disagree.
+Whoever needs a test's level takes it from there, and matches a path with
+`daw_tests.is_test_file`, the one glob matcher. It runs nothing: `daw_tests.groups` says with which
+settings each test of a block runs, for `daw test` and `daw blocks`, `run` is the one place that starts a test
+command, and `verify_findings` reads in the receipts what ran (#253). A rule of the levels you add
+needs a fault named `#<issue> <rule>: …` that a test catches: `tests/test_levels_flow.py` asks it of every
+rule of the catalog whose row names `tests.levels`.
 
 ## Rules
 

@@ -17,11 +17,15 @@ And the one reader of the mark, `tests_of`: a test says its level in parentheses
 right after its name in backticks, `` `<file>::<name>` (e2e) ``, one per test.
 What the mark has to be is `validate_spec.py`'s rule, F-SPEC-27.
 
-`verify_findings` is what VERIFY asks (#252). F-VER-09 says that the levels
-were not checked, when none is declared, or that a run of each one is not
-proven yet. F-VER-10, with levels declared, refuses a test that was there at
-the merge base and is removed or newly skipped now, by name, unless a criterion
-of the ticket asks for it.
+`outside` is the one answer to whether a test is where its level's tests are,
+for PLAN (F-SPEC-27) and for VERIFY (F-VER-09).
+
+`verify_findings` is what VERIFY asks (#252, #253). F-VER-09 says that the
+levels were not checked, when none is declared. With levels, it refuses a test
+outside its level's paths, and one whose red and green receipts do not record it
+at its level: `daw_tests` runs each test there and writes them. F-VER-10, with
+levels declared, refuses a test that was there at the merge base and is removed
+or newly skipped now, by name, unless a criterion of the ticket asks for it.
 
 It only reads: it runs no level's command and writes nothing.
 """
@@ -35,6 +39,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import ask  # noqa: E402 — the one place that starts git (#236)
+import block_graph  # noqa: E402 — the one spelling of a path a document names
 import daw_config  # noqa: E402 — the one reader of the settings
 import daw_test_names  # noqa: E402 — which tests a file's text defines
 
@@ -118,6 +123,46 @@ def _mark(after):
         levels, at = levels + said, m.end()
 
 
+# ── Where a test is: F-SPEC-27 and F-VER-09 ──────────────────────────────────
+
+def under(file, paths):
+    """Is `file`, as a document writes it, under one of the globs `paths`?"""
+    import daw_tests
+    return daw_tests.is_test_file(block_graph.normal(file), paths)
+
+
+def said(test):
+    """An entry of `tests_of`, as a finding names it."""
+    return "%s`%s`" % ("" if test["block"] is None else "Block %d: " % test["block"], test["test"])
+
+
+def outside(tests, blocks, levels):
+    """`[(test, why)]` of the entries of `tests_of` that are not under the
+    `paths` of their one level. One that names no file is looked for, as `daw
+    test` does, in the files its block of `blocks` lists. A level with no
+    `paths` holds its tests to none."""
+    listed = {}
+    for b in blocks:
+        listed.setdefault(b["number"], []).extend(b["files"])
+    out = []
+    for t in tests:
+        level = t["levels"][0] if len(t["levels"]) == 1 else None
+        paths = levels[level]["paths"] if level in levels else []
+        if not paths:
+            continue
+        if t["file"]:
+            why = None if under(t["file"], paths) else "its file is not"
+        elif t["block"] is None:
+            why = "it names no file (write it whole, `<file>::<name>`), so nothing says it is"
+        else:
+            why = None if any(under(f, paths) for f in listed[t["block"]]) else (
+                "it names no file, and none its block lists is")
+        if why:
+            out.append((t, "%s is marked (%s) and %s under `tests.levels.%s.paths` (%s)"
+                        % (said(t), level, why, level, ", ".join(paths))))
+    return out
+
+
 # ── VERIFY: F-VER-09 and F-VER-10 ────────────────────────────────────────────
 #
 # `daw_tests` imports this module, and `daw_coverage` and `validate_verify`
@@ -155,10 +200,63 @@ def verify_findings(root, ticket, text):
     if levels is None:
         return [(RUNS, "warn", "the test levels were not checked: `tests.levels` is not set, so "
                                "neither was whether this change removes or skips a test")]
-    runs = [(RUNS, "warn", "the levels of `tests.levels` (%s) are declared, and a run of each one "
-                           "is not proven yet: `daw test` runs every test with "
-                           "`tests.local.command`" % _few(list(levels)))]
-    return runs + [(LOST, level, said) for level, said in _lost_tests(root, ticket, text, levels)]
+    return ([(RUNS, level, why) for level, why in _runs(root, ticket, text, levels)]
+            + [(LOST, level, why) for level, why in _lost_tests(root, ticket, text, levels)])
+
+
+def _runs(root, ticket, text, levels):
+    """F-VER-09's `[(level, message)]`: each test is where its level's tests
+    are, and the red and the green receipt of its block, which only a DAW run
+    writes, both record it at that level. Whether the green one is still true
+    of the production files is F-VER-07's question."""
+    import daw_tests
+    tests = tests_of(text)
+    wrong = outside(tests, daw_tests.blocks(text), levels)
+    out = [("fail", "%s. Move the test, or go back to PLAN to mark the level it is of"
+            % "; ".join(why for _, why in wrong))] if wrong else []
+    declared = "a run at each level of `tests.levels` (%s) is not proven" % _few(list(levels))
+    if not any(t["block"] is not None for t in tests):
+        return out + [("warn", "%s: `daw test` runs the tests of a Spec's blocks, and a fix-plan "
+                               "has none" % declared)]
+    strict = daw_tests.required(root)
+    soft, because = ("fail", " and `tests.local.required` is true") if strict else ("warn", "")
+    if daw_tests.settings(root) is None:
+        return out + [(soft, "%s%s: `tests.local.command` is not set, so DAW ran no test"
+                       % (declared, because))]
+    unmarked = [t["test"] for t in tests if len(t["levels"]) != 1]
+    if unmarked:
+        out.append(("warn", "no single level is said for %s, so at which one it ran was not checked"
+                    % _few([_shown(name) for name in unmarked])))
+    left = [t for t in tests if len(t["levels"]) == 1 and t not in [w for w, _ in wrong]]
+    skipped = []
+    for number in dict.fromkeys(t["block"] for t in left):
+        for kind, remedy in (("red", "Set the block's code aside, run %s and put the code back"),
+                             ("green", "Run %s")):
+            got = (daw_tests.read_receipt(root, ticket, kind, number) if ticket else None) or {}
+            if got.get("result") == "skipped":
+                skipped.append("Block %d's %s run (%s)" % (
+                    number, kind, got.get("reason") or "the command could not start"))
+                continue
+            at = (got.get("levels") or {}) if got.get("result") == kind else {}
+            lacking = {}
+            for t in left:
+                level = t["levels"][0]
+                if t["block"] == number and t["test"] not in (at.get(level) or {}).get("tests", []):
+                    lacking.setdefault(level, []).append(_shown(t["test"]))
+            if lacking:
+                out.append(("fail", "Block %d has no witnessed %s run of %s. %s" % (
+                    number, kind, "; of ".join("%s at the level `%s`" % (_few(names), level)
+                                               for level, names in lacking.items()),
+                    remedy % ("`python3 .daw/scripts/daw.py test %s %d`" % (kind, number)))))
+    if skipped:
+        out.append((soft, "the tests were skipped, so they are not proven at their levels%s: %s"
+                    % (because, "; ".join(skipped))))
+    if not out:
+        count = ["`%s` %d" % (level, sum(t["levels"] == [level] for t in left)) for level in LEVELS
+                 if any(t["levels"] == [level] for t in left)]
+        out.append(("pass", "every test of the Spec failed first and passed after at its level: "
+                            + ", ".join(count)))
+    return out
 
 
 def _lost_tests(root, ticket, text, levels):

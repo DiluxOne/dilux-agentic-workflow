@@ -511,7 +511,8 @@ refusing to ship.
   when the branch took the default branch, and names a fact that no longer holds.
 - **Test levels (#251):** each test of a spec or fix-plan says its level after its name,
   `` `<file>::<name>` (unit) ``, `(integration)` or `(e2e)`. Where the project sets `tests.levels`,
-  F-SPEC-27 refuses a spec that changes a file asking for a level and names no test of it.
+  F-SPEC-27 refuses a spec that changes a file asking for a level and names no test of it, and in CODE
+  `daw test` runs each test with its level's command, which VERIFY asks for (F-VER-09).
 - **Exit:** spec/fix-plan on disk + `/daw-validate-spec` PASSED + `/daw-threat-modeling` run + the
   impact scan validated (a new spec) + user confirms → `phase`→`CODE`, `gates.spec`=true,
   `gates.threat`=true.

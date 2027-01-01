@@ -550,6 +550,48 @@ def test_the_red_receipt_a_block_earned_is_kept_with_the_ticket(tmp_path, env):
     assert red and red["result"] == "red", red
 
 
+# The suite's runner for the unit tests, and another for the level `e2e`, which
+# writes down what it was asked and passes only once the block's file says 2.
+AT_LEVELS = """  levels:
+    unit:
+      paths: ["tests/test_b.py"]
+    e2e:
+      paths: ["tests/test_a.py"]
+      command: python3 run_e2e.py
+      select: "--grep={tests}"
+"""
+E2E = """import sys
+print("asked", sys.argv[1:])
+sys.exit("2" not in open("src/a.py").read())
+"""
+
+
+def test_each_block_is_tested_at_the_level_of_its_tests(tmp_path, env):
+    """In the block's own worktree, where a failure of its level sends it back,
+    and once every block is integrated, where the receipts record it."""
+    import daw_tests
+    given = with_tests([GOOD % (1, "a")] * 2, GOOD % (2, "b"), {"run_e2e.py": E2E})
+    given["text"] = given["text"].replace("`tests/test_a.py::test_part1`",
+                                          "`tests/test_a.py::test_part1` (e2e)")
+    given["config"] += AT_LEVELS
+    given["plan"]["1"]["attempts"][0]["red"] = True
+    given["plan"]["1"]["attempts"][1]["write"]["src/a.py"] = "A = 2\n"
+    p = Project(tmp_path, **given)
+    r = p.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    again = [s for s in p.starts() if s["block"] == "1"]
+    assert len(again) == 2 and "`e2e`" in again[1]["feedback"], again
+    assert "--grep=test_part1" in again[1]["feedback"], again
+    assert len([s for s in p.starts("verifier") if s["block"] == "1"]) == 1, "it was reviewed"
+    for kind in ("red", "green"):
+        got = daw_tests.read_receipt(str(p.repo), TICKET, kind, 1)
+        assert got["levels"]["e2e"]["tests"] == ["tests/test_a.py::test_part1"], got
+        assert got["levels"]["e2e"]["command"] == "python3 run_e2e.py", got
+    # Block 2's test says no level, so the project's own command ran it.
+    got = daw_tests.read_receipt(str(p.repo), TICKET, "green", 2)
+    assert got["levels"] == {} and got["block_run"]["argv"][1] == "run_tests.py", got
+
+
 # ── `daw blocks`, for an interactive session ─────────────────────────────────
 
 def taken(p, session="s-1"):
