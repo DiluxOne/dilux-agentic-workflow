@@ -85,7 +85,8 @@ to whoever can read the repository.
   takes it as their choice instead of asking again, and a run never writes it. `Blocked by` is
   there only while the ticket waits on another one
   ([below](#a-ticket-that-waits-on-another-154)).
-- The table has one row per repository the ticket touches. **Status** is `pending`, `active`,
+- The table has one row per repository the ticket touches, or one per part once it is split
+  ([below](#a-ticket-split-by-part-156)). **Status** is `pending`, `active`,
   `done` or `dropped: <why>`, the vocabulary of the multirepo index; **Depends on** is `-` or a
   comma list of other rows' repositories. `daw new` writes one row, the current repository's, as
   `active`.
@@ -107,13 +108,95 @@ to whoever can read the repository.
 - `daw/scripts/daw_tickets.py` is its one reader (`parse`) and its one writer (`render`), and both
   check it: a record that breaks the schema is refused naming the file and the line.
 
-## A split across repositories (#107)
+## A ticket split by part (#156)
 
-A multirepo split writes its parts into the record, and no index file: the table is the family's
-only state for a ticket born here.
+A PRD too big for one ticket, or whose work is in several repositories, is split in parts. Each part
+is a ticket of its own, the ID and a letter (`FEAT-009a`), and takes some of the PRD's criteria under
+the numbers they have there.
 
 ```bash
-python3 .daw/scripts/daw.py split FEAT-009 --part owner/api --part owner/web:owner/api
+python3 .daw/scripts/daw.py split FEAT-009 --from .daw-work/plan.json --check
+python3 .daw/scripts/daw.py split FEAT-009 --from .daw-work/plan.json
+python3 .daw/scripts/daw.py notes FEAT-009a
+python3 .daw/scripts/daw.py part FEAT-009 a --status done
+```
+
+**The plan** is a JSON file:
+
+```json
+{"why": "the API ships before its page",
+ "parts": [
+   {"part": "a", "repo": "owner/shop", "criteria": ["AC-01", "AC-02"], "depends": [], "uses": [],
+    "ships": "the catalog, as an API", "reason": "the catalog and its search ship together"},
+   {"part": "b", "repo": "owner/shop", "criteria": ["AC-03"], "depends": ["a"], "uses": ["catalog api"],
+    "ships": "the page that lists it"}],
+ "contracts": [
+   {"name": "catalog api", "shape": "GET /catalog -> [{id, name}]", "owner": "a",
+    "test": "tests/test_catalog.py::test_shape"}]}
+```
+
+Every key but `reason` is required, `contracts`, `depends` and `uses` as an empty list when there is
+nothing to say. The file is inside the checkout, at most 64 KiB, and one the
+repository publishes or one of `.daw-work/`: what it says goes to a branch every clone reads. No text
+holds a `|`, a newline or a control character, because each one becomes a cell of the record.
+
+**`daw split` refuses**, naming the fault and pushing nothing: a criterion of the PRD in no
+part or in two, or one the PRD does not have; fewer than two parts, or letters that are not `a`, `b`,
+`c`… in order; a dependency on no other part, or a cycle; the use of something no contract offers, or a
+contract whose owner is not a part; a repository that is not a slug; and a part with more criteria than
+`split.criteria` ([INSTALL.md](INSTALL.md#how-big-a-part-may-be-splitcriteria)) with no `reason`.
+`--check` runs the same checks and prints the split without writing it. A split is written once.
+
+**The record** it writes, in one commit:
+
+```markdown
+- Criteria: 3
+- Split: approved: the API ships before its page
+
+| Part | Repo | Ticket | Criteria | Depends on | Status |
+|------|------|--------|----------|------------|--------|
+| a | owner/shop | FEAT-009a | AC-01, AC-02 | - | active |
+| b | owner/shop | FEAT-009b | AC-03 | a | pending |
+
+## Contracts
+
+| Contract | Shape | Owner | Test | Used by |
+|----------|-------|-------|------|---------|
+| catalog api | GET /catalog -> [{id, name}] | a | tests/test_catalog.py::test_shape | b |
+
+## Reasons
+
+| About | Reason | By |
+|-------|--------|----|
+| a | the catalog and its search ship together | Ana Pérez <ana@example.com> |
+```
+
+- **`Criteria`** is how many the PRD has: those of the parts, and any `## Reasons` names as dropped, add
+  up to it. **`Split`** says how it was approved and why it was made: `headless` in a run, `autopilot`
+  when the ticket is in that mode, else `approved`. It is a record, never a gate.
+- **`Status`** and **`Parked`** are those of every record. The first part that waits on no other is born
+  `active`. `## Contracts` and `## Reasons` are there only with something in them, in that order.
+- **The PRD is copied** to `daw/tickets/prd/FEAT-009.md` in the same commit: the change's `proposal.md`
+  and its `spec.md` files, each under a comment with its path, or the PRD's one file as it is. It is as
+  visible as the records. `daw notes FEAT-009a` reads it in any clone and prints the part's row, the
+  contracts it owns or uses and the text of its criteria.
+- **`daw part <ID> <letter> --status <s>`** changes that one row: `pending`, `active`, or `done`, which
+  needs a merged pull request of its repository whose branch names `FEAT-009a`. A part is not dropped
+  by its letter yet: its criteria would be left with nobody.
+- **In a run** (`daw run`) a split is taken of the run's own ticket only, and never in a block's run.
+
+**What does not read it yet.** `/daw-family-status`, `daw list` (its rows are `unknown`, with the
+reason), the Parked column, `V6-family` and a ticket that waits on it (which keeps waiting) read a
+split by repository, and refuse one by part with the same sentence. Its letters do not leave CLASSIFY
+either: a letter has no record of its own. A later version reads it. A DAW from before this version
+refuses the record itself, naming its table, so a team updates before it splits.
+
+## A split across repositories (#107)
+
+The form before: one row per repository, with no criteria. `daw split --part` wrote it and is refused
+now, naming `--from`; the records it wrote keep working as they did, and no index file goes with them.
+
+```bash
 python3 .daw/scripts/daw.py part FEAT-009 owner/api --status done
 ```
 
@@ -128,16 +211,14 @@ python3 .daw/scripts/daw.py part FEAT-009 owner/api --status done
   each segment `[A-Za-z0-9._-]+`, starting with neither `-` nor `.`, with no `..`. A one-segment
   name is the row `daw new` writes at birth. One row is a split; a dependency on no other row,
   and a cycle (named, with its line), are refused.
-- **`daw split`** replaces the birth row with the split's rows in one commit, the first `active`
-  and the others `pending`. It is refused once the record is split: a row is never removed or
-  rewritten.
+- A record already split, in either form, is not split again: a row is never removed or rewritten.
 - **`daw part <ID> <repo> --status <s>`** changes that one row's status and nothing else. `done`
   is written only when the forge names a merged pull request of that repository whose branch
   names the ticket (`forge.merged_pr_for`: `gh pr list --repo` on GitHub; `az repos pr list
   --status completed` on Azure DevOps, kept to `mergeStatus: succeeded`); with none it is refused,
   and with a forge that cannot be asked it is refused as no verdict, naming the CLI's error. A
   `done` part never goes back to `pending` or `active`; `dropped: <why>` needs its reason.
-- Both fetch the registry, rebuild the record on its tip and push without force; a push refused
+- `daw split` and `daw part` fetch the registry, rebuild the record on its tip and push without force; a push refused
   because the tip moved is fetched again and the same change re-applied, up to five attempts.
 - `/daw-family-status` (`family_next.py`) reads the record, and `daw verify` asks the forge again
   for each `done` part (`V6-family`).
@@ -318,6 +399,8 @@ counter, so a number is never reused.
 version: 2
 tickets:
   id-source: counter   # or issue
+split:
+  criteria: 7          # what one part takes with no reason
 ```
 
 `tickets.id-source` is set by the organization only (`x-daw-merge: fixed`). Changing it on an
