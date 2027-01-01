@@ -407,6 +407,21 @@ blocks force pushes and deletion and requires no pull request; on Azure DevOps a
 push (rewrite history and delete branches)" and no required-reviewer policy. `daw new` creates the
 branch too when it is missing, so skipping this step loses only the printed protection.
 
+### How big a part may be: `split.criteria`
+
+`daw split` gives each acceptance criterion of a PRD to one part
+([TICKET-RECORDS.md](TICKET-RECORDS.md#a-ticket-split-by-part-156)). A part that takes more of them than
+`split.criteria` needs a written reason in the plan, which the record keeps:
+
+```yaml
+version: 2
+split:
+  criteria: 7   # the default; any number from 1
+```
+
+Only the organization sets it (`fixed`): a repository cannot raise its own ceiling. It is asked when a
+split is written and never when one is read, so lowering it breaks no split already made.
+
 ### The worker's identity: `worker.identity` and `run.full-access`
 
 DAW's unattended worker (`daw worker` and `daw run`, which come in later versions) acts as an

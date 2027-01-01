@@ -57,6 +57,9 @@ README = FOLDER + "/README.md"
 # written in the record's own commit, never parsed as a record. The listing of
 # records is not recursive and reads only blobs, so this subtree is skipped.
 NOTES = FOLDER + "/notes"
+# A split ticket's PRD, copied in the split's own commit (#156): skipped by the
+# listing of records as the notes are.
+PRD = FOLDER + "/prd"
 MAX_NOTES = 64 * 1024
 SCHEMA = os.path.join(os.path.dirname(_HERE), "ticket-record.schema.json")
 WORKSPACE_REMOTE = "daw-workspace"
@@ -80,8 +83,17 @@ TABLE_HEAD = "| Repo | Depends on | Status |"
 # columns reads as not parked.
 TABLE_HEAD_PARKED = "| Repo | Depends on | Status | Parked |"
 _PARKED = re.compile(r"^parked: ([a-z][a-z-]{0,39})$")
+# A record by part (#156): its rows are parts, each a ticket of its own, so one
+# repository may have many. What the parts share, and why, follow its table.
+PART_COLUMNS = ("Part", "Repo", "Ticket", "Criteria", "Depends on", "Status")
+CONTRACT_COLUMNS = ("Contract", "Shape", "Owner", "Test", "Used by")
+REASON_COLUMNS = ("About", "Reason", "By")
+_LETTER = re.compile(r"^[a-z]$")
+_CRITERION = re.compile(r"^AC-([0-9]{1,6})$")
+_HOW = re.compile(r"^(approved|autopilot|headless): \S")
 
 _ID = re.compile(r"^(FEAT|FIX|DISC|DOC|TASK)-([0-9]+)$")
+PART_ID = re.compile(r"^((?:FEAT|FIX|DISC|DOC|TASK)-[0-9]+)([a-z])$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # A slug segment: what forge.py accepts of an owner or repository name, so a
 # part the record takes is one `merged_pr_for` can ask about.
@@ -91,7 +103,8 @@ _SEP4 = re.compile(r"^\|(\s*:?-{3,}:?\s*\|){4}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
-           ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"))
+           ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"),
+           ("Criteria", "criteria"), ("Split", "split"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -193,6 +206,14 @@ def notes_path(ticket):
     return "%s/%s.md" % (NOTES, ticket)
 
 
+def prd_path(ticket):
+    """The path of a split ticket's PRD on the registry branch: built only from
+    an ID that passed `_ID`."""
+    if not _ID.match(ticket or ""):
+        raise Invalid("`%s` is not a ticket ID" % (ticket,))
+    return "%s/%s.md" % (PRD, ticket)
+
+
 def load_notes(root, ticket, ref=None):
     """The notes of `ticket` at the registry's tracking ref (or `ref`), as
     text, or None when it has none. Data for DEFINE, never a record. Raises
@@ -203,6 +224,13 @@ def load_notes(root, ticket, ref=None):
     with _or_failed("the notes of %s could not be read" % ticket):
         text = ask.file_at(root, ref, notes_path(ticket), timeout=TIMEOUT)
     return None if text is None else text.strip() + "\n"
+
+
+def load_prd(root, ticket, ref):
+    """The PRD's copy of the split ticket `ticket` at `ref`, as text, or None
+    when it has none. Raises `Failed` when git cannot say."""
+    with _or_failed("the PRD's copy of %s could not be read" % ticket):
+        return ask.file_at(root, ref, prd_path(ticket), timeout=TIMEOUT)
 
 
 def _check_id(ticket, tier, where):
@@ -235,21 +263,75 @@ def is_slug(name):
 
 
 def is_split(rec):
-    """Has this record been split across repositories: are its parts slugs?"""
+    """Has this record been split: are its parts slugs? True for both forms,
+    the rows by repository of #107 and the rows by part of #156."""
     return bool(rec and rec.get("parts")) and all(is_slug(p["repo"]) for p in rec["parts"])
 
 
-def _check_parts(parts, rows_at, where, split=False):
+def by_part(rec):
+    """Are this record's rows parts with a letter (#156), and not one row per
+    repository?"""
+    return bool(rec) and any("part" in p for p in rec.get("parts") or [])
+
+
+def not_by_part(rec, reader):
+    """What `reader`, which reads a split by repository, says of a record by
+    part: one repository may have many of its rows, so an answer by repository
+    would be another part's. None for every other record."""
+    if not by_part(rec):
+        return None
+    return ("%s is split by part (%s), and %s reads a split by repository: it does not read this "
+            "record yet (docs/TICKET-RECORDS.md)"
+            % (rec["id"], ", ".join(key_of(p) for p in rec["parts"]), reader))
+
+
+def key_of(part):
+    """What names a row in its table: its letter, or its repository."""
+    return part["part"] if "part" in part else part["repo"]
+
+
+def cell_problem(text):
+    """Why `text` cannot be a cell of a table or a line of the header, or None:
+    with a `|`, a newline or a control character it could write a row, a
+    heading or a field of its own."""
+    if not isinstance(text, str) or not text.strip():
+        return "is empty"
+    if "|" in text or not text.isprintable():
+        return "has a `|`, a newline or a control character"
+    return None
+
+
+def _check_letter(part, before, ticket, at):
+    """One row of a record by part: its letter, its ticket and its repository."""
+    letter = part.get("part")
+    if not isinstance(letter, str) or not _LETTER.match(letter):
+        raise Invalid("%s: `%s` is not a part: a part is one lowercase letter" % (at, letter))
+    if letter in before:
+        raise Invalid("%s: the part `%s` has two rows" % (at, letter))
+    if part.get("ticket") != "%s%s" % (ticket, letter):
+        raise Invalid("%s: the ticket of the part `%s` is %s%s, not `%s`"
+                      % (at, letter, ticket, letter, part.get("ticket")))
+    why = slug_problem(part["repo"])
+    if why:
+        raise Invalid("%s: %s" % (at, why))
+
+
+def _check_parts(parts, rows_at, where, ticket=None):
     """The table of parts, checked in code: the one checker every reader and
     writer of it goes through. A name with a `/` is a slug, checked segment
-    by segment; a one-segment name is the birth row of `daw new`. `split`: the
-    table a split writes, whose rows must all be slugs."""
-    names = [p["repo"] for p in parts]
+    by segment; a one-segment name is the birth row of `daw new`. Rows with a
+    letter are the parts of `ticket`, told apart by it, and always slugs."""
+    lettered = by_part({"parts": parts})
+    names = [p.get("part") if lettered else p["repo"] for p in parts]
     if not parts:
         raise Invalid("%s: the table of parts has no row" % where)
     for n, (part, line) in enumerate(zip(parts, rows_at)):
         at = "%s:%d" % (where, line)
-        if split or "/" in part["repo"]:
+        if lettered:
+            _check_letter(part, names[:n], ticket, at)
+            _check_row(part, names, at)
+            continue
+        if "/" in part["repo"]:
             # A split's rows are slugs: the forge is asked about each by name.
             why = slug_problem(part["repo"])
             if why:
@@ -259,20 +341,105 @@ def _check_parts(parts, rows_at, where, split=False):
             raise Invalid("%s: `%s` is not a repository name" % (at, part["repo"]))
         if part["repo"] in names[:n]:
             raise Invalid("%s: the repository `%s` has two rows" % (at, part["repo"]))
-        status = part["status"]
-        if status not in STATUSES and not (status.startswith("dropped: ")
-                                           and status[len("dropped: "):].strip()):
-            raise Invalid("%s: the status `%s` is not pending, active, done or "
-                          "`dropped: <why>`" % (at, status))
-        for dep in part["depends"]:
-            if dep not in names or dep == part["repo"]:
-                raise Invalid("%s: `%s` depends on `%s`, which is not another row of the table"
-                              % (at, part["repo"], dep))
+        _check_row(part, names, at)
     cycle = _cycle(parts)
     if cycle:
         line = max(rows_at[names.index(name)] for name in cycle)
         raise Invalid("%s:%d: the dependencies are a cycle, `%s`: no part could start"
                       % (where, line, " -> ".join(cycle)))
+
+
+def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None):
+    """What a record by part promises about its PRD, checked on every read and
+    every write: each criterion is in one part, or dropped with its reason, and
+    they add up to the header's count; each contract is owned by a part that is
+    not dropped and used by parts. `split.criteria` is never asked here: it may
+    change after the split. `*_at` are the lines of each table's rows."""
+    if not by_part(rec):
+        for key, label in (("criteria", "Criteria"), ("split", "Split"),
+                           ("contracts", "## Contracts"), ("reasons", "## Reasons")):
+            if rec.get(key):
+                raise Invalid("%s: only a record by part has `%s`" % (where, label))
+        return
+    for key, label in (("criteria", "Criteria"), ("split", "Split")):
+        if not rec.get(key):
+            raise Invalid("%s: a record by part has no `%s`" % (where, label))
+    if not _HOW.match(rec["split"]) or cell_problem(rec["split"]):
+        raise Invalid("%s: `Split` is `approved`, `autopilot` or `headless`, a colon and why the "
+                      "ticket was split, in one line with no `|`" % where)
+
+    def rows(key, lines):
+        found = rec.get(key) or []
+        return [(row, "%s:%d" % (where, line))
+                for row, line in zip(found, lines or range(1, len(found) + 1))]
+
+    taken, letters = {}, {p["part"]: p for p in rec["parts"]}
+    for part, at in rows("parts", rows_at):
+        if not part["criteria"] and not part["status"].startswith("dropped: "):
+            raise Invalid("%s: the part `%s` takes no criterion" % (at, part["part"]))
+        for name in part["criteria"]:
+            m = _CRITERION.match(name)
+            if not m:
+                raise Invalid("%s: `%s` is not a criterion (AC-<n>)" % (at, name))
+            if int(m.group(1)) in taken:
+                raise Invalid("%s: `%s` is in the part `%s` and in the part `%s`: each criterion "
+                              "is in one" % (at, name, taken[int(m.group(1))], part["part"]))
+            taken[int(m.group(1))] = part["part"]
+    offered = []
+    for contract, at in rows("contracts", contracts_at):
+        for key in ("name", "shape", "owner", "test"):
+            why = cell_problem(contract[key])
+            if why:
+                raise Invalid("%s: the `%s` of a contract %s" % (at, key, why))
+        name, owner = contract["name"], contract["owner"]
+        if name in offered:
+            raise Invalid("%s: the contract `%s` is written twice" % (at, name))
+        offered.append(name)
+        if owner not in letters:
+            raise Invalid("%s: the contract `%s` is owned by `%s`, which is not a part"
+                          % (at, name, owner))
+        if letters[owner]["status"].startswith("dropped: "):
+            raise Invalid("%s: the contract `%s` is owned by `%s`, which was dropped: another "
+                          "part has to offer it" % (at, name, owner))
+        if not all(contract["test"].partition("::")[::2]):
+            raise Invalid("%s: the test of the contract `%s`, `%s` is not `path::name`"
+                          % (at, name, contract["test"]))
+        for user in contract["used"]:
+            if user not in letters:
+                raise Invalid("%s: the contract `%s` is used by `%s`, which is not a part"
+                              % (at, name, user))
+    dropped = set()
+    for reason, at in rows("reasons", reasons_at):
+        for key in ("about", "reason", "by"):
+            why = cell_problem(reason[key])
+            if why:
+                raise Invalid("%s: the `%s` of a reason %s" % (at, key, why))
+        about = reason["about"]
+        m = _CRITERION.match(about)
+        if m and int(m.group(1)) in taken:
+            raise Invalid("%s: `%s` is dropped here, and the part `%s` takes it"
+                          % (at, about, taken[int(m.group(1))]))
+        if m:
+            dropped.add(int(m.group(1)))
+        elif about not in letters and about not in offered:
+            raise Invalid("%s: a reason is about a part, a dropped criterion or a contract, and "
+                          "`%s` is none of them" % (at, about))
+    if len(taken) + len(dropped) != rec["criteria"]:
+        raise Invalid("%s: the header says %d criteria, and the parts take %d and %d were dropped"
+                      % (where, rec["criteria"], len(taken), len(dropped)))
+
+
+def _check_row(part, names, at):
+    """What a row of either form holds: its status, and what it depends on."""
+    status = part["status"]
+    if status not in STATUSES and not (status.startswith("dropped: ")
+                                       and status[len("dropped: "):].strip()):
+        raise Invalid("%s: the status `%s` is not pending, active, done or "
+                      "`dropped: <why>`" % (at, status))
+    for dep in part["depends"]:
+        if dep not in names or dep == key_of(part):
+            raise Invalid("%s: `%s` depends on `%s`, which is not another row of the table"
+                          % (at, key_of(part), dep))
 
 
 def cycle_in(waits_on, starts):
@@ -300,8 +467,8 @@ def cycle_in(waits_on, starts):
 def _cycle(parts):
     """A dependency cycle among `parts` (`cycle_in`), or None. Every
     dependency names a row by now."""
-    deps = {p["repo"]: p["depends"] for p in parts}
-    return cycle_in(lambda name: deps.get(name, []), [p["repo"] for p in parts])
+    deps = {key_of(p): p["depends"] for p in parts}
+    return cycle_in(lambda name: deps.get(name, []), [key_of(p) for p in parts])
 
 
 def blocked_ids(text, where):
@@ -321,6 +488,46 @@ def blocked_ids(text, where):
     return ids
 
 
+def _row(cells):
+    return "| %s |" % " | ".join(cells)
+
+
+def _table_lines(columns, rows):
+    return [_row(columns), "|%s|" % "|".join("-" * (len(c) + 2) for c in columns)] + [
+        _row(cells) for cells in rows]
+
+
+def parts_table(parts):
+    """The table of a record by part, as its lines."""
+    parked = any(p.get("parked") for p in parts)
+    return _table_lines(PART_COLUMNS + (("Parked",) if parked else ()), [
+        [p["part"], p["repo"], p["ticket"], ", ".join(p["criteria"]) or "-",
+         ", ".join(p["depends"]) or "-", p["status"]]
+        + ([("parked: " + p["parked"]) if p.get("parked") else ""] if parked else [])
+        for p in parts])
+
+
+def contracts_table(contracts):
+    """What the parts share, as the lines of its table."""
+    return _table_lines(CONTRACT_COLUMNS, [
+        [c["name"], c["shape"], c["owner"], c["test"], ", ".join(c["used"]) or "-"]
+        for c in contracts])
+
+
+def reasons_table(reasons):
+    return _table_lines(REASON_COLUMNS, [[r["about"], r["reason"], r["by"]] for r in reasons])
+
+
+def _by_part_lines(rec):
+    """The body of a record by part: its table, and the two that may follow."""
+    lines = [""] + parts_table(rec["parts"])
+    if rec.get("contracts"):
+        lines += ["", "## Contracts", ""] + contracts_table(rec["contracts"])
+    if rec.get("reasons"):
+        lines += ["", "## Reasons", ""] + reasons_table(rec["reasons"])
+    return lines
+
+
 def render(rec, where="the record"):
     """The record's text. Checked first: nothing writes a record that `parse`
     would refuse."""
@@ -332,6 +539,9 @@ def render(rec, where="the record"):
         header["autonomy"] = rec["autonomy"]
     if rec.get("blocked-by"):
         header["blocked-by"] = ", ".join(rec["blocked-by"])
+    for key in ("criteria", "split"):
+        if rec.get(key) is not None:
+            header[key] = rec[key]
     _check_header(header, where)
     _check_id(header["id"], header["tier"], where)
     why = title_problem(header["title"])
@@ -346,15 +556,18 @@ def render(rec, where="the record"):
         for key in ("repo", "status"):
             if not isinstance(part.get(key), str) or "|" in part[key] or "\n" in part[key]:
                 raise Invalid("%s: a part's `%s` is not a table cell" % (where, key))
-    _check_parts(parts, range(1, len(parts) + 1), where)
+    _check_parts(parts, range(1, len(parts) + 1), where, ticket=header["id"])
     for part in parts:
         if part.get("parked") and not _PARKED.match("parked: %s" % part["parked"]):
             raise Invalid("%s: a part's `parked` is not a reason" % where)
+    _check_split(rec, where)
     lines = ["# %s: %s" % (header["id"], header["title"]), ""]
     for label, key in _FIELDS:
         if key in header:
             lines.append("- %s: %s" % (label, header[key]))
-    if any(part.get("parked") for part in parts):
+    if by_part(rec):
+        lines += _by_part_lines(rec)
+    elif any(part.get("parked") for part in parts):
         lines += ["", TABLE_HEAD_PARKED, "|------|------------|--------|--------|"]
         for part in parts:
             lines.append("| %s | %s | %s | %s |" % (
@@ -390,14 +603,16 @@ def parse(text, where="the record"):
             continue
         f = re.match(r"^- ([A-Za-z ]+): (.*)$", line)
         if not f or f.group(1) not in labels:
-            raise Invalid("%s:%d: `%s` is not a header field (%s)"
-                          % (where, i, line, ", ".join(labels)))
+            raise Invalid("%s:%d: `%s` is not a header field (docs/TICKET-RECORDS.md)"
+                          % (where, i, line))
         key = labels[f.group(1)]
         if key in header:
             raise Invalid("%s:%d: `%s` is written twice" % (where, i, f.group(1)))
         header[key] = f.group(2).strip()
         if key == "blocked-by":
             blocked_at = i
+        if key == "criteria" and re.match(r"^[1-9][0-9]{0,5}$", header[key]):
+            header[key] = int(header[key])
     _check_header(header, where)
     _check_id(header["id"], header["tier"], "%s:1" % where)
     why = title_problem(header["title"])
@@ -408,6 +623,11 @@ def parse(text, where="the record"):
     if "issue" in header and not _URL.match(header["issue"]):
         raise Invalid("%s: `Issue` is not a URL" % where)
     head = lines[i].strip() if i < len(lines) else ""
+    if head in (_row(PART_COLUMNS), _row(PART_COLUMNS + ("Parked",))):
+        if "blocked-by" in header:
+            header["blocked-by"] = blocked_ids(header["blocked-by"],
+                                               "%s:%d" % (where, blocked_at))
+        return _parse_by_part(header, lines, i, where)
     if head not in (TABLE_HEAD, TABLE_HEAD_PARKED):
         raise Invalid("%s:%d: the table of parts must start `%s`"
                       % (where, min(i, len(lines)) + 1, TABLE_HEAD))
@@ -443,7 +663,82 @@ def parse(text, where="the record"):
         rows_at.append(n + 1)
     _check_parts(parts, rows_at, where)
     header["parts"] = parts
+    _check_split(header, where)
     return header
+
+
+def _table(lines, at, columns, where):
+    """The rows of the table that starts at `lines[at]`, as `(cells, line)`, and
+    the index of the first line after it."""
+    if at >= len(lines) or lines[at].strip() != _row(columns):
+        raise Invalid("%s:%d: the table must start `%s`" % (where, at + 1, _row(columns)))
+    if at + 1 >= len(lines) or not re.match(r"^\|(\s*:?-{3,}:?\s*\|){%d}$" % len(columns),
+                                            lines[at + 1].strip()):
+        raise Invalid("%s:%d: the table's second line is not its separator" % (where, at + 2))
+    rows, at = [], at + 2
+    while at < len(lines) and lines[at].strip():
+        cells = lines[at].strip().split("|")
+        if len(cells) != len(columns) + 2 or cells[0] or cells[-1]:
+            raise Invalid("%s:%d: a row of the table is `| %s |`"
+                          % (where, at + 1, " | ".join("<%s>" % c.lower() for c in columns)))
+        rows.append(([c.strip() for c in cells[1:-1]], at + 1))
+        at += 1
+    return rows, at
+
+
+def _listed(cell, at, what):
+    """The names of a cell: `-` for none, or a comma list."""
+    names = [] if cell == "-" else [name.strip() for name in cell.split(",")]
+    if any(not name for name in names):
+        raise Invalid("%s: `%s` is `-` or a comma list" % (at, what))
+    return names
+
+
+def _parse_by_part(header, lines, i, where):
+    """The record by part whose table starts at `lines[i]`, over its `header`."""
+    columns = PART_COLUMNS
+    if lines[i].strip() != _row(columns):
+        columns += ("Parked",)
+    rows, i = _table(lines, i, columns, where)
+    parts, rows_at = [], []
+    for cells, line in rows:
+        at = "%s:%d" % (where, line)
+        part = {"part": cells[0], "repo": cells[1], "ticket": cells[2],
+                "criteria": _listed(cells[3], at, "Criteria"),
+                "depends": _listed(cells[4], at, "Depends on"), "status": cells[5]}
+        if len(cells) > 6 and cells[6]:
+            parked = _PARKED.match(cells[6])
+            if not parked:
+                raise Invalid("%s: the Parked cell is empty or `parked: <reason>`" % at)
+            part["parked"] = parked.group(1)
+        parts.append(part)
+        rows_at.append(line)
+    _check_parts(parts, rows_at, where, ticket=header["id"])
+    header["parts"] = parts
+    tables = (("## Contracts", "contracts", CONTRACT_COLUMNS,
+               lambda c, at: {"name": c[0], "shape": c[1], "owner": c[2], "test": c[3],
+                              "used": _listed(c[4], at, "Used by")}),
+              ("## Reasons", "reasons", REASON_COLUMNS,
+               lambda c, at: {"about": c[0], "reason": c[1], "by": c[2]}))
+    lines_of = {}
+    for heading, key, columns, read in tables:
+        i = _skip_blank(lines, i)
+        if i < len(lines) and lines[i].strip() == heading:
+            rows, i = _table(lines, _skip_blank(lines, i + 1), columns, where)
+            header[key] = [read(cells, "%s:%d" % (where, line)) for cells, line in rows]
+            lines_of[key + "_at"] = [line for _, line in rows]
+    i = _skip_blank(lines, i)
+    if i < len(lines):
+        raise Invalid("%s:%d: a record by part ends with its table, `## Contracts` and "
+                      "`## Reasons`, in that order" % (where, i + 1))
+    _check_split(header, where, rows_at, **lines_of)
+    return header
+
+
+def _skip_blank(lines, at):
+    while at < len(lines) and not lines[at].strip():
+        at += 1
+    return at
 
 
 # ── Git ──────────────────────────────────────────────────────────────────────
@@ -570,6 +865,22 @@ def load(root, ticket, ref=None):
     with _or_failed("the record of %s could not be read" % ticket):
         text = ask.file_at(root, ref, path, timeout=TIMEOUT)
     return None if text is None else parse(text.strip() + "\n", path)
+
+
+def part_of(root, ticket, ref=None):
+    """`(the parent's record, the part's row)` for the ID of a part, such as
+    `FEAT-009a`, at the registry's tracking ref (or `ref`): the one place a
+    part's ID is resolved. None when the ID is not a part's: it has no letter,
+    or its parent has no record by part, or not that letter. Raises `Failed` or
+    `Invalid` when the registry or the record cannot be read."""
+    m = PART_ID.match(ticket or "")
+    if not m:
+        return None
+    rec = load(root, m.group(1), ref or registry(root)[1])
+    if not by_part(rec):
+        return None
+    row = next((p for p in rec["parts"] if p["part"] == m.group(2)), None)
+    return None if row is None else (rec, row)
 
 
 def load_all(root, tip, broken=None):
@@ -702,16 +1013,20 @@ def ensure(root, remote, ref):
 
 # ── `daw new` ────────────────────────────────────────────────────────────────
 
-def id_source(root):
-    """`issue` or `counter`, from the organization's config. Raises `Failed`."""
+def effective_config(root, asker):
+    """The config in force, the organization's included. Raises `Failed`."""
     import daw_config
     import daw_workspace
     try:
         with _or_failed("the config cannot be read"):
-            effective = daw_config.build_record(root, "new")["effective"] or {}
+            return daw_config.build_record(root, asker)["effective"] or {}
     except (daw_config.Invalid, daw_workspace.Unreachable) as why:
         raise Failed("the config cannot be read: %s" % why)
-    tickets = effective.get("tickets") or {}
+
+
+def id_source(root):
+    """`issue` or `counter`, from the organization's config. Raises `Failed`."""
+    tickets = effective_config(root, "new").get("tickets") or {}
     return tickets.get("id-source", "counter")
 
 
@@ -892,6 +1207,9 @@ def set_parked(root, ticket, repo, reason):
             if rec is None:
                 return "%s has no ticket record on `%s`, so no row shows it parked" % (
                     ticket, BRANCH)
+            unread = not_by_part(rec, "the Parked column")
+            if unread:
+                return unread
             row = next((p for p in rec["parts"] if p["repo"] == name), None)
             if row is None:
                 return "the record of %s has no row for %s, so no row shows it parked" % (
@@ -1013,17 +1331,19 @@ def main_notes(root, ticket, out=None, err=None):
 
 # ── `daw split` and `daw part` (#107) ────────────────────────────────────────
 #
-# A multirepo split's parts live in the record's table, and nowhere else for a
-# ticket born in the registry: `split` writes them once, `part` changes one
-# row's status. Both fetch the registry, rebuild the record from its tip, and
+# A split's parts live in the record's table, and nowhere else for a ticket born
+# in the registry: `daw split` (daw_split.py) writes them once, `part` changes
+# one row's status. Both fetch the registry, rebuild the record from its tip, and
 # push without force; a push refused because the tip moved is fetched and the
 # same change re-applied to the new tip, up to ATTEMPTS. Nothing is ever
 # deleted from the table.
 
-def _rewrite(root, ticket, change, message):
+def _rewrite(root, ticket, change, message, also=None, check=False):
     """Apply `change(record) -> record` to `ticket`'s record at the registry's
     tip and push it. Returns the record written. Raises `Failed` (or `Invalid`
-    from the checker) with the reason; nothing is written then."""
+    from the checker) with the reason; nothing is written then. `also`
+    ({path: text}) is written in the same commit. `check`: everything up to the
+    commit, and no commit."""
     root = os.path.abspath(root)
     m = _ID.match(ticket or "")
     if not m or int(m.group(2)) == 0:
@@ -1042,7 +1362,9 @@ def _rewrite(root, ticket, change, message):
         text = render(new, path)
         if text == render(rec, path):
             return new                     # already so: nothing to commit
-        sha = _commit(root, tip, {path: text}, message)
+        if check:
+            return new
+        sha = _commit(root, tip, dict(also or {}, **{path: text}), message)
         last = _push(root, remote, sha)
         if last is None:
             _refresh(root, remote, ref)
@@ -1052,60 +1374,6 @@ def _rewrite(root, ticket, change, message):
     raise Failed("the record could not be pushed to `%s`: %s"
                  % (BRANCH, "the remote's tip moved on each of %d attempts" % ATTEMPTS
                     if last == "moved" else "the push was refused: %s" % last))
-
-
-def split_parts(specs):
-    """The table of a split, from `<slug>[:<dep>,<dep>]` specs in their order:
-    the first row `active`, the others `pending`. Raises `Failed`."""
-    if not specs:
-        raise Failed("a split names at least one part (`--part owner/repo`)")
-    parts = []
-    for spec in specs:
-        repo, _, deps = (spec or "").partition(":")
-        why = slug_problem(repo.strip())
-        if why:
-            raise Failed("--part %s: %s" % (spec, why))
-        depends = [d.strip() for d in deps.split(",")] if deps.strip() else []
-        if any(not d for d in depends):
-            raise Failed("--part %s: the dependencies are a comma list of the split's "
-                         "repositories" % spec)
-        parts.append({"repo": repo.strip(), "depends": depends,
-                      "status": "active" if not parts else "pending"})
-    return parts
-
-
-def split(root, ticket, specs):
-    """Write the split's parts into `ticket`'s record, replacing its birth row.
-    Refused when the record has already been split: its rows are changed by
-    `part` from then on, never removed or rewritten."""
-    parts = split_parts(specs)
-    _check_parts(parts, range(1, len(parts) + 1), "the split", split=True)
-
-    def change(rec):
-        if is_split(rec):
-            raise Failed("%s is already split across %s: a split is written once, and a "
-                         "part's status changes with `daw part %s <repo> --status <s>`"
-                         % (ticket, ", ".join(p["repo"] for p in rec["parts"]), ticket))
-        return dict(rec, parts=parts)
-
-    return _rewrite(root, ticket, change, "daw: %s split into %s"
-                    % (ticket, ", ".join(p["repo"] for p in parts)))
-
-
-def main_split(root, ticket, specs, out=None, err=None):
-    """`daw split`: exit 0 once the record holds the parts, or 2 with the reason."""
-    out = out or sys.stdout
-    err = err or sys.stderr
-    try:
-        rec = split(root, ticket, specs)
-    except (Failed, Invalid) as why:
-        print("daw split: %s" % why, file=err)
-        return 2
-    out.write("daw split: %s is split on `%s`:\n" % (ticket, BRANCH))
-    for p in rec["parts"]:
-        out.write("  %s  depends on: %s  %s\n"
-                  % (p["repo"], ", ".join(p["depends"]) or "-", p["status"]))
-    return 0
 
 
 def _status_problem(status):
@@ -1148,8 +1416,9 @@ def legacy_index(root, ticket):
 
 
 def part(root, ticket, repo, status):
-    """Set the status of `repo`'s row in `ticket`'s record, and nothing else:
-    no row is added or deleted. `done` is written only when the forge names
+    """Set the status of one row of `ticket`'s record, and nothing else. `repo`
+    names it: a repository, or the letter of a part in a record by part. No row
+    is added or deleted. `done` is written only when the forge names
     the merged pull request (`forge.merged_pr_for`); a row that is `done`
     never goes back to `pending` or `active`. Returns `(record, pr or None)`.
     Raises `Failed` with the reason."""
@@ -1168,16 +1437,21 @@ def part(root, ticket, repo, status):
                          "--repo-row %s --status %s`"
                          % (ticket, legacy_index(root, ticket), ticket, shlex.quote(repo),
                             shlex.quote(status)))
-        rows = [p for p in rec["parts"] if p["repo"] == repo]
+        if by_part(rec) and status.startswith("dropped: "):
+            raise Failed("a part cannot be dropped by its letter yet: its criteria would be left "
+                         "with nobody, and the record gives each one to a part. Nothing was "
+                         "written")
+        rows = [p for p in rec["parts"] if key_of(p) == repo]
         if not rows:
             raise Failed("%s has no part `%s`: its parts are %s"
-                         % (ticket, repo, ", ".join(p["repo"] for p in rec["parts"])))
+                         % (ticket, repo, ", ".join(key_of(p) for p in rec["parts"])))
         if rows[0]["status"] == "done" and status in ("pending", "active"):
             raise Failed("`%s` is done in %s, and a done part does not go back to `%s`; "
                          "`dropped: <why>` is the way out" % (repo, ticket, status))
         if status == "done" and "pr" not in asked:
-            asked["pr"] = _merged(root, ticket, repo)
-        return dict(rec, parts=[dict(p, status=status) if p["repo"] == repo else p
+            # A part's branch names its own ticket, never its parent's alone.
+            asked["pr"] = _merged(root, rows[0].get("ticket", ticket), rows[0]["repo"])
+        return dict(rec, parts=[dict(p, status=status) if key_of(p) == repo else p
                                 for p in rec["parts"]])
 
     rec = _rewrite(root, ticket, change, "daw: %s %s -> %s" % (ticket, repo, status))

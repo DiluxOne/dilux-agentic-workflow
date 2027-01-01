@@ -220,7 +220,8 @@ class Asker:
 
     def wrong(self, ticket, by):
         """Why no link may say that `ticket` waits on `by`, or None: `by` is
-        the ticket itself, or has no record that can be read."""
+        the ticket itself, has no record that can be read, or is split by part,
+        whose merges nothing here reads yet (#156)."""
         if by == ticket:
             return "%s is blocked by itself, so it could never start" % ticket
         if by in self.broken:
@@ -229,7 +230,8 @@ class Asker:
         if by not in self.records:
             return ("%s is blocked by %s, which has no record on `%s`"
                     % (ticket, by, daw_tickets.BRANCH))
-        return None
+        unread = daw_tickets.not_by_part(self.records[by], "what says whether a ticket is closed")
+        return unread and "%s is blocked by %s: %s" % (ticket, by, unread)
 
     def cycle(self, ticket):
         """The cycle `ticket`'s links lead to in the registry, or None. A link

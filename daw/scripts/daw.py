@@ -11,12 +11,12 @@
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
     python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
                                     [--autonomy step-by-step|autopilot] [--repo .]
-    python3 .daw/scripts/daw.py notes <TICKET> [--repo .]
+    python3 .daw/scripts/daw.py notes <TICKET>[<part>] [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
                                      [--tier T] [--blocked] [--blocked-by <TICKET>]
                                      [--json] [--repos A,B,C] [--repo .]
-    python3 .daw/scripts/daw.py split <ID> --part <slug>[:<dep>,…] [--part …] [--root .]
-    python3 .daw/scripts/daw.py part <ID> <repo> --status <status> [--root .]
+    python3 .daw/scripts/daw.py split <ID> --from <plan.json> [--check] [--root .]
+    python3 .daw/scripts/daw.py part <ID> <part|repo> --status <status> [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
                                                | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
@@ -73,18 +73,22 @@ line. Exit: 0 = recorded · 2 = nothing was allocated (the reason on stderr).
 The work is `daw_tickets`'s, the one writer of a record. `--notes FILE` (a
 regular file of this checkout, UTF-8) is written as `daw/tickets/notes/<ID>.md` in the record's
 own commit; `notes <TICKET>` fetches the registry and prints them (exit 1 when
-the ticket has none), so DEFINE starts from them on any clone (#160).
+the ticket has none), so DEFINE starts from them on any clone (#160). `notes
+<TICKET><part>` (`FEAT-009a`) prints a part of a split ticket: its row, the
+contracts it owns or uses and the text of its criteria (#156).
 
-`split` writes a multirepo split's parts into the ticket's record (#107): one
-row per `--part`, in their order, the first `active` and the others `pending`,
-with the dependencies after `:`. No index file is written. It is refused when
-the record is already split. Exit: 0 = written · 2 = refused (the reason on
-stderr).
+`split` writes a ticket's parts into its record, each with its criteria, its
+repository and its own ticket, and copies the PRD beside it, in one commit
+(#156). `--from` names the plan, a JSON file of this checkout; `--check` runs
+the same checks, prints the split and writes nothing. The plan and its rules
+are `daw_split.py`'s. It is refused when the record is already split. Exit: 0 =
+written, or it could be · 2 = refused (the fault on stderr), nothing pushed.
 
-`part` sets one part's status in the record: `pending`, `active`, `dropped:
-<why>`, or `done`, written only when the forge names a merged pull request of
-that repository whose branch names the ticket. Exit: 0 = written · 2 =
-refused (the reason on stderr).
+`part` sets one part's status in the record, named by its letter, or by its
+repository in a record split by repository (#107): `pending`, `active`,
+`dropped: <why>` (by repository alone), or `done`, written only when the forge
+names a merged pull request of that repository whose branch names the ticket,
+or the part's own. Exit: 0 = written · 2 = refused (the reason on stderr).
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
@@ -838,16 +842,21 @@ def main(argv=None):
     listing.add_argument("--repo", default=".", help="the repository (default: .)")
     notes = sub.add_parser("notes", help="print a ticket's notes from /daw-explore, fetched "
                                          "from the registry (#160)")
-    notes.add_argument("ticket")
+    notes.add_argument("ticket", help="the ticket's ID, or a part's (FEAT-009a)")
     notes.add_argument("--repo", default=".", help="the repository (default: .)")
-    spl = sub.add_parser("split", help="write a multirepo split's parts into the ticket record")
+    spl = sub.add_parser("split", help="write a ticket's parts into its record, from a plan (#156)")
     spl.add_argument("ticket")
-    spl.add_argument("--part", action="append", required=True,
-                     help="<slug>[:<dep>,<dep>], once per part, in their order")
+    spl.add_argument("--from", dest="plan", default=None, metavar="PLAN",
+                     help="the plan, a JSON file inside this checkout (.daw-work/plan.json)")
+    spl.add_argument("--check", action="store_true",
+                     help="run every check, print the split and write nothing")
+    # Taken only to be refused, naming `--from`.
+    spl.add_argument("--part", action="append", default=None, help=argparse.SUPPRESS)
     spl.add_argument("--root", default=".", help="the repository (default: .)")
     prt = sub.add_parser("part", help="set the status of one part of a split ticket")
     prt.add_argument("ticket")
-    prt.add_argument("part_repo", metavar="repo", help="the part's slug, as its row names it")
+    prt.add_argument("part_repo", metavar="part",
+                     help="the part's letter, or its slug in a record split by repository")
     prt.add_argument("--status", required=True,
                      help="pending, active, done (once the forge confirms the merge) or "
                           "\"dropped: <why>\"")
@@ -960,11 +969,14 @@ def main(argv=None):
     if args.cmd == "notes":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory
+        if daw_tickets.PART_ID.match(args.ticket):
+            import daw_split  # same directory
+            return daw_split.main_notes(args.repo, args.ticket)
         return daw_tickets.main_notes(args.repo, args.ticket)
     if args.cmd == "split":
         sys.path.insert(0, _HERE)
-        import daw_tickets  # same directory
-        return daw_tickets.main_split(args.root, args.ticket, args.part)
+        import daw_split  # same directory
+        return daw_split.main_split(args.root, args.ticket, args.plan, args.check, args.part)
     if args.cmd == "part":
         sys.path.insert(0, _HERE)
         import daw_tickets  # same directory

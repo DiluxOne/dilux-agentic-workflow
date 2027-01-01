@@ -553,6 +553,10 @@ def _check_family(run, root, ticket):
     if not daw_tickets.is_split(rec):
         run.add("V6-family", PASS, ticket, "its record has no split: not a family")
         return
+    unread = daw_tickets.not_by_part(rec, "V6-family")
+    if unread:
+        run.add("V6-family", NO_VERDICT, ticket, unread)
+        return
     done = [p["repo"] for p in rec["parts"] if p["status"] == "done"]
     for slug in done:
         why = []

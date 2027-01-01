@@ -36,11 +36,12 @@ travels through the registry branch or the forge.
    ```
 
    It reads the ticket's record from the registry branch `daw/tickets` (fetched first) and,
-   when its parts are a split (`daw split`), asks the forge for each part's merged pull request
+   when its rows are the split's repositories, asks the forge for each part's merged pull request
    (`gh` for `owner/repo`, `az` for `org/project/repo`). For an initiative opened before the
    record held its parts, it reads the index from the workspace's **origin/main** (fetched
    first, never a stale local copy) as it always did. A dependency is satisfied by a merge,
-   never by another row's recorded status. Where the record or index and the forge disagree, the
+   never by another row's recorded status. A record split by part (`FEAT-009a`) is refused until a
+   later version reads it: say what it printed, and stop. Where the record or index and the forge disagree, the
    forge wins and the row is the bug; a forge that cannot be asked is no verdict, never "not
    merged".
 

@@ -196,7 +196,9 @@ def test_c1_the_link_survives_every_other_write_of_the_record(shop):
     clone, _ = shop
     record(clone, "FEAT-003", parts=(("shop", "active"),), by=("FEAT-001",))
     assert dt.set_parked(str(clone), "FEAT-003", "shop", "question") is None
-    dt.split(str(clone), "FEAT-003", ["acme/shop", "acme/web:acme/shop"])
+    dt._rewrite(str(clone), "FEAT-003", lambda rec: dict(rec, parts=[
+        {"repo": "acme/shop", "depends": [], "status": "active"},
+        {"repo": "acme/web", "depends": ["acme/shop"], "status": "pending"}]), "a split of #107")
     dt.part(str(clone), "FEAT-003", "acme/web", "active")
     text = registry_text(clone, "FEAT-003")
     assert "- Blocked by: FEAT-001" in text.splitlines(), text
