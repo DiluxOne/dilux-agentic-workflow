@@ -22,6 +22,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import legacy_tiers  # noqa: E402  (a ticket opened before the types, #261)
 from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 TRANSITION = os.path.join(SCRIPTS, "transition.py")
@@ -144,11 +145,11 @@ def to_plan(repo):
     """A FEATURE walked from IDLE to PLAN with its define gate earned."""
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
     write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
-    ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    ok(transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                   "--title", "the catalog", "--branch-name", "product-catalog",
                   "--action", "classified: a feature", "--write"))
     _OS.write_change(repo)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEAT"))
     commit_docs(repo, "docs: the OpenSpec change")
     ok(transition(repo, "--claim", "define", "--write"))
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
@@ -171,7 +172,7 @@ def earn_spec(repo):
     """The spec validated and its gate claimed: the claim's commit carries the receipt."""
     name_tests(repo)
     write(repo, SPEC, SPEC_TEXT)
-    r = ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    r = ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEAT"))
     assert "Receipt: daw/tickets/%s/receipts/spec-validated-" % TICKET in r.stdout, r.stdout[-500:]
     commit_docs(repo, "docs: the spec")
     ok(transition(repo, "--claim", "spec", "--write"))
@@ -194,7 +195,7 @@ def test_c1_the_spec_receipt_is_in_the_folder_and_its_record_in_the_journal(tmp_
     with open(folder(repo) / "receipts" / specs[0], encoding="utf-8") as fh:
         lines = fh.read().splitlines()
     assert lines[0] == "spec-FEAT-001.md"
-    assert "tier: FEATURE" in lines
+    assert "tier: FEAT" in lines
     assert any(ln.startswith("at: ") for ln in lines), lines
 
     records = [e for e in journal(repo)
@@ -310,7 +311,7 @@ def hook(repo, mode, rel="docs/daw/prd/notes.md"):
 def to_define(repo):
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
     write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
-    ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    ok(transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                   "--title", "the catalog", "--branch-name", "product-catalog",
                   "--action", "classified: a feature", "--write"))
 
@@ -385,7 +386,7 @@ def test_c5_a_ticket_opened_before_103_is_not_refused_for_a_history_never_writte
     assert r.returncode == 0, r.stdout + r.stderr
 
     _OS.write_change(repo)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEAT"))
     commit_docs(repo, "docs: the OpenSpec change")
     ok(transition(repo, "--claim", "define", "--write"))
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
@@ -411,7 +412,7 @@ def test_c5_a_stale_sessions_config_does_not_take_a_new_tickets_record(tmp_path,
     r = hook(repo, "pre")
     assert r.returncode == 0, r.stdout + r.stderr
     _OS.write_change(repo)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEATURE"))
+    ok(run(repo, os.path.join(SCRIPTS, "validate_prd.py"), CHANGE, "--tier", "FEAT"))
     commit_docs(repo, "docs: the OpenSpec change")
     ok(transition(repo, "--claim", "define", "--write"))
     ok(transition(repo, "--to", "PLAN", "--action", "prd approved", "--write"))
@@ -523,11 +524,11 @@ def test_c7_yesterdays_sast_receipt_is_refused_and_last_weeks_spec_opens(tmp_pat
     # Reviewed yesterday, due yesterday: valid on the day it was validated,
     # expired today.
     write(repo, SAST, SAST_TEXT.replace("$SAST_D", yesterday).replace("$SAST_RB", yesterday))
-    ok(run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE",
+    ok(run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEAT",
            "--today", yesterday))
     name_tests(repo)
     write(repo, SPEC, SPEC_TEXT)
-    ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEATURE"))
+    ok(run(repo, os.path.join(SCRIPTS, "validate_spec.py"), SPEC, "--tier", "FEAT"))
     commit_docs(repo, "docs: the spec and the SAST report")
     _backdate(repo, "spec-validated-", last_week)
     ok(transition(repo, "--claim", "spec", "--write"))
@@ -539,7 +540,7 @@ def test_c7_yesterdays_sast_receipt_is_refused_and_last_weeks_spec_opens(tmp_pat
     other = clone(repo, tmp_path)
     assert gate(other, "sast") == local
     # Run again today, the validator itself refuses the expired suppression.
-    r = run(other, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE")
+    r = run(other, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEAT")
     assert r.returncode != 0 and "F-SAST-19" in r.stdout + r.stderr
 
     # The spec receipt carries no date the gate reads: a week old, it opens.
@@ -609,15 +610,14 @@ print(vt.context_check_missing(".", old, state) or "OPEN")
 
 
 def to_code(repo, impact=None):
-    """A QUICK-FIX walked from IDLE into CODE; `impact`, when given, is the
-    impact verdict the agent left in `.daw-work/` before leaving CLASSIFY."""
+    """A QUICK-FIX opened before #261, walked from IDLE into CODE; `impact`, when
+    given, is the impact verdict the agent left in `.daw-work/` before leaving CLASSIFY."""
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: a typo", "--write"))
     write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
     if impact is not None:
         write(repo, ".daw-work/impact-%s.md" % TICKET, impact)
-    ok(transition(repo, "--to", "DEFINE", "--tier", "QUICK-FIX", "--ticket", TICKET,
-                  "--title", "a typo", "--branch-name", "log-typo",
-                  "--action", "classified: a quick fix", "--write"))
+    legacy_tiers.leave_classify(repo.parent, repo, "QUICK-FIX", TICKET, "--title", "a typo",
+                                "--branch-name", "log-typo", "--action", "classified")
     rel = "docs/daw/prd/fix-%s.md" % TICKET
     write(repo, rel, "# Fix\n\nThe typo.\n")
     sys.path.insert(0, SCRIPTS)

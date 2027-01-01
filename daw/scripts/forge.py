@@ -1215,6 +1215,11 @@ def open_prs_by_me(root, limit=30, timeout=5, env=None):
 
 AZ_WORK_ITEM_TYPE = "Task"      # the one type in all four default processes
 _GH_ISSUE_URL = re.compile(r"^https?://\S+/issues/([0-9]+)$")
+# The same URL by its host, owner and repository: what a question about the
+# issue is asked with. None of them can be an option, a `..` or a template of
+# gh's (`{owner}`).
+_GH_ISSUE_AT = re.compile(r"^https?://([A-Za-z0-9][A-Za-z0-9.-]*)/([A-Za-z0-9][A-Za-z0-9_-]*)/"
+                          r"([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*)/issues/[0-9]+$")
 
 
 def _gh_call(argv, root, timeout):
@@ -1295,9 +1300,37 @@ def create_issue(root, title, body, timeout=TIMEOUT, env=None):
         return {"number": int(m.group(1)), "url": lines[-1]}, None
 
 
+def _gh_issue_type(root, number, url, timeout):
+    """The name of the type of issue `number`, None when it has none, as
+    `(name, None)`, or `(None, why)`. Asked of the API and not of `gh issue
+    view --json issueType`: a gh with no such field refuses the whole question."""
+    at = _GH_ISSUE_AT.match(url)
+    if not at:
+        return None, "gh answered with a URL that names no repository for issue %s." % number
+    out, why = _gh_call(["gh", "api", "--hostname", at.group(1),
+                         "repos/%s/%s/issues/%s" % (at.group(2), at.group(3), number)],
+                        root, timeout)
+    if why:
+        return None, why
+    try:
+        issue = json.loads(out or "")
+    except ValueError:
+        issue = None
+    if isinstance(issue, dict) and str(issue.get("number")) == number:
+        kind = issue.get("type")
+        if kind is None:                     # null, or an organisation with no types
+            return None, None
+        if isinstance(kind, dict) and isinstance(kind.get("name"), str) and kind["name"].strip():
+            return kind["name"].strip(), None
+    return None, "gh answered with something that is not the type of issue %s." % number
+
+
 def issue_view(root, number, timeout=TIMEOUT, env=None):
-    """Issue or work item `number`, as `({"number", "url"}, None)`, or
-    `(None, why)` when the forge cannot say it is there."""
+    """Issue or work item `number`, as `({"number", "url", "type", "given"},
+    None)`, or `(None, why)` when the forge cannot say it is there. `type` is the
+    forge's own name for its type, or None when it has none. `given` is the type
+    `create_issue` opens every item with on that forge, or None: an item of it
+    says nothing of what the work is."""
     with _using(env):
         number = str(number)
         if not _number_ok(number):
@@ -1314,7 +1347,11 @@ def issue_view(root, number, timeout=TIMEOUT, env=None):
             item = _az_item(out, remote)
             if item is None or str(item["number"]) != number:
                 return None, "az answered with something that is not work item %s." % number
-            return item, None
+            fields = json.loads(out).get("fields")
+            kind = fields.get("System.WorkItemType") if isinstance(fields, dict) else None
+            if not (isinstance(kind, str) and kind.strip()):
+                return None, "az answered with no type for work item %s." % number
+            return dict(item, type=kind.strip(), given=AZ_WORK_ITEM_TYPE), None
         out, why = _gh_call(["gh", "issue", "view", number, "--json", "number,url"], root, timeout)
         if why:
             return None, why
@@ -1326,7 +1363,10 @@ def issue_view(root, number, timeout=TIMEOUT, env=None):
                 or not isinstance(issue.get("url"), str) \
                 or not re.match(r"^https?://\S+$", issue["url"]):
             return None, "gh answered with something that is not issue %s." % number
-        return {"number": int(number), "url": issue["url"]}, None
+        kind, why = _gh_issue_type(root, number, issue["url"], timeout)
+        if why:
+            return None, why
+        return {"number": int(number), "url": issue["url"], "type": kind, "given": None}, None
 
 
 # ── what blocks an issue, as the forge's own relation (#154) ─────────────────

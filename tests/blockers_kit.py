@@ -66,7 +66,7 @@ def record(root, ticket, parts=(("acme/shop", "active"),), by=(), issue=None):
     """A record pushed to the registry of `root`, as DAW writes it."""
     import daw_tickets as dt
     rec = {"id": ticket, "title": "the ticket %s" % ticket,
-           "tier": {"FEAT": "FEATURE", "FIX": "FIX", "DISC": "DISCOVERY"}[ticket.split("-")[0]],
+           "tier": {"FEAT": "FEAT", "FIX": "BUG", "DISC": "DISCOVERY"}[ticket.split("-")[0]],
            "created-by": "Tess T <tess@example.test>", "created": "2026-01-01T00:00:00Z",
            "parts": [{"repo": r, "depends": [], "status": s} for r, s in parts]}
     if issue:

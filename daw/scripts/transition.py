@@ -1221,8 +1221,9 @@ def main():
                     help="Gate to drop (repeatable). The corrective loop VERIFY->CODE clears "
                          "tests and sast: the fix has to re-earn them.")
     ap.add_argument("--type", "--tier", dest="tier", choices=_tiers(), default=None,
-                    help="Type of the work (FEAT, BUG, DOC or TASK), or one of the tiers before "
-                         "them (enum). The only metadata the FSM needs to route the graph. "
+                    help="Type of the work: FEAT, BUG, DOC or TASK (enum). The only metadata the "
+                         "FSM needs to route the graph. The tiers before them (FEATURE, FIX, "
+                         "QUICK-FIX) open no new ticket; only one already open walks with one. "
                          "`--tier` is the same flag.")
     ap.add_argument("--file", dest="files", action="append", default=[], metavar="PATH",
                     help="A file the ticket will change, from the repository's root (repeatable). "
@@ -1809,9 +1810,12 @@ def main():
                 )
         elif new_state.get("tier") is None and args.tier is None:
             hint = (
-                "The tier is missing: pass --tier <" + "|".join(_tiers()) + "> (it is set on the "
-                "CLASSIFY→DEFINE transition)."
+                "The type is missing: pass --type <" + "|".join(
+                    t for t in _tiers() if t not in vt.RETIRED_TIERS) + "> (it is set on the "
+                "edge out of CLASSIFY)."
             )
+        elif "is no longer a tier" in str(exc):
+            hint = ""                        # it names the type: no edge is missing
         elif str(exc).startswith("gate "):
             # The validator's own message already names the gate, the validator
             # that earns it and the command that claims it. Appending "check the

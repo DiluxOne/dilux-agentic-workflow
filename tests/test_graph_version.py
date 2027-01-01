@@ -110,17 +110,20 @@ def rewritten(mp, P, rewrite):
     mp.setattr(P, "run", lambda repo, *argv, **more: real(repo, *rewrite(list(argv)), **more))
 
 
-def opened_before(base, argv):
-    """The edge out of CLASSIFY by the method of before; the rest, as it is."""
-    if "--to" in argv and argv[argv.index("--to") + 1] == "DEFINE" and "--tier" in argv:
+def opened_before(tier, base, argv):
+    """The edge out of CLASSIFY by the method of before, with its tier; the rest,
+    as it is."""
+    argv = typed(tier, argv)
+    if "--to" in argv and argv[argv.index("--to") + 1] == "DEFINE" and "--type" in argv:
         return [*legacy_tiers.legacy_argv(base), *argv[3:]]
     return argv
 
 
-def whole_before(base, argv):
+def whole_before(tier, base, argv):
     """Every script of the walk, by the method of before."""
     dest = legacy_tiers.legacy_method(base)
-    return [a.replace(os.path.join(ROOT, "daw") + os.sep, dest + os.sep) for a in argv]
+    return [a.replace(os.path.join(ROOT, "daw") + os.sep, dest + os.sep)
+            for a in typed(tier, argv)]
 
 
 def typed(type_, argv):
@@ -198,7 +201,8 @@ def test_c7_a_ticket_opened_before_the_update_keeps_its_path_and_verifies(
     """`opened`: out of CLASSIFY before the update, and the method as it is takes
     it to the close. `closed`: whole before it, and only judged by this one."""
     ticket, branch, V = closed_by(tmp_path, tier,
-                                  opened_before if when == "opened" else whole_before)
+                                  functools.partial(opened_before if when == "opened"
+                                                    else whole_before, tier))
     repo = tmp_path / "first"
     saved = saved_state(repo, ticket)
     assert phases(saved) == PATHS[tier], saved["history"]
@@ -700,8 +704,8 @@ def test_daw_new_gives_each_type_its_prefix(tmp_path, monkeypatch):
     origin = N.make_origin(tmp_path)
     repo = N.clone(tmp_path, origin, "project")
     born = [("--type", "FEAT", "FEAT-001"), ("--type", "BUG", "FIX-001"),
-            ("--tier", "FIX", "FIX-002"), ("--type", "DOC", "DOC-001"),
-            ("--type", "TASK", "TASK-001"), ("--type", "FEATURE", "FEAT-002")]
+            ("--tier", "BUG", "FIX-002"), ("--type", "DOC", "DOC-001"),
+            ("--type", "TASK", "TASK-001"), ("--type", "FEAT", "FEAT-002")]
     tickets = importlib.import_module("daw_tickets")
     for flag, tier, ticket in born:
         r = N.daw_new(repo, flag, tier, "--title", "x")
@@ -732,7 +736,7 @@ def test_the_schemas_know_the_types_and_the_version():
 
 def test_daw_explore_proposes_the_types():
     explore = importlib.import_module("daw_explore")
-    assert set(TYPES) | set(legacy_tiers.TIERS) == set(explore.TIERS)
+    assert set(TYPES) == set(explore.TIERS)
 
 
 def test_daw_report_counts_the_way_back_of_a_type(tmp_path):

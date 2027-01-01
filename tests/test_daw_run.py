@@ -97,7 +97,7 @@ def open_ticket(tmp_path, autonomy=None, config=None):
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
     extra = ["--autonomy", autonomy] if autonomy else []
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified: a feature", *extra, "--write")
     assert r.returncode == 0, r.stderr
@@ -110,7 +110,7 @@ def move_to(repo, phase):
     st = state(repo)
     st["history"].append({"timestamp": "2026-01-01T00:00:00Z", "from": st["phase"],
                           "to": phase, "action": "moved for the test", "ticket": TICKET,
-                          "tier": "FEATURE"})
+                          "tier": "FEAT", "graph": st["graph"], "steps": st["steps"]})
     st["phase"] = phase
     (repo / STATE).write_text(json.dumps(st, indent=2) + "\n")
     git(repo, "add", STATE)
@@ -641,14 +641,14 @@ def test_daw_new_records_the_persons_autonomy_in_the_ticket_record(tmp_path, env
     origin = make_origin(tmp_path)
     repo = tmp_path / "repo"
     git(tmp_path, "clone", "-q", str(origin), str(repo))
-    r = daw(repo, "new", "--tier", "FEATURE", "--title", "the catalog", "--autonomy",
+    r = daw(repo, "new", "--type", "FEAT", "--title", "the catalog", "--autonomy",
             "autopilot")
     assert r.returncode == 0, r.stdout + r.stderr
     ticket = r.stdout.splitlines()[0]
     text = git(origin, "show", "daw/tickets:%s/%s.md" % (daw_tickets.FOLDER, ticket))
     assert "- Autonomy: autopilot" in text, text
     assert daw_tickets.parse(text + "\n")["autonomy"] == "autopilot"
-    r = daw(repo, "new", "--tier", "FEATURE", "--title", "another", "--autonomy", "minimal")
+    r = daw(repo, "new", "--type", "FEAT", "--title", "another", "--autonomy", "minimal")
     assert r.returncode == 2
 
 

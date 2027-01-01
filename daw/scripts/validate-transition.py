@@ -1560,19 +1560,33 @@ def _check_parked_journaled(state, state_path):
                 % (ticket, last.get("reason"), ticket))
 
 
-# A tier no new ticket enters, and what takes its place (#160). An open ticket
-# of it goes on and closes by its own edges (`DISCOVERY->IDLE` stays in the
-# graph), and resuming a paused one is a resume, not an entry.
-RETIRED_TIERS = {"DISCOVERY": "/daw-explore"}
+# A tier no new ticket enters, and what takes its place: `/daw-explore` for
+# DISCOVERY (#160), the type for the other three (#261). An open ticket of it
+# goes on and closes by its own edges (`DISCOVERY->IDLE` and the three paths stay
+# in the graph); resuming a paused one is a resume, not an entry, and a split
+# child starts from its parent's pause.
+RETIRED_TIERS = {"DISCOVERY": "/daw-explore", "FEATURE": "FEAT", "FIX": "BUG",
+                 "QUICK-FIX": "BUG"}
 
 
-def _check_retired_tier(appended, skip_edges=0):
+def _check_retired_tier(appended, skip_edges=0, tier=None):
     """Refuse a new entry into a retired tier, naming what replaced it, before
-    any other rule can answer with a reason that sends the reader elsewhere."""
+    any other rule can answer with a reason that sends the reader elsewhere.
+    `tier` is the new state's, for an edge whose entry names none."""
     for idx, entry in enumerate(appended):
         if idx < skip_edges or not isinstance(entry, dict):
             continue
         dst, src = entry.get("to"), entry.get("from")
+        opens = entry.get("tier") or tier
+        if _leaves_classify(entry) and opens in ("FEATURE", "FIX", "QUICK-FIX") \
+                and opens in RETIRED_TIERS:
+            small = ", or `--type TASK` or `--type DOC` when nothing is broken"
+            raise Block(
+                f"{opens} is no longer a tier a new ticket is opened with: leave CLASSIFY with "
+                f"`--type {RETIRED_TIERS[opens]}`{small if opens == 'QUICK-FIX' else ''}. What it "
+                "owes follows from the files it names (`daw steps`). A ticket already open as "
+                f"{opens} goes on and closes by its own rules."
+            )
         if dst not in RETIRED_TIERS or src == dst:
             continue
         if src == IDLE and _is_resume(entry):
@@ -1593,7 +1607,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # Before any early return: a write that appends nothing can still change the
     # tier, and that was enough to walk another tier's shortcut.
     _check_tier(old_state, new_state, appended)
-    _check_retired_tier(appended, skip_edges)
+    _check_retired_tier(appended, skip_edges, new_state.get("tier"))
     # `max_appended is None` is post mode's replay and nothing else: the hook
     # path and the helper both pass a cap. The two newest rules read it so they
     # judge the edge being taken now, not the run already taken.

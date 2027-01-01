@@ -1,12 +1,13 @@
-"""#211: a FIX and a QUICK-FIX say what they do to what is described.
+"""#211: a BUG and a QUICK-FIX say what they do to what is described.
 
-The approved document of a new FIX (its RCA) or QUICK-FIX (its brief) carries
-one line, `**Described behaviour:** unchanged — <why>`; a FIX that alters what is
+The approved document of a BUG (its RCA), or of a QUICK-FIX opened before the
+types (its brief), carries one line, `**Described behaviour:** unchanged — <why>`;
+a BUG that alters what is
 described writes an OpenSpec change instead, and never both. Into CLOSEOUT, DAW
 leaves `openspec/specs/` as it is and keeps the reason in the ticket's receipt,
 or applies the change; a description edited by hand is refused.
 
-A FIX is walked once from IDLE to VERIFY with the line and once with a change, a
+A BUG is walked once from IDLE to VERIFY with the line and once with a change, a
 QUICK-FIX to the end of CODE, with the real `transition.py` and validators; every
 case copies one of them. No model, no forge.
 """
@@ -23,6 +24,8 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import legacy_tiers  # noqa: E402
 
 
 def _load(name):
@@ -162,7 +165,7 @@ def write_change(repo, deltas=None, proposal=PROPOSAL):
         P.write(repo, "%s/specs/%s/spec.md" % (CHANGE, capability), text)
 
 
-def validate(repo, script, rel, tier="FIX", *more):
+def validate(repo, script, rel, tier="BUG", *more):
     return P.run(repo, os.path.join(SCRIPTS, script), rel, "--tier", tier, *more)
 
 
@@ -180,9 +183,13 @@ def make_repo(base):
 def to_define(repo, tier):
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the header", "--write"))
     P.write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
-    ok(transition(repo, "--to", "DEFINE", "--tier", tier, "--ticket", TICKET,
-                  "--title", "the header", "--branch-name", "export-header",
-                  "--action", "classified: a fix", "--write"))
+    edge = ("--title", "the header", "--branch-name", "export-header",
+            "--action", "classified: a fix")
+    if tier in legacy_tiers.TIERS:           # opened before the types, and still open
+        legacy_tiers.leave_classify(repo.parent, repo, tier, TICKET, *edge)
+    else:
+        ok(transition(repo, "--to", "DEFINE", "--type", tier, "--ticket", TICKET, *edge,
+                      "--write"))
 
 
 def reports(repo, tier):
@@ -243,13 +250,13 @@ def approve_plan(repo, change):
 
 
 def to_verify(repo, change=False, rca=None):
-    to_define(repo, "FIX")
+    to_define(repo, "BUG")
     if change:
         write_change(repo)
     P.write(repo, RCA, rca or (RCA_TEXT if change else with_line(RCA_TEXT)))
     approve_define(repo)
     approve_plan(repo, change)
-    reports(repo, "FIX")
+    reports(repo, "BUG")
     ok(transition(repo, "--to", "VERIFY", "--action", "implemented", "--write"))
     verdict = "docs/daw/reports/verify-%s.md" % TICKET
     P.write(repo, verdict, """# Verify FIX-001
@@ -722,7 +729,7 @@ def _rewrite(repo, **change):
     (lambda r: _rewrite(r, archived="openspec/changes/archive/2026-01-01-x"), "names what did"),
     (lambda r: _rewrite(r, specs={SPEC: {"before": None, "after": None}}), "names what did"),
     (lambda r: P.write(r, "daw/tickets/%s/state.json" % TICKET, json.dumps(
-        dict(V.state(r), tier="FEATURE"))), "only a FIX or a QUICK-FIX"),
+        dict(V.state(r), tier="FEAT"))), "only a FIX or a QUICK-FIX"),
     (lambda r: P.write(r, "daw/tickets/%s/state.json" % TICKET, json.dumps(
         dict(V.state(r), specs=None))), "only a FIX or a QUICK-FIX"),
     (lambda r: P.write(r, "daw/tickets/%s/state.json" % TICKET, "{"), "cannot be read"),
@@ -744,7 +751,7 @@ small, repo = M.small, M.repo           # its repository, with an `origin` and o
 FOURTH = "FIX-004"
 
 
-def stacked(repo, tier="FIX"):
+def stacked(repo, tier="BUG"):
     """A fix with the line on the branch of a FEATURE that is in CLOSEOUT."""
     M.start(repo, M.ONE, {M.CAPABILITY: M.FIRST_LIST})
     M.close(repo, M.ONE)

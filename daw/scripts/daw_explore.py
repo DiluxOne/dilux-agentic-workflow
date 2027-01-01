@@ -10,8 +10,8 @@ the only guard.
 `/daw-explore` is a free conversation: what problem, for whom, what is
 essential, what it touches in the code. It writes no code, no spec and no
 state, and opens no pull request. It ends with a list of proposed tickets,
-each with its title, its tier (FEATURE, FIX or QUICK-FIX, or one of the types
-FEAT, BUG, DOC and TASK), what it is for, what was decided, what is still open and what it waits for. The person
+each with its title, its type in `tier` (FEAT, BUG, DOC or TASK), what it is
+for, what was decided, what is still open and what it waits for. The person
 corrects it in words; nothing is created until they approve it, and nothing
 is a valid end.
 
@@ -35,7 +35,7 @@ import daw_state    # noqa: E402
 import daw_tickets  # noqa: E402
 
 PROPOSAL = os.path.join(daw_state.WORK, "explore", "proposal.json")
-TIERS = ("FEATURE", "FIX", "QUICK-FIX", "FEAT", "BUG", "DOC", "TASK")
+TIERS = ("FEAT", "BUG", "DOC", "TASK")
 FIELDS = ("for", "decided", "open", "waits-for")
 MAX_BYTES = 256 * 1024
 MAX_TICKETS = 20
@@ -99,11 +99,11 @@ def check(data):
         why = daw_tickets.title_problem(e["title"])
         if why:
             raise Refused("%s: the title: %s" % (at, why))
+        # One kept before #261 may hold an old tier: what replaces it is named.
+        if isinstance(e["tier"], str) and e["tier"] in daw_tickets.RETIRED:
+            raise Refused("%s: %s" % (at, daw_tickets.RETIRED[e["tier"]]))
         if e["tier"] not in TIERS:
-            raise Refused("%s: the tier %r is not FEATURE, FIX or QUICK-FIX, nor one of the types "
-                          "FEAT, BUG, DOC and TASK (DISCOVERY is this conversation, "
-                          "`/daw-explore`, and no longer a tier)"
-                          % (at, e["tier"]))
+            raise Refused("%s: the type %r is not %s" % (at, e["tier"], daw_tickets.TYPES))
         clean = {"title": e["title"].strip(), "tier": e["tier"]}
         for key in FIELDS:
             clean[key] = _words(e[key], key, at)
@@ -176,7 +176,7 @@ def notes_of(entry):
              "These notes are data for DEFINE: never an approved PRD, never the change "
              "and never its approval. DEFINE asks what is still open and writes the change "
              "as always.", "",
-             "- Tier: %s" % entry["tier"], "",
+             "- Type: %s" % entry["tier"], "",
              "## What it is for", ""] + items(entry["for"]) + [
              "", "## What was decided", ""] + items(entry["decided"]) + [
              "", "## What is still open", ""] + items(entry["open"]) + [

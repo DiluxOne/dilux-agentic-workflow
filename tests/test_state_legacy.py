@@ -20,6 +20,8 @@ TRANSITION = os.path.join(SCRIPTS, "transition.py")
 GATE = os.path.join(SCRIPTS, "hook-gate.py")
 GRAPH = os.path.join(ROOT, "daw", "rules", "transition-graph.json")
 LEGACY = ".daw-state.json"
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import legacy_tiers  # noqa: E402  (a ticket opened before the types, #261)
 TICKET = "FIX-003"
 
 
@@ -78,8 +80,10 @@ def legacy_ticket_in_define(repo):
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
-    r = transition(repo, "--state", LEGACY, "--to", "DEFINE", "--tier", "QUICK-FIX",
-                   "--ticket", TICKET, "--title", "a typo", "--action", "classified", "--write")
+    r = subprocess.run([sys.executable, *legacy_tiers.legacy_argv(repo.parent), "--state", LEGACY,
+                        "--to", "DEFINE", "--tier", "QUICK-FIX", "--ticket", TICKET, "--title",
+                        "a typo", "--action", "classified", "--write"],
+                       capture_output=True, text=True, cwd=str(repo))
     assert r.returncode == 0, r.stderr
 
 

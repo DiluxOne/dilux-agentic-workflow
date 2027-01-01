@@ -117,7 +117,7 @@ def shop(tmp_path, env):
 
 SPLIT_RECORD = """# FEAT-009: the ticket FEAT-009
 
-- Tier: FEATURE
+- Tier: FEAT
 - Created by: Tess T <tess@example.test>
 - Created: 2026-01-01T00:00:00Z
 - Criteria: 11
@@ -414,7 +414,7 @@ def test_c1_the_split_says_autopilot_when_the_ticket_is_in_it(shop):
     (TICKET, "step-by-step", "approved"), ("FEAT-001", "autopilot", "approved")])
 def test_c1_the_split_reads_the_autonomy_of_its_own_tickets_state(shop, ticket, autonomy, said):
     write(shop, {".daw-state.json": json.dumps(
-        {"phase": "DEFINE", "tier": "FEATURE", "ticket": ticket, "autonomy": autonomy,
+        {"phase": "DEFINE", "tier": "FEAT", "ticket": ticket, "autonomy": autonomy,
          "history": []})})
     r = split(shop, plan_of_eleven())
     assert r.returncode == 0, r.stderr
@@ -487,7 +487,7 @@ def test_c1_define_takes_no_criterion_without_its_number(tmp_path, env, scenario
         "AC-01 case 1", scenario)
     write(clone, {"%s/%s" % (CHANGE, path): text for path, text in files.items()})
     r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
-                        os.path.join(str(clone), CHANGE), "--tier", "FEATURE", "--check"],
+                        os.path.join(str(clone), CHANGE), "--tier", "FEAT", "--check"],
                        capture_output=True, text=True, cwd=str(clone))
     row = [ln for ln in r.stdout.splitlines() if "F-PRD-05" in ln]
     assert row and ("no AC-NN id" not in row[0]) == passes, r.stdout
@@ -809,7 +809,7 @@ def test_c2_nothing_writes_a_record_by_part_that_breaks_a_rule(change, said):
                                     {"reasons": [{"about": "a", "reason": "x", "by": "T"}]}])
 def test_c2_a_record_by_repository_takes_nothing_of_one_by_part(change):
     dt = tickets()
-    rec = {"id": TICKET, "title": "t", "tier": "FEATURE", "created-by": "T <t@t>",
+    rec = {"id": TICKET, "title": "t", "tier": "FEAT", "created-by": "T <t@t>",
            "created": "2026-01-01T00:00:00Z",
            "parts": [{"repo": HERE, "depends": [], "status": "active"}]}
     text = dt.render(rec, "r.md")
@@ -847,7 +847,7 @@ def test_c2_daw_part_names_the_letters_when_it_is_given_another_name(shop, name)
 
 BY_REPOSITORY = """# FEAT-009: split across repositories
 
-- Tier: FEATURE
+- Tier: FEAT
 - Created by: t <t@t>
 - Created: 2026-01-01T00:00:00Z
 - Blocked by: FEAT-001
@@ -956,7 +956,7 @@ def test_c7_an_open_index_is_judged_as_before_and_no_split_is_written_over_it(
     prd = "docs/daw/prd/prd-%s.md" % TICKET
     write(clone, {prd: index})
     r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
-                        prd, "--tier", "FEATURE", "--check"],
+                        prd, "--tier", "FEAT", "--check"],
                        capture_output=True, text=True, cwd=str(clone))
     assert r.returncode == 0 and rule in r.stdout, r.stdout + r.stderr
     before = registry_tip(clone)
@@ -1038,10 +1038,10 @@ def test_c7_the_pause_of_a_split_takes_either_record_as_its_proof(shop):
     vt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vt)
     hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
-             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
-    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": hist}
+             "action": "x", "tier": "FEAT", "ticket": TICKET}]
+    old = {"phase": "DEFINE", "tier": "FEAT", "ticket": TICKET, "gates": {}, "history": hist}
     new = dict(old, phase="IDLE", tier=None, ticket=None, history=hist + [
-        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEATURE",
+        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEAT",
          "ticket": TICKET, "action": "pause: multirepo split into acme/api, acme/web"}])
     assert vt.family_split_pause_missing(str(shop), old, new) is not None
     assert split(shop, plan_of_eleven()).returncode == 0

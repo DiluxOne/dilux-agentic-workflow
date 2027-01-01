@@ -65,7 +65,7 @@ def transition(repo, *args):
                           capture_output=True, text=True, cwd=str(repo))
 
 
-def leave_classify(repo, ticket, tier="FEATURE", to="DEFINE"):
+def leave_classify(repo, ticket, tier="FEAT", to="DEFINE"):
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
@@ -95,7 +95,7 @@ def test_c6_a_tracker_id_is_not_a_ticket(tmp_path, env):
 
 def test_c6_a_record_from_daw_new_leaves_classify(tmp_path, env):
     repo = make_repo(tmp_path)
-    r = subprocess.run([sys.executable, DAW, "new", "--tier", "FEATURE", "--title", "x"],
+    r = subprocess.run([sys.executable, DAW, "new", "--type", "FEAT", "--title", "x"],
                        capture_output=True, text=True, cwd=str(repo))
     assert r.returncode == 0, r.stderr
     ticket = r.stdout.splitlines()[0]
@@ -136,7 +136,7 @@ def _vt():
     return mod
 
 
-def _edge(ticket, tier="FEATURE", frm="CLASSIFY", to="DEFINE"):
+def _edge(ticket, tier="FEAT", frm="CLASSIFY", to="DEFINE"):
     old = {"phase": frm, "tier": None, "ticket": None, "history": [{"from": "IDLE", "to": frm}]}
     new = dict(old, phase=to, tier=tier, ticket=ticket,
                history=old["history"] + [{"from": frm, "to": to}])
@@ -184,7 +184,7 @@ def test_c6_the_hook_refuses_a_write_that_leaves_classify_unregistered(tmp_path,
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / "context-check-FEAT-007.md").write_text("Nothing to report.\n")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-007",
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "FEAT-007",
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified: a feature")             # a preview: nothing written
     assert r.returncode == 0, r.stderr

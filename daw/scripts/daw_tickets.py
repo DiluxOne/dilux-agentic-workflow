@@ -72,9 +72,22 @@ PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DIS
           "FEAT": "FEAT", "BUG": "FIX", "DOC": "DOC", "TASK": "TASK"}
 # DISCOVERY keeps its prefix, so its records still read and its IDs are never
 # given out again; no new ticket is born in it (#160).
+# The three tiers of before the types (#261) keep theirs for the same reason: a
+# ticket opened with one goes on, and a new one names the type that replaces it.
 RETIRED = {"DISCOVERY": "DISCOVERY is no longer a tier for a new ticket: to think about "
                         "something rather than change it, run `/daw-explore`; it ends with "
-                        "the tickets the user approves, created as FEATURE, FIX or QUICK-FIX"}
+                        "the tickets the user approves, created as FEAT, BUG, DOC or TASK",
+           "FEATURE": "FEATURE no longer opens a ticket: use `--type FEAT`",
+           "FIX": "FIX no longer opens a ticket: use `--type BUG`, whose ID is still FIX-",
+           "QUICK-FIX": "QUICK-FIX no longer opens a ticket: use `--type BUG`, whose ID is still "
+                        "FIX-, or `--type TASK` or `--type DOC` when nothing is broken. What a "
+                        "small change owes follows from the files it names (`daw steps`)"}
+# The type a ticket takes from its issue's (#261), by the forge's own name for
+# it in lower case. Any other name is one DAW does not know: never a guess.
+FORGE_TYPES = {"bug": "BUG", "feature": "FEAT", "user story": "FEAT",
+               "product backlog item": "FEAT", "requirement": "FEAT",
+               "docs": "DOC", "documentation": "DOC", "task": "TASK"}
+TYPES = "FEAT, BUG, DOC or TASK"
 ID_SOURCES = ("issue", "counter")
 STATUSES = ("pending", "active", "done")
 TABLE_HEAD = "| Repo | Depends on | Status |"
@@ -1076,7 +1089,7 @@ def _opened_but(opened, why, tier, title):
     and carries its number (`.issue`), so a caller that retries passes it as
     `issue` instead of opening another."""
     failed = Failed("the issue #%s (%s) was opened, and its record could not be written to "
-                  "`%s`: %s. Run `daw new --tier %s --title \"%s\" --issue %s` to write its "
+                  "`%s`: %s. Run `daw new --type %s --title \"%s\" --issue %s` to write its "
                   "record without opening another."
                   % (opened["number"], opened["url"], BRANCH, why, tier, title,
                      opened["number"]))
@@ -1084,8 +1097,34 @@ def _opened_but(opened, why, tier, title):
     return failed
 
 
+def type_from_issue(got, tier, err=None):
+    """The type of the ticket of the issue `got` (`forge.issue_view`'s answer),
+    where `tier` is the one the person gave, or None. What the issue says and the
+    person's word never differ in silence: a contradiction is `Failed`, and so is
+    an issue that says nothing when nobody else did."""
+    said = got.get("type")
+    known = None if said == got.get("given") else FORGE_TYPES.get((said or "").lower())
+    name = ascii(said)[1:-1][:60] if said else ""
+    if known and tier and known != tier:
+        raise Failed("issue %s has the type %s on the forge, which is %s, and `--type %s` says otherwise: "
+                     "change the issue's type, or leave `--type` out to take it. No ID was "
+                     "allocated" % (got["number"], name, known, tier))
+    if known or tier:
+        if said and not known and said != got.get("given"):
+            print("daw new: issue %s has the type %s on the forge, which DAW does not know; it is "
+                  "opened as %s, as `--type` says" % (got["number"], name, tier),
+                  file=err or sys.stderr)
+        return known or tier
+    raise Failed("issue %s %s: say it with `--type` (%s). No ID was allocated"
+                 % (got["number"], "has no type on the forge" if not said else
+                    "has the type %s, which DAW opens every item with on this forge" % name
+                    if said == got.get("given") else
+                    "has the type %s on the forge, which DAW does not know" % name, TYPES))
+
+
 def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=None):
-    """Allocate a ticket and push its record; `{"id", "path", "issue"}`.
+    """Allocate a ticket and push its record; `{"id", "path", "issue", "tier"}`.
+    `tier` is the type, and None only with `issue`, whose type it then takes.
     `notes` (text, from `/daw-explore`) are written beside it, in the same
     commit: a ticket never exists without them, nor they without it.
     Raises `Failed` with the reason; nothing is ever allocated locally. A
@@ -1096,9 +1135,11 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
         raise Failed("FREE takes no ticket ID: a FREE request has no record")
     if tier in RETIRED:
         raise Failed(RETIRED[tier])
-    if tier not in PREFIX:
-        raise Failed("%r is not a type a ticket is opened with: FEAT, BUG, DOC or TASK, or one of "
-                     "the tiers FEATURE, FIX and QUICK-FIX" % (tier,))
+    if tier is None and issue is None:
+        raise Failed("`--type` says what the ticket is (%s); only with `--issue` may it be left "
+                     "out, and the issue's own type is taken" % TYPES)
+    if tier is not None and tier not in PREFIX:
+        raise Failed("%r is not a type a ticket is opened with: %s" % (tier, TYPES))
     why = title_problem(title)
     if why:
         raise Failed(why)
@@ -1111,7 +1152,6 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
     if issue is not None and not (str(issue).isascii() and str(issue).isdigit()
                                   and int(issue) > 0):
         raise Failed("--issue takes the issue's number, digits only")
-    prefix = PREFIX[tier]
     source = "issue" if issue is not None else id_source(root)
     remote, ref = registry(root)
     author = _author(root)                   # a missing git identity fails before anything
@@ -1129,9 +1169,10 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
             got, why = forge.issue_view(home, str(issue))
             if why:
                 raise Failed("issue %s could not be read from the forge: %s" % (issue, why))
+            tier = type_from_issue(got, tier, err)
         else:
             body = "Opened by `daw new` for a %s ticket; its record is `daw/tickets/%s-<n>.md` " \
-                   "on the branch `%s`." % (tier, prefix, BRANCH)
+                   "on the branch `%s`." % (tier, PREFIX[tier], BRANCH)
             got, why = forge.create_issue(home, title, body)
             if why:
                 raise Failed("the forge could not open the issue, so no ID was allocated: %s"
@@ -1141,8 +1182,8 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
     else:
         number, url = None, None
     try:
-        return _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url,
-                            author, notes, autonomy)
+        return _push_record(root, remote, ref, tip, source, PREFIX[tier], tier, title, number,
+                            url, author, notes, autonomy)
     except (Failed, Invalid) as why:         # any failure once the issue exists names it
         if opened is not None:
             raise _opened_but(opened, str(why), tier, title) from None
@@ -1154,7 +1195,7 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
 
 def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, url, author,
                  notes=None, autonomy=None):
-    """The retry loop of `new`: the record pushed, `{"id", "path", "issue"}`.
+    """The retry loop of `new`: the record pushed, `{"id", "path", "issue", "tier"}`.
     Raises `Failed` with the bare reason; `new` names the issue it opened."""
     if source == "issue":
         ticket = "%s-%s" % (prefix, number)
@@ -1178,7 +1219,7 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
         last = _push(root, remote, sha)
         if last is None:
             _refresh(root, remote, ref)
-            return {"id": ticket, "path": path, "issue": url}
+            return {"id": ticket, "path": path, "issue": url, "tier": tier}
         if last != "moved":
             break
         tip = fetch(root, remote, ref)
@@ -1290,9 +1331,10 @@ def main_new(root, tier, title, issue=None, out=None, err=None, notes_file=None,
         print("daw new: %s" % why, file=err)
         return 2
     out.write("%s\n" % got["id"])
-    out.write("daw new: %s is recorded at %s on `%s`%s.\n"
+    out.write("daw new: %s is recorded at %s on `%s`%s%s.\n"
               % (got["id"], got["path"], BRANCH,
-                 (", issue %s" % got["issue"]) if got["issue"] else ""))
+                 (", issue %s" % got["issue"]) if got["issue"] else "",
+                 (", type %s from its issue" % got["tier"]) if tier is None else ""))
     return 0
 
 

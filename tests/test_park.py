@@ -93,7 +93,7 @@ def open_ticket(tmp_path, config=None):
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified: a feature", "--write")
     assert r.returncode == 0, r.stderr
@@ -123,7 +123,7 @@ def failing_spec(repo):
 
 
 def validate(script, repo, path, *extra):
-    return subprocess.run([sys.executable, script, str(path), "--tier", "FEATURE", *extra],
+    return subprocess.run([sys.executable, script, str(path), "--tier", "FEAT", *extra],
                           capture_output=True, text=True, cwd=str(repo))
 
 
@@ -327,15 +327,16 @@ def test_c3_the_go_back_gate_takes_the_journaled_approval_of_those_bytes(tmp_pat
         "vt_park", os.path.join(SCRIPTS, "validate-transition.py"))
     vt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vt)
-    graph = json.load(open(GRAPH, encoding="utf-8"))
     origin, repo = open_ticket(tmp_path)
+    graph = vt.graph_for(GRAPH, state(repo))
     (repo / ".daw-sessions" / "turn").write_text("1")
     text = "ask: PLAN -> DEFINE? the spec found a gap in the change: drop AC-03?"
     (repo / ".daw-work" / "goback-proposal.txt").write_text(text + "\n")
     old = dict(state(repo), phase="PLAN")
     new = dict(old, phase="DEFINE", history=old["history"] + [
         {"timestamp": "2099-01-01T00:00:00Z", "from": "PLAN", "to": "DEFINE",
-         "action": "back: AC-03", "ticket": TICKET, "tier": "FEATURE"}])
+         "action": "back: AC-03", "ticket": TICKET, "tier": "FEAT", "graph": old["graph"],
+         "steps": old["steps"]}])
     assert "has not been in front of the user" in vt.goback_gate(str(repo), old, new, graph)
     assert daw(repo, "park", TICKET, "--go-back").returncode == 0
     assert daw(repo, "unpark", TICKET, "--approve").returncode == 0
@@ -564,7 +565,7 @@ def own_record(repo):
     remote, ref = dt.registry(root)
     tip = dt.fetch(root, remote, ref)
     path = "%s/%s.md" % (dt.FOLDER, TICKET)
-    text = dt.render({"id": TICKET, "title": "the ticket", "tier": "FEATURE",
+    text = dt.render({"id": TICKET, "title": "the ticket", "tier": "FEAT",
                       "created-by": "t <t@t>", "created": "2026-01-01T00:00:00Z",
                       "parts": [{"repo": dt.repo_name(root), "depends": [],
                                  "status": "active"}]}, path)
@@ -813,7 +814,7 @@ def test_the_agents_shell_cannot_unpark_and_its_approval_never_passes_the_gate(
     # go-back gate still waits for the user's seal.
     assert not [j for j in journal(repo) if j.get("record") == "answer"]
     vt = _vt()
-    graph = json.load(open(GRAPH, encoding="utf-8"))
+    graph = vt.graph_for(GRAPH, state(repo))
     (repo / ".daw-sessions").mkdir(exist_ok=True)
     (repo / ".daw-sessions" / "turn").write_text("1")
     old = dict(state(repo), phase="PLAN")
@@ -890,7 +891,7 @@ def test_the_replay_lets_the_end_of_a_parked_ticket_clear_it():
     ended = dict(_parked_define(), parked=None, phase="IDLE")
     ended["history"] = ended["history"] + [
         {"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "IDLE",
-         "action": "abandon: wrong idea", "ticket": TICKET, "tier": "FEATURE"}]
+         "action": "abandon: wrong idea", "ticket": TICKET, "tier": "FEAT"}]
     import tempfile
     with tempfile.TemporaryDirectory() as d:
         folder = os.path.join(d, "daw", "tickets", TICKET)

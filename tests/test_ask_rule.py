@@ -103,7 +103,7 @@ ASKS = _kinds(
         "forge.py": "resolve known _target _gh_list _gh_view _gh_mine _az_list _az_view _az_mine "
                     "_gh_head _gh_file _az_file _az_default_branch _az_ref _gh_file_at "
                     "_az_file_at _gh_merged_page _az_merged_for _gh_repos _az_repos _gh_tarball "
-                    "_az_zip create_issue issue_view _gh_blockers _az_related",
+                    "_az_zip create_issue _gh_issue_type issue_view _gh_blockers _az_related",
         "session-boot.py": "awaiting_review",
     },
     # It never blocks: it says so, and goes on.

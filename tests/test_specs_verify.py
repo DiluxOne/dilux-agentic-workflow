@@ -45,7 +45,7 @@ git, ok, transition = P.git, P.ok, P.transition
 
 
 def validator(repo, script, rel):
-    ok(P.run(repo, os.path.join(SCRIPTS, script), rel, "--tier", "FEATURE"))
+    ok(P.run(repo, os.path.join(SCRIPTS, script), rel, "--tier", "FEAT"))
 
 
 def commit_mine(repo, message):
@@ -71,7 +71,7 @@ def to_verify(repo, classified=None):
     fx = P._fixture
     ok(transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog", "--write"))
     P.write(repo, ".daw-work/context-check-%s.md" % TICKET, "Nothing to report.\n")
-    ok(transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    ok(transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                   "--title", "the catalog", "--branch-name", "product-catalog",
                   "--action", "classified: a feature", "--write"))
     if classified:
@@ -437,7 +437,7 @@ def test_closing_the_ticket_does_not_switch_v7_off(closed):
     held = state(closed)
     held.update(phase="IDLE", specs=None, tier=None, history=held["history"] + [
         {"from": "CLOSEOUT", "to": "IDLE", "action": "closed", "ticket": TICKET,
-         "tier": "FEATURE", "specs": "daw"}])
+         "tier": "FEAT", "specs": "daw"}])
     P.write(closed, "daw/tickets/%s/state.json" % TICKET, json.dumps(held))
     reword(closed, DESCRIPTION, "SHALL", "MAY")
     D.commit_all(closed, "chore: closed")

@@ -43,6 +43,13 @@ def _load(name, rel):
 
 vt = _load("vt", "daw/scripts/validate-transition.py")
 GRAPH = json.load(open(os.path.join(ROOT, "daw/rules/transition-graph.json"), encoding="utf-8"))
+# The types walk version 2, and their state and their entries say so (#259).
+GRAPH_2 = json.load(open(os.path.join(ROOT, "daw/rules/transition-graph-2.json"),
+                         encoding="utf-8"))
+
+
+def _version(tier, phase):
+    return {"graph": "2"} if tier in GRAPH_2["tiers"] and phase not in ("IDLE", "CLASSIFY") else {}
 
 
 @pytest.fixture()
@@ -60,17 +67,19 @@ def state(phase="IDLE", tier=None, ticket=None, gates=None, history=None, title=
     # in, unless the test deliberately says otherwise.
     return {"phase": phase, "tier": tier, "ticket": ticket,
             "title": title if title is not None else (f"ticket {ticket}" if ticket else None),
-            "gates": gates or {}, "history": history or []}
+            "gates": gates or {}, "history": history or [], **_version(tier, phase)}
 
 
 def entry(src, dst, action="x", **extra):
-    return {"timestamp": "2026-08-06T10:00:00Z", "from": src, "to": dst, "action": action, **extra}
+    into = src if dst == "IDLE" else dst     # a closing entry keeps the version it was walked by
+    return {"timestamp": "2026-08-06T10:00:00Z", "from": src, "to": dst, "action": action,
+            **_version(extra.get("tier"), into), **extra}
 
 
 def refusal(old, new, **kw):
     """The refusal's text, or None if the write is allowed."""
     try:
-        vt.validate(old, new, GRAPH, **kw)
+        vt.validate(old, new, GRAPH_2 if new.get("graph") or old.get("graph") else GRAPH, **kw)
         return None
     except vt.Block as exc:
         return str(exc)
@@ -185,16 +194,16 @@ def test_el_ticket_sale_de_classify_con_nombre():
     survives the session — named nothing.
     """
     old = state("CLASSIFY", None, None, {}, [entry("IDLE", "CLASSIFY")])
-    sin_nombre = {**state("DEFINE", "FEATURE", "F-1", {},
+    sin_nombre = {**state("DEFINE", "FEAT", "F-1", {},
                           [entry("IDLE", "CLASSIFY"),
-                           entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="F-1")]),
+                           entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="F-1")]),
                   "title": None}
     with pytest.raises(vt.Block) as exc:
-        vt.validate(old, sin_nombre, GRAPH)
+        vt.validate(old, sin_nombre, GRAPH_2)
     assert "title" in str(exc.value)
 
     con_nombre = dict(sin_nombre, title="Tetris LatinoNet")
-    vt.validate(old, con_nombre, GRAPH)
+    vt.validate(old, con_nombre, GRAPH_2)
 
 
 def test_the_tier_cannot_turn_free_in_a_silent_write():
@@ -208,15 +217,49 @@ def test_the_tier_cannot_turn_free_in_a_silent_write():
 # ── The graph is the authority ───────────────────────────────────────────────
 
 def test_every_tier_the_graph_defines_can_be_entered_from_classify():
-    for tier in GRAPH["tiers"]:
-        edges = vt._effective_edges(GRAPH, tier)
+    for graph, tier in [(g, tier) for g in (GRAPH, GRAPH_2) for tier in g["tiers"]]:
+        edges = vt._effective_edges(graph, tier)
+        entered = [e for e in edges if e.startswith("CLASSIFY->")]
         if tier in vt.RETIRED_TIERS:
-            # Retired (#160): no new ticket enters it, and an open one still closes.
-            assert not [e for e in edges if e.startswith("CLASSIFY->")], tier
+            # Retired (#160, #261): no new ticket enters it, and an open one still closes.
             assert [e for e in edges if e.endswith("->IDLE")], tier
+            for edge in entered:
+                new = state(edge.split("->")[1], tier, "T-1", history=[
+                    entry("IDLE", "CLASSIFY"), entry(*edge.split("->"), tier=tier, ticket="T-1")])
+                why = refusal(state("CLASSIFY", history=new["history"][:1]), new)
+                assert f"{tier} is no longer a tier" in why, why
             continue
-        assert [e for e in edges if e.startswith("CLASSIFY->")], \
-            f"tier {tier} cannot be entered"
+        assert entered, f"tier {tier} cannot be entered"
+
+
+@pytest.mark.parametrize("tier, type_", [("FEATURE", "FEAT"), ("FIX", "BUG"),
+                                         ("QUICK-FIX", "BUG")])
+def test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type(tier, type_):
+    """#261: whoever writes the edge, and whether the entry says the tier or only the state does."""
+    first = entry("IDLE", "CLASSIFY")
+    for named in ({"tier": tier}, {}):
+        edge = entry("CLASSIFY", "DEFINE", ticket="T-1", **named)
+        new = state("DEFINE", tier, "T-1", history=[first, edge])
+        why = refusal(state("CLASSIFY", history=[first]), new)
+        assert f"{tier} is no longer a tier" in why and f"`--type {type_}`" in why, why
+        assert ("`--type TASK` or `--type DOC`" in why) is (tier == "QUICK-FIX"), why
+        # What the shell left on the disk is asked the same, until the journal has the edge.
+        landed = refusal(state(), new, max_appended=None, gates_scope="last")
+        assert f"`--type {type_}`" in landed, landed
+        assert refusal(state(), new, max_appended=None, gates_scope="last", skip_edges=2) is None
+
+
+@pytest.mark.parametrize("tier", ["FEATURE", "FIX", "QUICK-FIX"])
+def test_an_old_ticket_already_open_goes_on_and_comes_back(tier):
+    opened = [entry("IDLE", "CLASSIFY"), entry("CLASSIFY", "DEFINE", tier=tier, ticket="T-1")]
+    after = "CODE" if tier == "QUICK-FIX" else "PLAN"
+    new = state(after, tier, "T-1", {"define": True},
+                opened + [entry("DEFINE", after, tier=tier, ticket="T-1")])
+    assert refusal(state("DEFINE", tier, "T-1", {"define": True}, opened), new) is None
+    paused = opened + [entry("DEFINE", "IDLE", "pause: later", tier=tier, ticket="T-1")]
+    back = state("DEFINE", tier, "T-1", history=paused + [
+        entry("IDLE", "DEFINE", "resume: it", tier=tier, ticket="T-1")])
+    assert refusal(state(history=paused), back) is None
 
 
 def test_no_working_phase_leads_into_free():
@@ -231,7 +274,7 @@ def test_free_asks_for_no_gate():
 
 
 def test_a_gate_belongs_to_the_phase_the_graph_says_pays_it():
-    owners = vt._gate_owners(GRAPH, "FEATURE")
+    owners = vt._gate_owners(GRAPH_2, "FEAT")
     assert owners["spec"] == {"PLAN"}
     assert owners["tests"] == {"CODE"}
     assert owners["commit"] == {"CLOSEOUT"}
@@ -240,47 +283,47 @@ def test_a_gate_belongs_to_the_phase_the_graph_says_pays_it():
 # ── The history is append-only, contiguous and moves forward ─────────────────
 
 def test_history_cannot_go_backwards_in_time():
-    first = entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1")
-    late = dict(entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1"),
+    first = entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1")
+    late = dict(entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1"),
                 timestamp="2020-01-01T00:00:00Z")
-    why = refusal(state("CLASSIFY", "FEATURE", "T-1", history=[first]),
-                  state("DEFINE", "FEATURE", "T-1", history=[first, late]))
+    why = refusal(state("CLASSIFY", "FEAT", "T-1", history=[first]),
+                  state("DEFINE", "FEAT", "T-1", history=[first, late]))
     assert why and "backwards" in why
 
 
 def test_two_transitions_in_the_same_second_are_ordinary():
-    first = entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1")
-    same = entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1")
-    assert refusal(state("CLASSIFY", "FEATURE", "T-1", history=[first]),
-                   state("DEFINE", "FEATURE", "T-1", history=[first, same])) is None
+    first = entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1")
+    same = entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1")
+    assert refusal(state("CLASSIFY", "FEAT", "T-1", history=[first]),
+                   state("DEFINE", "FEAT", "T-1", history=[first, same])) is None
 
 
 def test_a_write_may_declare_one_transition():
-    h = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
-         entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1")]
-    why = refusal(state("IDLE", history=[]), state("DEFINE", "FEATURE", "T-1", history=h))
+    h = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
+         entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1")]
+    why = refusal(state("IDLE", history=[]), state("DEFINE", "FEAT", "T-1", history=h))
     assert why and "at most" in why
 
 
 def test_dropping_history_is_refused():
-    h = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1")]
-    why = refusal(state("CLASSIFY", "FEATURE", "T-1", history=h),
-                  state("CLASSIFY", "FEATURE", "T-1", history=[]))
+    h = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1")]
+    why = refusal(state("CLASSIFY", "FEAT", "T-1", history=h),
+                  state("CLASSIFY", "FEAT", "T-1", history=[]))
     assert why
 
 
 # ── The tier is set once, in CLASSIFY ────────────────────────────────────────
 
 def test_the_tier_cannot_change_mid_ticket():
-    h = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1")]
-    why = refusal(state("CODE", "FEATURE", "T-1", history=h),
+    h = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1")]
+    why = refusal(state("CODE", "FEAT", "T-1", history=h),
                   state("CODE", "FREE", "T-1", history=h))
     assert why and "CLASSIFY" in why
 
 
 def test_a_write_cannot_drop_the_tier():
-    h = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1")]
-    why = refusal(state("CODE", "FEATURE", "T-1", history=h),
+    h = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1")]
+    why = refusal(state("CODE", "FEAT", "T-1", history=h),
                   state("CODE", None, "T-1", history=h))
     assert why
 
@@ -291,7 +334,7 @@ def test_a_write_cannot_drop_the_tier():
 # they take a repository rather than a state. A repository is a temporary
 # directory and a JSON file — still milliseconds, still no hook and no install.
 
-def _repo_at(tmp_path, phase="CODE", tier="FEATURE", ticket="T-1", gates=None, history=None):
+def _repo_at(tmp_path, phase="CODE", tier="FEAT", ticket="T-1", gates=None, history=None):
     repo = tmp_path / "r"
     repo.mkdir(exist_ok=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
@@ -320,7 +363,7 @@ def _pre(repo, path, content="x", tool="Write"):
 
 def test_a_write_to_the_state_is_judged_not_waved_through(tmp_path):
     repo = _repo_at(tmp_path)
-    forged = json.dumps(state("CLOSEOUT", "FEATURE", "T-1", {"tests": True, "sast": True}))
+    forged = json.dumps(state("CLOSEOUT", "FEAT", "T-1", {"tests": True, "sast": True}))
     why = _pre(repo, os.path.join(repo, ".daw-state.json"), forged)
     assert why, "a state rewritten to a later phase was allowed"
 
@@ -625,10 +668,10 @@ def test_the_refusal_for_a_phase_without_its_entry_names_the_tool_that_can_fix_i
                    "new_string": '"phase": "CODE"'}
     else:
         payload = {"file_path": target, "content": json.dumps(
-            state("CODE", "FEATURE", "T-1",
+            state("CODE", "FEAT", "T-1",
                   {"define": True, "spec": True, "threat": True},
-                  [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
-                   entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1")]))}
+                  [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
+                   entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1")]))}
     try:
         why = vt.decide_pre(target, graph, tool, payload, [target], repo=repo)
     except vt.Block as exc:
@@ -692,10 +735,10 @@ def test_a_forged_history_cannot_skip_whole_phases(tmp_path):
     `to` against the next one's `from`, IDLE→CLASSIFY followed by PLAN→CODE
     passes."""
     repo = _repo_at(tmp_path)
-    h = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
-         entry("PLAN", "CODE", tier="FEATURE", ticket="T-1")]
+    h = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
+         entry("PLAN", "CODE", tier="FEAT", ticket="T-1")]
     with open(os.path.join(repo, ".daw-state.json"), "w", encoding="utf-8") as fh:
-        json.dump(state("CODE", "FEATURE", "T-1",
+        json.dump(state("CODE", "FEAT", "T-1",
                         {"define": True, "spec": True, "threat": True}, h), fh)
     why = None
     try:
@@ -734,7 +777,7 @@ def test_a_receipt_earned_for_another_document_does_not_open_this_gate(tmp_path)
     with open(os.path.join(repo, ".daw-journal.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"record": "receipt", "name": name, "file": "prd-T-1.md"}) + "\n")
 
-    st = state("DEFINE", "FEATURE", "T-1", {}, [entry("IDLE", "CLASSIFY", tier="FEATURE",
+    st = state("DEFINE", "FEAT", "T-1", {}, [entry("IDLE", "CLASSIFY", tier="FEAT",
                                                       ticket="T-1")])
     assert vt._prd_receipt_missing(repo, st) is None, \
         "the ticket that DID earn the receipt was shut out, so the check below proves nothing"
@@ -768,8 +811,8 @@ def test_the_helper_never_stamps_an_entry_before_the_one_it_follows(tmp_path):
     repo = _repo_at(tmp_path, phase="CLASSIFY")
     ahead = "2099-01-01T00:00:00Z"          # the last stamp, in the future
     with open(os.path.join(repo, ".daw-state.json"), "w", encoding="utf-8") as fh:
-        json.dump(state("CLASSIFY", "FEATURE", "T-1", {},
-                        [dict(entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
+        json.dump(state("CLASSIFY", "FEAT", "T-1", {},
+                        [dict(entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
                               timestamp=ahead)]), fh)
     # This test measures the clock, not the classify edge's context-check gate.
     os.makedirs(os.path.join(repo, ".daw-work"), exist_ok=True)
@@ -861,14 +904,14 @@ def _split_upto_pause(tmp_path):
     """CLASSIFY → DEFINE → IDLE(pause), which is how every split ends."""
     p = str(tmp_path / ".daw-state.json")
     open(p, "w", encoding="utf-8").write(json.dumps(state()))
-    assert _step(p, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _step(p, "--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
                  "--action", "clasificar").returncode == 0
     # The context check the classify edge now demands — these steps measure
     # the pause/resume arc, not that gate, which has its own tests below.
     (tmp_path / ".daw-work").mkdir(exist_ok=True)
     (tmp_path / ".daw-work" / "context-check-F-1.md").write_text(
         "Nothing to report: the context file matches the repo.\n", encoding="utf-8")
-    assert _step(p, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _step(p, "--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1",
                  "--action", "definir").returncode == 0
     assert _step(p, "--to", "IDLE", "--action", "pause: split into F-1a/F-1b").returncode == 0
     return p
@@ -882,10 +925,10 @@ def test_el_header_lleva_el_tier_que_lleva_la_entrada(tmp_path):
     r = _step(p, "--to", "CLASSIFY", "--ticket", "F-1a", "--action", "abrir sub-ticket")
     assert r.returncode == 0, r.stderr[-300:]
     d = json.load(open(p, encoding="utf-8"))
-    assert d["tier"] == "FEATURE", (
+    assert d["tier"] == "FEAT", (
         "the header was left without a tier while its last entry says %r — the state the "
         "post-write calls corrupt" % d["history"][-1].get("tier"))
-    assert d["history"][-1].get("tier") == "FEATURE"
+    assert d["history"][-1].get("tier") == "FEAT"
 
 
 def test_el_header_lleva_el_ticket_que_lleva_la_entrada_al_retomar(tmp_path):
@@ -957,9 +1000,9 @@ def _repo_con_estado(tmp_path, autonomy="assisted"):
 def test_dos_flechas_en_un_turno_son_rechazadas(tmp_path):
     d = _repo_con_estado(tmp_path)
     _turn_passes(d)
-    assert _arrow(d, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(d, "--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
                   "--autonomy", "assisted", "--action", "clasificar") is None
-    reason = _arrow(d, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    reason = _arrow(d, "--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1",
                     "--action", "definir")
     assert reason and "already landed in this turn" in reason, \
         "the second transition of the same turn passed: %r" % reason
@@ -968,10 +1011,10 @@ def test_dos_flechas_en_un_turno_son_rechazadas(tmp_path):
 def test_despues_de_que_hable_el_usuario_la_siguiente_flecha_pasa(tmp_path):
     d = _repo_con_estado(tmp_path)
     _turn_passes(d)
-    _arrow(d, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    _arrow(d, "--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
            "--autonomy", "assisted", "--action", "clasificar")
     _turn_passes(d)
-    assert _arrow(d, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(d, "--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1",
                   "--action", "definir") is None, "the approved arrow was refused anyway"
 
 
@@ -980,9 +1023,9 @@ def test_en_minimal_las_flechas_no_esperan(tmp_path):
     the cost said out loud."""
     d = _repo_con_estado(tmp_path, autonomy="minimal")
     _turn_passes(d)
-    _arrow(d, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    _arrow(d, "--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
            "--autonomy", "minimal", "--action", "clasificar")
-    assert _arrow(d, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(d, "--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1",
                   "--action", "definir") is None, "minimal got caught by the rule"
 
 
@@ -990,9 +1033,9 @@ def test_sin_señal_de_turno_no_se_refusa_nada(tmp_path):
     """A guard that fires because a counter is missing refuses every write in
     every tool that does not write one."""
     d = _repo_con_estado(tmp_path)
-    assert _arrow(d, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(d, "--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
                   "--autonomy", "assisted", "--action", "c") is None
-    assert _arrow(d, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(d, "--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1",
                   "--action", "d") is None
 
 
@@ -1017,9 +1060,9 @@ def test_el_guard_de_pre_write_es_el_que_refusa_la_segunda_flecha(tmp_path):
             open(p, "w", encoding="utf-8").write(emitted.stdout)
         return reason
 
-    assert write("--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    assert write("--to", "CLASSIFY", "--tier", "FEAT", "--ticket", "F-1",
                  "--autonomy", "assisted", "--action", "c") is None
-    reason = write("--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1", "--action", "d")
+    reason = write("--to", "DEFINE", "--tier", "FEAT", "--ticket", "F-1", "--action", "d")
     assert reason and "already landed in this turn" in reason, \
         "the guard let the turn's second arrow through: %r" % reason
 
@@ -1036,12 +1079,12 @@ def test_el_guard_de_pre_write_es_el_que_refusa_la_segunda_flecha(tmp_path):
 def _split_history():
     return [
         entry("IDLE", "CLASSIFY", "clasificar"),
-        entry("CLASSIFY", "DEFINE", "clasificado FEATURE", tier="FEATURE", ticket="F-1"),
-        entry("DEFINE", "IDLE", "pause: split into F-1a/b", tier="FEATURE", ticket="F-1"),
+        entry("CLASSIFY", "DEFINE", "clasificado FEAT", tier="FEAT", ticket="F-1"),
+        entry("DEFINE", "IDLE", "pause: split into F-1a/b", tier="FEAT", ticket="F-1"),
     ]
 
 
-def _open_child(dst="DEFINE", ticket="F-1a", tier="FEATURE", gates=None):
+def _open_child(dst="DEFINE", ticket="F-1a", tier="FEAT", gates=None):
     hist = _split_history()
     old = state(history=list(hist))
     new = state(phase=dst, tier=tier, ticket=ticket, gates=gates,
@@ -1057,9 +1100,9 @@ def test_el_hijo_de_un_split_abre_directo_donde_el_split_pauso():
 
 def test_split_sin_pause_de_split_es_una_llave_maestra_refusada():
     old = state()
-    new = state(phase="DEFINE", tier="FEATURE", ticket="F-1a",
+    new = state(phase="DEFINE", tier="FEAT", ticket="F-1a",
                 history=[entry("IDLE", "DEFINE", "split: abrir F-1a",
-                               tier="FEATURE", ticket="F-1a")])
+                               tier="FEAT", ticket="F-1a")])
     assert refusal(old, new), "split: with no parent pause opened DEFINE out of nowhere"
 
 
@@ -1112,13 +1155,13 @@ def test_un_pause_comun_del_padre_no_autoriza_un_split():
     another reason has no children to open."""
     hist = [
         entry("IDLE", "CLASSIFY", "clasificar"),
-        entry("CLASSIFY", "DEFINE", "clasificado FEATURE", tier="FEATURE", ticket="F-1"),
-        entry("DEFINE", "IDLE", "pause: lo retomo mañana", tier="FEATURE", ticket="F-1"),
+        entry("CLASSIFY", "DEFINE", "clasificado FEAT", tier="FEAT", ticket="F-1"),
+        entry("DEFINE", "IDLE", "pause: lo retomo mañana", tier="FEAT", ticket="F-1"),
     ]
     old = state(history=list(hist))
-    new = state(phase="DEFINE", tier="FEATURE", ticket="F-1a",
+    new = state(phase="DEFINE", tier="FEAT", ticket="F-1a",
                 history=hist + [entry("IDLE", "DEFINE", "split: abrir F-1a",
-                                      tier="FEATURE", ticket="F-1a")])
+                                      tier="FEAT", ticket="F-1a")])
     assert refusal(old, new), "an ordinary pause of the parent vouched for opening a split child"
 
 
@@ -1227,7 +1270,7 @@ def test_un_gh_roto_con_receipt_no_es_un_veredicto_y_el_gate_no_pasa(tmp_path):
 # model-written — the receipt's honest bargain — so what these tests prove is
 # that skipping the step is no longer silent, never that it was done well.
 
-def _fresh_edge(frm, to, tier="FEATURE", ticket="T-9"):
+def _fresh_edge(frm, to, tier="FEAT", ticket="T-9"):
     """(old_state, new_state) one legal-looking entry apart."""
     old = state(frm, tier, ticket, {}, [entry("IDLE", frm, tier=tier, ticket=ticket)])
     new = json.loads(json.dumps(old))
@@ -1538,14 +1581,14 @@ def _fam_pause(tmp_path, with_receipt):
     subprocess.run(["git", "-C", d, "init", "-q"], check=True)
     idx = os.path.join(d, "docs", "daw", "prd", "prd-CHK-1.md")
     open(idx, "w", encoding="utf-8").write(FAM_INDEX)
-    hist = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="CHK-1"),
-            entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="CHK-1")]
+    hist = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="CHK-1"),
+            entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="CHK-1")]
     open(os.path.join(d, ".daw-state.json"), "w", encoding="utf-8").write(json.dumps(
-        state("DEFINE", "FEATURE", "CHK-1", {}, hist)))
+        state("DEFINE", "FEAT", "CHK-1", {}, hist)))
     if with_receipt:
         r = subprocess.run([sys.executable,
                             os.path.join(ROOT, "daw/scripts/validate_prd.py"),
-                            idx, "--tier", "FEATURE"], capture_output=True, text=True, cwd=d)
+                            idx, "--tier", "FEAT"], capture_output=True, text=True, cwd=d)
         assert r.returncode == 0, "fixture: the healthy index failed validation: " + r.stdout
     return subprocess.run([sys.executable, _TRANSITION_PY, "--state",
                            os.path.join(d, ".daw-state.json"), "--graph", _GRAPH_PATH,
@@ -1571,10 +1614,10 @@ def test_una_pausa_comun_sigue_sin_gates(tmp_path):
     d = str(tmp_path / "plainrepo")
     os.makedirs(d)
     subprocess.run(["git", "-C", d, "init", "-q"], check=True)
-    hist = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-2"),
-            entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-2")]
+    hist = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-2"),
+            entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-2")]
     open(os.path.join(d, ".daw-state.json"), "w", encoding="utf-8").write(json.dumps(
-        state("DEFINE", "FEATURE", "T-2", {}, hist)))
+        state("DEFINE", "FEAT", "T-2", {}, hist)))
     r = subprocess.run([sys.executable, _TRANSITION_PY, "--state",
                         os.path.join(d, ".daw-state.json"), "--graph", _GRAPH_PATH,
                         "--to", "IDLE", "--action", "pause: lo retomo mañana", "--write"],
@@ -1590,17 +1633,17 @@ def test_la_pausa_multirepo_por_el_hook_tambien_debe_el_recibo(tmp_path):
     subprocess.run(["git", "-C", d, "init", "-q"], check=True)
     open(os.path.join(d, "docs", "daw", "prd", "prd-CHK-1.md"), "w",
          encoding="utf-8").write(FAM_INDEX)
-    hist = [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="CHK-1"),
-            entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="CHK-1")]
-    old = state("DEFINE", "FEATURE", "CHK-1", {}, hist)
+    hist = [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="CHK-1"),
+            entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="CHK-1")]
+    old = state("DEFINE", "FEAT", "CHK-1", {}, hist)
     p = os.path.join(d, ".daw-state.json")
     open(p, "w", encoding="utf-8").write(json.dumps(old))
     new = json.loads(json.dumps(old))
     new.update({"tier": None, "phase": "IDLE", "ticket": None, "title": None,
-                "autonomy": None, "gates": {}})
+                "autonomy": None, "gates": {}, "graph": None})
     new["history"] = hist + [entry("DEFINE", "IDLE",
                                    "pause: multirepo split into back/bff",
-                                   tier="FEATURE", ticket="CHK-1")]
+                                   tier="FEAT", ticket="CHK-1")]
     reason = vt.decide_pre(p, _GRAPH_PATH, "Write",
                            {"file_path": p, "content": json.dumps(new)}, [p], repo=d)
     assert reason and "vouched" in reason, \
@@ -1629,12 +1672,12 @@ def _define_receipt(repo, body):
 
 
 def _corrective_history():
-    return [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
-            entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1"),
-            entry("DEFINE", "PLAN", tier="FEATURE", ticket="T-1"),
+    return [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
+            entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1"),
+            entry("DEFINE", "PLAN", tier="FEAT", ticket="T-1"),
             entry("PLAN", "DEFINE",
                   action="correction: la spec no introduce requerimientos",
-                  tier="FEATURE", ticket="T-1")]
+                  tier="FEAT", ticket="T-1")]
 
 
 def test_el_claim_tras_el_ciclo_correctivo_emite_su_evento_y_el_post_lo_bendice(tmp_path):
@@ -1650,7 +1693,7 @@ def test_el_claim_tras_el_ciclo_correctivo_emite_su_evento_y_el_post_lo_bendice(
         fh.write(body)
     _define_receipt(repo, body)
     with open(sp, "w", encoding="utf-8") as fh:
-        json.dump(state("DEFINE", "FEATURE", "T-1", {}, _corrective_history()), fh)
+        json.dump(state("DEFINE", "FEAT", "T-1", {}, _corrective_history()), fh)
 
     r = subprocess.run([sys.executable, _TRANSITION_PY, "--state", sp, "--graph", _GRAPH_PATH,
                         "--claim", "define", "--write"],
@@ -1662,7 +1705,7 @@ def test_el_claim_tras_el_ciclo_correctivo_emite_su_evento_y_el_post_lo_bendice(
     last = on_disk["history"][-1]
     assert last["from"] == last["to"] == "DEFINE" and last["action"].startswith("claim:"), \
         f"the claim left no event in the history: {last}"
-    assert last.get("ticket") == "T-1" and last.get("tier") == "FEATURE", \
+    assert last.get("ticket") == "T-1" and last.get("tier") == "FEAT", \
         "the claim event is missing the stamps every entry carries"
     assert on_disk["gates"] == {"define": True}
 
@@ -1681,9 +1724,9 @@ def test_un_evento_de_claim_inventado_sin_recibo_es_refusado(tmp_path):
     repo = _repo_at(tmp_path, phase="DEFINE", gates={})
     sp = os.path.join(repo, ".daw-state.json")
     h = _corrective_history() + [entry("DEFINE", "DEFINE", action="claim: define",
-                                       tier="FEATURE", ticket="T-1")]
+                                       tier="FEAT", ticket="T-1")]
     with open(sp, "w", encoding="utf-8") as fh:
-        json.dump(state("DEFINE", "FEATURE", "T-1", {"define": True}, h), fh)
+        json.dump(state("DEFINE", "FEAT", "T-1", {"define": True}, h), fh)
     why = None
     try:
         why = vt.decide_post(sp, _GRAPH_PATH)
@@ -1697,18 +1740,18 @@ def test_un_evento_de_claim_inventado_sin_recibo_es_refusado(tmp_path):
 def test_un_evento_en_fase_que_no_es_claim_sigue_refusado(tmp_path):
     """`from == to` opens exactly one door — a well-formed claim. Anything
     else in-phase is still the malformed history it always was."""
-    old = state("DEFINE", "FEATURE", "T-1", {},
-                [entry("IDLE", "CLASSIFY", tier="FEATURE", ticket="T-1"),
-                 entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket="T-1")])
+    old = state("DEFINE", "FEAT", "T-1", {},
+                [entry("IDLE", "CLASSIFY", tier="FEAT", ticket="T-1"),
+                 entry("CLASSIFY", "DEFINE", tier="FEAT", ticket="T-1")])
     bad = json.loads(json.dumps(old))
     bad["history"].append(entry("DEFINE", "DEFINE", action="just visiting",
-                                tier="FEATURE", ticket="T-1"))
+                                tier="FEAT", ticket="T-1"))
     why = refusal(old, bad)
     assert why and "claim" in why, f"an in-phase non-claim entry passed: {why}"
 
     worse = json.loads(json.dumps(old))
     worse["history"].append(entry("DEFINE", "DEFINE", action="claim: nonsense",
-                                  tier="FEATURE", ticket="T-1"))
+                                  tier="FEAT", ticket="T-1"))
     why2 = refusal(old, worse)
     assert why2 and "unknown" in why2, f"a claim naming a gate that does not exist passed: {why2}"
 
@@ -1734,11 +1777,11 @@ def _familia_repo(tmp_path, with_family=True):
 
 
 def _classify_to_define(ticket="T-1"):
-    old = state("CLASSIFY", "FEATURE", ticket,
-                history=[entry("IDLE", "CLASSIFY", tier="FEATURE", ticket=ticket)])
+    old = state("CLASSIFY", "FEAT", ticket,
+                history=[entry("IDLE", "CLASSIFY", tier="FEAT", ticket=ticket)])
     new = json.loads(json.dumps(old))
     new["phase"] = "DEFINE"
-    new["history"].append(entry("CLASSIFY", "DEFINE", tier="FEATURE", ticket=ticket))
+    new["history"].append(entry("CLASSIFY", "DEFINE", tier="FEAT", ticket=ticket))
     return old, new
 
 
@@ -1799,7 +1842,7 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
     spec.write_text(_suite_fixture('cat > "$VS/spec-FEAT-001.md" <<\'SPECEOF\'', "SPECEOF"),
                     encoding="utf-8")
     out = subprocess.run([sys.executable, os.path.join(ROOT, "daw/scripts/validate_spec.py"),
-                          str(spec), "--tier", "FEATURE"],
+                          str(spec), "--tier", "FEAT"],
                          capture_output=True, text=True, cwd=str(root))
     assert out.returncode == 0, out.stdout[-1200:] + out.stderr
     assert "F-SPEC-OS" not in out.stdout and "Seals:" not in out.stdout, out.stdout[-800:]
@@ -1814,18 +1857,18 @@ def test_with_no_config_a_features_spec_receipt_is_todays(tmp_path):
     # one, and says in one line that it rests on no fact about the code. `depends:`
     # (#118) is the other: its one block declares what it depends on.
     assert (root / ".daw-sessions" / receipts[0]).read_text(encoding="utf-8") == \
-        "spec-FEAT-001.md\ntier: FEATURE\nfacts: none\ndepends: 1\n"
+        "spec-FEAT-001.md\ntier: FEAT\nfacts: none\ndepends: 1\n"
     journal = [json.loads(ln) for ln in open(root / ".daw-journal.jsonl", encoding="utf-8")]
     # Its moment (#97) is the one key added since; the record is otherwise today's.
     assert all(__import__("re").match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", r.pop("at", "")) for r in journal)
     assert journal == [{"record": "receipt", "name": "spec-validated-" + today,
-                        "file": "spec-FEAT-001.md", "tier": "FEATURE",
+                        "file": "spec-FEAT-001.md", "tier": "FEAT",
                         "facts": "none", "depends": "1"}], journal
 
     # The gate hashes the same bytes, so it opens on that receipt — and one
     # byte later it refuses exactly as it always did.
     real = os.path.realpath(str(root))
-    st = state(phase="PLAN", tier="FEATURE", ticket="FEAT-001")
+    st = state(phase="PLAN", tier="FEAT", ticket="FEAT-001")
     assert vt._spec_receipt_missing(real, st) is None
     with open(spec, "a", encoding="utf-8") as fh:
         fh.write("\n")
@@ -2072,7 +2115,7 @@ def _recorded_repo(tmp_path, monkeypatch):
     sp = str(repo / ".daw-state.json")
     for args in (["--to", "CLASSIFY", "--action", "classify: it", "--ticket", "T-1",
                   "--title", "the ticket"],
-                 ["--to", "DEFINE", "--tier", "FEATURE", "--action", "a feature"]):
+                 ["--to", "DEFINE", "--tier", "FEAT", "--action", "a feature"]):
         r = subprocess.run([sys.executable, helper, *args, "--state", sp, "--graph",
                             os.path.join(ROOT, "daw/rules/transition-graph.json"), "--write"],
                            capture_output=True, text=True)
@@ -2086,8 +2129,8 @@ def _next_edge(st, dst="PLAN", **changes):
     new["phase"] = dst
     new["gates"] = {"define": True}
     new["history"] = st["history"] + [
-        entry(st["phase"], dst, tier="FEATURE", ticket="T-1",
-              timestamp="2099-01-01T00:00:00Z")]
+        entry(st["phase"], dst, tier="FEAT", ticket="T-1",
+              timestamp="2099-01-01T00:00:00Z", steps=st["steps"])]
     new.update(changes)
     return new
 
@@ -2216,6 +2259,6 @@ def test_at_idle_the_config_is_null():
 
 @pytest.mark.parametrize("bad", ["x", {"digest": 5}, {"digest": "d", "extra": 1}, []])
 def test_config_has_one_shape(bad):
-    old = state("DEFINE", "FEATURE", "T-1", history=[entry("IDLE", "CLASSIFY")])
+    old = state("DEFINE", "FEAT", "T-1", history=[entry("IDLE", "CLASSIFY")])
     why = refusal(old, dict(old, config=bad))
     assert why and "`config` must be `{workspace_sha, digest}` or null" in why
