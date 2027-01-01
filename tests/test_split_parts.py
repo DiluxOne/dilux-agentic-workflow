@@ -75,13 +75,13 @@ def write_plan(root, plan):
     return ".daw-work/plan.json"
 
 
-def daw(root, *args, env=None):
+def daw(root, *args):
     return subprocess.run([sys.executable, DAW, *args], capture_output=True, text=True,
-                          cwd=str(root), env=dict(os.environ, **(env or {})))
+                          cwd=str(root))
 
 
-def split(root, plan, *more, **kw):
-    return daw(root, "split", TICKET, "--from", write_plan(root, plan), *more, **kw)
+def split(root, plan, *more):
+    return daw(root, "split", TICKET, "--from", write_plan(root, plan), *more)
 
 
 def tickets():
@@ -411,14 +411,18 @@ def test_c1_a_state_that_cannot_be_read_stops_the_split(shop, path, text):
     assert registry_tip(shop) == before
 
 
-def test_c1_a_run_says_headless_and_splits_only_its_own_ticket(shop):
+def test_c1_a_run_says_headless_and_splits_only_its_own_ticket(shop, monkeypatch):
     before = registry_tip(shop)
-    r = split(shop, plan_of_eleven(), env={"DAW_RUN_TICKET": "FEAT-001"})
+    monkeypatch.setenv("DAW_RUN_TICKET", "FEAT-001")
+    r = split(shop, plan_of_eleven())
     assert r.returncode == 2 and "FEAT-001" in r.stderr and "its own ticket" in r.stderr
-    r = split(shop, plan_of_eleven(), env={"DAW_RUN_TICKET": TICKET, "DAW_RUN_BLOCK": "1"})
+    monkeypatch.setenv("DAW_RUN_TICKET", TICKET)
+    monkeypatch.setenv("DAW_RUN_BLOCK", "1")
+    r = split(shop, plan_of_eleven())
     assert r.returncode == 2 and "block" in r.stderr
     assert registry_tip(shop) == before
-    r = split(shop, plan_of_eleven(), env={"DAW_RUN_TICKET": TICKET})
+    monkeypatch.delenv("DAW_RUN_BLOCK")
+    r = split(shop, plan_of_eleven())
     assert r.returncode == 0, r.stderr
     assert how(shop).startswith("headless: ")
 
