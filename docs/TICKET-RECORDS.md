@@ -205,15 +205,63 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
   visible as the records. `daw notes FEAT-009a` reads it in any clone and prints the part's row, the
   contracts it owns or uses and the text of its criteria.
 - **`daw part <ID> <letter> --status <s>`** changes that one row: `pending`, `active`, or `done`, which
-  needs a merged pull request of its repository whose branch names `FEAT-009a`. A part is not dropped
-  by its letter yet: its criteria would be left with nobody.
+  needs a merged pull request of its repository whose branch names `FEAT-009a`. `dropped: <why>` needs
+  more, [below](#to-drop-a-part).
 - **In a run** (`daw run`) a split is taken of the run's own ticket only, and never in a block's run.
 
-**What does not read it yet.** `/daw-family-status`, `daw list` (its rows are `unknown`, with the
-reason), the Parked column, `V6-family` and a ticket that waits on it (which keeps waiting) read a
-split by repository, and refuse one by part with the same sentence. Its letters do not leave CLASSIFY
-either: a letter has no record of its own. A later version reads it. A DAW from before this version
-refuses the record itself, naming its table, so a team updates before it splits.
+A DAW from before a split by part refuses the record itself, naming its table, so a team updates
+before it splits.
+
+### A part is worked as a ticket
+
+`FEAT-009a` has no record of its own: its row of the parent's record is what every reader asks.
+
+- **It leaves CLASSIFY** while it is `pending` or `active`, with the tier, the title and the autonomy
+  of the parent's record. `transition.py` takes them from there, and another tier or autonomy is
+  refused.
+- **It waits** on what its parent waits on, and on each part of its `Depends on` until the forge names
+  that part's own merge, whatever its row says. The merge of `a` never counts as `b`'s, also in one
+  repository. A person is told and decides; a run stops ([below](#a-ticket-that-waits-on-another-154)).
+- **`family_next.py FEAT-009`** (`/daw-family-status`) says which part is next. Two parts ready in one
+  repository get a `ticket_worktree.py open` line each; in two, the clone of each.
+- **`daw list`** has a row for each part, with its own ID, phase and owner, and none for the parent.
+  **The Parked column** marks the part's row; the parent's own park works, and says that no row
+  shows it.
+- **Its PRD has exactly the criteria of its row** (F-PRD-05), and `daw verify` asks the merge of each
+  part it depends on and the tests of its contracts ([CI.md](CI.md#what-it-checks), `V6-family` and
+  `V8-contracts`).
+- **A ticket that waits on `FEAT-009`** waits until every part that was not dropped has merged and is
+  closed. The parent's branch, paused for good, is not asked; its issue is, under `issue`.
+
+**The parent has no code and stays open.** While a part is open, every move of its state but a pause is
+refused, by the helper and by the hook, and `daw run` does not start on it. Once none is, it may be
+resumed and abandoned, and never goes to PLAN or CODE.
+
+### To drop a part
+
+```bash
+python3 .daw/scripts/daw.py part FEAT-009 c --status "dropped: no time" \
+    --give AC-09=b --give AC-10=b --drop "AC-11=nobody asked for it"
+```
+
+- **Each criterion of the part needs one destination**, or nothing is written and the ones left are
+  named: `--give`, another open part, whose row takes it under its number, or `--drop`, a person's
+  reason, written in `## Reasons`. A run may give, and may not drop.
+- A part that goes over `split.criteria` with what it takes, and has no reason yet, needs `--reason`.
+- It is refused while the part owns a contract an open part uses. A contract no open part uses leaves
+  the record with its reasons.
+- A part that waited on the dropped one waits now on the parts that took its criteria, or on nobody.
+
+### To correct a contract
+
+```bash
+python3 .daw/scripts/daw.py contract FEAT-009 "catalog api" --shape "GET /catalog -> [{id}]" \
+    --reason "the name is the page's"
+```
+
+`--shape`, `--owner` (an open part) and `--test` say what changes, in the one row every part reads. The
+reason goes in `## Reasons`, and the command prints the parts that own or use it, the ones that are
+done marked. It is a person's: a run says what it found and ends.
 
 ## A split across repositories (#107)
 
@@ -385,7 +433,7 @@ resumed one) keeps its ID. A tracker's own ID (`PROJ-123`) is not a ticket: it g
 
 ## Who writes it
 
-`daw new`, `daw split`, `daw part`, `daw block`, `daw unblock` and the parking commands (the Parked
+`daw new`, `daw split`, `daw part`, `daw contract`, `daw block`, `daw unblock` and the parking commands (the Parked
 column alone), and nothing else. The pre hook refuses a `Write` or `Edit` of `daw/tickets/<ID>.md`, and
 the shell commands that write the branch directly: a push to it, a checkout, switch or worktree of
 it, a forced move or deletion of it, and `git update-ref` or a fetch into it or into its

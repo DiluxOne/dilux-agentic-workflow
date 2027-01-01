@@ -35,10 +35,17 @@ asked when it was written, with the same code:
   from the registry branch after a fetch; a repository with no registry
   remote (no `origin`, or a family member with no clone of its workspace
   beside it) is not applicable, and one that cannot be fetched is no verdict.
+  Of a ticket split by part (#156), each part is asked by its own ticket: on a
+  part's branch, each part it depends on has its own merge; on the parent's, no
+  part is still open.
 - `V7-specs`: for a ticket whose state has `specs: "daw"` (#209, `daw_specs`),
   its receipt recomputes at its own base, the archived change is the one that
   was applied, and `openspec/specs/` holds what the changes make of it at
   today's merge base; and the branch removed no test a description names (#212).
+- `V8-contracts`: on the branch of a part (#156), the test of each contract it
+  owns is in the checkout and not skipped, and so is the test of each one it
+  uses whose owner is in this repository and is merged, or has to be before it.
+  The test is looked up, never run: the repository's own CI runs it.
 
 It only reads the ticket: nothing in the working tree is written, the only
 write is V6's `git fetch` of the registry branch into its tracking ref (refs
@@ -64,6 +71,8 @@ import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_config  # noqa: E402  (the one reader of the settings)
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402  (the one resolver)
+import daw_test_names  # noqa: E402  (which tests a file's text defines)
+import daw_tickets  # noqa: E402  (the one reader of a ticket's record)
 import forge  # noqa: E402
 
 GRAPH = os.path.join(os.path.dirname(_HERE), "rules", "transition-graph.json")
@@ -516,11 +525,11 @@ def _check_config(run, root, ticket, state):
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
-def _check_family(run, root, ticket):
-    """V6-family (#107): each `done` part of a split ticket has its merge at
-    the forge. The record is read from the registry's tracking ref after a
-    fetch; a hand-pushed record that says `done` is asked again here."""
-    import daw_tickets
+def _registry(root):
+    """Fetch the registry: `(its tracking ref, None)`, the ref None when it has no
+    record yet, or `(None, (verdict, why))` when V6-family cannot be asked of it.
+    Once per run and before the receipts are computed again: F-PRD-05 reads a
+    part's row there (#156)."""
     try:
         remote, ref = daw_tickets.registry(root)
     except daw_tickets.NoClone as why:
@@ -528,49 +537,136 @@ def _check_family(run, root, ticket):
         # a rule) has no registry remote to read: as with no remote at all, V6
         # does not apply, rather than failing every ticket of every member.
         # docs/CI.md says how to clone the workspace there to have it checked.
-        run.add("V6-family", PASS, ticket, "no registry remote: not applicable (%s)" % why)
-        return
+        return None, (PASS, "no registry remote: not applicable (%s)" % why)
     except daw_tickets.Failed as why:
-        run.add("V6-family", NO_VERDICT, ticket, "the registry cannot be named: %s" % why)
-        return
+        return None, (NO_VERDICT, "the registry cannot be named: %s" % why)
     try:
         there = remote != "origin" or ask.remote_url(root) is not None
     except ask.CouldNotAsk as why:
-        run.add("V6-family", NO_VERDICT, ticket, "the registry's remote is not known: %s" % why)
-        return
+        return None, (NO_VERDICT, "the registry's remote is not known: %s" % why)
     if not there:
-        run.add("V6-family", PASS, ticket, "no registry remote: not applicable")
+        return None, (PASS, "no registry remote: not applicable")
+    try:
+        return ref if daw_tickets.fetch(root, remote, ref) else None, None
+    except daw_tickets.Failed as why:
+        return None, (NO_VERDICT, str(why))
+
+
+def _check_family(run, root, ticket, registry=None):
+    """V6-family (#107): each `done` part of a split ticket has its merge at
+    the forge. The record is read from the registry's tracking ref after a
+    fetch (`registry`, `_registry`'s answer); a hand-pushed record that says
+    `done` is asked again here."""
+    ref, cannot = registry or _registry(root)
+    if cannot:
+        run.add("V6-family", cannot[0], ticket, cannot[1])
         return
     try:
-        tip = daw_tickets.fetch(root, remote, ref)
-        rec = daw_tickets.load(root, ticket, ref) if tip else None
+        rec = daw_tickets.load(root, ticket, ref) if ref else None
+        part = daw_tickets.part_of(root, ticket, ref) if ref and rec is None else None
     except daw_tickets.Failed as why:
         run.add("V6-family", NO_VERDICT, ticket, str(why))
         return
     except daw_tickets.Invalid as why:
         run.add("V6-family", FAIL, ticket, "its record breaks its schema: %s" % why)
         return
+    if part:
+        _check_before(run, root, ticket, *part)
+        return
     if not daw_tickets.is_split(rec):
         run.add("V6-family", PASS, ticket, "its record has no split: not a family")
         return
-    unread = daw_tickets.not_by_part(rec, "V6-family")
-    if unread:
-        run.add("V6-family", NO_VERDICT, ticket, unread)
-        return
-    done = [p["repo"] for p in rec["parts"] if p["status"] == "done"]
-    for slug in done:
-        why = []
-        pr = forge.merged_pr_for(slug, ticket, cwd=root, why=why)
-        if pr is forge.NO_VERDICT:
-            run.add("V6-family", NO_VERDICT, slug, "the forge could not be asked: %s"
-                    % (why[0] if why else "no reason given"))
-        elif pr is None:
-            run.add("V6-family", FAIL, slug, "`done` with no merge in %s: no merged pull "
-                    "request names %s" % (slug, ticket))
-        else:
-            run.add("V6-family", PASS, slug, "`done`, and the forge names its merge, #%s" % pr)
-    if not done:
+    done = [p for p in rec["parts"] if p["status"] == "done"]
+    for p in done:
+        _check_merge(run, root, p["repo"], p.get("ticket", ticket), p.get("ticket", p["repo"]),
+                     "`done`, and", "`done` with no merge in %s" % p["repo"])
+    still = [p["part"] for p in daw_tickets.open_parts(rec)]
+    if still:
+        run.add("V6-family", FAIL, ticket, "its parts %s are not over, and it stays open, with no "
+                "code of its own, until they are" % ", ".join(still))
+    elif not done:
         run.add("V6-family", PASS, ticket, "%d part(s), none done yet" % len(rec["parts"]))
+
+
+def _check_merge(run, root, slug, ticket, subject, merged, missing):
+    """One line of V6-family: has a pull request naming `ticket` merged in `slug`?"""
+    why = []
+    pr = forge.merged_pr_for(slug, ticket, cwd=root, why=why)
+    if pr is forge.NO_VERDICT:
+        run.add("V6-family", NO_VERDICT, subject, "the forge could not be asked: %s"
+                % (why[0] if why else "no reason given"))
+    elif pr is None:
+        run.add("V6-family", FAIL, subject, "%s: no merged pull request names %s"
+                % (missing, ticket))
+    else:
+        run.add("V6-family", PASS, subject, "%s the forge names its merge, #%s" % (merged, pr))
+
+
+def _check_before(run, root, ticket, rec, row):
+    """V6-family on a part's branch: each part it depends on has its own merge."""
+    before = [p for p in rec["parts"] if p["part"] in row["depends"]]
+    for p in before:
+        _check_merge(run, root, p["repo"], p["ticket"], p["ticket"],
+                     "%s depends on it, and" % ticket,
+                     "%s depends on it, and it has not merged in %s" % (ticket, p["repo"]))
+    if not before:
+        run.add("V6-family", PASS, ticket, "the part `%s` of %s waits on no other part"
+                % (row["part"], rec["id"]))
+
+
+# ── V8: the tests of the contracts a part owns or uses (#156) ───────────────
+
+def _check_contracts(run, root, ticket):
+    """V8-contracts, from the registry as `_check_family` last fetched it. A
+    registry nobody could read has its line there, and no second one here."""
+    try:
+        found = daw_tickets.part_of(root, ticket)
+    except (daw_tickets.Failed, daw_tickets.Invalid):
+        return
+    if found is None:
+        return
+    rec, row = found
+    parts = {p["part"]: p for p in rec["parts"]}
+    mine = [c for c in rec.get("contracts") or [] if row["part"] in [c["owner"]] + c["used"]]
+    for contract in mine:
+        owner = parts[contract["owner"]]
+        subject = "`%s`" % contract["name"]
+        if owner["repo"] != row["repo"]:
+            run.add("V8-contracts", PASS, subject, "its test, %s, is in %s, where %s owns it"
+                    % (contract["test"], owner["repo"], owner["ticket"]))
+        elif not (owner is row or owner["status"] == "done" or owner["part"] in row["depends"]):
+            run.add("V8-contracts", PASS, subject, "its test, %s, is %s's to bring, which has not "
+                    "merged" % (contract["test"], owner["ticket"]))
+        else:
+            verdict, why = _test_there(root, contract["test"])
+            run.add("V8-contracts", verdict, subject, "its test, %s, %s" % (contract["test"], why))
+    if not mine:
+        run.add("V8-contracts", PASS, ticket, "the part `%s` of %s owns no contract and uses none"
+                % (row["part"], rec["id"]))
+
+
+def _test_there(root, test):
+    """(verdict, why): is the test `path::name` in this checkout, and not skipped?"""
+    import daw_tests
+    path, _, _ = test.partition("::")
+    top = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(top, path))
+    if os.path.commonpath([top, full]) != top:
+        return FAIL, "is outside this checkout"
+    if not daw_tests.holds_test(root, path, test):
+        return FAIL, "is not there"
+    name = test.rsplit("::", 1)[-1].split("[", 1)[0]
+    try:
+        with open(full, encoding="utf-8", errors="replace") as fh:
+            tests = daw_test_names.tests_of(path, fh.read())
+    except OSError as why:
+        return NO_VERDICT, "could not be read (%s)" % type(why).__name__
+    except daw_test_names.Unreadable as why:
+        return FAIL, "cannot be parsed: %s" % why
+    runs = [not skipped for found, skipped in tests or [] if found == name]
+    if runs and not any(runs):
+        return FAIL, "is skipped"
+    return PASS, "is there"
 
 
 def verify(root, branch, as_json=False, today=None):
@@ -630,6 +726,7 @@ def verify(root, branch, as_json=False, today=None):
     tier = state.get("tier") or next((e.get("tier") for e in reversed(state.get("history") or [])
                                       if isinstance(e, dict) and e.get("tier")), None)
     folder = daw_state.receipts_dir(root, ticket)
+    registry = _registry(root)
     receipts = []
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if name.startswith(SKIPPED_RECEIPTS):
@@ -656,7 +753,8 @@ def verify(root, branch, as_json=False, today=None):
     _check_specs(run, root, ticket, state)
     _check_journal(run, root, ticket, state, state_path)
     _check_config(run, root, ticket, state)
-    _check_family(run, root, ticket)
+    _check_family(run, root, ticket, registry)
+    _check_contracts(run, root, ticket)
     return run.finish(ticket)
 
 

@@ -177,7 +177,7 @@ detail to discover in integration.
 **The walk continues from the session you are in.** When a child's closeout ends (its PR open or
 merged), offer the initiative's next step instead of parking the user at a table: run
 `python3 .daw/scripts/family_next.py --ticket <TICKET>` and put its one verdict on screen — the
-stale row to correct, the next repo to walk to, the blockers by name, or all-done
+stale row to correct, the next repo or part to walk to, the blockers by name, or all-done
 (`/daw-family-status` is this step as a skill, callable from any member at any time). With the
 user's ok, MOVE to the next child's sibling clone and open its run THERE: each repository's own
 state, hooks and gates rule in its own directory, and the session carries nothing across but the
@@ -370,6 +370,24 @@ DEFINE — the PRD gets re-validated there, always, for the reasons that phase g
 
 If the user is clearly asking for something else, say what is pending in one line and get on with
 what they asked. This is a proposal, not a redirection.
+
+### Or a part of a ticket split by part (`FEAT-009a`)?
+
+A ticket split by part (#156, `define.instructions.md` § Multirepo split) has a row per part in its
+record, and each part is a ticket of its own, already born: never run `daw new` for it, in one
+repository or in several.
+
+1. `python3 .daw/scripts/family_next.py <TICKET>` says which part is next. When it prints a
+   `ticket_worktree.py open` line, two parts are ready in one repository: each takes its own checkout.
+2. `python3 .daw/scripts/daw.py notes <TICKET>a` prints the part: its row, its contracts and the text
+   of its criteria. Show it with the box.
+3. Leave CLASSIFY with `--ticket <TICKET>a` and no `--type`, `--title` or `--autonomy`: they come from
+   the parent's record, and another tier or autonomy is refused. So is a part that is `done` or
+   `dropped`.
+4. Mark it under way: `python3 .daw/scripts/daw.py part <TICKET> a --status active`.
+
+A part waits on what its parent waits on and on **the own merge** of each part it depends on. You are
+told when it still waits, and the person decides whether to go on; a run stops there.
 
 ### Then, for new work
 
