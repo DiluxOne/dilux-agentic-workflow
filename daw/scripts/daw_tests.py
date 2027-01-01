@@ -5,9 +5,13 @@ Until #114 DAW never ran a suite: every receipt about tests attested a REPORT
 the model wrote. `tests.local` in `.daw/config.yml` names the command, and this
 module runs it and records what happened:
 
+- With `tests.levels` set (#253), each test of a block runs with the command of
+  the level the spec marks it with (`groups`), and the receipts record, under
+  `levels`, the command, the tests and the run of each one. F-VER-09 reads them
+  (`daw_levels.verify_findings`). The whole suite is `tests.local.command`'s.
 - `daw test red <block>` (`red`): every test the spec's **Required tests** of
   that block names has to exist (its file matches `tests.local.paths` or the
-  `paths` of a level of `tests.levels`, is on disk, and holds the test's name)
+  `paths` of its level in `tests.levels`, is on disk, and holds the test's name)
   and, run alone, has to FAIL. The receipt
   `test-red-<block>.json` records the command, the selection, the exit code,
   the duration and the failing tests. Until it exists the pre hook refuses a
@@ -177,14 +181,50 @@ def blocks(spec_text):
 
 
 def read_blocks(root, ticket):
-    """The blocks of `ticket`'s spec; raises Refused when it cannot be read."""
+    """The blocks of `ticket`'s spec, each with its `levels` too: the one level
+    each of its `tests` says, None for one with no mark or with two. Raises
+    Refused when the spec cannot be read."""
     path = spec_path(root, ticket)
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
     except (OSError, UnicodeDecodeError):
         raise Refused("the spec %s cannot be read" % os.path.relpath(path, root))
-    return blocks(text)
+    out, marks = blocks(text), iter(daw_levels.tests_of(text))
+    for block in out:             # both read the bullets in the order of the text
+        said = [next(marks)["levels"] for _ in block["tests"]]
+        block["levels"] = [levels[0] if len(levels) == 1 else None for levels in said]
+    return out
+
+
+def groups(block, local, levels):
+    """How the tests of a block run: `[(level, settings, the block with only
+    those tests)]`, in the order of the levels and then the tests that say no
+    single one, whose level is None. `levels` is what `daw_levels.settings`
+    gives. With none declared it is one group, the block under `tests.local`."""
+    if levels is None:
+        return [(None, local, block)]
+    marked = list(zip(block["tests"], block["levels"]))
+    out = []
+    for level in (*daw_levels.LEVELS, None):
+        tests = [test for test, said in marked if said == level]
+        if tests:
+            out.append((level, _settings_at(local, levels.get(level) or {}),
+                        dict(block, tests=tests)))
+    return out
+
+
+def _settings_at(local, given):
+    """`tests.local` with what a level sets of its own. A level with a command
+    and no `select` never takes the other runner's: `{tests}` is the default."""
+    own = {key: given[key] for key in ("command", "select", "paths") if given.get(key)}
+    if "command" in own:
+        own.setdefault("select", "{tests}")
+    return dict(local, **own)
+
+
+def _at(level, why):
+    return why if level is None else "the level `%s`: %s" % (level, why)
 
 
 def production_files(block, paths):
@@ -503,37 +543,51 @@ def _skip(root, ticket, kind, number, local, ids, why, say=print):
 
 def red(root, number):
     root, local, ticket, block = _context(root, number)
-    paths = local.get("paths") or []
+    levels = daw_levels.settings(root)
+    parts = groups(block, local, levels)
     _check_ids(block["tests"])
-    missing = missing_tests(root, block, paths)
+    missing = [t for _, how, part in parts
+               for t in missing_tests(root, part, how.get("paths") or [])]
     if missing:
         raise Refused("Block %s: the test%s %s %s missing. Write %s first (in a test file "
-                      "under `tests.local.paths`, or under the `paths` of a level of "
-                      "`tests.levels`), then run this again; no red receipt is "
+                      "under `tests.local.paths`, or under the `paths` of its level "
+                      "in `tests.levels`), then run this again; no red receipt is "
                       "written." % (number, "s" if len(missing) > 1 else "",
                                     ", ".join(missing), "are" if len(missing) > 1 else "is",
                                     "them" if len(missing) > 1 else "it"))
-    ids = selection(root, block, local)
-    runs, failing, passing, total = [], [], [], 0.0
-    for tid in ids:
-        got = run(root, local, [tid])
+    asked = [(level, how, tid) for level, how, part in parts for tid in selection(root, part, how)]
+    ids = [tid for _, _, tid in asked]
+    runs, failing, passing, total, skipped = [], [], [], 0.0, {}
+    for level, how, tid in asked:
+        if level in skipped:
+            continue
+        got = run(root, how, [tid])
         if "skipped" in got:
-            return _skip(root, ticket, "red", number, local, ids, got["skipped"])
+            # The other levels still answer: one of their tests may pass already.
+            skipped[level] = _at(level, got["skipped"])
+            continue
         if got.get("timeout"):
             raise Refused("Block %s: %s %s; a test that never finished proves no failure, so "
                           "no red receipt is written. Make it finish, or raise "
                           "`tests.local.timeout-minutes`." % (number, tid, got["output"]))
         total += got["duration_s"] or 0
-        runs.append({"test": tid, "exit_code": got["exit_code"],
-                     "duration_s": got["duration_s"]})
+        runs.append(dict({"test": tid, "exit_code": got["exit_code"],
+                          "duration_s": got["duration_s"]},
+                         **({} if levels is None else {"level": level})))
         (passing if got["exit_code"] == 0 else failing).append(tid)
     if passing:
         raise Refused("Block %s: %s already pass%s before the code exists. A red test fails "
                       "first: make it test what the block adds." % (
                           number, ", ".join(passing), "" if len(passing) > 1 else "es"))
+    if skipped:
+        return _skip(root, ticket, "red", number, local, ids, "; ".join(skipped.values()))
     body = {"block": number, "command": local["command"], "selection": ids,
             "exit_code": runs[0]["exit_code"], "duration_s": round(total, 3),
             "failing": failing, "runs": runs, "at": daw_receipt.now_iso(), "result": "red"}
+    if levels is not None:
+        body["levels"] = {level: {"command": how["command"], "tests": part["tests"],
+                                  "failing": [r["test"] for r in runs if r["level"] == level]}
+                          for level, how, part in parts if level}
     where = write_receipt(root, ticket, receipt_name("red", number), body)
     print("daw test red %s: %d test(s) fail as they must. Receipt: %s"
           % (number, len(failing), where))
@@ -565,17 +619,56 @@ def passes(root, local, who, label, ids, should_stop=None):
     return {"argv": got["argv"], "exit_code": got["exit_code"], "duration_s": got["duration_s"]}
 
 
-def _green_receipts(root, ticket, local, ran, full, started, say=print):
-    """The green receipt of each block of `ran`, `[(number, selection, its own
-    run)]`, all from the one run of the whole suite, `full`, begun at `started`."""
+def run_green(root, all_blocks, local, levels, who, should_stop=None):
+    """Each block's own tests, a run for each of its `groups`, and then the
+    whole suite once: `([(number, selection, its own runs)], the suite's run,
+    when that began)`, a block's own runs being `[(level, command, tests, run)]`.
+    Raises Failed, whose `number` is the block whose own tests fail, or Skipped.
+    A level that cannot start says so last, so it hides no failure."""
+    ran, skipped = [], None
+    for block in all_blocks:
+        own, selected = [], []
+        for level, how, part in groups(block, local, levels):
+            ids = selection(root, part, how)
+            selected += ids
+            label = "the block's tests" + (" at the level `%s`" % level if level else "")
+            try:
+                own.append((level, how["command"], part["tests"], passes(
+                    root, how, "Block %d" % block["number"], label, ids, should_stop)))
+            except Failed as why:
+                why.number = block["number"]
+                raise
+            except Skipped as why:
+                if level is None:
+                    raise                 # the whole suite's own command
+                skipped = skipped or _at(level, str(why))
+        ran.append((block["number"], selected, own))
+    started = time.time()
+    full = passes(root, local, who, "the whole suite", None, should_stop)
+    if skipped:
+        raise Skipped(skipped)
+    return ran, full, started
+
+
+def _selected(root, block, local, levels):
+    return [tid for _, how, part in groups(block, local, levels)
+            for tid in selection(root, part, how)]
+
+
+def _green_receipts(root, ticket, local, levels, ran, full, started, say=print):
+    """The green receipt of each block, from what `run_green` gave."""
     paths, digests = local.get("paths") or [], {}
     for b in read_blocks(root, ticket):
         for rel in production_files(b, paths):
             digests[rel] = file_digest(root, rel)
     for number, selected, own in ran:
         body = {"block": number, "command": local["command"], "selection": selected,
-                "block_run": own, "full_run": full, "production": digests,
+                "full_run": full, "production": digests,
                 "at": daw_receipt.now_iso(), "result": "green"}
+        if levels is not None:
+            body["levels"] = {level: dict(got, command=command, tests=tests)
+                              for level, command, tests, got in own if level}
+        body.update({"block_run": got for level, _, _, got in own if level is None})
         where = write_receipt(root, ticket, receipt_name("green", number), body)
         say("daw test green %s: the block's tests and the whole suite pass. Receipt: %s"
             % (number, where))
@@ -595,43 +688,31 @@ def _green_receipts(root, ticket, local, ran, full, started, say=print):
 
 def green(root, number):
     root, local, ticket, block = _context(root, number)
-    selected = selection(root, block, local)
-    stages, started = [], time.time()
+    levels = daw_levels.settings(root)
     try:
-        for label, ids in (("the block's tests", selected), ("the whole suite", None)):
-            started = time.time()
-            stages.append(passes(root, local, "Block %d" % number, label, ids))
+        got = run_green(root, [block], local, levels, "Block %d" % number)
     except Skipped as why:
-        return _skip(root, ticket, "green", number, local, selected, str(why))
-    _green_receipts(root, ticket, local, [(number, selected, stages[0])], stages[1], started)
+        return _skip(root, ticket, "green", number, local, _selected(root, block, local, levels),
+                     str(why))
+    _green_receipts(root, ticket, local, levels, *got)
     return 0
 
 
-def green_all(root, ticket, local, should_stop=None, say=print):
+def green_all(root, ticket, local, levels, should_stop=None, say=print):
     """Every block's own tests, then the whole suite once, and the green
     receipts of them all from it (#118): the final check of the blocks CODE
     ran at once. Raises Failed (its `number` is the first block whose own
     tests fail, None when only the whole suite does) or Skipped, with a
     `skipped` receipt for every block, as `green` leaves its own."""
-    ran, all_blocks = [], read_blocks(root, ticket)
+    all_blocks = read_blocks(root, ticket)
     try:
-        for block in all_blocks:
-            number, selected = block["number"], selection(root, block, local)
-            try:
-                ran.append((number, selected,
-                            passes(root, local, "Block %d" % number, "the block's tests",
-                                   selected, should_stop)))
-            except Failed as why:
-                why.number = number
-                raise
-        started = time.time()
-        full = passes(root, local, "All the blocks", "the whole suite", None, should_stop)
+        got = run_green(root, all_blocks, local, levels, "All the blocks", should_stop)
     except Skipped as why:
         for block in all_blocks:
-            _skip(root, ticket, "green", block["number"], local, selection(root, block, local),
-                  str(why), say)
+            _skip(root, ticket, "green", block["number"], local,
+                  _selected(root, block, local, levels), str(why), say)
         raise
-    _green_receipts(root, ticket, local, ran, full, started, say)
+    _green_receipts(root, ticket, local, levels, *got, say=say)
 
 
 def main_test(kind, number, repo):

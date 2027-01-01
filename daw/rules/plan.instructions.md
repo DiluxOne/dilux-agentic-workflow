@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.24.0
+version: 1.25.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -119,7 +119,9 @@ because:
    other (`parallel.blocks`), so two blocks that list the same file declare an order (F-SPEC-19).
    Each test a block requires says its level right after its name, `` `<file>::<name>` (unit) ``,
    `(integration)` or `(e2e)`: with `tests.levels` set, a file that asks for a level needs a test of it
-   somewhere in the spec (F-SPEC-27).
+   somewhere in the spec (F-SPEC-27). CODE runs each test at its level before the block's code, where it
+   has to fail, and VERIFY refuses one with no such run (F-VER-09): put each test, an e2e one too, in a
+   block that adds code it needs, never in a last block that only lists tests.
    **Then ask what step 3 decided that a reader six months from now could not reconstruct**, and
    write an ADR for each one through the `daw-create-adr` skill (`docs/adr/adr-NNN-title.md`,
    outside `docs/daw/`, because the decision belongs to the project and not to the tool that helped

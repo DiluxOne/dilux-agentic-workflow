@@ -125,13 +125,13 @@
                   "x-daw-merge": "superset"
                 },
                 "command": {
-                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. `daw test red|green` and `daw blocks` run each test a Spec marks with this level with it, and F-VER-09 asks for both runs. Unset: `tests.local.command` runs them. It needs `tests.local.command` set, which runs the whole suite.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"
                 },
                 "select": {
-                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers. Unset beside a `command`: `{tests}`, never `tests.local.select`, which is another runner's.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"
@@ -178,13 +178,13 @@
                   "x-daw-merge": "superset"
                 },
                 "command": {
-                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. `daw test red|green` and `daw blocks` run each test a Spec marks with this level with it, and F-VER-09 asks for both runs. Unset: `tests.local.command` runs them. It needs `tests.local.command` set, which runs the whole suite.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"
                 },
                 "select": {
-                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers. Unset beside a `command`: `{tests}`, never `tests.local.select`, which is another runner's.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"
@@ -231,13 +231,13 @@
                   "x-daw-merge": "superset"
                 },
                 "command": {
-                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. Declared, and run by nothing yet.",
+                  "description": "The command that runs this level's tests, an argument list as `tests.local.command` is. `daw test red|green` and `daw blocks` run each test a Spec marks with this level with it, and F-VER-09 asks for both runs. Unset: `tests.local.command` runs them. It needs `tests.local.command` set, which runs the whole suite.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"
                 },
                 "select": {
-                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers.",
+                  "description": "What is added to `command` to run only some tests, as `tests.local.select` is: `{tests}` is replaced by their identifiers. Unset beside a `command`: `{tests}`, never `tests.local.select`, which is another runner's.",
                   "type": "string",
                   "x-daw-levels": ["organization", "repository"],
                   "x-daw-merge": "own"

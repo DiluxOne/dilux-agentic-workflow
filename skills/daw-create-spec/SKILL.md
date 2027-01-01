@@ -58,7 +58,8 @@ what the implementation is judged against.
    file is not under its level's `paths`, and a listed file that matches a level's `asks` when no test
    of the spec is of that level. A level with `asks` and no `paths` is not set up yet: it warns with
    the ticket that sets it up, and refuses when it has `blocks: true`. Never mark a test with a level it
-   is not of to pass.
+   is not of to pass. CODE runs each test with its level's command before the block's code, and it has to
+   fail there (F-VER-09): put an e2e test in a block that adds code it needs, not in one of tests alone.
 7. **Name each scenario's test in the change** (`F-SPEC-OS-03`), when the state has `specs: "daw"`:
    one line right after the last bullet of every `#### Scenario:` under ADDED or MODIFIED, with a
    Required test of the spec, and no other edit, not even a blank line:

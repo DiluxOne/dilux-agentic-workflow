@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.13.0
+version: 2.14.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -140,6 +140,11 @@ start):
    hook refuses a write to the block's production files (the files it lists that do not match
    `tests.local.paths` or the `paths` of a level of `tests.levels`). A command that cannot start leaves a `skipped` receipt: let through with a
    notice, refused under `tests.local.required: true`.
+
+   **With `tests.levels` set**, `daw test` runs each test with the command of the level the spec marks it
+   with, and VERIFY refuses one with no red run at its level (F-VER-09). An e2e test needs that run
+   too: write it with the block's other tests, before the code. One that passes already is in the
+   wrong block: a corrective loop back to PLAN moves it to the block whose code it needs.
 
    **A Required test keeps the file and the name the change gives it.** With `specs: "daw"` in the
    state, each scenario of the ticket's change names its test (`- **TEST** <file>::<name>`), and the

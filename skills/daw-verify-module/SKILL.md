@@ -67,8 +67,16 @@ spec. A blocking gate.
      approves a criterion that says so; do not write one yourself to pass.
    - Read the passing row too: it names the criterion that excused a test. Check that it asks for
      that, and does not only mention it.
-   - F-VER-09 is a warning: without `tests.levels`, that the levels were not checked; with it, that
-     a run of each level is not proven yet.
+
+7. **Verify that each test was proven at its level** (F-VER-09, with `tests.levels` set):
+   - The script refuses a test whose file is not under its level's `paths`, and one whose red or green
+     run is not recorded at its level in the block's receipts. The row names the block, the test, the
+     level and the command to run.
+   - A missing green: run `daw test green <N>`. A missing red: go back to CODE, set the block's code
+     aside, run `daw test red <N>` and put the code back. Never mark the test with another level, and
+     never write a receipt: the journal witnesses the runs.
+   - A warning says what is not proven: a level whose command could not start, a fix-plan's tests, a
+     test that says no single level. Without `tests.levels`, that the levels were not checked. Tell the user.
 
 ### For FIX
 
@@ -207,8 +215,8 @@ Result: PASSED
 Every AC by its **identifier** (`AC-01`, not "the first criterion"), every block by its **number**,
 every test the spec promised by **name**, the three coverage numbers, and the floor quoted from the
 project. Those are what F-VER-01 to F-VER-10 look for, one rule each, except four that read no
-report: F-VER-07 and F-VER-08 read the receipts `daw test green <block>` wrote, F-VER-09 the
-project's `tests.levels`, and F-VER-10 the test files against the merge base.
+report: F-VER-07 and F-VER-08 read the receipts `daw test green <block>` wrote, F-VER-09 what those
+and `daw test red <block>`'s record of each level, and F-VER-10 the test files against the merge base.
 
 For a FIX, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
 step by its number as `Step N`, each test by its `test_x` name or, when the plan only describes it,

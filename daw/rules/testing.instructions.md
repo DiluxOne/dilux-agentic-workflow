@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.4.0
+version: 1.5.0
 ---
 
 # Testing Conventions
@@ -134,6 +134,7 @@ describe('<module>/<function>')
 | Do not test third-party code | Test your own integration with it |
 | Every fix needs a regression test | The test must reproduce the bug BEFORE the fix |
 | Never remove or skip a test to go on | With `tests.levels` set, VERIFY's F-VER-10 refuses it by name, unless a criterion of the ticket asks for it; a test you rename is one removed |
+| Each test fails first at its own level | With `tests.levels` set, `daw test` runs it with its level's command, and VERIFY's F-VER-09 refuses one with no red and green run there |
 
 ## Test Traceability
 

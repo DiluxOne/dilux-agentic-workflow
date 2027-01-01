@@ -1,0 +1,2 @@
+# #253: each test runs and is proven at its level. One fault for each way a run picks its command, for what the red and the green receipt record, for the runs of `daw blocks` and for each branch of F-VER-09 (tests/test_levels_flow.py, tests/test_parallel_blocks.py).
+mutations +27
