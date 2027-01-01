@@ -585,7 +585,7 @@ def test_a_quick_fix_with_an_edited_description_or_a_change_is_refused(quick):
     git(quick, "checkout", "--", SPEC)
     write_change(quick)
     r = to_closeout(quick)
-    assert r.returncode == 2 and "is a FIX" in r.stderr, r.stderr
+    assert r.returncode == 2 and "is a BUG" in r.stderr, r.stderr
 
 
 def test_a_quick_fixs_gate_reads_its_brief_and_no_change(quick):

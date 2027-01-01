@@ -24,7 +24,7 @@ when:
   ticket: FIX-001
   write_to: docs/daw/specs/fix-plan-FIX-001.md
   validator: validate_spec.py
-  validator_args: ["${ARTIFACT}", "--tier", "FIX"]
+  validator_args: ["${ARTIFACT}", "--tier", "BUG"]
 
 expect:
   validator_accepts_the_worked_document: true

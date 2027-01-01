@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.5.0
+version: 1.6.0
 ---
 
 # Testing Conventions
@@ -19,19 +19,19 @@ write anything is asserting something that was already true — it documents the
 change. The implementer records that failure (which tests, which assertion) in its report, and
 `daw-module-verifier`, spawned per block **in CODE**, fails the block if the evidence is missing.
 
-**Where this is enforced, and where it is not.** In FEATURE and FIX the evidence is checked per
-block by that agent. QUICK-FIX has no block structure and no VERIFY phase, so nothing mechanical
+**Where this is enforced, and where it is not.** In FEAT and BUG the evidence is checked per
+block by that agent. A QUICK-FIX opened before the types has no block structure and no VERIFY phase, so nothing mechanical
 checks it there: the rule holds, and what holds it is the implementer's report and the reader of
 it. Said here rather than implied, because a rule that says "every tier, no exceptions" and is
 checked in two of the three is a rule whose scope the reader has to guess.
 
 What "the test" means depends on the tier:
 
-| Tier | The test that has to fail first |
+| Type | The test that has to fail first |
 |---|---|
-| FEATURE | the tests the block's spec lists |
-| FIX | the regression test that reproduces the bug |
-| QUICK-FIX | the regression test named in the fix-brief |
+| FEAT, DOC, TASK | the tests the block's spec lists |
+| BUG | the regression test that reproduces the bug |
+| QUICK-FIX (only a ticket opened before the types) | the regression test named in the fix-brief |
 
 Why it is enforced by evidence rather than by trust: a green suite looks exactly the same whether
 the tests came before the code or after. The failure you observed is the only thing that

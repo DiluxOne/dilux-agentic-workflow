@@ -36,16 +36,16 @@ Summary of what each ID covers, so you know what you are looking for:
 | F-PRD-01 | An FR has no AC validating it |
 | F-PRD-02 | An AC is not binary (unmeasurable adjectives, no verifiable outcome) |
 | F-PRD-03 | An NFR has no quantitative value |
-| F-PRD-04 | "Out of Scope" is missing or empty (FEATURE) |
+| F-PRD-04 | "Out of Scope" is missing or empty (FEAT) |
 | F-PRD-05 | Duplicate or missing FR/NFR/AC IDs — a split child (a sibling `prd-{TICKET}.md` with `Status: Split` and a row for it) carries exactly the ACs its row assigns, not AC-01 onwards |
 | F-PRD-06 | A requirement uses "should"/"could"/"ideally" instead of "must" |
 | F-PRD-07 | A cross-reference is not declared under "Dependencies" |
 | F-PRD-08 | A mandatory structural section is missing |
 | F-PRD-09 | An AC matches none of the five EARS patterns (not DISCOVERY, kept for tickets opened before `/daw-explore`; not QUICK-FIX) |
 | F-PRD-13 | The change does not apply to `openspec/specs/`, tried in DEFINE: it names a requirement that is not there, or adds one that is |
-| F-PRD-14 | A FIX says neither `**Described behaviour:** unchanged — <why>` nor has a change, or has both; a QUICK-FIX has no such line, or has a change; a FEATURE has the line |
+| F-PRD-14 | A BUG says neither `**Described behaviour:** unchanged — <why>` nor has a change, or has both; a QUICK-FIX opened before has no such line, or has a change; a FEAT has the line |
 
-**An OpenSpec change.** A FEATURE's what is the change
+**An OpenSpec change.** A FEAT's what is the change
 `openspec/changes/{ticket-lowercase}-{short-name}/` (`proposal.md` and `specs/{capability}/spec.md`).
 A ticket whose state has no `what` was classified before 0.58.0 and keeps its PRD,
 `docs/daw/prd/prd-{ticket}.md` (its format is in `.daw/LEGACY-PRD.md`), judged by the rules above. Give the script the change's folder (or its `proposal.md`, or the PRD path that does not
@@ -54,12 +54,12 @@ change's elements (the table in the catalog's §1 says which: an FR is a `### Re
 AC a `#### Scenario: AC-NN`, and F-PRD-06 asks for `SHALL` or `MUST`). The report is
 `proposal.validation.md` inside the change, and the receipt seals every other file of it.
 
-**Tier modifier:** if `tier == "QUICK-FIX"`, none of `F-PRD-*` applies. Require only the
+**Tier modifier:** if `tier == "QUICK-FIX"` (only a ticket opened before the types), none of `F-PRD-*` applies. Require only the
 fix-brief's 4 sections (Bug, Change, Regression test, Risk) present and non-empty → PASS. The one
 exception is `F-PRD-14`: a new ticket's brief also has the line `**Described behaviour:** unchanged —
 <why>`.
 
-**A FIX** is validated on its RCA, `docs/daw/specs/rca-{ticket}.md`, also when it has an OpenSpec change:
+**A BUG** is validated on its RCA, `docs/daw/specs/rca-{ticket}.md`, also when it has an OpenSpec change:
 the script judges the change with it (the rows that say `the change:`) and one receipt seals both. On the
 change's folder it exits 3 and names the RCA.
 

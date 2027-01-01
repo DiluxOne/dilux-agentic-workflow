@@ -1,4 +1,4 @@
-# Example: a FIX flow
+# Example: a BUG flow
 
 ## Scenario
 An endpoint returns 200 instead of 404 when the resource does not exist.
@@ -12,7 +12,7 @@ The developer tells the agent "fix this bug" and the agent:
 5. Runs no SAST
 
 ## With DAW (after)
-1. **CLASSIFY**: classifies it as FIX, assigns FIX-001
+1. **CLASSIFY**: classifies it as BUG, assigns FIX-001
 2. **DEFINE**: reviews the PRDs, finds no gap, writes the RCA (the branch `fix/FIX-001-404-missing`
    was created back in CLASSIFY, before anything was written to disk)
 3. **PLAN**: produces a lightweight fix-plan with steps and a regression test

@@ -23,7 +23,7 @@ documented requirements. Does not modify production code.
 
 ## Context you receive
 
-- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEATURE)
+- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEAT)
 - The spec/fix-plan at `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md` (if
   `gates.spec` is true)
 - The implemented source code
@@ -39,7 +39,7 @@ documented requirements. Does not modify production code.
 
 ## Analysis Protocol
 
-### For FEATURE
+### For FEAT
 
 1. **Read the PRD** and extract every acceptance criterion.
 2. **For each criterion:**
@@ -56,7 +56,7 @@ documented requirements. Does not modify production code.
    - Look for commented-out or dead code.
    - Check test coverage.
 
-### For FIX
+### For BUG
 
 1. **Read the fix-plan** and verify every step.
 2. **Verify the regression test:**
@@ -124,12 +124,12 @@ Write your report in the language the user is working in.
 
 ## Usage examples
 
-### Example 1: verifying a module for a FEATURE
+### Example 1: verifying a module for a FEAT
 
 #### Context
 
 The main agent invokes `daw-module-verifier` after completing the implementation of the
-`notifications` module. The flow is FEATURE, with a PRD defining 3 acceptance criteria.
+`notifications` module. The flow is FEAT, with a PRD defining 3 acceptance criteria.
 
 ##### Inputs provided
 
@@ -187,12 +187,12 @@ The main agent receives BLOCKED. The FAILs clearly identify the missing exponent
 (AC-03) and one outstanding spec task. The WARNs point out that AC-02's test is superficial and that
 coverage is insufficient. The module goes back to the implementation phase to close the gaps.
 
-### Example 2: verifying a module for a FIX
+### Example 2: verifying a module for a BUG
 
 #### Context
 
 The main agent invokes `daw-module-verifier` after applying a fix for a reported bug: "users can see
-other tenants' invoices when they access them directly by ID". The flow is FIX.
+other tenants' invoices when they access them directly by ID". The flow is BUG.
 
 ##### Inputs provided
 

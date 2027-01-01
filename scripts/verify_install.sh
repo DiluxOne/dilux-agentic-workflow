@@ -671,6 +671,14 @@ n() { local c=0 x; for x in $1; do [ -e "$x" ] && c=$((c+1)); done; echo "$c"; }
 # wrong reason and whatever it was testing goes untested.
 #
 #   daw_earn <repo> <gate> <ticket>
+# The `transition.py` of a copy of the method in which no tier is retired
+# (tests/legacy_tiers.py): what takes a ticket of before the types (#261) out of
+# CLASSIFY, for the checks about one that is still open. Everything after that
+# edge runs on the method as it is.
+before_types() {
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1] + "/tests"); import legacy_tiers
+print(legacy_tiers.legacy_argv(sys.argv[2])[0])' "$SELF" "$WORK"
+}
 daw_earn() {
   python3 - "$1" "$2" "$3" <<'DAWEARN'
 import hashlib, json, os, sys
@@ -1646,14 +1654,16 @@ python3 "$TR" --to DEFINE --action x --graph "$G" >/dev/null 2>&1 \
   && bad "IDLE->DEFINE should be rejected" || ok "rejects IDLE->DEFINE (not in graph)"
 python3 "$TR" --to CLASSIFY --action req --ticket T-1 --graph "$G" > "$R/.daw-state.json" 2>/dev/null \
   && ok "accepts IDLE->CLASSIFY" || bad "IDLE->CLASSIFY failed"
-python3 "$TR" --to DEFINE --action c --tier FEATURE --title "the fixture ticket" --graph "$G" > "$R/s" 2>/dev/null \
-  && { cp "$R/s" "$R/.daw-state.json"; ok "accepts CLASSIFY->DEFINE with a tier"; } || bad "CLASSIFY->DEFINE failed"
+python3 "$TR" --to DEFINE --action c --type FEAT --title "the fixture ticket" --graph "$G" > "$R/s" 2>/dev/null \
+  && { cp "$R/s" "$R/.daw-state.json"; ok "accepts CLASSIFY->DEFINE with a type"; } || bad "CLASSIFY->DEFINE failed"
 python3 "$TR" --to CODE --action x --graph "$G" >/dev/null 2>&1 \
-  && bad "DEFINE->CODE should need gates" || ok "rejects DEFINE->CODE (FEATURE needs PLAN)"
+  && bad "DEFINE->CODE should need gates" || ok "rejects DEFINE->CODE (FEAT needs PLAN)"
 python3 "$TR" --to PLAN --action p --gate define --graph "$G" >/dev/null 2>&1 \
   && ok "accepts DEFINE->PLAN once the define gate is set" || bad "DEFINE->PLAN with gate failed"
-# Every tier in the graph must be reachable through the sanctioned helper. Reset
-# to a fresh CLASSIFY each time: the tier is set on the edge leaving CLASSIFY.
+# Every type and every tier of the two graphs must be reachable through the
+# sanctioned helper, except the three a ticket is no longer opened with (#261),
+# whose refusal names the type. Reset to a fresh CLASSIFY each time: the tier is
+# set on the edge leaving CLASSIFY.
 #
 # The list is DERIVED, and the sentence above is why. It was typed — QUICK-FIX,
 # FIX, FEATURE, DISCOVERY — under a comment claiming to cover the graph, and the
@@ -1665,7 +1675,8 @@ python3 "$TR" --to PLAN --action p --gate define --graph "$G" >/dev/null 2>&1 \
 TIER_DESTS="$(python3 - "$G" <<'PYTIERS'
 import json, sys
 graph = json.load(open(sys.argv[1], encoding="utf-8"))
-tiers = graph.get("tiers", {})
+two = json.load(open(sys.argv[1].replace("graph.json", "graph-2.json"), encoding="utf-8"))
+tiers = dict(graph.get("tiers", {}), **two.get("tiers", {}))
 
 
 def edges(tier):
@@ -1699,7 +1710,16 @@ for PAIR in $TIER_DESTS; do
   # has to ask for.
   CACT=c
   [ "$TIER" = "FREE" ] && CACT='free: "hacelo sin pipeline, me hago cargo"'
-  if python3 "$TR" --to "$DEST" --action "$CACT" --tier "$TIER" --title "the fixture ticket" --graph "$G" >/dev/null 2>&1; then
+  INSTEAD=""
+  case "$TIER" in FEATURE) INSTEAD=FEAT ;; FIX|QUICK-FIX) INSTEAD=BUG ;; esac
+  TIER_OUT="$(python3 "$TR" --to "$DEST" --action "$CACT" --tier "$TIER" --title "the fixture ticket" --graph "$G" 2>&1 >/dev/null)"
+  TIER_RC=$?
+  if [ -n "$INSTEAD" ]; then
+    case "$TIER_RC:$TIER_OUT" in
+      2:*"$TIER is no longer a tier"*"--type $INSTEAD"*) ok "tier $TIER: a new ticket is refused, naming $INSTEAD" ;;
+      *) bad "tier $TIER: CLASSIFY->$DEST opens a ticket with no type, or its refusal does not name $INSTEAD" ;;
+    esac
+  elif [ "$TIER_RC" -eq 0 ]; then
     ok "tier $TIER: CLASSIFY->$DEST accepted"
   else
     bad "tier $TIER: CLASSIFY->$DEST REJECTED"
@@ -1707,7 +1727,8 @@ for PAIR in $TIER_DESTS; do
 done
 # And the graph must actually enforce each tier's shape, not just accept the tier.
 python3 "$TR" --to CLASSIFY --action req --ticket T-1 --graph "$G" > "$R/.daw-state.json" 2>/dev/null
-python3 "$TR" --to DEFINE --action c --tier QUICK-FIX --title "the fixture ticket" --graph "$G" > "$R/s" 2>/dev/null && cp "$R/s" "$R/.daw-state.json"
+# A QUICK-FIX opened before the types keeps its short path until it closes.
+python3 "$(before_types)" --to DEFINE --action c --tier QUICK-FIX --title "the fixture ticket" --graph "$G" > "$R/s" 2>/dev/null && cp "$R/s" "$R/.daw-state.json"
 python3 "$TR" --to PLAN --action x --graph "$G" >/dev/null 2>&1 \
   && bad "QUICK-FIX should have no PLAN phase" || ok "QUICK-FIX: PLAN correctly unreachable"
 python3 "$TR" --to CODE --action x --graph "$G" >/dev/null 2>&1 \
@@ -1737,7 +1758,7 @@ TRC="$CLOSE/.daw/scripts/transition.py"
 for _g in define spec threat tests sast verify; do daw_earn "$CLOSE" "$_g" T-1; done
 step() { python3 "$TRC" "$@" --graph "$G" > "$CLOSE/s" 2>/dev/null && cp "$CLOSE/s" "$CLOSE/.daw-state.json"; }
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DEFINE --action c --tier FEATURE --title "the fixture ticket"
+step --to DEFINE --action c --type FEAT --title "the fixture ticket"
 step --to PLAN   --action p --gate define
 step --to CODE   --action x --gate spec --gate threat
 step --to VERIFY --action x --gate tests --gate sast
@@ -1763,7 +1784,7 @@ python3 "$TRC" --to IDLE --action done --graph "$G" >/dev/null 2>&1 \
 # Abandoning mid-flight stays free — a wrong classification must not trap you —
 # but it has to be DECLARED, so it never gets confused with a closeout.
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DEFINE --action c --tier FEATURE --title "the fixture ticket"
+step --to DEFINE --action c --type FEAT --title "the fixture ticket"
 step --to PLAN --action p --gate define
 python3 "$TRC" --to IDLE --action "abandon: wrong classification" --graph "$G" >/dev/null 2>&1 \
   && ok "abandoning from PLAN stays ungated" || bad "abandoning was blocked"
@@ -1793,7 +1814,7 @@ python3 "$TRC" --to IDLE --action "abandon: the idea does not hold up" --graph "
   && ok "DISCOVERY: a discarded idea can be abandoned" || bad "DISCOVERY traps you in the pipeline"
 # And the closeout fallback must not let a corrective loop reuse stale gates.
 python3 "$TRC" --to CLASSIFY --action r --ticket T-1 --graph "$G" > "$CLOSE/.daw-state.json" 2>/dev/null
-step --to DEFINE --action c --tier FEATURE --title "the fixture ticket"
+step --to DEFINE --action c --type FEAT --title "the fixture ticket"
 step --to PLAN   --action p --gate define
 step --to CODE   --action x --gate spec --gate threat
 step --to VERIFY --action x --gate tests --gate sast
@@ -1809,10 +1830,12 @@ python3 "$TRC" --to VERIFY --action x --graph "$G" >/dev/null 2>&1 \
 export CLAUDE_PROJECT_DIR="$R"
 
 V="$R/.daw/scripts/validate-transition.py"
+python3 "$TR" --to CLASSIFY --action req --ticket T-1 --graph "$G" > "$R/.daw-state.json" 2>/dev/null
+python3 "$TR" --to DEFINE --action c --type FEAT --title "the fixture ticket" --graph "$G" > "$R/s" 2>/dev/null && cp "$R/s" "$R/.daw-state.json"
 python3 - "$R" > "$R/ev.json" <<'PY'
 import json, sys
 repo = sys.argv[1]
-bad = {"tier":"FEATURE","phase":"CLOSEOUT","gates":{},"history":json.load(open(f"{repo}/.daw-state.json"))["history"]}
+bad = {"tier":"FEAT","graph":"2","phase":"CLOSEOUT","gates":{},"history":json.load(open(f"{repo}/.daw-state.json"))["history"]}
 print(json.dumps({"tool_name":"Write","tool_input":{"file_path":f"{repo}/.daw-state.json","content":json.dumps(bad)}}))
 PY
 python3 "$V" --mode pre --state "$R/.daw-state.json" --graph "$G" < "$R/ev.json" >/dev/null 2>&1 \
@@ -2172,6 +2195,13 @@ esac
 # and it asks about the edge the journal has not seen yet — never about the ones
 # it already recorded, or editing a PRD two phases later would brick the session.
 printf '%s' "$VPSTATE" > "$VP/.daw-state.json"
+# It is a ticket of before the types (#261), with a PRD: the journal has its way
+# into DEFINE, as it had when that edge was taken.
+python3 - "$VP" "$VPSTATE" <<'PYOPEN'
+import json, sys
+with open(sys.argv[1] + "/.daw-journal.jsonl", "a", encoding="utf-8") as fh:
+    fh.writelines(json.dumps(e) + "\n" for e in json.loads(sys.argv[2])["history"][:2])
+PYOPEN
 python3 "$SELF/daw/scripts/validate-transition.py" --mode post --state "$VP/.daw-state.json" \
   --graph "$SELF/daw/rules/transition-graph.json" >/dev/null 2>&1
 [ "$?" = "2" ] \
@@ -3106,11 +3136,11 @@ open(os.path.join(repo, "AGENTS.md"), "w", encoding="utf-8").write(
     "| Consumed by | none |\n| Consumes | none |\n")
 state = os.path.join(repo, ".daw-state.json")
 open(state, "w", encoding="utf-8").write(json.dumps({
-    "tier": "FEATURE", "phase": "CLASSIFY", "ticket": "T-1", "title": "t",
+    "tier": "FEAT", "graph": "2", "phase": "CLASSIFY", "ticket": "T-1", "title": "t",
     "tracker": None, "autonomy": None, "gates": {}, "block": None,
     "discovery": None,
     "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE",
-                 "to": "CLASSIFY", "action": "c", "tier": "FEATURE",
+                 "to": "CLASSIFY", "action": "c", "tier": "FEAT", "graph": "2",
                  "ticket": "T-1"}]}))
 START = open(state, encoding="utf-8").read()
 # Leaving CLASSIFY reads the workspace's config (#100): a fake `gh` answers
@@ -3159,7 +3189,7 @@ graph = os.path.join(src, "daw/rules/transition-graph.json")
 state = os.path.join(repo, ".daw-state.json")
 helper = os.path.join(src, "daw/scripts/transition.py")
 for args in (["--to", "CLASSIFY", "--action", "classify the request"],
-             ["--to", "DEFINE", "--tier", "FEATURE", "--ticket", "T-1", "--action", "a feature",
+             ["--to", "DEFINE", "--type", "FEAT", "--ticket", "T-1", "--action", "a feature",
               "--title", "the fixture ticket"]):
     r = subprocess.run([sys.executable, helper, *args, "--state", state, "--graph", graph, "--write"],
                        capture_output=True, text=True)
@@ -3847,12 +3877,12 @@ state = os.path.join(repo, ".daw-state.json")
 prd = os.path.join(repo, "docs/daw/prd/prd-T-1.md")
 open(prd, "w", encoding="utf-8").write("# PRD\n")
 H = [{"timestamp": "2026-01-01T00:0%d:00Z" % i, "from": f, "to": t, "action": "x",
-      "tier": "FEATURE", "ticket": "T-1"}
+      "tier": "FEAT", "graph": "2", "ticket": "T-1"}
      for i, (f, t) in enumerate([("IDLE", "CLASSIFY"), ("CLASSIFY", "DEFINE")])]
 
 
 def write(**over):
-    d = {"tier": "FEATURE", "phase": "DEFINE", "ticket": "T-1", "title": None, "tracker": None,
+    d = {"tier": "FEAT", "graph": "2", "phase": "DEFINE", "ticket": "T-1", "title": None, "tracker": None,
          "autonomy": "minimal", "gates": {}, "block": None, "discovery": None, "history": H}
     d.update(over)
     json.dump(d, open(state, "w", encoding="utf-8"))
@@ -3977,7 +4007,7 @@ graph = os.path.join(src, "daw/rules/transition-graph.json")
 repo = tempfile.mkdtemp(dir=os.environ["WORK"])
 state = os.path.join(repo, ".daw-state.json")
 r = subprocess.run([sys.executable, tr, "--to", "CLASSIFY", "--action", "classify",
-                    "--tier", "FEATURE", "--ticket", "FEAT-007", "--state", state,
+                    "--type", "FEAT", "--ticket", "FEAT-007", "--state", state,
                     "--graph", graph, "--write"], capture_output=True, text=True)
 assert r.returncode == 0, r.stderr
 d = json.load(open(state, encoding="utf-8"))
@@ -4302,14 +4332,14 @@ pg_tr() {
 printf '{"phase": "IDLE", "tier": null, "ticket": null, "title": null, "gates": {}, "history": []}\n' > "$PG/.daw-state.json"
 pg_tr --to CLASSIFY --ticket F-9 --title "prose gates" --action "clasificar" --write >/dev/null \
   || bad "fixture: IDLE->CLASSIFY failed and the three checks below measure nothing"
-PGOUT="$(pg_tr --to DEFINE --tier FEATURE --ticket F-9 --title "prose gates" --action "definir" --write || true)"
+PGOUT="$(pg_tr --to DEFINE --type FEAT --ticket F-9 --title "prose gates" --action "definir" --write || true)"
 case "$PGOUT" in
   *daw-context-check*)
     ok "CLASSIFY does not close without the context check's file — the step prose lost twice" ;;
   *) bad "the classify edge opened with no context check on disk — the twice-measured skip is silent again" ;;
 esac
 printf 'Nothing to report: the context file matches the repo.\n' > "$PG/.daw-work/context-check-F-9.md"
-PGOUT="$(pg_tr --to DEFINE --tier FEATURE --ticket F-9 --title "prose gates" --action "definir" --write 2>&1)" \
+PGOUT="$(pg_tr --to DEFINE --type FEAT --ticket F-9 --title "prose gates" --action "definir" --write 2>&1)" \
   && ok "and opens the moment the file exists" \
   || bad "the context-check gate refuses the edge even with the file on disk"
 case "$PGOUT" in
@@ -4370,16 +4400,16 @@ python3 - "$PG" <<'PYPGE'
 import json, sys
 root = sys.argv[1]
 h = [{"timestamp": "2026-01-01T00:0%d:00Z" % i, "from": f, "to": t,
-      "action": "x", "tier": "FEATURE", "ticket": "F-8"}
+      "action": "x", "tier": "FEAT", "graph": "2", "ticket": "F-8"}
      for i, (f, t) in enumerate([("IDLE", "CLASSIFY")])]
-state = {"tier": "FEATURE", "phase": "CLASSIFY", "ticket": "F-8", "title": "x",
+state = {"tier": "FEAT", "graph": "2", "phase": "CLASSIFY", "ticket": "F-8", "title": "x",
          "tracker": None, "autonomy": "assisted", "gates": {}, "block": None,
          "discovery": None, "history": h}
 json.dump(state, open(root + "/.daw-state.json", "w"), indent=2)
 new = json.loads(json.dumps(state))
 new["phase"] = "DEFINE"
 new["history"].append({"timestamp": "2026-01-01T00:05:00Z", "from": "CLASSIFY",
-                       "to": "DEFINE", "action": "x", "tier": "FEATURE", "ticket": "F-8"})
+                       "to": "DEFINE", "action": "x", "tier": "FEAT", "graph": "2", "ticket": "F-8"})
 open(root + "/event.json", "w").write(json.dumps(
     {"tool_name": "Write", "tool_input": {"file_path": ".daw-state.json",
                                           "content": json.dumps(new)}}))
@@ -5351,7 +5381,7 @@ SKQ="$SELF/skills/daw-security-sast/SKILL.md"
 # which left the one field every receipt resolves its document by to be
 # hand-assembled in the write.
 CLS="$SELF/daw/rules/classify.instructions.md"
-grep -q -- "--to DEFINE --tier <TIER> --ticket <ID>" "$CLS" \
+grep -q -- "--to DEFINE --type <TYPE> --ticket <ID>" "$CLS" \
   && ! grep -q "filling in \`ticket\`, \`title\` and \`tracker\`" "$CLS" \
   && ok "the CLASSIFY rules hand the ticket to the helper, which is where the helper has a flag for it" \
   || bad "the CLASSIFY rules still say the helper cannot set the ticket, against transition.py --ticket"
@@ -5377,7 +5407,7 @@ cmds = [ln.strip() for ln in body.splitlines()
         if ".daw/scripts/transition.py" in ln and not ln.lstrip().startswith("#")]
 assert len(cmds) >= 3, "the CLASSIFY rules no longer show the commands they teach: %r" % cmds
 
-FILL = {"<TIER>": "FEATURE", "<ID>": "T-1"}
+FILL = {"<TYPE>": "FEAT", "<ID>": "T-1"}
 
 
 def fill(tok):
@@ -5578,7 +5608,7 @@ PYSHAPES
 # validator counts errors as a list, because F-SPEC-16 pairs each one with the
 # test that names it, and prose counts as none. The user's reading was "your
 # plan documents no error handling" about a plan that documented it.
-python3 - "$SELF" <<'PYFIXPLAN' && ok "a fix-plan written the way daw-create-spec teaches passes validate_spec --tier FIX" || bad "the fix-plan template and the validator that reads it disagree about what documented error handling looks like"
+python3 - "$SELF" <<'PYFIXPLAN' && ok "a fix-plan written the way daw-create-spec teaches passes validate_spec --tier BUG" || bad "the fix-plan template and the validator that reads it disagree about what documented error handling looks like"
 import os, re, subprocess, sys, tempfile
 src = sys.argv[1]
 skill = os.path.join(src, "skills/daw-create-spec/SKILL.md")
@@ -5586,7 +5616,7 @@ text = open(skill, encoding="utf-8").read()
 
 # The skeleton has to TEACH the shape, not only carry a worked copy of it: the
 # errors are a list, and the one below is what a reader copies.
-at = text.index("## Fix-Plan Template (FIX) — canonical")
+at = text.index("## Fix-Plan Template (BUG) — canonical")
 skeleton = re.search(r"```markdown\n(.*?)```", text[at:], re.S)
 assert skeleton, "the canonical fix-plan template is gone"
 errors = re.search(r"^## Error handling\n(.*?)(?=^## |\Z)", skeleton.group(1), re.S | re.M)
@@ -5602,7 +5632,7 @@ os.makedirs(os.path.join(d, "docs/daw/specs"))
 path = os.path.join(d, "docs/daw/specs/spec-T-9.md")
 open(path, "w", encoding="utf-8").write(m.group(1).replace("{ticket}", "T-9"))
 r = subprocess.run([sys.executable, os.path.join(src, "daw/scripts/validate_spec.py"), path,
-                    "--tier", "FIX"], capture_output=True, text=True, cwd=d)
+                    "--tier", "BUG"], capture_output=True, text=True, cwd=d)
 refused = [ln for ln in r.stdout.splitlines() if ln.strip().startswith("❌")]
 assert r.returncode == 0 and not refused, (
     "validate_spec refuses the fix-plan daw-create-spec tells the model to write:\n"
@@ -6027,9 +6057,9 @@ hist = [
     {"timestamp": "2026-07-29T15:48:08Z", "from": "IDLE", "to": "CLASSIFY",
      "action": "implementar PRD-001"},
     {"timestamp": "2026-07-29T15:50:29Z", "from": "CLASSIFY", "to": "DEFINE",
-     "action": "clasificado FEATURE", "tier": "FEATURE", "ticket": "FEAT-001"},
+     "action": "clasificado FEATURE", "tier": "FEAT", "graph": "2", "ticket": "FEAT-001"},
     {"timestamp": "2026-07-29T15:56:39Z", "from": "DEFINE", "to": "IDLE",
-     "action": "pause: split into FEAT-001a/b/c/d", "tier": "FEATURE", "ticket": "FEAT-001"},
+     "action": "pause: split into FEAT-001a/b/c/d", "tier": "FEAT", "graph": "2", "ticket": "FEAT-001"},
 ]
 json.dump({"tier": None, "phase": "IDLE", "ticket": None, "title": None, "tracker": None,
            "gates": {}, "block": None, "discovery": None, "history": hist},
@@ -6540,11 +6570,9 @@ graph["format_version"] = "9.0"
 json.dump(graph, open(sys.argv[2] + "/future.json", "w"))
 graph.pop("format_version")
 json.dump(graph, open(sys.argv[2] + "/legacy.json", "w"))
-json.dump({"tier": "FEATURE", "phase": "DEFINE", "ticket": "T-1", "gates": {},
+json.dump({"tier": None, "phase": "CLASSIFY", "ticket": "T-1", "gates": {},
            "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE", "to": "CLASSIFY",
-                        "action": "x", "tier": "FEATURE"},
-                       {"timestamp": "2026-01-01T00:01:00Z", "from": "CLASSIFY", "to": "DEFINE",
-                        "action": "x", "tier": "FEATURE"}]},
+                        "action": "x"}]},
           open(sys.argv[2] + "/state.json", "w"))
 PYEOF
 echo '{}' | python3 "$SELF/daw/scripts/validate-transition.py" --mode post \
@@ -6942,9 +6970,9 @@ bash "$SELF/install.sh" "$SH" --target claude >/dev/null 2>&1
 python3 - "$SH" <<'PYEOF'
 import json, sys
 h = [{"timestamp": "2026-01-01T00:0%d:00Z" % i, "from": f, "to": t,
-      "action": "x", "tier": "FEATURE", "ticket": "FEAT-001"}
+      "action": "x", "tier": "FEAT", "graph": "2", "ticket": "FEAT-001"}
      for i, (f, t) in enumerate([("IDLE", "CLASSIFY"), ("CLASSIFY", "DEFINE"), ("DEFINE", "PLAN")])]
-json.dump({"tier": "FEATURE", "phase": "PLAN", "ticket": "FEAT-001",
+json.dump({"tier": "FEAT", "graph": "2", "phase": "PLAN", "ticket": "FEAT-001",
            "gates": {"define": True}, "history": h},
           open(sys.argv[1] + "/.daw-state.json", "w"), indent=2)
 PYEOF
@@ -7435,7 +7463,7 @@ open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf
 open(os.path.join(repo, "docs", "daw", "specs", "decisions-T-1.md"), "w", encoding="utf-8").write(
     "No decisions were approved outside the spec during this ticket.\n")
 
-step("--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE", "--ticket", "T-1")
+step("--to", "CLASSIFY", "--action", "c", "--type", "FEAT", "--ticket", "T-1")
 step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket")
 step("--to", "PLAN", "--action", "p", "--gate", "define")
 step("--to", "CODE", "--action", "co", "--gate", "spec", "--gate", "threat")
@@ -7815,19 +7843,19 @@ import importlib.util, json, os, sys
 src = sys.argv[1]
 spec = importlib.util.spec_from_file_location("vt", os.path.join(src, "daw/scripts/validate-transition.py"))
 vt = importlib.util.module_from_spec(spec); spec.loader.exec_module(vt)
-graph = json.load(open(os.path.join(src, "daw/rules/transition-graph.json"), encoding="utf-8"))
+graph = json.load(open(os.path.join(src, "daw/rules/transition-graph-2.json"), encoding="utf-8"))
 FIRST = {"timestamp": "2026-08-06T10:00:00Z", "from": "IDLE", "to": "CLASSIFY", "action": "a",
-         "tier": "FEATURE", "ticket": "T-1"}
+         "tier": "FEAT", "graph": "2", "ticket": "T-1"}
 
 
 def land(ts):
     nxt = {"timestamp": ts, "from": "CLASSIFY", "to": "DEFINE", "action": "b",
-           "tier": "FEATURE", "ticket": "T-1"}
-    old = {"phase": "CLASSIFY", "ticket": "T-1", "tier": "FEATURE", "gates": {}, "history": [FIRST]}
+           "tier": "FEAT", "graph": "2", "ticket": "T-1"}
+    old = {"phase": "CLASSIFY", "ticket": "T-1", "tier": "FEAT", "graph": "2", "gates": {}, "history": [FIRST]}
     # The title is the fixture's, not the subject: this edge leaves CLASSIFY, so
     # without one the refusal that comes back is about the name and the check
     # reads a verdict it did not ask for.
-    new = {"phase": "DEFINE", "ticket": "T-1", "tier": "FEATURE", "title": "the fixture ticket",
+    new = {"phase": "DEFINE", "ticket": "T-1", "tier": "FEAT", "graph": "2", "title": "the fixture ticket",
            "gates": {}, "history": [FIRST, nxt]}
     try:
         vt.validate(old, new, graph)
@@ -9697,8 +9725,8 @@ assert rc(mid, early) == 2, \
     "`spec` was claimed from DEFINE: under FEATURE it is earned in PLAN, and a gate claimed " \
     "from another phase records work that has not happened"
 classified = {"tier": None, "phase": "CLASSIFY", "gates": {}, "history": [h("IDLE", "CLASSIFY")]}
-assigned = {"tier": "FEATURE", "phase": "DEFINE", "gates": {},
-            "history": [h("IDLE", "CLASSIFY"), h("CLASSIFY", "DEFINE", "FEATURE")]}
+assigned = {"tier": "FEAT", "graph": "2", "phase": "DEFINE", "gates": {},
+            "history": [h("IDLE", "CLASSIFY"), dict(h("CLASSIFY", "DEFINE", "FEAT"), graph="2")]}
 assert rc(classified, assigned) == 0, "CLASSIFY assigning the tier is legal and was refused"
 PYEOF
 # These fixtures wrote to the shared state; hand it back the way it was found.
@@ -10273,10 +10301,10 @@ with tempfile.TemporaryDirectory() as repo:
     subprocess.run(["git", "init", "-q", repo], check=True)
     state = os.path.join(repo, ".daw-state.json")
     hist = [{"timestamp": "2026-07-29T06:00:00Z", "from": "IDLE", "to": "CLASSIFY",
-             "action": "x", "ticket": "FEAT-001", "tier": "FEATURE"},
+             "action": "x", "ticket": "FEAT-001", "tier": "FEAT", "graph": "2"},
             {"timestamp": "2026-07-29T06:01:00Z", "from": "CLASSIFY", "to": "DEFINE",
-             "action": "y", "ticket": "FEAT-001", "tier": "FEATURE"}]
-    json.dump({"tier": "FEATURE", "phase": "DEFINE", "ticket": "FEAT-001",
+             "action": "y", "ticket": "FEAT-001", "tier": "FEAT", "graph": "2"}]
+    json.dump({"tier": "FEAT", "graph": "2", "phase": "DEFINE", "ticket": "FEAT-001",
                "gates": {}, "history": hist}, open(state, "w"))
 
     rc, _ = post(repo)
@@ -10556,7 +10584,7 @@ src = sys.argv[1]
 spec = importlib.util.spec_from_file_location(
     "vt", os.path.join(src, "daw/scripts/validate-transition.py"))
 vt = importlib.util.module_from_spec(spec); spec.loader.exec_module(vt)
-graph = json.load(open(os.path.join(src, "daw/rules/transition-graph.json"), encoding="utf-8"))
+graph = json.load(open(os.path.join(src, "daw/rules/transition-graph-2.json"), encoding="utf-8"))
 
 INTO = {"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE", "to": "CLASSIFY", "action": "clasificar"}
 OLD = {"phase": "CLASSIFY", "tier": None, "ticket": None, "title": None, "gates": {},
@@ -10564,9 +10592,9 @@ OLD = {"phase": "CLASSIFY", "tier": None, "ticket": None, "title": None, "gates"
 
 
 def verdict(title):
-    new = {"phase": "DEFINE", "tier": "FEATURE", "ticket": "T-1", "title": title, "gates": {},
+    new = {"phase": "DEFINE", "tier": "FEAT", "graph": "2", "ticket": "T-1", "title": title, "gates": {},
            "history": [INTO, {"timestamp": "2026-01-01T00:01:00Z", "from": "CLASSIFY",
-                              "to": "DEFINE", "action": "clasificado", "tier": "FEATURE",
+                              "to": "DEFINE", "action": "clasificado", "tier": "FEAT", "graph": "2",
                               "ticket": "T-1"}]}
     try:
         vt.validate(OLD, new, graph, max_appended=1)
@@ -11434,7 +11462,7 @@ def step(*args):
                            *args], capture_output=True, text=True)
 
 
-assert step("--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE",
+assert step("--to", "CLASSIFY", "--action", "c", "--type", "FEAT",
             "--ticket", "T-1").returncode == 0
 assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket").returncode == 0
 # No change anywhere (a FEATURE classified since #101 defines one). This
@@ -11521,7 +11549,7 @@ def step(*args):
                            *args], capture_output=True, text=True)
 
 
-assert step("--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE",
+assert step("--to", "CLASSIFY", "--action", "c", "--type", "FEAT",
             "--ticket", "T-1").returncode == 0
 assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket").returncode == 0
 subprocess.run([sys.executable, vt, "--mode", "post", "--state", state, "--graph", graph],
@@ -11778,7 +11806,7 @@ for _ in range(TRIALS):
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     subprocess.run([sys.executable, tr, "--state", state, "--graph", graph, "--write",
-                    "--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE", "--ticket", "T-1"],
+                    "--to", "CLASSIFY", "--action", "c", "--type", "FEAT", "--ticket", "T-1"],
                    capture_output=True)
     post().wait()
     # The classify edge's context check — without it the DEFINE below fails
@@ -11806,7 +11834,7 @@ for _ in range(TRIALS):
     graph = os.path.join(repo, ".daw/rules/transition-graph.json")
     state = os.path.join(repo, ".daw-state.json")
     subprocess.run([sys.executable, tr, "--state", state, "--graph", graph, "--write",
-                    "--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE", "--ticket", "T-1"],
+                    "--to", "CLASSIFY", "--action", "c", "--type", "FEAT", "--ticket", "T-1"],
                    capture_output=True)
     procs = [subprocess.Popen([sys.executable, gate, "--mode", "post", "--state", state,
                                "--graph", graph, "--repo", repo],
@@ -11894,7 +11922,7 @@ assert "other session" not in out, \
     "a receipt on disk was counted as a session working in the directory:\n" + out[:300]
 PYRACE
 
-# ── The three tiers that are not FEATURE ─────────────────────────────────────
+# ── The documents that are not a FEAT's ─────────────────────────────────────
 #
 # The `define` gate looked for `prd-<ticket>.md` and nothing else, which was
 # invisible while a missing document counted as no claim — and became a wall the
@@ -11904,11 +11932,16 @@ python3 - "$SELF" <<'PYTIERS' && ok "every tier can leave DEFINE with the docume
 import hashlib, importlib.util, json, os, subprocess, sys, tempfile
 src = sys.argv[1]
 
-# A FEATURE classified since #101 (`what: openspec`) writes an OpenSpec change,
+# A FEAT classified since #101 (`what: openspec`) writes an OpenSpec change,
 # and its receipt seals every file of the change.
-WRITES = {"FEATURE": ("openspec/changes/t-1-fixture", "proposal", "prd"),
+WRITES = {"FEAT": ("openspec/changes/t-1-fixture", "proposal", "prd"),
           "QUICK-FIX": ("docs/daw/prd", "fix", "prd"),
-          "FIX": ("docs/daw/specs", "rca", "prd")}
+          "BUG": ("docs/daw/specs", "rca", "prd")}
+# No new ticket is a QUICK-FIX (#261): one opened before leaves CLASSIFY by the
+# method of before, and DEFINE by this one.
+sys.path.insert(0, os.path.join(src, "tests"))
+import legacy_tiers
+before = legacy_tiers.legacy_argv(os.environ["WORK"])[0]
 for tier, (subdir, stem, receipt) in WRITES.items():
     repo = os.path.join(tempfile.mkdtemp(dir=os.environ["WORK"]), "repo")
     os.makedirs(repo)
@@ -11932,13 +11965,14 @@ for tier, (subdir, stem, receipt) in WRITES.items():
     open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf-8").write(
         "Nothing to report.\n")
 
-    def step(*args):
+    def step(*args, tr=tr):
         return subprocess.run([sys.executable, tr, "--state", state, "--graph", graph,
                                "--write", *args], capture_output=True, text=True)
 
     assert step("--to", "CLASSIFY", "--action", "c", "--tier", tier,
                 "--ticket", "T-1").returncode == 0, tier
-    assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket").returncode == 0, tier
+    assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket",
+                tr=before if tier == "QUICK-FIX" else tr).returncode == 0, tier
     nxt = "CODE" if tier == "QUICK-FIX" else "PLAN"
     r = step("--to", nxt, "--action", "next", "--gate", "define")
     assert r.returncode == 0, \
@@ -12088,7 +12122,7 @@ for trial in range(TRIALS):
             "history": [{"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE", "to": "CLASSIFY",
                          "action": "start"}]}
     json.dump(seed, open(state, "w", encoding="utf-8"))
-    procs = [subprocess.Popen([sys.executable, helper, "--to", "DEFINE", "--tier", "FEATURE", "--title", "the fixture ticket",
+    procs = [subprocess.Popen([sys.executable, helper, "--to", "DEFINE", "--type", "FEAT", "--title", "the fixture ticket",
                                "--ticket", "T-%d" % n, "--action", "racer %d" % n,
                                "--state", state, "--graph", graph, "--write"],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo)
@@ -12427,10 +12461,10 @@ idle = {"tier": None, "phase": "IDLE", "ticket": None, "title": None, "tracker":
 # the Block that came back was the one about the ticket's NAME, and this block
 # went on passing with the leniency it exists to catch restored. Two defences
 # over one hole hide each other unless the check says which one answered.
-jump = dict(idle, tier="FEATURE", phase="DEFINE", ticket="T-1", title="the fixture ticket",
+jump = dict(idle, tier="FEAT", graph="2", phase="DEFINE", ticket="T-1", title="the fixture ticket",
             autonomy="minimal",
             history=[{"timestamp": "2026-01-01T00:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
-                      "action": "skipped the classification", "tier": "FEATURE",
+                      "action": "skipped the classification", "tier": "FEAT", "graph": "2",
                       "ticket": "T-1"}])
 try:
     m.validate(idle, jump, g, max_appended=1)
@@ -12439,9 +12473,9 @@ except m.Block as exc:
     assert "starts at CLASSIFY" in str(exc), \
         "the write was refused, but for something other than where the run begins: %s" % exc
 # …and the ordinary first step is untouched.
-first = dict(idle, tier="FEATURE", phase="CLASSIFY", ticket="T-1", autonomy="minimal",
+first = dict(idle, tier="FEAT", phase="CLASSIFY", ticket="T-1", autonomy="minimal",
              history=[{"timestamp": "2026-01-01T00:00:00Z", "from": "IDLE", "to": "CLASSIFY",
-                       "action": "classify", "tier": "FEATURE", "ticket": "T-1"}])
+                       "action": "classify", "tier": "FEAT", "ticket": "T-1"}])
 m.validate(idle, first, g, max_appended=1)
 PYSKIP2
 
@@ -12474,7 +12508,7 @@ def step(*args):
     return post()
 
 
-assert step("--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE",
+assert step("--to", "CLASSIFY", "--action", "c", "--type", "FEAT",
             "--ticket", "T-1").returncode == 0
 # The classify edge's context check — a different gate than the replay window
 # under test. Without it the DEFINE step below fails SILENTLY (step() reads
@@ -12490,9 +12524,10 @@ assert step("--to", "DEFINE", "--action", "d", "--title", "the fixture ticket").
 assert json.load(open(state, encoding="utf-8"))["phase"] == "DEFINE", \
     "the fixture's DEFINE step did not land, so the graph change would move under nothing"
 # The graph moves under the open ticket, exactly as an upgrade does.
-g = json.load(open(graph, encoding="utf-8"))
-g["tiers"]["FEATURE"].pop("CLASSIFY->DEFINE", None)
-json.dump(g, open(graph, "w", encoding="utf-8"), indent=2)
+two = graph.replace("graph.json", "graph-2.json")
+g = json.load(open(two, encoding="utf-8"))
+g["tiers"]["FEAT"].pop("CLASSIFY->DEFINE", None)
+json.dump(g, open(two, "w", encoding="utf-8"), indent=2)
 r = post()
 assert r.returncode == 0, \
     "an open ticket was stranded by a graph change under it: " + (r.stdout + r.stderr)[:220]
@@ -12500,7 +12535,7 @@ assert r.returncode == 0, \
 # not have is still refused.
 d = json.load(open(state, encoding="utf-8"))
 d["history"].append({"timestamp": "2026-01-01T09:00:00Z", "from": "DEFINE", "to": "CLOSEOUT",
-                     "action": "jump", "tier": "FEATURE", "ticket": "T-1"})
+                     "action": "jump", "tier": "FEAT", "graph": "2", "ticket": "T-1"})
 d["phase"] = "CLOSEOUT"
 json.dump(d, open(state, "w", encoding="utf-8"))
 assert post().returncode == 2, "the compatibility window accepted a brand-new illegal edge"
@@ -12530,14 +12565,14 @@ tr = os.path.join(repo, ".daw", "scripts", "transition.py")
 graph = os.path.join(repo, ".daw", "rules", "transition-graph.json")
 state = os.path.join(repo, ".daw-state.json")
 subprocess.run([sys.executable, tr, "--state", state, "--graph", graph, "--write",
-                "--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE", "--ticket", "T-1"],
+                "--to", "CLASSIFY", "--action", "c", "--type", "FEAT", "--ticket", "T-1"],
                capture_output=True, text=True)
 for broken in ('{ "phase": "CLAS', "not json at all", '{"phase": "CODE", "history": '):
     open(state, "w", encoding="utf-8").write(broken)
     # The destination is one the run could legitimately reach, so a refusal here
     # is about the unreadable file and not about the graph.
     r = subprocess.run([sys.executable, tr, "--state", state, "--graph", graph, "--write",
-                        "--to", "CLASSIFY", "--action", "c", "--tier", "FEATURE",
+                        "--to", "CLASSIFY", "--action", "c", "--type", "FEAT",
                         "--ticket", "T-1"], capture_output=True, text=True)
     assert r.returncode == 2, f"a state of {broken!r} was accepted and written over"
     assert open(state, encoding="utf-8").read() == broken, \
@@ -12981,7 +13016,7 @@ open(os.path.join(repo, ".daw-work", "context-check-T-9.md"), "w", encoding="utf
 open(os.path.join(repo, "docs", "daw", "specs", "decisions-T-9.md"), "w", encoding="utf-8").write(
     "No decisions were approved outside the spec during this ticket.\n")
 for args in (("--to", "CLASSIFY", "--action", "classify: a feature",
-              "--tier", "FEATURE", "--ticket", "T-9"),
+              "--type", "FEAT", "--ticket", "T-9"),
              ("--to", "DEFINE", "--action", "write the PRD", "--title", "the fixture ticket"),
              ("--to", "PLAN", "--action", "plan it", "--gate", "define"),
              ("--to", "CODE", "--action", "implement", "--gate", "spec", "--gate", "threat")):
@@ -13738,7 +13773,7 @@ rpost() { python3 "$RUN/.daw/scripts/hook-gate.py" --mode post --state "$RST" --
             --repo "$RUN" </dev/null >/dev/null 2>&1; }
 python3 "$RUN/.daw/scripts/transition.py" --to CLASSIFY --action start --ticket T-1 --state "$RST" \
         --graph "$RG" > "$RST" 2>/dev/null
-rstep --to DEFINE  --action classify --tier FEATURE
+rstep --to DEFINE  --action classify --type FEAT
 rstep --to PLAN    --action define   --gate define
 rstep --to CODE    --action plan     --gate spec --gate threat
 rstep --to VERIFY  --action code     --gate tests --gate sast
@@ -14343,7 +14378,7 @@ python3 "$TRL" --to CLASSIFY --action r --ticket T-1 --state "$LOOP/.daw-state.j
 # that did not earn them.
 # Claiming and MOVING are two calls: `--claim` marks gates in the current
 # phase and takes no edge. In a single one, the helper refuses both things.
-lstep --to DEFINE --action c --tier FEATURE --title "the fixture ticket"
+lstep --to DEFINE --action c --type FEAT --title "the fixture ticket"
 daw_earn "$LOOP" define T-1;  lstep --claim define
 lstep --to PLAN   --action p
 daw_earn "$LOOP" spec T-1; daw_earn "$LOOP" threat T-1;  lstep --claim spec --claim threat
@@ -14463,7 +14498,7 @@ open(os.path.join(repo, ".daw-work", "context-check-T-1.md"), "w", encoding="utf
 open(os.path.join(repo, "docs", "daw", "specs", "decisions-T-1.md"), "w", encoding="utf-8").write(
     "No decisions were approved outside the spec during this ticket.\n")
 step("classify", "--to", "CLASSIFY", "--action", "classify: a feature",
-     "--tier", "FEATURE", "--ticket", "T-1", "--autonomy", "autopilot")
+     "--type", "FEAT", "--ticket", "T-1", "--autonomy", "autopilot")
 step("define", "--to", "DEFINE", "--action", "write the change", "--title", "the fixture ticket")
 step("plan", "--to", "PLAN", "--action", "plan it", "--gate", "define")
 step("code", "--to", "CODE", "--action", "implement", "--gate", "spec", "--gate", "threat")
@@ -14472,7 +14507,7 @@ step("pause", "--to", "IDLE", "--action", "pause: waiting on product")
 step("other ticket", "--to", "CLASSIFY", "--action", "classify: unrelated",
      "--tier", "QUICK-FIX", "--ticket", "T-2")
 step("drop it", "--to", "IDLE", "--action", "abandon: not worth it")
-step("resume", "--to", "CODE", "--action", "resume: back to T-1", "--tier", "FEATURE",
+step("resume", "--to", "CODE", "--action", "resume: back to T-1", "--type", "FEAT",
      "--ticket", "T-1", "--autonomy", "autopilot",
      "--gate", "define", "--gate", "spec", "--gate", "threat")
 receipt("tests", "docs/daw/reports/tests-T-1.md")

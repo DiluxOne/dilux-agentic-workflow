@@ -99,7 +99,7 @@ def test_c7_a_shell_write_of_the_registry_is_refused(command, repo):
     "git show origin/daw/tickets:daw/tickets/FEAT-001.md",
     "git push origin feat/FEAT-001-product-catalog",
     "git checkout -b feat/FEAT-001-product-catalog",
-    "python3 .daw/scripts/daw.py new --tier FEATURE --title x",
+    "python3 .daw/scripts/daw.py new --type FEAT --title x",
 ])
 def test_c7_reading_the_registry_and_daw_new_stay_allowed(command, repo):
     code, out = _shell(repo, command)

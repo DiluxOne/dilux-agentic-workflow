@@ -119,7 +119,7 @@ asked to stop, or `refused` with the reason.
 
 ## Several blocks at once: `parallel.blocks`
 
-In CODE, a FEATURE's blocks are implemented one by one in one session. With `parallel.blocks` above 1
+In CODE, a FEAT's blocks are implemented one by one in one session. With `parallel.blocks` above 1
 ([INSTALL.md](INSTALL.md#several-blocks-at-once-parallelblocks)) and a spec whose blocks carry
 `Depends on:`, `daw/scripts/daw_blocks.py` runs them instead: in `daw run`, before CODE's own session,
 which then only closes the phase; in an interactive session, when it runs

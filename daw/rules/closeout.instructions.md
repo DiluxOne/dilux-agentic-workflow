@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.12.0
+version: 2.13.0
 ---
 
 # Phase 5: CLOSEOUT (Commit, PR and Closeout)
@@ -24,10 +24,10 @@ Read the state's `tier` to determine your behavior.
 > `<file>::<name>`: write the test in CODE, or correct the line in PLAN. Going back to VERIFY takes the step back. A ticket with no `specs` was
 > classified before: its change stays open, and the user archives it after the merge.
 >
-> **A FIX or a QUICK-FIX with no change leaves `openspec/specs/` as it is.** The edge writes why in
+> **A BUG with no change, and a QUICK-FIX opened before, leaves `openspec/specs/` as it is.** The edge writes why in
 > `receipts/specs-applied.json`, from the approved document's `**Described behaviour:** unchanged —
 > <why>`, and prints it. It refuses when a description was edited by hand, committed or not, naming
-> the file and the command that puts it back: a FIX that alters what is described goes back to
+> the file and the command that puts it back: a BUG that alters what is described goes back to
 > DEFINE and writes it as an OpenSpec change. Never edit a description to make the edge pass.
 
 ---
@@ -72,8 +72,8 @@ the step in silence.
 
 1. Run `daw-commit` following the conventions in `.daw/rules/commits.instructions.md`.
    - The message includes the `ticket` and the gitmoji for its type.
-   - If tier == FIX → the fix prefix.
-   - If tier == FEATURE → `feat:`, `refactor:` or whichever applies.
+   - BUG → the fix prefix. DOC → `docs:`.
+   - FEAT and TASK → `feat:`, `refactor:`, `chore:` or whichever applies.
    - Include the CHANGELOG changes in the same commit.
    - Include everything DAW staged under `openspec/` (`specs: "daw"`): the descriptions and the
      archived change go in this same commit, and nobody is asked which of them. The `commit` gate
@@ -110,7 +110,7 @@ receipt and stages both. Commit what it staged before the pull request.
        `docs/daw/specs/fix-{ticket}.md`).
      - A link to the PRD if there is one (derived path: `docs/daw/prd/prd-{ticket}.md`).
      - A summary of the changes.
-     - For FIX: the root cause, from `docs/daw/specs/rca-{ticket}.md`.
+     - For BUG: the root cause, from `docs/daw/specs/rca-{ticket}.md`.
    - The PR is created **ready for review, not a draft**: every gate is green by now, and step 4
      immediately asks whether this PR waits for feedback or merges — a draft can do neither.
 2. Ask the user to confirm before creating the PR.
@@ -181,8 +181,8 @@ user's call.
 If there is an associated tracker ticket (check the state's `tracker`):
 
 1. Propose a transition for the ticket in the tracker per `.daw/rules/tracker.instructions.md`:
-   - FIX → propose transitioning to "Done" or "Resolved".
-   - FEATURE → propose transitioning to "Done" or "In Review".
+   - BUG → propose transitioning to "Done" or "Resolved".
+   - FEAT, DOC and TASK → propose transitioning to "Done" or "In Review".
 2. Propose a closing comment with:
    - A reference to the commit/PR.
    - A reference to the spec/fix-plan.
@@ -219,7 +219,7 @@ Present the final summary:
 │  Ticket: [ticket] — [title]                              │
 │  Tier: [tier]                                            │
 │  Commit: [short hash]                                    │
-│  Described behaviour: [FIX and QUICK-FIX: "unchanged —   │
+│  Described behaviour: [BUG and QUICK-FIX: "unchanged —   │
 │                <why>", as transition.py printed it, or   │
 │                the change it applied]                     │
 │  PR: [url or "not created"]                              │

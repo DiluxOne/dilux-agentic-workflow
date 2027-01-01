@@ -1212,7 +1212,7 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
                 "written by `daw new` and nothing else." % (ticket, bad))
     if rec is None:
         return ("leaving CLASSIFY with %s: %s has no ticket record on the registry branch "
-                "`%s` (read at %s). A ticket's ID comes from `daw new --tier <TIER> --title "
+                "`%s` (read at %s). A ticket's ID comes from `daw new --type <TYPE> --title "
                 "\"<title>\"`, which writes its record, or is the ID of a record that exists; "
                 "the model never makes one up, and a tracker's ID is not a ticket."
                 % (ticket, ticket, daw_tickets.BRANCH, ref or "no registry"))
@@ -2306,7 +2306,7 @@ def source_write_denied(target, root, phase):
 QUICKFIX_LOC_LIMIT = 10
 
 # Deliberately wide. A QUICK-FIX is ten lines, so the cost of stopping one that
-# did not need stopping is reclassifying it as a FIX; the cost of missing one is
+# did not need stopping is classifying it again as a BUG; the cost of missing one is
 # an unreviewed change to the code that decides who gets in.
 QUICKFIX_SENSITIVE = (
     "*auth*", "*guard*", "*middleware*", "*/api/*", "*payments*", "*secret*",
@@ -2316,7 +2316,8 @@ QUICKFIX_SENSITIVE = (
 
 QUICKFIX_ESCALATE = (
     'This is no longer a QUICK-FIX: close the ticket with an abandon (a history entry to IDLE '
-    'with action="abandon: escalated to FIX") and reclassify it from CLASSIFY as a FIX. '
+    'with action="abandon: escalated to BUG") and classify it again as a BUG (or a TASK or a '
+    'DOC, when nothing is broken). '
     "Escalating means a new ticket, a new branch and a root cause analysis — it is not a step "
     "backwards inside the same flow."
 )
@@ -3090,7 +3091,7 @@ def ticket_folder_write_denied(target, root):
         return (
             f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
             "writes one. A ticket's ID and its record come from "
-            "`python3 .daw/scripts/daw.py new --tier <TIER> --title \"<title>\"`, which pushes "
+            "`python3 .daw/scripts/daw.py new --type <TYPE> --title \"<title>\"`, which pushes "
             "the record to the registry branch `daw/tickets`; an existing ticket is named by "
             "its ID."
         )

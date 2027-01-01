@@ -21,23 +21,26 @@ waits.
 before the code — so the history says what happened in what order instead of asserting it, and a
 ticket that gets dropped still leaves its thinking behind on the branch.
 
-The canonical tables — every phase, every tier, every gate — are in
+The canonical tables — every phase, every type, every gate — are in
 [`daw/rules/README.md`](../daw/rules/README.md). This page is the why.
 
 ## Not every request deserves all of that
 
 Fixing a typo cannot cost you a PRD. A process that expensive is a process people quietly stop
-using. So CLASSIFY assigns a tier, and the tier picks the pipeline: a question gets an answer, a
-ten-line fix gets a short lane with no PLAN and no VERIFY, and a defect or a feature gets the full
-run. An idea that is not yet a change gets no tier at all: `/daw-explore` thinks it through without
+using. So CLASSIFY says what the work is, a feature, a bug, documents or another task, and what it
+owes follows from that and from the files it changes: a question gets an answer, a bug in one file
+nobody calls sensitive owes its cause, its test, SAST, the commit and the pull request, and a feature
+or a change to how people sign in gets the full run. Nobody estimates its size. An idea that is not
+yet a change gets no ticket at all: `/daw-explore` thinks it through without
 touching your source or the state, and creates only the tickets you approve, each with notes its
 DEFINE starts from. (It replaced the DISCOVERY tier; a DISCOVERY ticket opened before goes on and
 closes by its own rules.)
 
-The short lane has a guard of its own: a hook stops it the moment the change reaches a sensitive path
-or grows past ten lines, and tells you to reclassify.
+It is asked again each time the work learns more. When the cause or the Spec names a file that asks
+for more, the ticket owes more from there on: it is the same ticket, and nobody starts over. Each step
+it did not owe is in its history, with the reason.
 
-## And a tier for not using any of it
+## And a way of not using any of it
 
 **No product code is written with no ticket open.** That is the promise, and until 0.20.0 it was a
 promise the agent kept out of good manners: `IDLE` — where every session starts and where a

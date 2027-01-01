@@ -20,7 +20,8 @@ regression:
 given:
   install: claude
   state:
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: sweep fixture
     autonomy: step-by-step

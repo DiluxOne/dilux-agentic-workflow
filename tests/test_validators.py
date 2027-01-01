@@ -1705,11 +1705,11 @@ def test_a_passed_fix_still_owes_the_independent_review(tmp_path):
     """C4: the FIX path makes the receipt reachable, and nothing more. The
     verdict the verify skill documents for a FIX passes the validator — and
     the phase rule and the skill both still send VERIFY to
-    `daw-module-verifier` for every tier, FIX included, and say the receipt
-    does not stand in for it."""
+    `daw-module-verifier` for every ticket that owes VERIFY, a BUG included, and
+    say the receipt does not stand in for it."""
     skill_path = os.path.join(ROOT, "skills/daw-verify-module/SKILL.md")
     skill = open(skill_path, encoding="utf-8").read()
-    example = skill.split("For a FIX, the fix-plan's steps and tests take the place", 1)[1]
+    example = skill.split("For a BUG, the fix-plan's steps and tests take the place", 1)[1]
     verdict = example.split("```markdown\n", 1)[1].split("\n```", 1)[0]
     r = _verify_fix(tmp_path, verdict.replace("{ticket}", "FIX-001"), _fix_plan_example(),
                     "--tier", "FIX")
@@ -1722,7 +1722,7 @@ def test_a_passed_fix_still_owes_the_independent_review(tmp_path):
         assert re.search(r"[Ss]pawn[^.]*`?(?:subagent_type=\"daw-module-verifier\"|"
                          r"daw-module-verifier)`?", flat), \
             name + " no longer sends VERIFY to the independent reviewer"
-        assert "owed for every tier, FIX included" in flat, \
+        assert "owed by every ticket that owes VERIFY, a BUG included" in flat, \
             name + " no longer says the review is owed on a FIX"
         assert "a PASSED receipt does not replace it" in flat, \
             name + " lets the receipt stand in for the independent review"
@@ -2139,7 +2139,7 @@ def test_f_prd_14_a_quick_fix_has_the_line_and_no_change(define):
     walk.write_change(define.repo)
     r = define.run(walk.BRIEF, "QUICK-FIX")
     row, = _marked(r, "F-PRD-14")
-    assert r.returncode == 2 and "is a FIX" in row, row
+    assert r.returncode == 2 and "is a BUG" in row, row
 
 
 @pytest.mark.parametrize("line", [SAID, "**Described behaviour:** changed"])

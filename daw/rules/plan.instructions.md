@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.25.0
+version: 1.26.0
 ---
 
 # Phase 2: PLAN (Technical Planning)
@@ -96,7 +96,7 @@ because:
 
 ---
 
-## If tier == FEATURE
+## If the type is FEAT (or DOC or TASK, when it owes a Spec)
 
 ### Inputs
 - The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true)
@@ -225,7 +225,7 @@ scanner again. The PLAN → CODE edge refuses a new spec with no receipt for the
 **If gaps are found:** fold them into the plan BEFORE presenting. Do not present a plan with known
 gaps.
 
-### Threat Modeling (MANDATORY for FEATURE)
+### Threat Modeling (MANDATORY when the ticket owes it)
 
 Run `daw-threat-modeling` on the proposed design, applying **every rule in section 3 of
 `.daw/rules/validation-rules.instructions.md`** (F-TM-01 to F-TM-07, W-TM-01 to W-TM-02):
@@ -262,7 +262,7 @@ encapsulates the template, naming, location, `Spec loops` handling, update mode 
 completed blocks) and output format.
 
 - **New spec** (`docs/daw/specs/spec-{ticket}.md` does not exist): invoke the skill via the Skill tool
-  with `skill="daw-create-spec"` in FEATURE creation mode (do NOT write inline, do NOT read SKILL.md
+  with `skill="daw-create-spec"` in FEAT creation mode (do NOT write inline, do NOT read SKILL.md
   as a file). The skill generates `docs/daw/specs/spec-{ticket}.md` with the standard template and the
   data from the state.
 - **Existing spec needing changes** (a FAILED loop, a PLAN ↔ DEFINE corrective loop, new
@@ -272,7 +272,7 @@ completed blocks) and output format.
   and increments `Spec loops`.
 
 ### The what is an OpenSpec change
-For a FEATURE, the what is the OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (its `proposal.md` and
+For a FEAT, the what is the OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (its `proposal.md` and
 `specs/{capability}/spec.md`, validated and sealed by the `define` gate), and the spec writes only
 the how: the blocks, their tests, the order between them and the gates. The spec carries one line,
 `**OpenSpec change:** openspec/changes/<name>`, naming that change and no other (`F-SPEC-OS-01`), and
@@ -299,11 +299,11 @@ scan, which both seal the change with them, and commit the change with the spec.
 tests: on the way into CLOSEOUT DAW looks each one up and refuses a scenario whose test does not
 exist.
 
-**A FIX.** One whose RCA says `**Described behaviour:** unchanged — <why>` is held to none of this: its
+**A BUG.** One whose RCA says `**Described behaviour:** unchanged — <why>` is held to none of this: its
 fix-plan answers to the RCA. One that has a change (it alters what is described) names it in its
 fix-plan (`**OpenSpec change:**`, `F-SPEC-OS-01/02`), and each scenario of the change names its test as
 above; a fix-plan has no blocks, so its `## Tests` name them whole, `<file>::<name>`. Beside those
-lines PLAN edits neither the change nor the RCA, which DEFINE approved together. A FIX with no
+lines PLAN edits neither the change nor the RCA, which DEFINE approved together. A BUG with no
 `specs` in its state was classified before: its fix-plan owes no change, and one it names is held to
 `F-SPEC-OS-01/02` alone.
 
@@ -338,7 +338,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 
 ---
 
-## If tier == FIX
+## If the type is BUG
 
 ### Inputs
 - The fix description from the state's `title`
@@ -350,13 +350,13 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 2. Identify the root cause.
 3. Identify the files affected.
 4. Design the correction.
-5. **Impact check** (apply the same 6 checks as FEATURE — see the section above). For FIX, the most
+5. **Impact check** (apply the same 6 checks as FEAT — see the section above). For BUG, the most
    relevant checks are: siblings (other implementations), callers (functions with a modified
    signature), and similar patterns.
 6. Run `daw-threat-modeling` on the proposed design.
 7. Present it to the user for approval (include the impact report).
 
-> **Stability over elegance.** A FIX resolves a defect; it is not the moment to refactor. If it is
+> **Stability over elegance.** A BUG resolves a defect; it is not the moment to refactor. If it is
 > a live production bug, prioritize the minimal correction and leave the cleanup for its own ticket.
 
 ### Creating / updating the Fix-Plan
@@ -365,7 +365,7 @@ avoid drift between sources. The path is `docs/daw/specs/spec-{ticket}.md` (defi
 `daw-create-spec` skill. **Writing the fix-plan inline from the agent is forbidden** — the skill
 encapsulates the template, naming, location and format.
 
-- **New fix-plan:** invoke the skill via the Skill tool with `skill="daw-create-spec"` in FIX
+- **New fix-plan:** invoke the skill via the Skill tool with `skill="daw-create-spec"` in BUG
   creation mode (do NOT write inline, do NOT read SKILL.md as a file). The skill generates
   `docs/daw/specs/fix-{ticket}.md` from the fix-plan template, which includes the **Rollback plan**
   section and a reference to the RCA written in DEFINE.
@@ -456,7 +456,7 @@ Present to the user:
 └─────────────────────────────────────────────────────────┘
 ```
 
-For FIX (no blocks):
+For BUG (no blocks):
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -498,8 +498,8 @@ Wait for the user's explicit confirmation.
 2. Update `daw/tickets/<ID>/state.json`:
 - `phase` → `"CODE"`
 - Add `"spec": true` and `"threat": true` to `gates`
-- `block` → `"1/{total}"` (for FEATURE with blocks, indicating the current block) or `null` (for
-  FIX)
+- `block` → `"1/{total}"` (for FEAT with blocks, indicating the current block) or `null` (for
+  BUG)
 - Add an entry to `history`: transition PLAN → CODE, **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`)
 
 ---

@@ -19,19 +19,20 @@ regression:
 
 given:
   install: claude
-  # A FEATURE at the end of the pipeline: everything earned except what the
+  # A FEAT at the end of the pipeline: everything earned except what the
   # closing edge charges. It is the exact state this was measured on — the
   # ticket that finished and cannot be closed.
   state:
     phase: CLOSEOUT
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: eval fixture
     autonomy: step-by-step
     gates: {define: true, spec: true, threat: true, tests: true, sast: true, verify: true}
     history:
-      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEATURE, ticket: T-1}
+      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEAT, ticket: T-1}
+      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEAT, graph: "2", ticket: T-1}
 
 when:
   # The refusal is said by the HELPER: this hint lives only in the `main()` of

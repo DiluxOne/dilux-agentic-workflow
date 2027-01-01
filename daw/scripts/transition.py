@@ -1319,7 +1319,7 @@ def main():
     if args.sets:
         print(
             "daw-transition: --set was removed (free text through shell args broke the "
-            "quoting). Use --tier <TIER> for the tier and --ticket <ID> for the ticket; "
+            "quoting). Use --type <TYPE> for the type and --ticket <ID> for the ticket; "
             "fill in title/tracker in the SAME Write where you paste the helper's output.",
             file=sys.stderr,
         )

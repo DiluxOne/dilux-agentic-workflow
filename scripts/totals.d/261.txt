@@ -1,0 +1,2 @@
+# #261: a new ticket is opened with a type. The fsm unit asks each of the four types for its edge out of CLASSIFY, beside FREE, and the three tiers of before for their refusal (tests/test_steps_run.py, tests/test_daw_new.py, tests/test_validate_transition.py).
+checks fsm +4

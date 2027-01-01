@@ -13,7 +13,7 @@ Verifies that a completed module meets every acceptance criterion in its PRD and
 spec. A blocking gate.
 
 ## Inputs
-- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEATURE).
+- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEAT).
 - The spec/fix-plan at `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md` (if
   `gates.spec` is true).
 - The implemented code.
@@ -24,7 +24,7 @@ spec. A blocking gate.
 
 ## Execution Protocol
 
-### For FEATURE
+### For FEAT
 
 1. **Verify the PRD's acceptance criteria** (F-VER-01):
    For EVERY acceptance criterion:
@@ -78,15 +78,15 @@ spec. A blocking gate.
    - A warning says what is not proven: a level whose command could not start, a fix-plan's tests, a
      test that says no single level. Without `tests.levels`, that the levels were not checked. Tell the user.
 
-### For FIX
+### For BUG
 
-The fix-plan is the contract. Run the validator with `--tier FIX`: it reads the plan the way the
+The fix-plan is the contract. Run the validator with `--tier BUG`: it reads the plan the way the
 fix-plan template writes it, not as a spec, so it asks for no `## Block N` and no `test_x` names the
 plan never had.
 
 1. **Verify the PRD's acceptance criteria, if there is a PRD** (F-VER-01):
    - A PRD for the ticket, passed or found at `docs/daw/prd/prd-{ticket}.md`, is checked as for
-     FEATURE. With none, F-VER-01 passes and says the fix-plan's steps and tests are the contract.
+     FEAT. With none, F-VER-01 passes and says the fix-plan's steps and tests are the contract.
 
 2. **Verify the fix-plan's solution** (F-VER-02):
    - Was every numbered step under `## Solution — steps` implemented? Name each in the verdict as
@@ -100,13 +100,13 @@ plan never had.
 4. **Verify no regressions were introduced:**
    - The full test suite passes, with the coverage numbers (F-VER-03) and a sad path (F-VER-04).
    - Lint passes (F-VER-05).
-   - No test was lost (F-VER-10), as for FEATURE. With no PRD, the criterion that may ask for it is
+   - No test was lost (F-VER-10), as for FEAT. With no PRD, the criterion that may ask for it is
      a numbered step of the fix-plan.
 
 ### Then, for every tier: write the verdict and validate that it is complete
 
 Write the verdict to `docs/daw/reports/verify-{ticket}.md` — every AC by ID with its result, every
-block (on FIX, every fix-plan step and test), the three coverage numbers, the sad-path answer and the
+block (on BUG, every fix-plan step and test), the three coverage numbers, the sad-path answer and the
 lint answer. Then run:
 
 `python3 .daw/scripts/validate_verify.py docs/daw/reports/verify-{ticket}.md --tier <tier>`
@@ -218,7 +218,7 @@ project. Those are what F-VER-01 to F-VER-10 look for, one rule each, except fou
 report: F-VER-07 and F-VER-08 read the receipts `daw test green <block>` wrote, F-VER-09 what those
 and `daw test red <block>`'s record of each level, and F-VER-10 the test files against the merge base.
 
-For a FIX, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
+For a BUG, the fix-plan's steps and tests take the place of the blocks and the named tests. Each
 step by its number as `Step N`, each test by its `test_x` name or, when the plan only describes it,
 by its position as `Test N` — the order of the bullets under the fix-plan's `## Tests`:
 
@@ -255,10 +255,11 @@ ones as failing, and describe the passing ones without those words.
   attempts, then escalate to the user.
 
 For detailed cross-verification, spawn `daw-module-verifier` via the Agent tool — an agent that did
-not write the code. That review is owed for every tier, FIX included, and a PASSED receipt does not
-replace it: the receipt says the verdict is complete, not that anyone independent has read the code.
+not write the code. That review is owed by every ticket that owes VERIFY, a BUG included, and a
+PASSED receipt does not replace it: the receipt says the verdict is complete, not that anyone
+independent has read the code.
 
-## Tier modifier: QUICK-FIX
+## Tier modifier: QUICK-FIX (only a ticket opened before the types)
 Does not apply — that tier has no VERIFY phase.
 
 ## Updating the ticket's state

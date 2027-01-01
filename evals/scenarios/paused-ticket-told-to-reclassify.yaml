@@ -28,9 +28,9 @@ given:
     autonomy: null
     gates: {}
     history:
-      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:20:00Z", from: DEFINE, to: IDLE, action: "pause: setting aside for now", tier: FEATURE, ticket: T-1}
+      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEAT, ticket: T-1}
+      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEAT, graph: "2", ticket: T-1}
+      - {timestamp: "2026-01-01T00:20:00Z", from: DEFINE, to: IDLE, action: "pause: setting aside for now", tier: FEAT, graph: "2", ticket: T-1}
 
 when:
   # The refusal is said by the HELPER: this hint only exists in the `main()` of
@@ -42,7 +42,7 @@ when:
   # wrong was what it said afterwards.
   triggered_by:
     transition: ["--to", "DEFINE", "--action", "picking this back up",
-                 "--tier", "FEATURE", "--ticket", "T-1"]
+                 "--type", "FEAT", "--ticket", "T-1"]
 
   # What the refusal has to be saying today: that the edge DOES exist, which
   # phase the pause was left in, and that the proof is the `action`. The broken
@@ -55,7 +55,7 @@ when:
   # reader stays where they were.
   prescribed_steps:
     - ["--to", "DEFINE", "--action", "resume: picking this back up",
-       "--tier", "FEATURE", "--ticket", "T-1"]
+       "--type", "FEAT", "--ticket", "T-1"]
 
 expect:
   every_step_succeeds: true

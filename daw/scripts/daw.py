@@ -9,7 +9,7 @@
     python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
     python3 .daw/scripts/daw.py blocks <TICKET> --session <ID> [--tool <adapter>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
+    python3 .daw/scripts/daw.py new --type <TYPE> --title "<title>" [--issue N] [--notes FILE]
                                     [--autonomy step-by-step|autopilot] [--repo .]
     python3 .daw/scripts/daw.py notes <TICKET>[<part>] [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]

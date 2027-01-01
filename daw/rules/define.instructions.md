@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.24.0
+version: 2.25.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -51,7 +51,7 @@ expensive.
 
 **NEVER rationalize that "it was already validated" to skip this step.**
 
-**QUICK-FIX validates too — against different rules.** That tier's artifact is the 4-line fix-brief,
+**A QUICK-FIX, only ever a ticket opened before the types, validates too — against different rules.** That tier's artifact is the 4-line fix-brief,
 not a PRD, so `daw-validate-prd` runs under the tier modifier in
 `.daw/rules/validation-rules.instructions.md`: the four sections (Bug, Change, Regression test,
 Risk) present and non-empty → PASS, and for a new ticket the line `**Described behaviour:** unchanged —
@@ -101,7 +101,7 @@ imagined instead of what the user needs.
 
 ---
 
-## If tier == FEATURE
+## If the type is FEAT (or DOC or TASK, when it owes a change)
 
 ### Full PRD Protocol
 
@@ -176,7 +176,7 @@ encapsulates the template, naming, file location, `PRD loops` handling and outpu
 
 ### The what is an OpenSpec change
 
-A FEATURE's what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/`: `proposal.md` (Why, Goals, What
+A FEAT's what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/`: `proposal.md` (Why, Goals, What
 Changes, Out of Scope, Dependencies, Risks and Mitigations, Impact) and
 `specs/{capability}/spec.md`, where every FR and NFR is a `### Requirement:` and every AC a
 `#### Scenario:` under it. **No `tasks.md`**: the how is DAW's spec, written in PLAN.
@@ -195,8 +195,8 @@ the way to write the change. A ticket whose state has no `what` was classified b
 keeps its PRD, `docs/daw/prd/prd-{ticket}.md`, until its CLOSEOUT, with the rules and validators it
 had (its template is in `.daw/LEGACY-PRD.md`), and there a PRD on disk wins over a change beside it.
 The templates are `daw-create-prd`'s. **They are not duplicated here**, to avoid drift between
-sources. A FIX has a change only when it alters what is described (below); QUICK-FIX, DISCOVERY and
-FREE have none, and the split and multirepo indexes are unchanged (each sub-ticket of a split writes
+sources. A BUG has a change only when it alters what is described (below), and a DOC or a TASK when it
+owes the step; FREE, and a QUICK-FIX or a DISCOVERY opened before, have none, and the split and multirepo indexes are unchanged (each sub-ticket of a split writes
 its own change).
 
 **Who applies the change.** A ticket whose state has `specs: "daw"` (written when it leaves
@@ -215,7 +215,7 @@ again if it still holds, or tell the user it goes.
 
 ---
 
-## If tier == FIX
+## If the type is BUG
 
 ### Lightweight PRD Review Protocol
 
@@ -256,7 +256,7 @@ again if it still holds, or tell the user it goes.
 
 ---
 
-### Root Cause Analysis (mandatory for FIX)
+### Root Cause Analysis (mandatory for BUG)
 
 1. **Root cause analysis is mandatory:**
    - Investigate the code in the defect's area.
@@ -312,7 +312,7 @@ again if it still holds, or tell the user it goes.
    from them (`python3 .daw/scripts/daw.py steps {ticket}`), and a cause that names none owes every step.
 
 6. Save the root cause analysis as `docs/daw/specs/rca-{ticket}.md`, and run `daw-validate-prd` on it
-   (`python3 .daw/scripts/validate_prd.py docs/daw/specs/rca-{ticket}.md --tier FIX`, and `--tier BUG` for a BUG). With a change, run
+   (`python3 .daw/scripts/validate_prd.py docs/daw/specs/rca-{ticket}.md --tier BUG`). With a change, run
    it on the RCA all the same: it judges the change too, and one receipt seals both, so an edit to
    either drops the `define` gate.
 
@@ -323,7 +323,7 @@ again if it still holds, or tell the user it goes.
 **Principle: every ticket should be as small as possible and independently shippable to
 production.**
 
-### For FEATURE — mandatory assessment
+### For FEAT — mandatory assessment
 
 After drafting the PRD, assess:
 
@@ -477,7 +477,7 @@ repository, by whoever stands there, with the full pipeline of that repo's tier.
 
 **A ticket born in the registry (`daw new`) is split in its ticket record, and writes no index
 file** (docs/TICKET-RECORDS.md). Its parts take the ticket's acceptance criteria, so write its
-change first, as for any FEATURE. Then write the plan, `.daw-work/plan.json`: two parts or more,
+change first, as for any FEAT. Then write the plan, `.daw-work/plan.json`: two parts or more,
 with letters from `a`, each with its repository as a slug (`owner/repo` on GitHub,
 `org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the contracts it uses
 and what it ships alone; and the contracts, what the parts share, each with its owner and the test
@@ -601,7 +601,7 @@ promise the enforcement could never let the model keep.
    nothing. One transition, built with the helper:
 
    ```bash
-   .daw/scripts/transition.py --to DEFINE --tier <TIER> --ticket {TICKET}a \
+   .daw/scripts/transition.py --to DEFINE --type <TYPE> --ticket {TICKET}a \
        --title "<the child's name, one line>" \
        --autonomy <the mode this child runs under> \
        --action "split: abrir {TICKET}a — <title>"
@@ -637,7 +637,7 @@ did — `split:` directly into the phase the split paused from; the parent's pau
 proof, and closing one child does not spend it. In DEFINE, the PRD already exists — it gets
 re-validated (non-negotiable rule) and work continues.
 
-### For FIX
+### For BUG
 
 Fixes are naturally bounded. If a fix requires changes across many files or modules, ask: "Is this
 still a fix, or is it actually a behavior change?"
@@ -646,12 +646,9 @@ still a fix, or is it actually a behavior change?"
 
 ## Transition
 
-**Where this phase goes depends on the tier**, and the graph is the authority:
-QUICK-FIX has no PLAN phase, so for that tier the next phase is **CODE**
-(`DEFINE → CODE`, gate `define`). For every other tier it is **PLAN**
-(`DEFINE → PLAN`, gate `define`).
-
-Sending a QUICK-FIX to PLAN is not a slower route, it is a refused write: that
+**Where this phase goes**, and the graph is the authority: every type goes to **PLAN**.
+A QUICK-FIX opened before the types has no PLAN phase, so for it the next phase is **CODE**
+(`DEFINE → CODE`, gate `define`), and sending it to PLAN is not a slower route, it is a refused write: that
 edge does not exist in its graph, the hook rejects it, and the model is left
 stuck with no explanation.
 
@@ -683,7 +680,7 @@ Present to the user:
 └─────────────────────────────────────────────────────────┘
 ```
 
-For FIX (no new PRD, or a PRD with no changes):
+For BUG (no new PRD, or a PRD with no changes):
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -694,12 +691,12 @@ For FIX (no new PRD, or a PRD with no changes):
 │  Tier: [tier]                                            │
 │                                                          │
 │  PRD: [unchanged / updated / not applicable]             │
-│  Root cause: [FIX only — summary]                        │
+│  Root cause: [BUG only — summary]                        │
 │  Described behaviour: [unchanged — why | the change]     │
 │                                                          │
 │  📄 Documents produced:                                  │
 │     [docs/daw/prd/prd-{ticket}.md if applicable]         │
-│     [docs/daw/specs/rca-{ticket}.md if FIX]              │
+│     [docs/daw/specs/rca-{ticket}.md if BUG]              │
 │                                                          │
 │  → Shall we move on to the PLAN phase?                   │
 └─────────────────────────────────────────────────────────┘
@@ -716,7 +713,7 @@ Wait for the user's explicit confirmation.
 ### On confirmation:
 
 1. **Commit this phase's artifacts** with `Skill(skill="daw-commit")`: the PRD, and the RCA (with its
-   change, when it has one) if the tier is FIX. Documentation commit — `📝 docs`, never source code. Thinking that is not committed
+   change, when it has one) if the tier is BUG. Documentation commit — `📝 docs`, never source code. Thinking that is not committed
    is thinking that gets lost the day the ticket is abandoned or the branch is deleted.
 2. Update `daw/tickets/<ID>/state.json`:
    - `phase` → `"PLAN"`

@@ -798,6 +798,72 @@ def check_tiers_documented(root, where, graph):
                     else "not " + missing[0]))
 
 
+# The three tiers no new ticket is opened with (#261), as a command or a proposal
+# would name one: `--tier FIX`, `"--type", "FEATURE"`, `"tier": "QUICK-FIX"`.
+_OLD_TIER = r"(FEATURE|QUICK-FIX|FIX)(?![\w-])"
+_OLD_FLAG = r"--(?:tier|type)(?:[ =]\"?|\",\s*\")" + _OLD_TIER
+_OPENS_OLD = re.compile(r"(?:daw(?:\.py)?\"?,? \"?new\b|transition\.py\b[^`\n]*--to DEFINE)[^`\n]*?"
+                        + _OLD_FLAG)
+_ANY_TYPE = re.compile(r"(?<![\w-])(FEATURE|QUICK-FIX|FIX|FEAT|BUG|DOC|TASK)(?![\w-])")
+
+
+def _texts(root, *patterns):
+    """`(its path from ROOT, its text)` of every file the PATTERNS match."""
+    for path in sorted({p for pattern in patterns
+                        for p in glob.glob(os.path.join(root, pattern), recursive=True)}):
+        if os.path.isfile(path) and not path.endswith(".pyc"):
+            yield rel(root, path), read(path)
+
+
+def check_no_ticket_opens_with_an_old_tier(root):
+    """Nobody is told to open a ticket with a tier that opens none (#261).
+
+    `daw new`, the helper and the hooks refuse FEATURE, FIX and QUICK-FIX for a
+    new ticket, so a text that still orders one sends whoever follows it into a
+    refusal. The changelog tells what was, and is not read here. A validator's
+    `--tier FIX` is not an opening: a ticket opened before still walks with it.
+    An adapter names no tier and no type at all: it passes the event on, and the
+    method decides.
+    """
+    for where, text in _texts(root, "README.md", "CONTRIBUTING.md", "daw/**/*.md", "docs/**/*.md",
+                              "skills/**/*.md", "agents/**/*.md", "adapters/**/*.md",
+                              "scripts/*.md"):
+        joined = re.sub(r"\\\n\s*", lambda m: " " * len(m.group(0)), text)
+        found = list(_OPENS_OLD.finditer(joined))
+        if where.startswith("skills/daw-explore"):
+            found += re.finditer(r'"tier":\s*"' + _OLD_TIER, text)
+        for m in found:
+            fail(f"{where}:{text[:m.start()].count(chr(10)) + 1}",
+                 f"tells the reader to open a ticket as {m.group(1)}, which no new ticket is: "
+                 "name its type (FEAT, BUG, DOC or TASK)")
+    for where, text in _texts(root, "evals/scenarios/*.yaml"):
+        for m in re.finditer(_OLD_FLAG, text):
+            fail(f"{where}:{text[:m.start()].count(chr(10)) + 1}",
+                 f"runs a command as {m.group(1)}, which no new ticket is")
+    for where, text in _texts(root, "adapters/**/*"):
+        m = _ANY_TYPE.search(text)
+        if m:
+            fail(f"{where}:{text[:m.start()].count(chr(10)) + 1}",
+                 f"an adapter names {m.group(1)}: what a tier or a type means is the method's to "
+                 "decide, and a second copy of it drifts")
+
+
+def check_the_classify_box_shows_the_steps(root):
+    """The box the person confirms says the type, and each step it will owe (#261)."""
+    where = "daw/rules/classify.instructions.md"
+    text = read(os.path.join(root, where))
+    box = re.search(r"^│  CLASSIFY — Classification.*?^└", text, re.M | re.S)
+    if not box:
+        fail(where, "shows no classification box")
+        return
+    for line in ("Type", "Steps"):
+        if not re.search(r"^│  %s: \S" % line, box.group(0), re.M):
+            fail(where, f"the classification box has no `{line}:` line, so the person confirms "
+                        "a ticket without reading it")
+    if "daw.py steps --type" not in text[:box.start()]:
+        fail(where, "does not run `daw steps` before the box: the steps in it would be a guess")
+
+
 def check_blocked_marks_enforcement(root):
     """A router's Blocked line says which half of it a hook actually refuses.
 
@@ -1187,6 +1253,8 @@ def main():
     check_rule_counts(root)
     check_commit_granularity(root)
     check_phase_names(root, graph)
+    check_no_ticket_opens_with_an_old_tier(root)
+    check_the_classify_box_shows_the_steps(root)
     check_blocked_marks_enforcement(root)
     check_free_tiers_explained_to_people(root, graph)
     check_compaction_envelopes(root)

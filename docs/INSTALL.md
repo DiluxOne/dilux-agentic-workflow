@@ -276,15 +276,19 @@ when it leaves CLASSIFY; there is no format to choose. Running `openspec init`, 
 CLI's own agent files, stays your step: `/daw-init` only suggests it, and never reaches the network.
 
 `openspec/specs/` says what the product does today, and DAW keeps it true: on the way into CLOSEOUT a
-new FEATURE's change is applied to it and archived, in the ticket's own commit, with no OpenSpec CLI
-and no step of yours. A new FIX or QUICK-FIX that restores what is described leaves it as it is, and its
+new FEAT's change is applied to it and archived, in the ticket's own commit, with no OpenSpec CLI
+and no step of yours. A new BUG that restores what is described leaves it as it is, and its
 approved document says why in one line, `**Described behaviour:** unchanged — <why>`, which the ticket's
-receipt keeps; a FIX that alters it writes a change, as a FEATURE does. Nobody edits `openspec/specs/` by
+receipt keeps; a BUG that alters it writes a change, as a FEAT does. Nobody edits `openspec/specs/` by
 hand: a fix that did is refused on the way into CLOSEOUT, naming the file. When the branch takes the default branch, `python3 .daw/scripts/daw.py specs
 apply` writes the change again over what the other tickets left: both stay when they touch different
 requirements, and when they touch the same one it stops and shows both versions. `openspec/` must not
 be in `.gitignore`. A ticket under way when DAW was updated (its state has no `specs`) works as before:
 it owes no line, and you archive its change with `openspec archive` after the merge.
+
+**A new ticket is opened with a type, `FEAT`, `BUG`, `DOC` or `TASK`, and nothing else.** `FEATURE`, `FIX`
+and `QUICK-FIX` are refused, naming the type that replaces each: a script that calls
+`daw new` with one of them has to pass the type instead (`--type FEAT` where it said FEATURE). Nothing changes for a ticket that is already open.
 
 A ticket keeps the path it was opened under. One opened with a tier goes on and closes as it would
 have before the update, and `daw verify` still passes the ones already closed. A ticket opened with a type
@@ -637,7 +641,7 @@ CLASSIFY, and a spec approved before the project declared any is not asked for t
 (F-VER-10) compares the test files with the merge base with the default branch and refuses, by
 name, a test that is removed or newly skipped. A test that moves to another test file is not lost;
 a renamed one is removed. An acceptance criterion excuses it when it names the test and says so
-("`test_old_login` is removed"); on a FIX with no PRD, a step of the fix-plan does. It reads Python,
+("`test_old_login` is removed"); on a BUG with no PRD, a step of the fix-plan does. It reads Python,
 JavaScript, TypeScript, Go, Java, Kotlin, C#, Rust, Ruby and PHP, runs nothing, and names a changed
 test file in any other language as not checked. The comparison needs the merge base: a shallow
 clone, or one with no `origin/HEAD`, `main` or `master`, is refused with what to run. Without
@@ -739,8 +743,8 @@ rules; inside one it reads the settings the ticket recorded.
 ### What a ticket owes
 
 A ticket opened with a type (`FEAT`, `BUG`, `DOC`, `TASK`) is asked for the gates whose steps it
-owes, and passes the others. One opened with a tier (`QUICK-FIX`, `FIX`, `FEATURE`), or with a type
-before DAW had this, is asked for every gate of its path, as before.
+owes, and passes the others. A ticket opened before, with a tier (`QUICK-FIX`, `FIX`, `FEATURE`) or
+with a type when DAW had no steps, is asked for every gate of its path, as before.
 
 | Gate | Its steps |
 |---|---|
@@ -861,7 +865,7 @@ spelling split across variables, is not matched. A `parked` cleared or set by ha
 
 ## Several blocks at once: `parallel.blocks`
 
-CODE implements a FEATURE's blocks one by one. One setting lets the ones that do not wait for each
+CODE implements a FEAT's blocks one by one. One setting lets the ones that do not wait for each
 other run at the same time (#118), each in a headless run and a worktree of its own:
 
 ```yaml

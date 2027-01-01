@@ -174,8 +174,8 @@ def described(root, ticket, tier, text=None):
         raise SpecsRefused(shown("%s: %s" % (said, why)))
     if change is not None and tier != "FIX":
         raise SpecsRefused("ticket %s is a QUICK-FIX and has the change %s: a fix that alters what "
-                           "is described is a FIX. Remove the change, or abandon the ticket and "
-                           "classify it as a FIX" % (ticket, change))
+                           "is described is a BUG. Remove the change, or abandon the ticket and "
+                           "classify it as a BUG" % (ticket, change))
     if change is not None and reason is not None:
         raise SpecsRefused("%s says the behaviour described is unchanged, and the ticket has the "
                            "change %s, which alters it. Keep one of the two" % (said, change))

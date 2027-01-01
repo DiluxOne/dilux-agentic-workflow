@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.4.0
+version: 2.5.0
 ---
 
 # Commit and PR Conventions
@@ -46,20 +46,20 @@ one commit. One fix = one commit. If a block is large, split it into logical com
 
 *(Adapt this table to the project. Add or remove emojis according to the team's needs.)*
 
-**The table is a palette, not a per-tier restriction.** Any emoji in it is available in any tier —
-pick the one that describes the change. A FIX that is urgent takes 🚑 and one that is not takes 🐛;
-a QUICK-FIX that deletes dead code takes 🔥. The mapping below is just the sensible default when
+**The table is a palette, not a per-type restriction.** Any emoji in it is available to any type —
+pick the one that describes the change. A BUG that is urgent takes 🚑 and one that is not takes 🐛;
+a TASK that deletes dead code takes 🔥. The mapping below is just the sensible default when
 nothing more specific fits.
 
-## Tier → Gitmoji Mapping
+## Type → Gitmoji Mapping
 
-| Tier | Default gitmoji | CC type |
+| Type | Default gitmoji | CC type |
 |------|-----------------|---------|
-| QUICK-FIX | 🐛 `:bug:` | `fix` |
-| FIX | 🐛 `:bug:` — 🚑 `:ambulance:` if it is urgent | `fix` |
-| FIX (security) | 🔒 `:lock:` | `security` |
-| FEATURE (feature) | ✨ `:sparkles:` | `feat` |
-| FEATURE (refactor) | ♻️ `:recycle:` | `refactor` |
+| BUG | 🐛 `:bug:` — 🚑 `:ambulance:` if it is urgent | `fix` |
+| BUG (security) | 🔒 `:lock:` | `security` |
+| FEAT | ✨ `:sparkles:` | `feat` |
+| DOC | 📝 `:memo:` | `docs` |
+| TASK (refactor) | ♻️ `:recycle:` | `refactor` |
 
 ## Tracker Ticket in the Commit
 
@@ -84,14 +84,14 @@ everything in it:
 
 | Phase | What it commits | Default gitmoji |
 |---|---|---|
-| DEFINE | The PRD (and the RCA, on a FIX) | 📝 `docs` |
+| DEFINE | The PRD (and the RCA, on a BUG) | 📝 `docs` |
 | PLAN | The spec/fix-plan, the threat model, any ADR | 📝 `docs` |
 | CODE | **One commit per block** — code + tests — as each block passes its reviews and its tests. Plus whatever the closeout changed | The tier's gitmoji |
 | CLOSEOUT | The CHANGELOG and whatever is left | The tier's gitmoji |
 
 **CODE is the phase that commits more than once, and that is the same rule, not an exception to
 it.** Its unit of work is the block, so the block is what gets committed — exactly as the line at
-the top of this file says. FIX and QUICK-FIX have no blocks, so their implementation is one commit.
+the top of this file says. A BUG has no blocks, nor has a ticket that owes no Spec, so its implementation is one commit.
 
 Two reasons this beats a single commit at the end. **A ticket that gets abandoned still leaves its
 thinking behind** — the PRD and the spec are already on the branch, and the reasoning survives the
