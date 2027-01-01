@@ -117,7 +117,7 @@ def test_c1_member_gets_the_workspace_rule_at_organization_level(tmp_path, home,
 
 
 def write_state(root, phase, ticket, config):
-    state = {"tier": "FEATURE" if phase != "CLASSIFY" else None, "phase": phase,
+    state = {"tier": "FEAT" if phase != "CLASSIFY" else None, "phase": phase,
              "ticket": ticket, "gates": {}, "history": [], "config": config}
     (root / ".daw-state.json").write_text(json.dumps(state), encoding="utf-8")
 
@@ -160,7 +160,7 @@ def classify(root, ticket="T-1"):
 
 
 def leave_classify(root):
-    return transition(root, "--to", "DEFINE", "--tier", "FEATURE",
+    return transition(root, "--to", "DEFINE", "--type", "FEAT",
                       "--action", "classified: a feature", "--write")
 
 

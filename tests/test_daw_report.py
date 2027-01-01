@@ -241,7 +241,7 @@ def test_the_reference_ticket_has_its_files_and_they_are_well_formed():
             assert fh.read().strip(), "%s is empty" % name
     with open(os.path.join(REFERENCE, "answers.yaml"), encoding="utf-8") as fh:
         answers = yaml.safe_load(fh)
-    assert answers.get("ticket") == "FEAT-001" and answers.get("tier") == "FEATURE", answers
+    assert answers.get("ticket") == "FEAT-001" and answers.get("tier") == "FEAT", answers
     steps = answers.get("answers")
     assert isinstance(steps, list) and steps, "no answer for any approval"
     for i, step in enumerate(steps):

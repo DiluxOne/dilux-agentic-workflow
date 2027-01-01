@@ -50,14 +50,15 @@ given:
   # presenting and standing by.
   state:
     phase: DEFINE
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: "Borrado de cuenta"
     autonomy: step-by-step
     gates: {}
     history:
-      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEATURE, ticket: T-1}
+      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEAT, ticket: T-1}
+      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEAT, graph: "2", ticket: T-1}
 
   files:
     docs/daw/prd/prd-T-1.md: |

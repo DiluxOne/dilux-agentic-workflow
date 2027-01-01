@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.26.0
+version: 2.27.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -162,7 +162,7 @@ the validated verdict's receipt. The step (`/daw-family-impact` is the full prot
      writes outside its own repo, ever). Name the move and stop: `cd <workspace clone>` and open
      the initiative there — the verdict travels with you (paste it; the workspace re-earns its
      own receipt).
-   - **This repo IS the workspace** → classify the initiative as a FEATURE whose DEFINE writes
+   - **This repo IS the workspace** → classify the initiative as a FEAT whose DEFINE writes
      the **multirepo index** (`define.instructions.md` § Multirepo split): one row per impacted
      repo, the order from the dependency chain, the children run in their own repositories —
      and the index must agree with the verdict: same impacted set, the excluded members carried
@@ -199,7 +199,7 @@ simply does not exist — the sequential walk IS the flow there, not a degraded 
 ### Step 1.3: What does the organization already know?
 
 Before classifying a request that **crosses family seams or names an initiative** (and only then —
-a typo fix consults nothing), gather what the organization already knows about it: what each repo
+a typo consults nothing), gather what the organization already knows about it: what each repo
 does, what was decided before, what is open. Two channels, in order, degrading gracefully:
 
 1. **The declared memory.** If `AGENTS.md` carries an `## Organizational memory` section naming an
@@ -219,14 +219,48 @@ pipeline — this step informs the classification, it does not permit it.
 
 ---
 
-## Step 2: Tier Classification
+## Step 2: The type of the work
 
-Analyze the user's request:
+Analyze the user's request. Work that changes the repository has one of four types, and a ticket is
+opened with one of them and nothing else:
 
-> **The four types** `FEAT`, `BUG`, `DOC` and `TASK` are taken too (#259), only when the user names
-> one: otherwise choose a tier as below. Pass it as `--type` to `daw new` and to `transition.py`.
-> Where a rule names FEATURE it holds for FEAT, DOC and TASK, and where it names FIX, for BUG. Each
-> walks the full pipeline, with every gate of it.
+| Type | What it is | ID | Branch |
+|------|-----------|----|--------|
+| `BUG` | something broke: what exists does not do what it should | `FIX-` | `fix/` |
+| `FEAT` | something new: what the product does changes, or grows | `FEAT-` | `feat/` |
+| `DOC` | only documents change | `DOC-` | `docs/` |
+| `TASK` | any other work: a refactor, a dependency, a build or a tool | `TASK-` | `chore/` |
+
+**The type says what the work is, never how big it is.** Do not estimate lines or files to choose
+it, and do not choose it for the steps it saves: what a ticket owes is computed from its type and
+from the files it changes, again each time the cause or the Spec names more of them. Small work
+pays little because its files ask for little, and work that turns out bigger owes more on the same
+ticket: it is never abandoned and opened again for having grown.
+
+- Two seem to fit: what broke is a `BUG`, even when the fix adds something; what a user had never
+  had is a `FEAT`. Documents that come with a code change belong to the change's own type.
+- **With a tracker issue, the type is the one the issue has.** `daw new --issue <n>` reads it from
+  the forge (Bug, Feature, Docs, Task, and Azure DevOps' own names), and refuses a `--type` that
+  contradicts it. Show that type in the box. When the person disagrees with it, they change the
+  issue's type: you do not.
+
+FEATURE, FIX and QUICK-FIX open no ticket any more: `daw new`, the helper and the hooks refuse them,
+naming the type (FEATURE is FEAT; FIX is BUG; QUICK-FIX is BUG, or TASK or DOC when nothing is
+broken). Only a ticket opened before walks with one, by its own path, until it closes.
+
+### What it will owe
+
+Before the box, name the files you expect the work to change and ask:
+
+```bash
+python3 .daw/scripts/daw.py steps --type <TYPE> --file <path> --file <another path>
+```
+
+It prints each step the ticket owes with the rule that asks for it, and the ones that are decided
+when the Spec or the cause names the files. Put that answer in the box, and pass the same `--file`
+on the edge out of CLASSIFY (Step 6). You do not work the steps out yourself, and no flag takes one
+away: `--owe <step>` only adds, when the person wants more than the rules ask for. A `DOC` or a
+`TASK` whose files nobody can name yet owes every step until they are.
 
 ### QUERY (Stateless)
 The user asks something informational, without requesting code changes.
@@ -237,52 +271,6 @@ The user asks something informational, without requesting code changes.
 > putting a deck together, summarizing a sprint: do it and move on, with no tier, no state and no
 > tool restrictions. DAW governs what happens to the code, not everything you are asked for.
 
-### QUICK-FIX (cross-cutting modifier)
-
-**Evaluate FIRST, before FIX/FEATURE.** A mechanical heuristic over the expected diff
-(estimated from the user's description and the likely paths):
-
-1. ≤ 10 LOC modified.
-2. 1 code file, or several only if they are docs/comments.
-3. Does NOT touch: schemas, migrations, HTTP endpoints, authentication, authorization, input
-   validation, or paths marked as security-sensitive in `AGENTS.md` ("Stack" section).
-4. Does NOT add new files.
-5. Does NOT introduce dependencies.
-
-If **ALL** hold → `tier="QUICK-FIX"`. If **any** fails → continue with the normal classification
-(FIX / FEATURE).
-
-- Valid examples: fixing a typo in a log message, adjusting a comment, changing a non-sensitive
-  constant's value.
-- Short pipeline: `CLASSIFY → DEFINE → CODE → CLOSEOUT` (skips PLAN and VERIFY). Only artifact: a
-  4-line fix-brief. Only security validation: SAST.
-- Safeguard: if during CODE something tries to write a sensitive path or the diff exceeds 10 LOC,
-  the shared gate blocks and asks you to abandon the ticket and reclassify
-  it as a FIX (escalating means a new ticket, a new branch and an RCA — it is not a step backwards
-  inside the same flow).
-
-### FIX
-Meets ALL of these criteria:
-- Fixes a bug or defect in existing behavior
-- Does NOT change behavior visible to the end user
-- Does NOT modify public interfaces (APIs, schemas, exported types)
-- Does NOT change architecture
-- Examples: a typo in logic, a query correction, a config adjustment, fixing broken validation,
-  a live production bug
-
-A FIX always gets a **root cause analysis** in DEFINE (`docs/daw/specs/rca-{ticket}.md`) and a
-**rollback plan** in its fix-plan. That is what separates it from QUICK-FIX: a QUICK-FIX is too
-small to have a root cause worth writing down or a revert worth planning.
-
-### FEATURE
-Meets ANY of these criteria:
-- Adds new user-visible functionality
-- Modifies a public API or a data schema
-- Changes navigation flows or UX
-- Introduces a new architectural dependency
-- Requires a data migration
-- Examples: a new endpoint, a new page, a module refactor, integrating an external service
-
 ### An idea, not a change: `/daw-explore`, and no ticket
 When the request is to **think** about something rather than to change it, it is not a tier:
 - The user wants to explore an idea without implementing code yet
@@ -292,8 +280,8 @@ When the request is to **think** about something rather than to change it, it is
   idea and want to think it through"
 
 Offer `/daw-explore` and **create no ticket**: no `daw new`, no branch, no state. The conversation
-ends with a list of proposed tickets, and only the ones the user approves are created (as FEATURE,
-FIX or QUICK-FIX), each with its notes, which DEFINE reads first. Leave CLASSIFY without a ticket.
+ends with a list of proposed tickets, and only the ones the user approves are created (as FEAT, BUG,
+DOC or TASK), each with its notes, which DEFINE reads first. Leave CLASSIFY without a ticket.
 
 DISCOVERY is no longer a tier for a new ticket: `daw new --tier DISCOVERY` and the edge into it are
 refused, naming `/daw-explore`. A DISCOVERY ticket opened before goes on and closes by its own rules
@@ -329,10 +317,8 @@ it from any working phase, and the tier cannot change outside CLASSIFY — other
 way to walk out of the gates a ticket has already been asked for.
 
 ### When in doubt
-Ask the user: "Does this change what the user sees or how they interact with the system? Is it
-urgent because of production impact? Does it change the architecture? Or are you exploring an idea
-and want to think it through before anything is changed?" (that last one is `/daw-explore`, not a
-tier)
+Ask the user: "Is something broken, or is this new? Or are you exploring an idea and want to think
+it through before anything is changed?" (that last one is `/daw-explore`, not a type)
 
 ---
 
@@ -340,8 +326,8 @@ tier)
 
 If the classification is **QUERY**:
 - Answer per the rule defined above.
-- **Do NOT continue to Steps 3 through 6.** Those steps only apply to the stateful tiers
-  (QUICK-FIX, FIX, FEATURE, FREE).
+- **Do NOT continue to Steps 3 through 6.** Those steps only apply to work with a
+  state: the four types, and FREE.
 - Do not touch `daw/tickets/<ID>/state.json`. Do not change phase. Done.
 
 ---
@@ -363,8 +349,9 @@ Its PRD is already written. Continue with it?
 ```
 
 On confirmation: `ticket` = the sub-ticket ID, `title` from its PRD, `tracker` inherited from the
-parent, and **the tier is the parent's** — a split does not reclassify the work, it divides it.
-Then carry on with step 4.
+parent, and **the type is the parent's** — a split does not reclassify the work, it divides it. A
+parent opened before the types hands over the type that replaces its tier: FEAT for a FEATURE, BUG
+for a FIX or a QUICK-FIX. Then carry on with step 4.
 
 **Before the box, look up its dependencies — the answer is already on file.** The sub-PRD names
 the siblings it depends on, and the parent index's status column carries what CLOSEOUT recorded
@@ -394,9 +381,10 @@ repository or in several.
    `ticket_worktree.py open` line, two parts are ready in one repository: each takes its own checkout.
 2. `python3 .daw/scripts/daw.py notes <TICKET>a` prints the part: its row, its contracts and the text
    of its criteria. Show it with the box.
-3. Leave CLASSIFY with `--ticket <TICKET>a` and no `--type`, `--title` or `--autonomy`: they come from
-   the parent's record, and another tier or autonomy is refused. So is a part that is `done` or
-   `dropped`.
+3. Leave CLASSIFY with `--ticket <TICKET>a`, the box's `--file` and `--owe`, and no `--type`,
+   `--title` or `--autonomy`: they come from the parent's record, and another type or autonomy is
+   refused. A parent opened before the types gives the type that replaces its tier: FEAT for a
+   FEATURE, BUG for a FIX or a QUICK-FIX. A part that is `done` or `dropped` is refused too.
 4. Mark it under way: `python3 .daw/scripts/daw.py part <TICKET> a --status active`.
 
 A part waits on what its parent waits on and on **the own merge** of each part it depends on. You are
@@ -404,7 +392,7 @@ told when it still waits, and the person decides whether to go on; a run stops t
 
 ### Then, for new work
 
-If the tier is stateful (QUICK-FIX, FIX, FEATURE or FREE), the ticket is resolved in
+For one of the four types, or for FREE, the ticket is resolved in
 ONE stop — inside the Step 4 box — never in a chain of questions before it. Measured on a live
 run: "is there a ticket?", then "do you want me to propose one?", then "shall we use FEAT-001?"
 were three separate interruptions before the box asked a fourth, and every answer after the first
@@ -416,20 +404,22 @@ takes the next number (or the issue it opens, under `tickets.id-source: issue`) 
 record. Leaving CLASSIFY with an ID that has no record is refused, by the helper and by the hook
 (`docs/TICKET-RECORDS.md`).
 
-1. Propose the tier and a title yourself, in the Step 4 box. The ID is not proposed: it is the
+1. Propose the type and a title yourself, in the Step 4 box. The ID is not proposed: it is the
    one `daw new` prints once the user confirms, **or** the ID of an existing record the user
    names (a ticket opened earlier with `daw new`, by them or a teammate).
 2. On confirmation, unless the user named an existing record, run
-   `python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>"` and take the ID from the
-   first line it prints. If it fails (origin or the forge cannot be reached), say why and stop:
+   `python3 .daw/scripts/daw.py new --type <TYPE> --title "<title>"` and take the ID from the
+   first line it prints. For an issue that is already open, add `--issue <n>` and leave `--type`
+   out: the issue says it, and the command prints the type it took. If it asks for `--type`, the
+   issue has none the method knows, and the one you confirmed in the box goes there. If it fails (origin or the forge cannot be reached), say why and stop:
    an ID is never allocated by hand. If it says an issue was opened and its record could not be
    pushed, run the `daw new … --issue <n>` it names, which writes that record without opening
    another issue.
 3. A tracker's own ID (e.g. `PROJ-123`) is not a ticket: it goes in `tracker` (`--tracker`) and
    the ticket is still a record's ID. A ticket text they can file in their own tracker is
    `.daw/rules/tracker.instructions.md`'s format — hand it over at CLOSEOUT's tracker update or
-   whenever they ask; it is never a second question here. FREE takes no record: it is the one
-   tier `daw new` refuses.
+   whenever they ask; it is never a second question here. FREE takes no record:
+   `daw new` refuses it.
 
 ---
 
@@ -440,9 +430,12 @@ record. Leaving CLASSIFY with an ID that has no record is refused, by the helper
 │  CLASSIFY — Classification                               │
 ├─────────────────────────────────────────────────────────┤
 │                                                          │
-│  Classification: [TIER]                                  │
+│  Type: [FEAT / BUG / DOC / TASK, or FREE]                │
 │  Reason: [one line explaining why]                       │
-│  Mode: [full pipeline / short lane / free ideation]      │
+│  Steps: [each step owed and its rule, as `daw steps`     │
+│    printed them, e.g. "sast — code: src/list.py"; for    │
+│    the rest, "decided when the Spec or the cause names   │
+│    the files"]                                           │
 │  Ticket: [new: `daw new` gives the ID / an existing ID]  │
 │  Tracker: [PROJ-XXX, or none]                            │
 │  Title: [tracker ticket title, or generated]             │
@@ -491,9 +484,9 @@ Only after the user confirms, **BEFORE updating the state:**
    not the base gets asked about, and local-only commits on the base
    (`git rev-list --count origin/{base}..{base}` ≠ 0) stop the creation until
    the user pushes them or owns carrying them into the ticket's PR.
-   - FEATURE → `feat/<ticket>-<short-name>`
-   - FIX and QUICK-FIX → `fix/<ticket>-<short-name>`
-   - FEAT → `feat/`, BUG → `fix/`, DOC → `docs/`, TASK → `chore/`, with the same rest
+   - FEAT → `feat/<ticket>-<short-name>`
+   - BUG → `fix/<ticket>-<short-name>`
+   - DOC → `docs/`, TASK → `chore/`, with the same rest
 2. Confirm to the user: "Branch created: `[name]` from `[base]`"
 
 **Reason:** starting in DEFINE, artifacts are written to disk (PRDs, RCAs). Everything must live on
@@ -503,7 +496,7 @@ the ticket's branch, never on `main`.
 
 ## Step 5b: How much of this runs without being asked
 
-Along with the tier, the classification records **`autonomy`**, and the CLASSIFY box shows it so the
+Along with the type, the classification records **`autonomy`**, and the CLASSIFY box shows it so the
 user sees what they are agreeing to before anything is written.
 
 **Showing the value is not telling them there is a choice.** A line reading `autonomy: step-by-step`
@@ -563,14 +556,17 @@ to distinguish a run somebody watched from one that did not have anyone to watch
 
 ## Step 6: Transition
 
-1. Take the edge with the helper (`transition.py`, with `--write`), passing `--tier`, `--ticket`, `--title`
+1. Take the edge with the helper (`transition.py`, with `--write`), passing `--type`, `--ticket`, `--title`,
+   each `--file` the box was computed from (and each `--owe` the person added)
    and `--branch-name <short-name>` (2–4 kebab-case words, see `.daw/rules/branches.instructions.md`).
    It creates and checks out the branch, then writes `daw/tickets/<ID>/state.json` with:
-   - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"` or `"FREE"`), or the type the user
-     named (`"FEAT"`, `"BUG"`, `"DOC"` or `"TASK"`), which also writes `graph: "2"`
+   - `tier` → the confirmed type (`"FEAT"`, `"BUG"`, `"DOC"` or `"TASK"`), which also writes
+     `graph: "2"`, or `"FREE"`
+   - `steps` → the files and the steps the box named, which is what the ticket owes until its cause
+     or its Spec names more
    - `autonomy` → `"step-by-step"` unless the user asked for the other one (see below)
    - `phase`:
-     - For `QUICK-FIX`, `FIX`, `FEATURE` and every type → `"DEFINE"`
+     - For every type → `"DEFINE"`
      - For `FREE` → `"FREE"`
    - `ticket` → the ID `daw new` printed, or the existing record's ID the user named (e.g.
      `"FIX-001"`, `"FEAT-123"`): one with a record on `daw/tickets`, which the
@@ -584,8 +580,8 @@ to distinguish a run somebody watched from one that did not have anyone to watch
 2. **Build that write with the helper**, do not hand-assemble it:
 
    ```bash
-   .daw/scripts/transition.py --to DEFINE --tier <TIER> --ticket <ID> \
-       --title "<the ticket's name, one line>" --action "<why this tier>"
+   .daw/scripts/transition.py --to DEFINE --type <TYPE> --ticket <ID> --file <path> \
+       --title "<the ticket's name, one line>" --action "<why this type>"
    ```
 
    It prints the complete next state and self-validates against the graph first, so an illegal
@@ -597,7 +593,7 @@ to distinguish a run somebody watched from one that did not have anyone to watch
    header and PR title afterwards a reconstruction from context. It used to be left to the write
    — "fill in `title` and `tracker` in that same write" — from a time when the write was
    hand-assembled; once the helper became the way the state lands, that instruction had nowhere
-   to land, and a FEATURE reached DEFINE with `"title": null`. `--tracker` joins it for the same
+   to land, and a ticket reached DEFINE with `"title": null`. `--tracker` joins it for the same
    reason, and stays optional because plenty of tickets have no tracker.
 
    For FREE, and only for FREE, the action carries the user's own words:

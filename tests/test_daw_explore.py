@@ -71,7 +71,7 @@ def daw(repo, *args):
                           cwd=str(repo))
 
 
-def entry(title, tier="FEATURE", **kw):
+def entry(title, tier="FEAT", **kw):
     e = {"title": title, "tier": tier, "for": "people who %s" % title,
          "decided": ["it is small"], "open": ["how big the first cut is"],
          "waits-for": ["nothing"]}
@@ -111,7 +111,7 @@ def test_c1_nothing_approved_leaves_no_ticket_branch_state_or_change(tmp_path, e
     repo = clone(tmp_path, origin, "project")
     before = snapshot(repo)
 
-    r = propose(tmp_path, repo, [entry("export the report"), entry("a faster search", "FIX")])
+    r = propose(tmp_path, repo, [entry("export the report"), entry("a faster search", "BUG")])
     assert r.returncode == 0, r.stderr
     assert "1." in r.stdout and "export the report" in r.stdout
     assert "2." in r.stdout and "a faster search" in r.stdout
@@ -135,7 +135,15 @@ def test_c1_a_broken_proposal_is_refused_and_creates_nothing(tmp_path, env):
     r = propose(tmp_path, repo, [bad])
     assert r.returncode == 2 and "waits-for" in r.stderr
     r = propose(tmp_path, repo, [entry("x", "DISCOVERY")])
-    assert r.returncode == 2 and "FEATURE, FIX or QUICK-FIX" in r.stderr
+    assert r.returncode == 2 and "FEAT, BUG, DOC or TASK" in r.stderr
+    # A tier of before the types, as a proposal kept before #261 may hold: its type is named.
+    for tier, type_ in (("FEATURE", "FEAT"), ("FIX", "BUG"), ("QUICK-FIX", "BUG")):
+        r = propose(tmp_path, repo, [entry("x", tier)])
+        assert r.returncode == 2 and "ticket 1: %s no longer" % tier in r.stderr, r.stderr
+        assert "`--type %s`" % type_ in r.stderr, r.stderr
+    for tier in ("EPIC", ["FEAT"]):
+        r = propose(tmp_path, repo, [entry("x", tier)])
+        assert r.returncode == 2 and "is not FEAT, BUG, DOC or TASK" in r.stderr, r.stderr
     r = propose(tmp_path, repo, [entry("-rf a flag")])
     assert r.returncode == 2 and "title" in r.stderr
     assert not os.path.exists(os.path.join(str(repo), ".daw-work", "explore", "proposal.json"))
@@ -154,7 +162,7 @@ def test_c2_only_the_approved_ticket_is_created_with_its_notes(tmp_path, env):
     repo = clone(tmp_path, origin, "project")
     before = snapshot(repo)
     r = propose(tmp_path, repo, [entry("export the report"),
-                                 entry("a faster search", "FIX",
+                                 entry("a faster search", "BUG",
                                        decided=["the index stays"], open=["which field first"],
                                        **{"waits-for": ["the new index"]})])
     assert r.returncode == 0, r.stderr
@@ -258,7 +266,7 @@ def test_c2_notes_never_count_as_records_or_ids(tmp_path, env):
     tip = git(origin, "rev-parse", BRANCH)
     assert daw_tickets.names_at(str(origin), tip) == ["FEAT-001.md", "FEAT-002.md"]
     assert sorted(daw_tickets.load_all(str(origin), tip)) == ["FEAT-001", "FEAT-002"]
-    r = daw(repo, "new", "--tier", "FEATURE", "--title", "three")
+    r = daw(repo, "new", "--type", "FEAT", "--title", "three")
     assert r.returncode == 0 and "FEAT-003" in r.stdout
     # The ticket made without notes has none, and the others kept theirs.
     names = git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
@@ -299,7 +307,7 @@ def test_c3_another_clone_has_the_notes_and_the_define_gate_still_asks(tmp_path,
     # gate asks for the OpenSpec change, then for its validation.
     vt = _vt()
     root = os.path.realpath(str(other))
-    state = {"ticket": "FEAT-001", "tier": "FEATURE", "what": "openspec", "phase": "DEFINE"}
+    state = {"ticket": "FEAT-001", "tier": "FEAT", "what": "openspec", "phase": "DEFINE"}
     why = vt._prd_receipt_missing(root, state)
     assert why and "openspec/changes/feat-001-" in why, why
     change = os.path.join(root, "openspec", "changes", "feat-001-report-export")
@@ -315,7 +323,7 @@ def test_c3_another_clone_has_the_notes_and_the_define_gate_still_asks(tmp_path,
 def test_c3_daw_notes_says_when_a_ticket_has_none(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
-    assert daw(repo, "new", "--tier", "FIX", "--title", "plain").returncode == 0
+    assert daw(repo, "new", "--type", "BUG", "--title", "plain").returncode == 0
     r = daw(repo, "notes", "FIX-001")
     assert r.returncode == 1 and "no notes" in r.stdout
     r = daw(repo, "notes", "../../etc/passwd")
@@ -329,10 +337,10 @@ def test_c3_daw_new_takes_notes_from_a_regular_file_only(tmp_path, env):
     notes.write_text("# what we found\n")
     link = repo / "link.md"
     link.symlink_to(notes)
-    r = daw(repo, "new", "--tier", "FIX", "--title", "linked", "--notes", str(link))
+    r = daw(repo, "new", "--type", "BUG", "--title", "linked", "--notes", str(link))
     assert r.returncode == 2 and "symlink" in r.stderr
     assert records(origin) == []
-    r = daw(repo, "new", "--tier", "FIX", "--title", "noted", "--notes", str(notes))
+    r = daw(repo, "new", "--type", "BUG", "--title", "noted", "--notes", str(notes))
     assert r.returncode == 0, r.stderr
     assert git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001"))) == "# what we found"
 
@@ -344,12 +352,12 @@ def test_c3_daw_new_refuses_notes_from_outside_the_checkout(tmp_path, env):
     repo = clone(tmp_path, origin, "project")
     secret = tmp_path / "id_key"
     secret.write_text("a key of the home\n")
-    r = daw(repo, "new", "--tier", "FIX", "--title", "outside", "--notes", str(secret))
+    r = daw(repo, "new", "--type", "BUG", "--title", "outside", "--notes", str(secret))
     assert r.returncode == 2 and "outside this checkout" in r.stderr, r.stderr
     assert records(origin) == []
     link = repo / "inside.md"
     link.symlink_to(secret)
-    r = daw(repo, "new", "--tier", "FIX", "--title", "through a link", "--notes", str(link))
+    r = daw(repo, "new", "--type", "BUG", "--title", "through a link", "--notes", str(link))
     assert r.returncode == 2 and "outside this checkout" in r.stderr, r.stderr
     assert records(origin) == []
 
@@ -364,13 +372,13 @@ def test_c3_daw_new_refuses_notes_from_git_metadata_or_an_ignored_file(tmp_path,
     (repo / ".gitignore").write_text(".env\n.daw-work/\n")
     (repo / ".env").write_text("TOKEN=not-for-the-registry\n")
     for bad, why in ((repo / ".git" / "config", ".git"), (repo / ".env", "ignored")):
-        r = daw(repo, "new", "--tier", "FIX", "--title", "leak", "--notes", str(bad))
+        r = daw(repo, "new", "--type", "BUG", "--title", "leak", "--notes", str(bad))
         assert r.returncode == 2 and why in r.stderr, r.stderr
         assert records(origin) == []
     scratch = repo / ".daw-work" / "explore"
     scratch.mkdir(parents=True)
     (scratch / "notes.md").write_text("# kept while we talked\n")
-    r = daw(repo, "new", "--tier", "FIX", "--title", "noted",
+    r = daw(repo, "new", "--type", "BUG", "--title", "noted",
             "--notes", str(scratch / "notes.md"))
     assert r.returncode == 0, r.stderr
     assert git(origin, "show", "%s:%s" % (BRANCH, notes_path("FIX-001"))) == "# kept while we talked"
@@ -415,7 +423,7 @@ def ticket_in_code(tmp_path, ticket="FEAT-007"):
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % ticket)).write_text("Nothing to report.\n")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", ticket,
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", ticket,
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified: a feature", "--write")
     assert r.returncode == 0, r.stderr
@@ -606,7 +614,7 @@ def test_c6_disc_ids_stay_taken_and_are_never_given_out_again(tmp_path, env):
     assert daw_tickets.issue_taken(["DISC-7.md"], 7) == "DISC-7.md"
     r = daw(repo, "new", "--tier", "DISCOVERY", "--title", "again")
     assert r.returncode == 2
-    r = daw(repo, "new", "--tier", "FEATURE", "--title", "next")
+    r = daw(repo, "new", "--type", "FEAT", "--title", "next")
     assert r.returncode == 0 and "FEAT-002" in r.stdout
     assert records(origin) == ["daw/tickets/DISC-001.md", "daw/tickets/FEAT-001.md",
                                "daw/tickets/FEAT-002.md"]

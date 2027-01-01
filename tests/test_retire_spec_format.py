@@ -50,7 +50,7 @@ def entry(src, dst, action="x", **extra):
             **extra}
 
 
-def state(phase, ticket=TICKET, what=None, history=None, tier="FEATURE", **extra):
+def state(phase, ticket=TICKET, what=None, history=None, tier="FEAT", **extra):
     s = {"phase": phase, "tier": tier, "ticket": ticket, "title": "ticket %s" % ticket,
          "gates": {}, "history": history or []}
     if what is not None:
@@ -82,7 +82,7 @@ def classified(tmp_path):
     with open(p, "w", encoding="utf-8") as fh:
         json.dump({"phase": "IDLE", "tier": None, "ticket": None, "gates": {},
                    "history": []}, fh)
-    r = step(p, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", TICKET,
+    r = step(p, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", TICKET,
              "--action", "classify")
     assert r.returncode == 0, r.stderr[-400:]
     assert json.load(open(p, encoding="utf-8")).get("what") is None, \
@@ -109,18 +109,18 @@ def write_state(repo, what=None, phase="DEFINE"):
 
 
 def define_gate(repo, what=None):
-    s = {"ticket": TICKET, "tier": "FEATURE"}
+    s = {"ticket": TICKET, "tier": "FEAT"}
     if what is not None:
         s["what"] = what
     return vt._prd_receipt_missing(os.path.realpath(str(repo)), s)
 
 
 def validate_change(repo):
-    return subprocess.run([sys.executable, VALIDATE_PRD, str(repo / CHANGE), "--tier", "FEATURE"],
+    return subprocess.run([sys.executable, VALIDATE_PRD, str(repo / CHANGE), "--tier", "FEAT"],
                           capture_output=True, text=True, cwd=str(repo))
 
 
-def validate_spec(repo, text, tier="FEATURE", name=None):
+def validate_spec(repo, text, tier="FEAT", name=None):
     path = repo / "docs" / "daw" / "specs" / (name or "spec-%s.md" % TICKET)
     path.write_text(text, encoding="utf-8")
     return subprocess.run([sys.executable, VALIDATE_SPEC, str(path), "--tier", tier],
@@ -290,7 +290,7 @@ def legacy(tmp_path):
     prd = r / "docs" / "daw" / "prd" / ("prd-%s.md" % TICKET)
     prd.write_text(SEAL.PRD, encoding="utf-8")
     (r / ".daw-state.json").write_text(json.dumps(state("PLAN", gates={"define": True})))
-    out = subprocess.run([sys.executable, VALIDATE_PRD, str(prd), "--tier", "FEATURE"],
+    out = subprocess.run([sys.executable, VALIDATE_PRD, str(prd), "--tier", "FEAT"],
                          capture_output=True, text=True, cwd=str(r))
     assert out.returncode == 0, out.stdout[-1500:] + out.stderr
     return r

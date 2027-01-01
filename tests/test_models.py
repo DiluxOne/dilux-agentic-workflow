@@ -116,10 +116,10 @@ def ticket(repo, phase="CODE"):
     path.parent.mkdir(parents=True, exist_ok=True)
     way = PHASES[:PHASES.index(phase) + 1]
     path.write_text(json.dumps({
-        "phase": phase, "ticket": TICKET, "tier": "FEATURE", "title": "the ticket",
-        "what": "openspec", "gates": {}, "history": [{
+        "phase": phase, "ticket": TICKET, "tier": "FEAT", "title": "the ticket",
+        "graph": "2", "what": "openspec", "gates": {}, "history": [{
             "timestamp": "2020-01-01T00:00:0%dZ" % n, "from": src, "to": dst,
-            "action": "moved for the test", "ticket": TICKET, "tier": "FEATURE"}
+            "action": "moved for the test", "ticket": TICKET, "tier": "FEAT", "graph": "2"}
             for n, (src, dst) in enumerate(zip(way, way[1:]))],
     }, indent=2) + "\n")
 

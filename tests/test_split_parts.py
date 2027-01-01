@@ -120,7 +120,7 @@ def shop(tmp_path, env):
 
 SPLIT_RECORD = """# FEAT-009: the ticket FEAT-009
 
-- Tier: FEATURE
+- Tier: FEAT
 - Created by: Tess T <tess@example.test>
 - Created: 2026-01-01T00:00:00Z
 - Criteria: 11
@@ -417,7 +417,7 @@ def test_c1_the_split_says_autopilot_when_the_ticket_is_in_it(shop):
     (TICKET, "step-by-step", "approved"), ("FEAT-001", "autopilot", "approved")])
 def test_c1_the_split_reads_the_autonomy_of_its_own_tickets_state(shop, ticket, autonomy, said):
     write(shop, {".daw-state.json": json.dumps(
-        {"phase": "DEFINE", "tier": "FEATURE", "ticket": ticket, "autonomy": autonomy,
+        {"phase": "DEFINE", "tier": "FEAT", "ticket": ticket, "autonomy": autonomy,
          "history": []})})
     r = split(shop, plan_of_eleven())
     assert r.returncode == 0, r.stderr
@@ -490,7 +490,7 @@ def test_c1_define_takes_no_criterion_without_its_number(tmp_path, env, scenario
         "AC-01 case 1", scenario)
     write(clone, {"%s/%s" % (CHANGE, path): text for path, text in files.items()})
     r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
-                        os.path.join(str(clone), CHANGE), "--tier", "FEATURE", "--check"],
+                        os.path.join(str(clone), CHANGE), "--tier", "FEAT", "--check"],
                        capture_output=True, text=True, cwd=str(clone))
     row = [ln for ln in r.stdout.splitlines() if "F-PRD-05" in ln]
     assert row and ("no AC-NN id" not in row[0]) == passes, r.stdout
@@ -812,7 +812,7 @@ def test_c2_nothing_writes_a_record_by_part_that_breaks_a_rule(change, said):
                                     {"reasons": [{"about": "a", "reason": "x", "by": "T"}]}])
 def test_c2_a_record_by_repository_takes_nothing_of_one_by_part(change):
     dt = tickets()
-    rec = {"id": TICKET, "title": "t", "tier": "FEATURE", "created-by": "T <t@t>",
+    rec = {"id": TICKET, "title": "t", "tier": "FEAT", "created-by": "T <t@t>",
            "created": "2026-01-01T00:00:00Z",
            "parts": [{"repo": HERE, "depends": [], "status": "active"}]}
     text = dt.render(rec, "r.md")
@@ -840,7 +840,7 @@ def test_c2_daw_part_names_the_letters_when_it_is_given_another_name(shop, name)
 
 BY_REPOSITORY = """# FEAT-009: split across repositories
 
-- Tier: FEATURE
+- Tier: FEAT
 - Created by: t <t@t>
 - Created: 2026-01-01T00:00:00Z
 - Blocked by: FEAT-001
@@ -958,7 +958,7 @@ def test_c7_an_open_index_is_judged_as_before_and_no_split_is_written_over_it(
     prd = "docs/daw/prd/prd-%s.md" % TICKET
     write(clone, {prd: index})
     r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
-                        prd, "--tier", "FEATURE", "--check"],
+                        prd, "--tier", "FEAT", "--check"],
                        capture_output=True, text=True, cwd=str(clone))
     assert r.returncode == 0 and rule in r.stdout, r.stdout + r.stderr
     before = registry_tip(clone)
@@ -980,10 +980,10 @@ def test_c7_an_open_family_index_is_moved_by_its_own_command(tmp_path, env):
 def test_c7_the_pause_of_a_split_takes_either_record_as_its_proof(shop):
     vt = judge()
     hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
-             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
-    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": hist}
+             "action": "x", "tier": "FEAT", "ticket": TICKET}]
+    old = {"phase": "DEFINE", "tier": "FEAT", "ticket": TICKET, "gates": {}, "history": hist}
     new = dict(old, phase="IDLE", tier=None, ticket=None, history=hist + [
-        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEATURE",
+        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEAT",
          "ticket": TICKET, "action": "pause: multirepo split into acme/api, acme/web"}])
     assert vt.family_split_pause_missing(str(shop), old, new) is not None
     assert split(shop, plan_of_eleven()).returncode == 0
@@ -1220,7 +1220,7 @@ def test_c5_a_part_leaves_classify_with_its_parents_tier_title_and_autonomy(shop
                                                                             monkeypatch):
     record_by_part(shop, ("- Criteria:", "- Autonomy: autopilot\n- Criteria:"))
     forge(tmp_path, monkeypatch)
-    for more, said in ((("--tier", "FIX"), "its tier is FEATURE"),
+    for more, said in ((("--tier", "BUG"), "its tier is FEAT,"),
                        (("--autonomy", "step-by-step"), "its autonomy is autopilot")):
         r = classify(shop, "FEAT-009a", *more)
         assert r.returncode == 2 and said in r.stderr and "FEAT-009" in r.stderr, r.stderr
@@ -1228,7 +1228,7 @@ def test_c5_a_part_leaves_classify_with_its_parents_tier_title_and_autonomy(shop
     assert r.returncode == 0, r.stderr
     st = state_of(shop, "FEAT-009a")
     assert (st["phase"], st["ticket"], st["tier"], st["title"], st["autonomy"]) == (
-        "DEFINE", "FEAT-009a", "FEATURE", "the ticket FEAT-009", "autopilot")
+        "DEFINE", "FEAT-009a", "FEAT", "the ticket FEAT-009", "autopilot")
     assert git(shop, "rev-parse", "--abbrev-ref", "HEAD") == "feat/FEAT-009a-the-page"
 
 
@@ -1256,7 +1256,7 @@ def test_c5_a_part_that_waits_is_said_to_a_person_and_stops_a_run(shop, tmp_path
     ("FEAT-009z", "FEAT-009z has no ticket record"), ("FEAT-010a", "has no ticket record")])
 def test_c5_what_is_no_open_part_does_not_leave_classify(shop, ticket, said):
     record_by_part(shop, A_DONE, *B_ALONE)
-    r = classify(shop, ticket, "--tier", "FEATURE")
+    r = classify(shop, ticket, "--tier", "FEAT")
     assert r.returncode == 2 and said in r.stderr, r.stderr
     assert not os.path.exists(os.path.join(str(shop), "daw", "tickets", ticket))
 
@@ -1264,7 +1264,7 @@ def test_c5_what_is_no_open_part_does_not_leave_classify(shop, ticket, said):
 def leaving(ticket, **more):
     """(old, new) of the edge that takes `ticket` out of CLASSIFY."""
     old = {"phase": "CLASSIFY", "history": []}
-    return old, dict({"phase": "DEFINE", "ticket": ticket, "tier": "FEATURE", "history": [
+    return old, dict({"phase": "DEFINE", "ticket": ticket, "tier": "FEAT", "history": [
         {"from": "CLASSIFY", "to": "DEFINE", "ticket": ticket, "action": "classified"}]}, **more)
 
 
@@ -1275,10 +1275,30 @@ def test_c5_the_hook_holds_a_part_to_its_parents_record_too(shop):
     # The mode's name before #161 is the same mode, and none at all is step-by-step.
     assert gate(str(shop), *leaving("FEAT-009a", autonomy="minimal")) is None
     assert "its autonomy is autopilot" in gate(str(shop), *leaving("FEAT-009a"))
-    assert "its tier is FEATURE" in gate(str(shop), *leaving("FEAT-009a", tier="FIX",
-                                                             autonomy="autopilot"))
+    assert "its tier is FEAT," in gate(str(shop), *leaving("FEAT-009a", tier="BUG",
+                                                          autonomy="autopilot"))
     raw(shop, TICKET, "# FEAT-009: broken\n\nnot a header\n")
     assert "breaks its schema" in gate(str(shop), *leaving("FEAT-009a"))
+
+
+@pytest.mark.parametrize("tier,kind,parent", [
+    ("FEATURE", "FEAT", "FEAT-009"), ("FIX", "BUG", "FIX-009"), ("QUICK-FIX", "BUG", "FIX-009")])
+def test_261_a_part_of_a_ticket_of_before_the_types_takes_the_type_that_replaces_its_tier(
+        shop, tmp_path, monkeypatch, tier, kind, parent):
+    """Its parent's tier opens no ticket any more, and a part leaves CLASSIFY as one."""
+    raw(shop, parent, SPLIT_RECORD.replace("FEAT-009", parent).replace(
+        "- Tier: FEAT", "- Tier: " + tier) + "\n")
+    forge(tmp_path, monkeypatch)
+    part, other = parent + "a", "BUG" if kind == "FEAT" else "FEAT"
+    gate = judge()._check_ticket_registered
+    assert gate(str(shop), *leaving(part, tier=kind)) is None
+    for wrong in (tier, other):
+        said = gate(str(shop), *leaving(part, tier=wrong))
+        assert said and "its tier is %s, which replaces the %s of %s," % (
+            kind, tier, parent) in said, said
+    r = classify(shop, part)
+    assert r.returncode == 0, r.stderr
+    assert state_of(shop, part)["tier"] == kind
 
 
 # The list, the park
@@ -1330,7 +1350,7 @@ def test_c5_the_parents_own_park_works_and_says_that_no_row_shows_it(tmp_path, e
 
 # The criteria of a part's PRD
 
-def prd_row(root, ticket, numbers, tier="FEATURE", path=None):
+def prd_row(root, ticket, numbers, tier="FEAT", path=None):
     """What F-PRD-05 says of a part's change that carries the criteria `numbers`."""
     change = path or "openspec/changes/%s-page" % ticket.lower()
     text = ["## ADDED Requirements", "", "### Requirement: FR-01 the page", "",
@@ -1369,7 +1389,7 @@ def test_c5_a_parts_prd_in_one_file_is_held_to_its_row(shop):
         write(shop, {prd: "# PRD\n\n- FR-01: the page SHALL be.\n- NFR-01: in 2 seconds.\n" + "".join(
             "- AC-%02d (FR-01): WHEN asked, THE shop SHALL answer.\n" % n for n in numbers)})
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), prd, "--tier",
-                            "FEATURE", "--check"], capture_output=True, text=True, cwd=str(shop))
+                            "FEAT", "--check"], capture_output=True, text=True, cwd=str(shop))
         return [ln for ln in r.stdout.splitlines() if "F-PRD-05" in ln][0]
     assert "✅" in row(5, 6, 7, 8) and "missing AC-08" in row(5, 6, 7)
 
@@ -1578,10 +1598,11 @@ def test_c5_the_helper_and_the_hook_hold_the_parent(tmp_path, env):
     assert r.returncode == 2 and "FEAT-007a, FEAT-007b, FEAT-007c" in r.stderr, r.stderr
     old = park.state(clone)
     new = dict(old, phase="IDLE", tier=None, ticket=None, title=None, gates={}, what=None,
-               specs=None, config=None, owner=None, history=old["history"] + [
+               specs=None, config=None, owner=None, graph=None, steps=None, history=old["history"] + [
                    {"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "IDLE",
-                    "tier": "FEATURE", "ticket": park.TICKET, "action": "abandon: not now",
-                    "what": "openspec", "specs": "daw"}])
+                    "tier": "FEAT", "ticket": park.TICKET, "action": "abandon: not now",
+                    "what": "openspec", "specs": "daw", "graph": old["graph"],
+                    "steps": old["steps"]}])
     path = str(clone / park.STATE)
     # The hook refuses the write of a ticket's state first; what it asks of the edge
     # has to hold without that.

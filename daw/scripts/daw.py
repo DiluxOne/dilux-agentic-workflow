@@ -9,7 +9,7 @@
     python3 .daw/scripts/daw.py run <TICKET> [--tool <adapter>] [--until <PHASE>] [--repo .]
     python3 .daw/scripts/daw.py blocks <TICKET> --session <ID> [--tool <adapter>] [--repo .]
     python3 .daw/scripts/daw.py verify [--branch NAME] [--repo DIR] [--json]
-    python3 .daw/scripts/daw.py new --tier <TIER> --title "<title>" [--issue N] [--notes FILE]
+    python3 .daw/scripts/daw.py new --type <TYPE> --title "<title>" [--issue N] [--notes FILE]
                                     [--autonomy step-by-step|autopilot] [--repo .]
     python3 .daw/scripts/daw.py notes <TICKET>[<part>] [--repo .]
     python3 .daw/scripts/daw.py list [--mine] [--owner WHO] [--phase P] [--status S]
@@ -820,14 +820,15 @@ def main(argv=None):
     check.add_argument("--json", action="store_true", help="print the checks as JSON")
     check.add_argument("--today", default=None, help=argparse.SUPPRESS)
     new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
-    new.add_argument("--type", "--tier", dest="tier", required=True,
-                     help="FEAT, BUG, DOC or TASK, or one of the tiers FEATURE, FIX and QUICK-FIX "
-                          "(FREE takes no ID; to think about something rather than change it, "
-                          "/daw-explore); --tier is the same flag")
+    new.add_argument("--type", "--tier", dest="tier", default=None,
+                     help="FEAT, BUG, DOC or TASK (FREE takes no ID; to think about something "
+                          "rather than change it, /daw-explore); with --issue it may be left out, "
+                          "and the issue's own type is taken; --tier is the same flag")
     new.add_argument("--title", required=True, help="the ticket's one-line name")
     new.add_argument("--issue", default=None,
                      help="the number of an issue already opened: its record is written "
-                          "without opening another")
+                          "without opening another, with the issue's type; a --type that "
+                          "contradicts it is refused")
     new.add_argument("--notes", default=None,
                      help="a file of notes (from /daw-explore), inside this checkout, written "
                           "beside the record, in its own commit")

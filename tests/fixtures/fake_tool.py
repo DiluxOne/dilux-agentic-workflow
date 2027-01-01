@@ -241,7 +241,8 @@ def run_actions():
             doc.setdefault("history", []).append({
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "from": src,
                 "to": dst, "action": "the fake tool's arrow", "ticket": ticket,
-                "tier": doc.get("tier")})
+                "tier": doc.get("tier"),
+                **{k: doc[k] for k in ("graph", "steps") if doc.get(k) is not None}})
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(doc, fh, indent=2)
                 fh.write("\n")

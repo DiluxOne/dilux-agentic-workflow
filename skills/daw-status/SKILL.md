@@ -37,7 +37,7 @@ no file.
 │  Tier: [tier or "—"]                                     │
 │  Ticket: [ticket] — [title]                              │
 │  Tracker: [tracker or "—"]                               │
-│  Block: [block or "—"]  (FEATURE, during CODE)           │
+│  Block: [block or "—"]  (FEAT, during CODE)           │
 │  Autonomy: [step-by-step | autopilot]                    │
 │                                                          │
 │  Gates:                                                  │
@@ -56,7 +56,7 @@ no file.
 │  Artifacts (derived from the ticket):                    │
 │    PRD:   docs/daw/prd/prd-{ticket}.md                   │
 │    Spec:  docs/daw/specs/spec-{ticket}.md                │
-│    RCA:   docs/daw/specs/rca-{ticket}.md    (FIX)        │
+│    RCA:   docs/daw/specs/rca-{ticket}.md    (BUG)        │
 │    Branch: feat|fix|docs|chore|discovery/{ticket}-name   │
 │                                                          │
 │  History: [N] transitions recorded                       │
@@ -71,11 +71,11 @@ no file.
 **Omit that last section entirely when there is no split PRD.** A panel that shows an empty block
 every time teaches the reader to skip the place where the answer will eventually be.
 
-Show only the gates that apply to the current tier. The names are the ones in
-`transition-graph.json` — `define`, `spec`, `threat`, `tests`, `sast`, `verify`, `commit`, `pr` —
+Show only the gates the ticket owes (`daw steps <ID>`, and the box `transition.py` prints). The names
+are the ones in the transition graphs — `define`, `spec`, `threat`, `tests`, `sast`, `verify`, `commit`, `pr` —
 and nothing else is ever written to `gates`: a status panel that prints a gate no edge asks for
-stays empty forever and teaches you to ignore the panel. QUICK-FIX has `define`, `tests`, `sast`,
-`commit` and `pr`; a DISCOVERY ticket (opened before `/daw-explore` replaced the tier) has only
+stays empty forever and teaches you to ignore the panel. A ticket opened before the types owes every gate of its
+path: a QUICK-FIX, `define`, `tests`, `sast`, `commit` and `pr`; a DISCOVERY ticket (opened before `/daw-explore` replaced the tier) has only
 `commit` and `pr` (report the concept and the PRDs instead).
 
 ## PASS/FAIL criteria

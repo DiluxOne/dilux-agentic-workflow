@@ -340,9 +340,9 @@ def test_c4_a_repeated_receipt_holding_the_token_is_journalled_once(tmp_path, ho
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DAW_GITHUB_TOKEN", TOKEN)
     monkeypatch.setattr(daw_receipt, "now_iso", lambda: "2026-01-01T10:00:00Z")
-    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEATURE")
+    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEAT")
     monkeypatch.setattr(daw_receipt, "now_iso", lambda: "2026-01-01T10:00:42Z")
-    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEATURE")
+    daw_receipt.write(str(art), "prd", "# PRD\n", tier="FEAT")
     text = (tmp_path / ".daw-journal.jsonl").read_text()
     recs = [json.loads(line) for line in text.splitlines() if line.strip()]
     recs = [r for r in recs if r.get("record") == "receipt"]
@@ -359,7 +359,7 @@ def test_c4_a_transition_redacts_its_state_journal_history_and_evidence(tmp_path
                               "classify: the catalog " + TOKEN, "--write"))
     proof.write(repo, ".daw-work/context-check-%s.md" % proof.TICKET,
                 "gh printed %s\n" % TOKEN)
-    proof.ok(proof.transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket",
+    proof.ok(proof.transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket",
                               proof.TICKET, "--title", "the catalog", "--branch-name",
                               "product-catalog", "--action", "classified " + TOKEN, "--write"))
     folder = proof.folder(repo)
@@ -373,7 +373,7 @@ def test_c4_a_transition_redacts_its_state_journal_history_and_evidence(tmp_path
     # The redacted history and its journal still agree: the next step lands.
     proof._OS.write_change(repo)
     proof.ok(proof.run(repo, os.path.join(SCRIPTS, "validate_prd.py"), proof.CHANGE,
-                       "--tier", "FEATURE"))
+                       "--tier", "FEAT"))
     proof.commit_docs(repo, "docs: the OpenSpec change")
     proof.ok(proof.transition(repo, "--claim", "define", "--write"))
     assert TOKEN not in (folder / "journal.jsonl").read_text()

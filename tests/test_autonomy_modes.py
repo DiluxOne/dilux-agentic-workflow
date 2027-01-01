@@ -108,10 +108,10 @@ def _bash(repo, command):
 
 
 def _in_define(tmp_path, autonomy, **extra):
-    return _repo(tmp_path, autonomy=autonomy, phase="DEFINE", tier="FEATURE", ticket="F-1",
+    return _repo(tmp_path, autonomy=autonomy, phase="DEFINE", tier="FEAT", ticket="F-1",
                  title="a test ticket",
                  history=[{"from": "IDLE", "to": "CLASSIFY", "action": "c",
-                           "tier": "FEATURE", "ticket": "F-1"}], **extra)
+                           "tier": "FEAT", "ticket": "F-1"}], **extra)
 
 
 def _goback(tmp_path, autonomy):
@@ -134,11 +134,11 @@ def _goback(tmp_path, autonomy):
 def test_c1_a_new_ticket_stores_the_new_name_when_it_leaves_classify(tmp_path, mode):
     repo = _repo(tmp_path)
     _turn(repo)
-    assert _arrow(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
                   "--autonomy", mode, "--action", "classify") is None
     assert _state(repo)["autonomy"] == mode
     _turn(repo)
-    assert _arrow(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+    assert _arrow(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "F-1",
                   "--action", "define") is None
     state = _state(repo)
     assert state["phase"] == "DEFINE" and state["autonomy"] == mode, state
@@ -150,9 +150,9 @@ def test_c1_step_by_step_refuses_a_second_arrow_in_one_turn_and_autopilot_does_n
         (tmp_path / mode).mkdir()
         repo = _repo(tmp_path / mode)
         _turn(repo)
-        assert _arrow(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+        assert _arrow(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
                       "--autonomy", mode, "--action", "classify") is None
-        reason = _arrow(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1",
+        reason = _arrow(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "F-1",
                         "--action", "define")
         if refused:
             assert reason and "already landed in this turn" in reason, reason
@@ -365,7 +365,7 @@ def test_c2_a_ticket_under_way_with_minimal_goes_on_and_closes_as_autopilot(tmp_
 @pytest.mark.parametrize("old, new", [("minimal", "autopilot"), ("assisted", "step-by-step")])
 def test_c3_an_old_name_stores_the_new_one_and_says_so(tmp_path, old, new):
     repo = _repo(tmp_path)
-    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    r = _transition(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
                     "--title", "a test ticket", "--autonomy", old, "--action", "classify")
     assert r.returncode == 0, r.stderr[-500:]
     assert json.loads(r.stdout)["autonomy"] == new, r.stdout
@@ -376,7 +376,7 @@ def test_c3_an_old_name_stores_the_new_one_and_says_so(tmp_path, old, new):
 @pytest.mark.parametrize("mode", MODES)
 def test_c3_a_new_name_is_stored_as_it_is_with_no_notice(tmp_path, mode):
     repo = _repo(tmp_path)
-    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    r = _transition(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
                     "--title", "a test ticket", "--autonomy", mode, "--action", "classify")
     assert r.returncode == 0, r.stderr[-500:]
     assert json.loads(r.stdout)["autonomy"] == mode
@@ -385,7 +385,7 @@ def test_c3_a_new_name_is_stored_as_it_is_with_no_notice(tmp_path, mode):
 
 def test_c3_an_unknown_name_is_refused_naming_the_two_modes(tmp_path):
     repo = _repo(tmp_path)
-    r = _transition(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    r = _transition(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
                     "--title", "a test ticket", "--autonomy", "banana", "--action", "classify")
     assert r.returncode != 0
     assert '"step-by-step"' in r.stderr and '"autopilot"' in r.stderr, r.stderr
@@ -396,7 +396,7 @@ def test_c3_an_unknown_name_is_refused_naming_the_two_modes(tmp_path):
 def test_c3_a_state_written_with_an_unknown_name_is_refused_naming_the_two(tmp_path):
     old = {"phase": "IDLE", "tier": None, "ticket": None, "autonomy": None,
            "gates": {}, "history": []}
-    new = dict(old, phase="CLASSIFY", tier="FEATURE", ticket="F-1", title="t",
+    new = dict(old, phase="CLASSIFY", tier="FEAT", ticket="F-1", title="t",
                autonomy="banana",
                history=[{"timestamp": "2026-08-06T10:00:00Z", "from": "IDLE", "to": "CLASSIFY",
                          "action": "c", "ticket": "F-1"}])
@@ -440,7 +440,7 @@ def test_c4_the_status_line_shows_the_mode_of_what_is_stored(tmp_path):
     tr = _load("transition_autonomy_modes", "daw/scripts/transition.py")
     for stored, shown in ((None, "step-by-step"), ("minimal", "autopilot"),
                           ("assisted", "step-by-step"), ("autopilot", "autopilot")):
-        box = tr._status_box({"phase": "DEFINE", "tier": "FEATURE", "autonomy": stored,
+        box = tr._status_box({"phase": "DEFINE", "tier": "FEAT", "autonomy": stored,
                               "gates": {}, "history": []}, vt, GRAPH, None)
         assert "autonomy %s " % shown in box, (stored, box)
 
@@ -458,10 +458,10 @@ def test_c5_the_history_marker_names_an_unattended_edge_by_its_stamp():
 @pytest.mark.parametrize("mode, stamp", [("step-by-step", None), ("autopilot", "autopilot")])
 def test_c5_an_edge_is_stamped_only_when_nobody_was_asked(tmp_path, mode, stamp):
     repo = _repo(tmp_path)
-    _arrow(repo, "--to", "CLASSIFY", "--tier", "FEATURE", "--ticket", "F-1",
+    _arrow(repo, "--to", "CLASSIFY", "--type", "FEAT", "--ticket", "F-1",
            "--autonomy", mode, "--action", "classify")
     _turn(repo)
-    _arrow(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "F-1", "--action", "define")
+    _arrow(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "F-1", "--action", "define")
     for entry in _state(repo)["history"]:
         assert entry.get("autonomy") == stamp, entry
 
@@ -654,7 +654,7 @@ tr = _load("tr_autonomy_modes", "daw/scripts/transition.py")
 
 
 def _plan_edge(stored, given):
-    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": "F-1", "title": "t",
+    old = {"phase": "DEFINE", "tier": "FEAT", "ticket": "F-1", "title": "t",
            "autonomy": stored, "gates": {"define": True},
            "history": [{"from": "IDLE", "to": "CLASSIFY", "action": "c", "ticket": "F-1"},
                        {"from": "CLASSIFY", "to": "DEFINE", "action": "d", "ticket": "F-1"}]}

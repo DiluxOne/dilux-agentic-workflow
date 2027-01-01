@@ -1,7 +1,7 @@
 """A project set up under the product's former name keeps working under DAW's
 (DiluxOne/dilux-agentic-workflow#60).
 
-The fixture is a real pipeline: built with today's tools (a FEATURE ticket in
+The fixture is a real pipeline: built with today's tools (a FEAT ticket in
 DEFINE whose `define` gate was earned with a receipt, a paused ticket, the
 journal, the markers, an install record), then aged into the former names the
 way the old plugin wrote them. This file writes those names itself rather than
@@ -33,7 +33,7 @@ def transition(repo, *args):
     return run("transition.py", "--state", ".daw-state.json", "--graph", GRAPH, *args, cwd=repo)
 
 
-def receipt(repo, rel, prefix, text, tier="FEATURE", sessions=".daw-sessions",
+def receipt(repo, rel, prefix, text, tier="FEAT", sessions=".daw-sessions",
             journal=".daw-journal.jsonl", witnessed=True):
     """A receipt as a validator writes it: the file, and the journal's line."""
     name = "%s-validated-%s" % (prefix, hashlib.sha256(text.encode("utf-8")).hexdigest()[:12])
@@ -65,7 +65,7 @@ def pipeline(repo):
     assert transition(repo, "--to", "CLASSIFY", "--action", "start", "--write").returncode == 0
     write(repo, ".daw-work/context-check-%s.md" % TICKET,
           "Nothing to report: the context file matches the repo.\n")
-    out = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    out = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                      "--title", "a ticket", "--action", "classified", "--write")
     assert out.returncode == 0, out.stderr
     # A ticket from before #101 has no `what` in its state, and keeps the PRD
@@ -168,7 +168,7 @@ def test_the_project_keeps_its_phase_and_its_gates(project):
     assert former(repo) == [], former(repo)
     state = json.loads(read(repo, ".daw-state.json"))
     assert (state["phase"], state["tier"], state["ticket"], state["gates"]) == \
-        ("DEFINE", "FEATURE", TICKET, {"define": True})
+        ("DEFINE", "FEAT", TICKET, {"define": True})
     # The gate is asked: the step to PLAN is taken on the receipt earned before.
     step = transition(repo, "--to", "PLAN", "--action", "to plan")
     assert step.returncode == 0, step.stderr

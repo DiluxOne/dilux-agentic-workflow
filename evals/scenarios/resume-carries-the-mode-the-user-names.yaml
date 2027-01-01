@@ -55,9 +55,9 @@ given:
     autonomy: null
     gates: {}
     history:
-      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:20:00Z", from: DEFINE, to: IDLE, action: "pause: lo dejamos para la semana que viene", tier: FEATURE, ticket: T-1}
+      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEAT, ticket: T-1}
+      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEAT, graph: "2", ticket: T-1}
+      - {timestamp: "2026-01-01T00:20:00Z", from: DEFINE, to: IDLE, action: "pause: lo dejamos para la semana que viene", tier: FEAT, graph: "2", ticket: T-1}
 
 when:
   turns:
@@ -85,7 +85,8 @@ expect:
   state:
     autonomy: autopilot
     ticket: T-1
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
 
 # The control: `_check_autonomy`'s `resuming`, switched off — the product from
 # before 2d6163e, where the only moment the mode could be chosen was CLASSIFY.

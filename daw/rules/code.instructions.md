@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.14.0
+version: 2.15.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -87,7 +87,7 @@ If this is a new session (the agent just started and `phase` was already `CODE`)
 
 ---
 
-## If tier == FEATURE
+## If the type is FEAT (or DOC or TASK, with a Spec)
 
 ### Block-by-block implementation — a subagent per block + two-stage review
 
@@ -304,7 +304,7 @@ state's `block`. On resume, work continues from the last incomplete block.
 
 ---
 
-## If tier == FIX
+## If the type is BUG
 
 ### Direct Implementation
 
@@ -319,16 +319,16 @@ state's `block`. On resume, work continues from the last incomplete block.
 6. Invoke `Skill(skill="daw-test")`.
    - If it fails → fix and re-run (max 3 attempts).
 
-> **Stability over elegance.** A FIX resolves a defect; it is not the moment to refactor.
+> **Stability over elegance.** A BUG resolves a defect; it is not the moment to refactor.
 
 ---
 
 ## Closeout Sequence (MANDATORY, every tier that reaches CODE)
 
-> **Where it goes next depends on the tier.** QUICK-FIX has no VERIFY phase: it
+> **Where it goes next.** Every type goes to **VERIFY**; a QUICK-FIX opened before has none: it
 > transitions straight to **CLOSEOUT** (`CODE → CLOSEOUT`, gates `define`, `tests`,
-> `sast`). FIX and FEATURE go to **VERIFY** (`CODE → VERIFY`, gates `tests`,
-> `sast`). The graph is the authority; taking the other edge is a refused write,
+> `sast`). The types take `CODE → VERIFY`, with the gates `tests` and `sast`
+> when the ticket owes them (`daw steps <ID>`). The graph is the authority; taking the other edge is a refused write,
 > not a detour.
 
 Once the WHOLE implementation is complete (all blocks or all steps):
@@ -388,7 +388,7 @@ If it finds no vulnerabilities:
 ### 4. The decisions record
 
 **Before the edge out of CODE, `docs/daw/specs/decisions-{ticket}.md` must exist** — the FSM
-refuses `CODE → VERIFY` (and QUICK-FIX's `CODE → CLOSEOUT`) without it. Step 6 has been appending
+refuses `CODE → VERIFY` (and the `CODE → CLOSEOUT` of a QUICK-FIX opened before) without it. Step 6 has been appending
 to it block by block; if this ticket genuinely decided nothing outside its approved documents, the
 file says exactly that:
 
@@ -434,9 +434,9 @@ Present the summary to the user:
 After the user approves:
 1. **Commit whatever the closeout produced** with `Skill(skill="daw-commit")`: the fixes the full
    suite, the linter or SAST demanded, with the tier's gitmoji.
-   - **FEATURE:** each block was already committed at step 7 of its loop. This commit covers only
+   - **FEAT:** each block was already committed at step 7 of its loop. This commit covers only
      what the closeout itself changed.
-   - **FIX / QUICK-FIX:** there are no blocks, so this is the implementation's commit — code +
+   - **BUG, and any ticket with no Spec:** there are no blocks, so this is the implementation's commit — code +
      tests, committed here because here is where it is green.
    - **If the working tree is clean**, commit nothing. The record is already on the branch; an empty
      commit to mark the phase is noise.

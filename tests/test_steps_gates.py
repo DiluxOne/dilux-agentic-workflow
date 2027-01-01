@@ -585,7 +585,10 @@ def test_it_belongs_to_version_2_and_to_a_ticket():
     assert G.refused(before, in_define()) == ""
     old = in_define(tier="FEATURE", graph=None)
     old["history"] = [HIST[0], entry("CLASSIFY", "DEFINE", ticket=DOC, tier="FEATURE", steps=BOX)]
-    assert "`steps` belongs to a ticket opened with a type" in G.refused(before, old)
+    # One opened before the types, in a later phase: none opens with a tier any more.
+    later = dict(old, history=old["history"] + [entry("DEFINE", "PLAN", ticket=DOC,
+                                                      tier="FEATURE", steps=BOX)], phase="PLAN")
+    assert "`steps` belongs to a ticket opened with a type" in G.refused(old, later)
     assert "`steps`" in G.refused(before, dict(before, steps=BOX))
     assert "at IDLE `steps` must be null" in G.refused(G.IDLE, dict(G.IDLE, steps=BOX))
 

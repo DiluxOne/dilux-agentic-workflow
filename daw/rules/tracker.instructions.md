@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 3.3.0
+version: 3.4.0
 ---
 
 # Ticket Tracker Conventions
@@ -46,7 +46,7 @@ question already carries.
 1. Propose in the box: the tier and a title. Never an ID: the model does not make one up.
 2. If the user answers with a tracker ID (e.g. `"PROJ-123"`, `"ENG-456"`, `"#789"`):
    - `tracker` = that ID, `title` = the tracker ticket's title.
-   - The ticket is still born in the registry: run `daw new --tier <TIER> --title "<title>"`.
+   - The ticket is still born in the registry: run `daw new --type <TYPE> --title "<title>"`.
 3. If the user names an existing record's ID, that is the ticket. Otherwise, on confirmation,
    run `daw new` and the ID it prints is the ticket; `tracker` = `null` without one. When they
    want a ticket to file in their tracker, this convention's format below is what to hand them —
@@ -72,17 +72,19 @@ Examples:
 
 ### Ticket Type
 
-| Tier | Suggested type |
+| Type | In the tracker |
 |------|----------------|
-| FEATURE | Story / Task / Feature |
-| FIX | Bug |
+| FEAT | Story / Feature |
+| DOC | Docs / Task |
+| TASK | Task |
+| BUG | Bug |
 
 ### Priority
 
 | Severity | Suggested priority |
 |----------|--------------------|
-| FIX | Medium / Low / P3 |
-| FEATURE | Medium / P2 |
+| BUG | Medium / Low / P3 |
+| FEAT, DOC, TASK | Medium / P2 |
 
 ### Description
 
@@ -104,10 +106,10 @@ Examples:
 
 ### Suggested Transitions
 
-| Tier | Transition |
+| Type | Transition |
 |------|-----------|
-| FEATURE | → "Done" or "In Review" (if the PR is pending review) |
-| FIX | → "Done" or "Resolved" |
+| FEAT, DOC, TASK | → "Done" or "In Review" (if the PR is pending review) |
+| BUG | → "Done" or "Resolved" |
 
 ### Closing Comment
 

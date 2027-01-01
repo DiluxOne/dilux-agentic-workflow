@@ -33,9 +33,10 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    ticket's change to `openspec/specs/` and archives it, so never run `openspec archive`; a fix with
    no change leaves them as they are and says why. Never edit `openspec/specs/` by hand.
    And `graph`, the helper's too: the version of the transition graph this ticket walks until it
-   closes. `tier` can also be one of the types `FEAT`, `BUG`, `DOC` and `TASK` (#259). **Where these
-   rules and the skills name FEATURE, the same holds for FEAT, DOC and TASK; where they name FIX, for
-   BUG.** A command's `--tier` takes the ticket's own value: the gate refuses a receipt earned under
+   closes. `tier` is the ticket's type, `FEAT`, `BUG`, `DOC` or `TASK`. **What these rules and the
+   skills say of a FEAT holds for a DOC and a TASK too, for each step they owe. Where a validator, or
+   a ticket opened before the types, names FEATURE, read FEAT; where it names FIX, read BUG.**
+   QUICK-FIX is only such a ticket's: no new one is opened with any of the three. A command's `--tier` takes the ticket's own value: the gate refuses a receipt earned under
    another. And `steps`, the helper's too: the files and the steps a type's ticket was opened with.
    `daw steps <ID>` says what it owes by them, and each edge asks only for the gates of those.
    `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
@@ -63,12 +64,12 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
 
 ```
 🔍 Classifying request...
-📋 FIX · Defining PRD [1/5] | PROJ-42: Fix VAT calculation
-📐 FEATURE · Planning spec [2/5] | PROJ-108: Product catalog
-💻 FEATURE · Implementing [3/5] · Block 2/4 | PROJ-108: Product catalog
-🔎 FIX · Verifying [4/5] | PROJ-55: /users endpoint returns 500
-🏁 FIX · Closing out [5/5] | FIX-001: Fix typo in email validation
-⚡ QUICK-FIX · Implementing | FIX-002: Typo in log message
+📋 BUG · Defining PRD [1/5] | PROJ-42: Fix VAT calculation
+📐 FEAT · Planning spec [2/5] | PROJ-108: Product catalog
+💻 FEAT · Implementing [3/5] · Block 2/4 | PROJ-108: Product catalog
+🔎 BUG · Verifying [4/5] | PROJ-55: /users endpoint returns 500
+🏁 BUG · Closing out [5/5] | FIX-001: Fix typo in email validation
+🏁 DOC · Closing out [5/5] | DOC-002: Install guide for Windows
 📝 DISCOVERY · Exploring concept | DISC-001: Product marketplace
 📝 DISCOVERY · Formalizing PRDs (2/4) | DISC-001: Product marketplace
 ```
@@ -281,8 +282,8 @@ the corresponding Skill.`
 ## Asking
 
 **When the answer is one of a set you already know, offer the set — never an open question.**
-"¿FEATURE, FIX o QUICK-FIX?" with the options in front of the user is a decision; the same question
-as prose is a typing exercise where the answer that arrives may be none of the three.
+"¿FEAT, BUG, DOC o TASK?" with the options in front of the user is a decision; the same question
+as prose is a typing exercise where the answer that arrives may be none of the four.
 
 Every tool DAW supports has something that turns a question into options a user picks from, and each
 one calls it something different: Claude Code's `AskUserQuestion`, Codex's `ask_user_question`,
@@ -467,7 +468,7 @@ refusing to ship.
   ticket keeps that config to its end. When the workspace cannot be read, the edge is refused with
   what to do (log in to the forge, fetch or clone the workspace next to the repository): do that,
   never write `config` by hand.
-- **Ticket ID:** a new ticket's ID comes from `python3 .daw/scripts/daw.py new --tier <TIER>
+- **Ticket ID:** a new ticket's ID comes from `python3 .daw/scripts/daw.py new --type <TYPE>
   --title "<title>"`, which pushes its ticket record to the registry branch `daw/tickets`
   (`docs/TICKET-RECORDS.md`), or is the ID of a record that already exists. Never make one up:
   the edge out of CLASSIFY is refused for an ID with no record, naming the ID.
@@ -480,14 +481,14 @@ refusing to ship.
   `.daw/rules/validation-rules.instructions.md`
 - **Skills:** `/daw-create-prd`, `/daw-validate-prd`, `/daw-commit`, `/daw-self-check`, `/daw-status`
 - **Blocked:** 🔒 source code. Specs/fix-plans. Writing outside `docs/daw/prd/` (plus
-  `docs/daw/specs/rca-{ticket}.md` on a FIX, and the ticket's own `openspec/changes/`). Committing anything but this phase's artifacts.
+  `docs/daw/specs/rca-{ticket}.md` on a BUG, and the ticket's own `openspec/changes/`). Committing anything but this phase's artifacts.
 - **Status line:** `📋 {TIER} · Defining PRD [1/5] | {ticket}: {title}`
 - **FIRST action:** verify the ticket's branch.
 - **Critical rule:** `/daw-validate-prd` is ALWAYS MANDATORY — even if the PRD came from DISCOVERY
   or was validated before. No exceptions.
-- **Exit:** branch OK + `define` gate approved (requires validate-prd PASSED) + (FIX: RCA, with its
+- **Exit:** branch OK + `define` gate approved (requires validate-prd PASSED) + (BUG: RCA, with its
   `**Described behaviour:**` line or its OpenSpec change) +
-  (FEATURE: scope check) + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`PLAN`, `gates.define`=true.
+  (FEAT: scope check) + user confirms (not under `autopilot` — see § Autonomy) → `phase`→`PLAN`, `gates.define`=true.
 
 ---
 
@@ -608,9 +609,10 @@ enters it. An open one goes on and closes by these rules.
 
 ---
 
-## Router: Tier QUICK-FIX (cross-cutting modifier)
+## Router: Tier QUICK-FIX (only a ticket opened before the types)
 
-**Applies when `tier == "QUICK-FIX"`.** It modifies the behavior of DEFINE/CODE/CLOSEOUT; PLAN and
+**Applies when `tier == "QUICK-FIX"`**, which no new ticket has (#261): one that was open when DAW
+was updated keeps this path until it closes. It modifies the behavior of DEFINE/CODE/CLOSEOUT; PLAN and
 VERIFY **do not exist** for this tier (the graph blocks them).
 
 - **DEFINE:** produce the fix-brief (4 lines) via `Skill(skill="daw-create-prd")` (QUICK-FIX
@@ -631,7 +633,7 @@ attempting `DEFINE→PLAN` or `CODE→VERIFY` with this tier will be blocked.
 
 Scope safeguard: the shared gate blocks writes to sensitive paths, or an
 accumulated diff over 10 LOC, while `tier=="QUICK-FIX"`. To escalate: abandon the ticket (to IDLE
-with `action: "abandon: …"`) and reclassify from CLASSIFY as a FIX — a bigger fix is a different
+with `action: "abandon: …"`) and reclassify from CLASSIFY as a BUG — a bigger fix is a different
 ticket, with its own branch and its own RCA.
 
 `CODE→DEFINE` exists in this tier, and it is **not** that escape hatch: it is for rewriting the
@@ -657,7 +659,7 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    stamps both; see `.daw/rules/state.instructions.md`). No other keys.
    **Atomic, and only through `transition.py --write`:** `phase`, the corresponding `gate` and the
    new entry all go in **a single write**. Run `.daw/scripts/transition.py --to <PHASE>
-   --action "<reason>" [--gate <g>...] [--tier <TIER>] [--ticket <ID>] [--title "<title>"]
+   --action "<reason>" [--gate <g>...] [--type <TYPE>] [--ticket <ID>] [--title "<title>"]
    [--tracker <ref>] --write` (once per transition); leaving CLASSIFY also takes
    `--branch-name <short-name>`. The helper validates, writes, commits and pushes the ticket's
    folder itself; without `--write` it only prints a preview. **As soon as the ticket's folder
@@ -736,7 +738,7 @@ DAW ready. What can I help you with?
 Analyzing the repository...
 
 Stack: Next.js + TypeScript + Zod
-Proposed tier: FEATURE
+Proposed type: FEAT
 Ticket: FEAT-001
 Title: Add email validation to the signup form
 
@@ -748,7 +750,7 @@ Do you confirm this classification so we can move on?
 **The agent creates the branch and transitions to DEFINE:**
 
 ```
-📋 FEATURE · Defining PRD [1/5] | FEAT-001: Add email validation to the signup form
+📋 FEAT · Defining PRD [1/5] | FEAT-001: Add email validation to the signup form
 
 Branch created: feat/FEAT-001-signup-email-validation
 
@@ -774,7 +776,7 @@ branch is `main` (the user already merged the PR in another session).
 ```json
 {
   "phase": "CODE",
-  "tier": "FIX",
+  "tier": "BUG",
   "ticket": "FIX-003",
   "title": "Fix timeout on the /payments endpoint",
   "gates": {

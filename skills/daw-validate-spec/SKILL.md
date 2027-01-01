@@ -16,7 +16,7 @@ question for every FAIL.
 ## Inputs
 - The path to the spec/fix-plan (an argument, or derived from the ticket:
   `docs/daw/specs/spec-{ticket}.md` / `docs/daw/specs/fix-{ticket}.md`)
-- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEATURE)
+- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEAT)
 - The `tier` from `daw/tickets/<ID>/state.json`
 - `.daw/rules/validation-rules.instructions.md` (the rule catalog)
 
@@ -31,25 +31,25 @@ Summary of what each ID covers:
 
 | ID | Fails when | Applies to |
 |---|---|---|
-| F-SPEC-01 | A PRD FR maps to no block | FEATURE |
-| F-SPEC-02 | A PRD AC maps to no test in the spec | FEATURE |
-| F-SPEC-03 | A PRD NFR has no technical strategy | FEATURE |
-| F-SPEC-04 | A block lists no files | FEATURE |
-| F-SPEC-05 | A block has no verifiable completion criterion | FEATURE |
-| F-SPEC-06 | A block lists no tests | FEATURE |
+| F-SPEC-01 | A PRD FR maps to no block | FEAT |
+| F-SPEC-02 | A PRD AC maps to no test in the spec | FEAT |
+| F-SPEC-03 | A PRD NFR has no technical strategy | FEAT |
+| F-SPEC-04 | A block lists no files | FEAT |
+| F-SPEC-05 | A block has no verifiable completion criterion | FEAT |
+| F-SPEC-06 | A block lists no tests | FEAT |
 | F-SPEC-07 | An endpoint has an incomplete contract | any |
 | F-SPEC-08 | A schema has no constraints | any |
 | F-SPEC-09 | Input with no documented validation | any |
 | F-SPEC-10 | No error handling documented | all tiers |
-| F-SPEC-11 | A block has no readable `Depends on:` line (FEATURE), or a fix-plan has no dependencies section | all tiers |
-| F-SPEC-17 | A block depends on a block the spec does not have, or a block number is declared twice | FEATURE |
-| F-SPEC-18 | The dependencies between blocks are a cycle | FEATURE |
-| F-SPEC-19 | Two blocks that may run at once (neither depends on the other) list the same file | FEATURE |
+| F-SPEC-11 | A block has no readable `Depends on:` line (FEAT), or a fix-plan has no dependencies section | all tiers |
+| F-SPEC-17 | A block depends on a block the spec does not have, or a block number is declared twice | FEAT |
+| F-SPEC-18 | The dependencies between blocks are a cycle | FEAT |
+| F-SPEC-19 | Two blocks that may run at once (neither depends on the other) list the same file | FEAT |
 | F-SPEC-16 | A block documents an error that appears in no test of that block | all tiers |
-| F-SPEC-12 | The spec contradicts the PRD | FEATURE |
-| F-SPEC-13 | Terminology diverges from the PRD | FEATURE |
-| F-SPEC-14 | A fix-plan has no regression test | FIX |
-| F-SPEC-15 | A fix-plan has no rollback plan | FIX |
+| F-SPEC-12 | The spec contradicts the PRD | FEAT |
+| F-SPEC-13 | Terminology diverges from the PRD | FEAT |
+| F-SPEC-14 | A fix-plan has no regression test | BUG |
+| F-SPEC-15 | A fix-plan has no rollback plan | BUG |
 | F-SPEC-20 | `## Facts about the code` is missing or `check_facts.py` cannot read it | new specs |
 | F-SPEC-21 | A fact does not hold at HEAD (no receipt is written) | new specs |
 | F-SPEC-22 | A false assumption has no `ASSUME-NN → decision: …`, or changes the PRD | new specs |
@@ -57,7 +57,7 @@ Summary of what each ID covers:
 | F-SPEC-24 | A mitigation cites an unverified fact or assumption | new specs |
 | F-SPEC-25 | An ID is cited and not declared, or declared and not cited | new specs |
 | F-SPEC-26 | A block adds a piece and does not say what runs it | new specs |
-| F-SPEC-27 | A test says no level or two, or is outside its level's paths; or a file asks for a level no test has | FEATURE and FIX, with `tests.levels` set |
+| F-SPEC-27 | A test says no level or two, or is outside its level's paths; or a file asks for a level no test has | FEAT and BUG, with `tests.levels` set |
 
 **New specs (#152).** F-SPEC-20 to F-SPEC-26 hold a spec whose ticket has no `spec` receipt from
 before #152 (a receipt with no `facts:` line); for one approved before, they print one `·` row and
@@ -66,7 +66,7 @@ facts and the merge base as the ticket's evidence `facts-{ticket}.json`, which t
 and VERIFY read to check the facts again once the branch takes the default branch.
 
 **Specs approved before #118.** F-SPEC-11 as a line per block, and F-SPEC-17 and up to F-SPEC-19, hold
-a FEATURE spec whose ticket has no `spec` receipt from before #118 (one with no `depends:` line). For
+a FEAT spec whose ticket has no `spec` receipt from before #118 (one with no `depends:` line). For
 one approved before, F-SPEC-11 asks for the prose section, the others print one `·` row, and the
 receipt is the one it always had. The receipt of a new spec carries `depends: <number of blocks>`.
 
@@ -82,7 +82,7 @@ by marking a test with a level it is not of, nor by changing the setting.
 requirement was deliberately deferred, it has to come out of the PRD first (with the user's
 approval), through a corrective loop back to DEFINE.
 
-**Tier modifier:** if `tier == "QUICK-FIX"`, none of `F-SPEC-*` applies — that tier has no PLAN
+**Tier modifier:** if `tier == "QUICK-FIX"` (only a ticket opened before the types), none of `F-SPEC-*` applies — that tier has no PLAN
 phase and no spec.
 
 ## Execution Protocol
@@ -100,7 +100,7 @@ runs*. What follows is what they mean here.
    `spec` gate demands — without it, the PLAN→CODE transition refuses.
 2. The script marks F-SPEC-12 (contradicts the PRD) and F-SPEC-13 (terminology diverging from the
    PRD) as MANUAL: judge those two yourself, against the PRD, and state each verdict explicitly
-   under the pasted output. For FIX, also judge whether the proposed solution addresses the declared
+   under the pasted output. For BUG, also judge whether the proposed solution addresses the declared
    root cause — a solution that does not is a FAIL.
 3. **Fix and re-run, before asking anything.** Every ❌ is a mandatory loop: correct the spec, run
    the script again, repeat until zero FAILs. Attempt the ⚠️ too. Fix only what the rule names —
@@ -123,7 +123,7 @@ and a stale one does not open the gate.
 │  /daw-validate-spec [name] — [PASSED | FAILED (N questions)] │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
-│  PRD coverage: (FEATURE only)                                │
+│  PRD coverage: (FEAT only)                                │
 │    ✅/❌ [ID]: FR-xx → [block or "NOT COVERED"]              │
 │                                                              │
 │  Per-block completeness:                                     │

@@ -80,12 +80,12 @@ def repo(tmp_path):
     (ch / "tasks.md").write_text("- [ ] 1.1 Add the export\n", encoding="utf-8")
     (ch / "specs" / "invoices" / "spec.md").write_text(REQUIREMENT, encoding="utf-8")
     (r / ".daw-state.json").write_text(json.dumps(
-        {"phase": "PLAN", "tier": "FEATURE", "ticket": "FEAT-001", "what": "openspec",
+        {"phase": "PLAN", "tier": "FEAT", "ticket": "FEAT-001", "what": "openspec",
          "gates": {}, "history": []}))
     return r
 
 
-def validate(repo, text, name="spec-FEAT-001.md", tier="FEATURE"):
+def validate(repo, text, name="spec-FEAT-001.md", tier="FEAT"):
     path = repo / "docs" / "daw" / "specs" / name
     path.write_text(text, encoding="utf-8")
     out = subprocess.run([sys.executable, VALIDATE, str(path), "--tier", tier],
@@ -147,7 +147,7 @@ def test_a_spec_naming_two_changes_fails(repo):
 def test_a_fix_plan_that_names_no_change_passes_and_keeps_todays_receipt(repo):
     # A FIX answers to an RCA, not to an OpenSpec change: a bug fix in an
     # openspec project is not made to invent one to get its receipt.
-    out, path = validate(repo, FIXPLAN, name="fix-FIX-002.md", tier="FIX")
+    out, path = validate(repo, FIXPLAN, name="fix-FIX-002.md", tier="BUG")
     assert out.returncode == 0, out.stdout[-1500:] + out.stderr
     assert "F-SPEC-OS" not in out.stdout, out.stdout[-800:]
     name = "spec-validated-" + daw_receipt.digest_of(path.read_text(encoding="utf-8"))
@@ -155,14 +155,14 @@ def test_a_fix_plan_that_names_no_change_passes_and_keeps_todays_receipt(repo):
 
 
 def test_a_fix_plan_that_names_a_change_is_held_to_the_bridge(repo):
-    out, _ = validate(repo, linked(FIXPLAN), name="fix-FIX-002.md", tier="FIX")
+    out, _ = validate(repo, linked(FIXPLAN), name="fix-FIX-002.md", tier="BUG")
     assert out.returncode == 0 and "✅ F-SPEC-OS-01" in out.stdout, out.stdout[-1500:]
     assert "Seals: " + CHANGE in out.stdout
     out, _ = validate(repo, linked(FIXPLAN) + "\n### Requirement: Invoice export\n",
-                      name="fix-FIX-002.md", tier="FIX")
+                      name="fix-FIX-002.md", tier="BUG")
     assert out.returncode == 2 and failed(out, "F-SPEC-OS-02"), out.stdout[-800:]
     out, _ = validate(repo, linked(FIXPLAN, "openspec/changes/add-nothing"),
-                      name="fix-FIX-002.md", tier="FIX")
+                      name="fix-FIX-002.md", tier="BUG")
     assert out.returncode == 2 and failed(out, "F-SPEC-OS-01"), out.stdout[-800:]
 
 
@@ -238,7 +238,7 @@ def test_a_change_past_the_caps_is_refused(repo, monkeypatch):
 
 def test_a_what_the_helper_never_writes_stops_the_validation(repo):
     (repo / ".daw-state.json").write_text(json.dumps(
-        {"phase": "PLAN", "tier": "FEATURE", "ticket": "FEAT-001", "what": "daw",
+        {"phase": "PLAN", "tier": "FEAT", "ticket": "FEAT-001", "what": "daw",
          "gates": {}, "history": []}))
     out, _ = validate(repo, linked())
     assert out.returncode == 2 and failed(out, "F-SPEC-OS-01"), out.stdout[-800:]
@@ -437,7 +437,7 @@ def plan(built_plan, tmp_path, monkeypatch):
 
 def spec_of(plan, text=None):
     P.write(plan, P.SPEC, text or P.SPEC_TEXT)
-    return P.run(plan, VALIDATE, P.SPEC, "--tier", "FEATURE")
+    return P.run(plan, VALIDATE, P.SPEC, "--tier", "FEAT")
 
 
 def os03(out):
@@ -510,7 +510,7 @@ def test_any_other_edit_of_the_approved_change_is_refused_validated_again_or_not
     out = spec_of(plan)
     assert out.returncode == 2 and "not what DEFINE approved" in os03(out)[0], out.stdout[-2500:]
     # Validated again from PLAN, it has a receipt, and nobody approved it.
-    ok = P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE")
+    ok = P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEAT")
     assert ok.returncode == 0, ok.stdout[-1500:]
     out = spec_of(plan)
     assert out.returncode == 2 and "not what DEFINE approved" in os03(out)[0], out.stdout[-2500:]
@@ -520,7 +520,7 @@ def test_an_edit_approved_in_define_is_what_plan_starts_from(plan):
     P.write(plan, ".daw-work/goback-proposal.txt", "correction: PLAN -> DEFINE: the rows\n")
     P.ok(P.transition(plan, "--to", "DEFINE", "--action", "correction: the rows", "--write"))
     edit(plan, "one row per invoice", "one row per customer")
-    P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE"))
+    P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEAT"))
     P.commit_docs(plan, "docs: the rows")
     P.ok(P.transition(plan, "--claim", "define", "--write"))
     P.ok(P.transition(plan, "--to", "PLAN", "--action", "approved again", "--write"))
@@ -536,14 +536,14 @@ def test_a_change_no_receipt_of_define_names_is_refused(plan, again):
                             if "prd-validated-" not in ln), encoding="utf-8")
     P.name_tests(plan)
     if again:           # one written after the edge out of DEFINE is not its approval
-        P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEATURE"))
+        P.ok(P.run(plan, V.SCRIPTS + "/validate_prd.py", P.CHANGE, "--tier", "FEAT"))
     out = spec_of(plan)
     assert out.returncode == 2 and "no receipt of DEFINE" in os03(out)[0], out.stdout[-2500:]
 
 
 @pytest.mark.parametrize("old", [True, False])
 def test_a_spec_approved_before_is_not_asked_for_its_tests(plan, old):
-    receipt = ("spec-FEAT-001.md\ntier: FEATURE\nfacts: none\n" + ("" if old else "tests: 4\n")
+    receipt = ("spec-FEAT-001.md\ntier: FEAT\nfacts: none\n" + ("" if old else "tests: 4\n")
                + "depends: 1\n")         # only what #210 added is missing, not #118's line
     P.write(plan, "daw/tickets/FEAT-001/receipts/spec-validated-0123456789ab", receipt)
     out = spec_of(plan)
@@ -653,7 +653,7 @@ def test_the_receipt_of_an_rca_seals_its_text_and_its_change(tmp_path):
 @pytest.fixture(scope="module")
 def built_fix_plan(tmp_path_factory):
     def walk(repo):
-        F.to_define(repo, "FIX")
+        F.to_define(repo, "BUG")
         F.write_change(repo)
         F.P.write(repo, F.RCA, F.RCA_TEXT)
         F.approve_define(repo)
@@ -729,7 +729,7 @@ def test_a_fix_classified_before_is_held_to_none_of_it(fix_plan):
 
 def test_a_fix_plan_approved_before_the_fix_had_a_change_owes_its_tests(fix_plan):
     receipt = "daw/tickets/%s/receipts/spec-validated-0123456789ab" % F.TICKET
-    F.P.write(fix_plan, receipt, "fix-%s.md\ntier: FIX\nfacts: none\n" % F.TICKET)
+    F.P.write(fix_plan, receipt, "fix-%s.md\ntier: BUG\nfacts: none\n" % F.TICKET)
     out = plan_of(fix_plan)
     assert out.returncode == 0 and "✅ F-SPEC-OS-03" in out.stdout, out.stdout[-2500:]
 

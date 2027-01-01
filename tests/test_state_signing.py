@@ -75,7 +75,7 @@ def test_c8_a_signature_that_needs_a_prompt_stops_the_transition_before_any_writ
     (repo / ".daw-work" / "context-check-FEAT-007.md").write_text("Nothing to report.\n")
     head = git(repo, "rev-parse", "HEAD")
 
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-007",
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "FEAT-007",
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified", "--write")
     assert r.returncode == 2
@@ -97,7 +97,7 @@ def test_c8_on_the_ticket_branch_a_step_stops_too_and_the_state_is_untouched(rep
                       "--write").returncode == 0
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / "context-check-FEAT-007.md").write_text("Nothing to report.\n")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-007",
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "FEAT-007",
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified", "--write")
     assert r.returncode == 0, r.stderr

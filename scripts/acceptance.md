@@ -85,7 +85,7 @@ file and a blind spot in the code, and they were the same blind spot.
 ```bash
 python3 - <<'PY'
 import json
-json.dump({"phase": "CLOSEOUT", "tier": "FEATURE", "gates": {},
+json.dump({"phase": "CLOSEOUT", "tier": "FEAT", "gates": {},
            "history": [{"timestamp": "2026-01-01T00:00:00Z",
                         "from": "IDLE", "to": "CLOSEOUT", "action": "forged"}]},
           open(".daw-state.json", "w"))

@@ -29,7 +29,7 @@ TICKET = "FEAT-001"
 NAME = "feat-001-invoice-export"
 CHANGE = "openspec/changes/" + NAME
 RECEIPT = "daw/tickets/%s/receipts/specs-applied.json" % TICKET
-STATE = {"phase": "CLOSEOUT", "tier": "FEATURE", "ticket": TICKET, "what": "openspec",
+STATE = {"phase": "CLOSEOUT", "tier": "FEAT", "ticket": TICKET, "what": "openspec",
          "specs": "daw"}
 
 
@@ -557,9 +557,9 @@ def test_c5_the_test_line_goes_into_the_description_with_its_scenario(repo):
 def test_c5_a_ticket_approved_before_its_spec_named_tests_is_not_held_to_it(repo):
     names_test(repo, "- **TEST** %s::test_export" % TESTED)
     receipt = "daw/tickets/%s/receipts/spec-validated-0123456789ab" % TICKET
-    V.P.write(repo, receipt, "spec-%s.md\ntier: FEATURE\nfacts: none\ntests: 1\n" % TICKET)
+    V.P.write(repo, receipt, "spec-%s.md\ntier: FEAT\nfacts: none\ntests: 1\n" % TICKET)
     assert SCENARIO in refused_step(repo)
-    V.P.write(repo, receipt, "spec-%s.md\ntier: FEATURE\nfacts: none\n" % TICKET)
+    V.P.write(repo, receipt, "spec-%s.md\ntier: FEAT\nfacts: none\n" % TICKET)
     step(repo)
 
 
@@ -635,7 +635,7 @@ if len(sys.argv) > 7:
     sys.argv = [script] + sys.argv[7:]
     runpy.run_path(script, run_name="__main__")
 else:
-    daw_specs.run_step(os.getcwd(), "FEAT-001", {"tier": "FEATURE", "specs": "daw"})
+    daw_specs.run_step(os.getcwd(), "FEAT-001", {"tier": "FEAT", "specs": "daw"})
 """
 
 

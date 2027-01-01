@@ -36,14 +36,22 @@ def transition(clone, *args, env=None, graph=GRAPH):
 
 
 def open_graph(tmp_path):
-    """The graph with no gate asked: what the gates want is not what this is
-    about, and with them no edge past DEFINE could be taken here."""
-    graph = json.load(open(GRAPH, encoding="utf-8"))
+    """The two graphs with no gate asked: what the gates want is not what this is
+    about, and with them no edge past DEFINE could be taken here. The path of
+    version 1, whose version 2 is beside it."""
+    for name in ("transition-graph-2.json", "transition-graph.json"):
+        path = gateless(tmp_path, name)
+    return path
+
+
+def gateless(tmp_path, name):
+    with open(os.path.join(os.path.dirname(GRAPH), name), encoding="utf-8") as fh:
+        graph = json.load(fh)
     for edges in graph["tiers"].values():
         for edge in edges.values():
             if isinstance(edge, dict) and "clears" not in edge:
                 edge["gates"] = []
-    path = tmp_path / "graph.json"
+    path = tmp_path / name
     path.write_text(json.dumps(graph))
     return path
 
@@ -54,7 +62,7 @@ def classify(clone, env=None):
     assert r.returncode == 0, r.stderr
     (clone / ".daw-work").mkdir(exist_ok=True)
     (clone / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
-    return transition(clone, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    return transition(clone, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                       "--title", "the ticket", "--branch-name", "product-catalog",
                       "--action", "classified: a feature", "--write", env=env)
 
@@ -67,7 +75,8 @@ def move_to(clone, phase, action="moved for the test"):
     """The ticket at `phase` as a transition leaves it, committed and pushed."""
     st = state(clone)
     st["history"].append({"timestamp": "2026-01-01T00:00:00Z", "from": st["phase"], "to": phase,
-                          "action": action, "ticket": TICKET, "tier": "FEATURE"})
+                          "action": action, "ticket": TICKET, "tier": "FEAT",
+                          "graph": st["graph"], "steps": st["steps"]})
     st["phase"] = phase
     st.pop("specs", None)              # no OpenSpec change to apply: not what this is about
     (clone / STATE).write_text(json.dumps(st, indent=2) + "\n")
@@ -311,7 +320,7 @@ def test_c6_leaving_classify_is_a_start(tmp_path, env, monkeypatch):
 
 def classify_again(clone):
     """The same edge as `classify`, from the CLASSIFY the refusal left."""
-    return transition(clone, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    return transition(clone, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                       "--title", "the ticket", "--branch-name", "product-catalog",
                       "--action", "classified: a feature", "--write")
 

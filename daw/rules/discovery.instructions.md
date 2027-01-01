@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.4.0
+version: 1.5.0
 ---
 
 # DISCOVERY Tier (Ideation and Product Definition)
@@ -276,7 +276,7 @@ These are not rigid phases — they reflect the current activity.
 - **Do NOT commit anything outside this phase's artifacts** (the concept and the PRDs).
 - **Do NOT modify files outside `docs/daw/discovery/` and `docs/daw/prd/`.**
 - **Do NOT advance to any pipeline phase** (DISCOVERY does not feed the pipeline directly; the PRDs
-  stay available for future FEATURE tickets).
+  stay available for future FEAT tickets).
 
 ---
 

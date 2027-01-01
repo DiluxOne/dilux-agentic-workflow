@@ -28,7 +28,7 @@ to the plan, and it regularly does. It is validated after the spec exists, again
 
 ## Inputs
 - The proposed design (the plan in progress, before it is written to disk).
-- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEATURE).
+- The PRD at `docs/daw/prd/prd-{ticket}.md` (if `gates.define` is true and the tier is FEAT).
 - `.daw/rules/security.instructions.md` for the principles.
 - `.daw/rules/validation-rules.instructions.md` §3 for the rules (F-TM-01 to F-TM-07, W-TM-01 to
   W-TM-02) — the single source of truth for what makes a threat model acceptable.
@@ -183,7 +183,7 @@ through the validator.
 |-------|-------|
 | Ticket | {ticket} |
 | Spec | docs/daw/specs/spec-{ticket}.md |
-| Tier | FEATURE |
+| Tier | FEAT |
 | Date | 2026-08-05 |
 
 ## Components
@@ -276,7 +276,7 @@ box is a summary **of** the pasted checklist, never a replacement for it.
 - **MITIGATION REQUIRED:** there are CRITICAL/HIGH risks with no mitigation → fold them in before
   writing the spec to disk.
 
-## Tier modifier: QUICK-FIX
+## Tier modifier: QUICK-FIX (only a ticket opened before the types)
 Does not apply: that tier has no PLAN phase, so threat modeling never runs for it. SAST in CODE is
 its only security validation, and the shared gate's scope guard keeps the diff away from
 sensitive paths in the first place.
@@ -288,8 +288,8 @@ sensitive paths in the first place.
 ## Notes
 - This skill does NOT block the phase permanently — the risks get mitigated by changing the design
   before the spec is written.
-- It is MANDATORY for FEATURE and FIX. Every code change deserves a threat analysis, even
-  a brief one.
+- It is MANDATORY when the ticket owes it, whatever its type: when a file it changes is sensitive, or
+  somebody added the step (`daw steps <ID>` says which). Then even a brief one.
 - The report is stored alongside the spec for traceability.
 
 ## Language

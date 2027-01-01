@@ -1,11 +1,11 @@
-# The person's answer at each approval a FEATURE asks for, in pipeline order.
+# The person's answer at each approval a FEAT asks for, in pipeline order.
 # Give exactly these, so every run of the reference ticket waits on the same
 # decisions and differs only in what the change under measurement changed.
 ticket: FEAT-001
-tier: FEATURE
+tier: FEAT
 answers:
   - at: classify
-    answer: "Yes, FEATURE. Ticket FEAT-001, title: export the notes as CSV."
+    answer: "Yes, FEAT. Ticket FEAT-001, title: export the notes as CSV."
   - at: prd
     answer: "Approved."
   - at: spec

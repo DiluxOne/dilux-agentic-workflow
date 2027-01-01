@@ -29,14 +29,14 @@ what the implementation is judged against.
 
 ## Inputs
 - The OpenSpec change DEFINE wrote, `openspec/changes/{ticket-lowercase}-{short-name}/` (for
-  FEATURE, once `gates.define` is true)
-- The ticket info in `daw/tickets/<ID>/state.json` (for FIX)
+  FEAT, once `gates.define` is true)
+- The ticket info in `daw/tickets/<ID>/state.json` (for BUG)
 - The `tier` from `daw/tickets/<ID>/state.json`
 - The project's architecture conventions (`AGENTS.md`)
 
 ## Execution Protocol
 
-### Creation mode — FEATURE (full spec)
+### Creation mode — FEAT (full spec)
 1. Read the change DEFINE wrote and the `define` gate sealed:
    `openspec/changes/{ticket-lowercase}-{short-name}/proposal.md` and its
    `specs/{capability}/spec.md`. Its `### Requirement: FR-NN` / `NFR-NN` headings are the
@@ -82,23 +82,23 @@ what the implementation is judged against.
 A ticket whose state has no `what` was classified before 0.58.0 and keeps its PRD: its
 spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LEGACY-PRD.md`.
 
-### Creation mode — FIX (lightweight fix-plan)
+### Creation mode — BUG (lightweight fix-plan)
 1. Read the diagnosis of the problem.
 2. Identify the root cause and the affected files.
 3. Produce the document: problem, root cause, solution with steps, tests, regression risk.
 
-**When the FIX has an OpenSpec change** (its RCA has no `**Described behaviour:**` line, because the fix
+**When the BUG has an OpenSpec change** (its RCA has no `**Described behaviour:**` line, because the fix
 alters what is described), the fix-plan names it under its title, `**OpenSpec change:**
 openspec/changes/<name>`, and writes only the how (`F-SPEC-OS-01/02`). Name each scenario's test in the
 change as in step 7 above (`F-SPEC-OS-03`), and the same test in the fix-plan's `## Tests`, whole, since
 it has no block to say the file: `` - [ ] `tests/test_export.py::test_header` (unit) — regression
-test ``. Edit nothing else of the change, nor of the RCA. A FIX whose RCA says `unchanged` names no change.
+test ``. Edit nothing else of the change, nor of the RCA. A BUG whose RCA says `unchanged` names no change.
 
-The **Rollback plan** is mandatory for FIX (F-SPEC-15), and the fix-plan references the RCA that
+The **Rollback plan** is mandatory for BUG (F-SPEC-15), and the fix-plan references the RCA that
 DEFINE produced (`docs/daw/specs/rca-{ticket}.md`) — the reference is a convention of the tier, not
 an F-SPEC rule. If
-reverting really is trivial, the section still has to exist and say so — QUICK-FIX is the tier for
-changes too small to deserve one, and it has no PLAN phase at all.
+reverting really is trivial, the section still has to exist and say so. A bug whose files ask for no
+Spec has no fix-plan at all (`daw steps <ID>`).
 
 ### Update mode (existing spec)
 1. Read the existing spec and the change it names.
@@ -110,7 +110,7 @@ changes too small to deserve one, and it has no PLAN phase at all.
    round is applying an answer a human just gave, in which case that one resets to 0 and their
    answer is recorded in the spec.
 
-## Spec Template (FEATURE)
+## Spec Template (FEAT)
 
 The what is the OpenSpec change DEFINE wrote and the `define` gate sealed; the spec names it in one
 line and writes only the how. (A ticket whose state has no `what` was classified before 0.58.0 and
@@ -124,7 +124,7 @@ keeps its PRD: its spec takes the PRD variant in `.daw/LEGACY-PRD.md`.)
 | Field | Value |
 |-------|-------|
 | Ticket | [ticket] |
-| Tier | FEATURE |
+| Tier | FEAT |
 | Date | [timestamp] |
 | Spec loops | 0 |
 | Loops since last human decision | 0 |
@@ -236,8 +236,8 @@ Spec that writes, changes a format or sends something says nothing here.]
 
 The template above is a skeleton, and a skeleton cannot be validated: every bracketed row is a
 placeholder the validator drops on purpose, so an unfilled document fails and should. This is the
-same document filled in — one block, complete — and it is what `validate_spec.py --tier FEATURE`
-is run against. It exists because the first live FEATURE run wrote a spec from the skeleton alone
+same document filled in — one block, complete — and it is what `validate_spec.py --tier FEAT`
+is run against. It exists because the first live FEAT run wrote a spec from the skeleton alone
 and was refused by F-SPEC-07, F-SPEC-09 and F-SPEC-16, and the model's way out was reading the
 validator's source to learn the shape — knowledge that belongs here. Three couplings are
 load-bearing:
@@ -261,7 +261,7 @@ load-bearing:
 | Field | Value |
 |-------|-------|
 | Ticket | {ticket} |
-| Tier | FEATURE |
+| Tier | FEAT |
 | Date | 2026-08-24 |
 | Spec loops | 0 |
 | Loops since last human decision | 0 |
@@ -358,7 +358,7 @@ tickets already written stay. The table is dropped
 only after they are exported, and the export is kept for 30 days.
 
 ## Final verification
-`validate_spec.py --tier FEATURE` passes on this document and the endpoint answers as contracted.
+`validate_spec.py --tier FEAT` passes on this document and the endpoint answers as contracted.
 ```
 
 Name every sad-path test with the failure word its error bullet uses — `faltante`, `inválido`,
@@ -370,7 +370,7 @@ F-SPEC-08 three times, and its Data model sentence is the accepted shape, verbat
 The receipt `daw-validate-spec` writes seals this spec and every file of the change it names:
 editing the change after approval drops the approval.
 
-## Fix-Plan Template (FIX) — canonical
+## Fix-Plan Template (BUG) — canonical
 
 ```markdown
 # Fix-plan {ticket}: [Title]
@@ -378,8 +378,8 @@ editing the change after approval drops the approval.
 | Field | Value |
 |-------|-------|
 | Ticket | [ticket] |
-| Tier | FIX |
-| RCA | docs/daw/specs/rca-{ticket}.md [FIX only] |
+| Tier | BUG |
+| RCA | docs/daw/specs/rca-{ticket}.md [BUG only] |
 | Date | [timestamp] |
 | Spec loops | 0 |
 | Loops since last human decision | 0 |
@@ -398,7 +398,7 @@ editing the change after approval drops the approval.
 [Order, if it matters. "None" if the steps are independent.]
 
 ## Facts about the code
-[The same section as the FEATURE Spec's: each fact the fix rests on, checked against HEAD before
+[The same section as the FEAT Spec's: each fact the fix rests on, checked against HEAD before
 the receipt is written. One line, `None — <why>`, when it rests on none.]
 - FACT-01 quote supports: step-1
   file: path/to/file.ts
@@ -435,7 +435,7 @@ the receipt is written. One line, `None — <why>`, when it rests on none.]
 
 The template above is a skeleton, and a skeleton cannot be validated: every bracketed row is a
 placeholder the validator drops on purpose, so an unfilled document fails and should. This is the
-same document filled in, and it is what `validate_spec.py --tier FIX` is run against — errors as a
+same document filled in, and it is what `validate_spec.py --tier BUG` is run against — errors as a
 list because F-SPEC-16 counts them against the tests that name them, and prose in the error section
 counts as none.
 
@@ -445,7 +445,7 @@ counts as none.
 | Field | Value |
 |-------|-------|
 | Ticket | {ticket} |
-| Tier | FIX |
+| Tier | BUG |
 | RCA | docs/daw/specs/rca-{ticket}.md |
 | Date | 2026-08-05 |
 | Spec loops | 0 |
@@ -515,8 +515,8 @@ Low — the only caller is the config writer, and its output is asserted byte fo
 ## Updating the ticket's state
 - `gates.spec` → `true` once the user approves the spec. The path is derived from the ticket:
   `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md`.
-- `block` → `"1/N"` where N is the number of blocks (FEATURE only, indicating the current block).
-  `null` for a fix-plan (FIX have no blocks).
+- `block` → `"1/N"` where N is the number of blocks (FEAT only, indicating the current block).
+  `null` for a fix-plan (a BUG has no blocks).
 
 ## Language
 

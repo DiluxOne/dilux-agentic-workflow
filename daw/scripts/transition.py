@@ -1185,18 +1185,19 @@ def _check_blockers(root, ticket):
     return not unattended
 
 
-def _from_its_parent(root, ticket, args, old_state):
-    """Fill `args` with the tier, the title and the autonomy of a part's parent
-    (#156), where neither the command line nor the state says one. A part that
-    cannot be read fills nothing: `_check_ticket_registered` says why."""
+def _from_its_parent(root, ticket, args, old_state, vt):
+    """Fill `args` with the tier (`vt.part_tier`), the title and the autonomy of a
+    part's parent (#156), where neither the command line nor the state says one. A
+    part that cannot be read fills nothing: `_check_ticket_registered` says why."""
     import daw_tickets
     try:
         found = daw_tickets.part_of(root, ticket)
     except (daw_tickets.Failed, daw_tickets.Invalid):
         return
+    its = dict(found[0], tier=vt.part_tier(found[0])) if found else {}
     for name in ("tier", "title", "autonomy") if found else ():
         if getattr(args, name) is None and old_state.get(name) is None:
-            setattr(args, name, found[0].get(name))
+            setattr(args, name, its.get(name))
 
 
 def _pre_pause_header(root, ticket):
@@ -1235,8 +1236,9 @@ def main():
                     help="Gate to drop (repeatable). The corrective loop VERIFY->CODE clears "
                          "tests and sast: the fix has to re-earn them.")
     ap.add_argument("--type", "--tier", dest="tier", choices=_tiers(), default=None,
-                    help="Type of the work (FEAT, BUG, DOC or TASK), or one of the tiers before "
-                         "them (enum). The only metadata the FSM needs to route the graph. "
+                    help="Type of the work: FEAT, BUG, DOC or TASK (enum). The only metadata the "
+                         "FSM needs to route the graph. The tiers before them (FEATURE, FIX, "
+                         "QUICK-FIX) open no new ticket; only one already open walks with one. "
                          "`--tier` is the same flag.")
     ap.add_argument("--file", dest="files", action="append", default=[], metavar="PATH",
                     help="A file the ticket will change, from the repository's root (repeatable). "
@@ -1332,7 +1334,7 @@ def main():
     if args.sets:
         print(
             "daw-transition: --set was removed (free text through shell args broke the "
-            "quoting). Use --tier <TIER> for the tier and --ticket <ID> for the ticket; "
+            "quoting). Use --type <TYPE> for the type and --ticket <ID> for the ticket; "
             "fill in title/tracker in the SAME Write where you paste the helper's output.",
             file=sys.stderr,
         )
@@ -1602,7 +1604,7 @@ def main():
                 print("daw-transition: whether %s has a ticket record is not known, so it does not "
                       "leave CLASSIFY and nothing was written: %s" % (_tid, _why), file=sys.stderr)
                 sys.exit(2)
-            _from_its_parent(_root, _tid, args, old_state)
+            _from_its_parent(_root, _tid, args, old_state, vt)
             _probe = dict(old_state, history=list(old_state.get("history") or []))
             _leaving = dict(_probe, ticket=_tid, tier=args.tier or old_state.get("tier"),
                             autonomy=args.autonomy or old_state.get("autonomy"),
@@ -1832,9 +1834,12 @@ def main():
                 )
         elif new_state.get("tier") is None and args.tier is None:
             hint = (
-                "The tier is missing: pass --tier <" + "|".join(_tiers()) + "> (it is set on the "
-                "CLASSIFY→DEFINE transition)."
+                "The type is missing: pass --type <" + "|".join(
+                    t for t in _tiers() if t not in vt.RETIRED_TIERS) + "> (it is set on the "
+                "edge out of CLASSIFY)."
             )
+        elif "is no longer a tier" in str(exc):
+            hint = ""                        # it names the type: no edge is missing
         elif str(exc).startswith("gate "):
             # The validator's own message already names the gate, the validator
             # that earns it and the command that claims it. Appending "check the
