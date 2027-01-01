@@ -137,9 +137,11 @@ def test_the_strictest_kind_of_a_path_counts(steps, built_in):
 
 
 def test_case_does_not_count(steps, built_in):
-    assert "threat" in names(owed(steps, "TASK", ["SRC/Auth/Login.PY"], built_in))
+    rows = by_step(owed(steps, "TASK", ["SRC/Auth/Login.PY"], built_in))
+    assert "sensitive" in rows["threat"]["rule"]
     added = with_added(built_in, sensitive=["Src/Pay/**"])
-    assert "threat" in names(owed(steps, "TASK", ["src/pay/run.py"], added))
+    rows = by_step(owed(steps, "TASK", ["src/pay/run.py"], added))
+    assert "`Src/Pay/**`" in rows["threat"]["rule"]
 
 
 def test_a_document_for_people_is_sensitive_only_by_an_added_rule(steps, built_in):

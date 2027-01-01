@@ -1,0 +1,60 @@
+# What catches each fault #258 adds.
+#258 every change: the commit and the pull request are not owed	test	tests/test_steps_paths.py::test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request
+#258 type: a FEAT owes no change nor spec	test	tests/test_steps_paths.py::test_what_each_type_owes
+#258 type: a BUG owes no cause nor bug-test	test	tests/test_steps_paths.py::test_what_each_type_owes
+#258 type: a DOC owes a spec by itself	test	tests/test_steps_paths.py::test_what_each_type_owes
+#258 type: a TASK owes a spec by itself	test	tests/test_steps_paths.py::test_what_each_type_owes
+#258 type: documentation alone owes what its type owes	test	tests/test_steps_paths.py::test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request
+#258 type: one document among other files takes its steps away	test	tests/test_steps_paths.py::test_one_file_that_is_not_documentation_brings_the_type_back
+#258 bug-files: a BUG over the limit owes no spec	test	tests/test_steps_config.py::test_a_bug_over_the_limit_owes_the_spec
+#258 bug-files: the limit of the config is not read	test	tests/test_steps_config.py::test_the_limit_is_the_one_the_config_sets
+#258 bug-files: the default is another	test	tests/test_steps_config.py::test_a_bug_over_the_limit_owes_the_spec
+#258 bug-files: the tests count	test	tests/test_steps_config.py::test_tests_and_documentation_do_not_count
+#258 bug-files: the documentation counts	test	tests/test_steps_config.py::test_tests_and_documentation_do_not_count
+#258 owe: a step asked for by name is not owed	test	tests/test_steps_paths.py::test_owe_adds_its_step_and_verify_brings_spec
+#258 verify: a spec is owed without its verify	test	tests/test_steps_paths.py::test_verify_is_owed_exactly_when_spec_is
+#258 verify: a verify is owed without its spec	test	tests/test_steps_paths.py::test_verify_is_owed_exactly_when_spec_is
+#258 order: the steps come in the order they were asked for	test	tests/test_steps_unknown.py::test_the_steps_are_in_their_order_whatever_asks_for_them
+#258 kind sensitive: it owes no threat model	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind interface: it owes no change	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind instructions: it owes no spec	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind code: it owes no test nor SAST	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind documentation: it owes a test	test	tests/test_steps_paths.py::test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request
+#258 kind sensitive: no built-in glob finds its files	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind interface: no built-in glob finds its files	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind instructions: no built-in glob finds its files	test	tests/test_steps_paths.py::test_c4_what_an_agent_obeys_is_not_documentation
+#258 kind code: no built-in glob finds its files	test	tests/test_steps_paths.py::test_each_kind_owes_what_the_one_below_it_owes_and_more
+#258 kind documentation: no built-in glob finds its files	test	tests/test_steps_paths.py::test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request
+#258 kind sensitive: what the short lane stops is not all there	test	tests/test_steps_paths.py::test_what_the_short_lane_stops_is_sensitive_here_too
+#258 kinds: the loosest one counts	test	tests/test_steps_paths.py::test_the_strictest_kind_of_a_path_counts
+#258 kinds: the case of a path counts	test	tests/test_steps_paths.py::test_case_does_not_count
+#258 kinds: the case of a glob counts	test	tests/test_steps_paths.py::test_case_does_not_count
+#258 kinds: a document for people is sensitive by a built-in rule	test	tests/test_steps_paths.py::test_a_document_for_people_is_sensitive_only_by_an_added_rule
+#258 kinds: what an agent obeys is a document for people	test	tests/test_steps_paths.py::test_c4_what_an_agent_obeys_is_not_documentation
+#258 kinds: the rules of the config are not read	test	tests/test_steps_config.py::test_an_added_rule_says_what_a_path_is
+#258 unknown: a path no rule knows owes nothing more	test	tests/test_steps_unknown.py::test_c5_a_path_no_rule_knows_owes_every_step
+#258 unknown: the reason does not name the path	test	tests/test_steps_unknown.py::test_c5_a_path_no_rule_knows_owes_every_step
+#258 unknown: a cause is owed outside a BUG	test	tests/test_steps_unknown.py::test_c5_a_path_no_rule_knows_owes_every_step
+#258 path: an empty one is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: an absolute one is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one of a home or of a drive is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one that holds `..` is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one of any length is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one with a control character is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one that is not UTF-8 is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: a folder is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: one git would not write is judged	test	tests/test_steps_unknown.py::test_a_path_that_cannot_be_judged_owes_every_step
+#258 path: what the disk says of it is not a reason	test	tests/test_steps_unknown.py::test_a_fact_that_says_unreadable_is_a_reason_too
+#258 disk: a link is a file	test	tests/test_steps_unknown.py::test_what_the_disk_says_of_a_path
+#258 disk: a folder on the disk is a file	test	tests/test_steps_unknown.py::test_what_the_disk_says_of_a_path
+#258 disk: what the system cannot look at is a file	test	tests/test_steps_unknown.py::test_what_the_disk_says_of_a_path
+#258 print: a path can forge a row	test	tests/test_steps_unknown.py::test_a_path_cannot_forge_a_row_or_drive_the_terminal
+#258 print: with no file it does not say what is decided later	test	tests/test_steps_paths.py::test_with_no_file_what_a_file_could_ask_for_is_decided_later
+#258 rules: a glob that can never match is taken	test	tests/test_steps_config.py::test_a_glob_that_can_never_match_is_refused
+#258 rules: built-in ones with no glob are taken	test	tests/test_steps_paths.py::test_built_in_rules_nobody_can_read_are_never_an_empty_answer
+#258 config: a repository takes away a rule of steps.paths.sensitive	test	tests/test_steps_config.py::test_c6_a_repository_that_takes_a_rule_away_is_refused[sensitive]
+#258 config: a repository takes away a rule of steps.paths.interface	test	tests/test_steps_config.py::test_c6_a_repository_that_takes_a_rule_away_is_refused[interface]
+#258 config: a repository takes away a rule of steps.paths.instructions	test	tests/test_steps_config.py::test_c6_a_repository_that_takes_a_rule_away_is_refused[instructions]
+#258 config: a repository takes away a rule of steps.paths.code	test	tests/test_steps_config.py::test_c6_a_repository_that_takes_a_rule_away_is_refused[code]
+#258 config: a repository takes away a rule of steps.paths.documentation	test	tests/test_steps_config.py::test_c6_a_repository_that_takes_a_rule_away_is_refused[documentation]
+#258 config: a repository raises steps.bug-files	test	tests/test_steps_config.py::test_c6_a_repository_that_raises_the_limit_is_refused

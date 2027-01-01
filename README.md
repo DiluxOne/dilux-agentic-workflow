@@ -144,7 +144,9 @@ was not measured. `tests.levels` declares the project's `unit`, `integration` an
 an organization asks for a level that its repositories can not drop
 ([`docs/INSTALL.md`](docs/INSTALL.md#test-levels-testslevels)); with it, VERIFY
 (F-VER-10) refuses by name a test that this change removes or skips, unless a criterion asks for it.
-A run of each level is not proven yet, and the verdict says so. The counts are still the model's report: the `tests` receipt says
+A run of each level is not proven yet, and the verdict says so. `daw steps` says which steps a change
+owes by its type and the files it touches
+([`docs/INSTALL.md`](docs/INSTALL.md#the-steps-a-change-owes-daw-steps)); it only informs, and no gate reads it yet. The counts are still the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure
 identified, three coverage numbers against a floor quoted from your project, every skip explained.
 The `sast` receipt says the report judged every catalogued category, located what it found, and did

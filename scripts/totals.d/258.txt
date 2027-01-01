@@ -1,0 +1,4 @@
+# #258: the steps a change owes, `daw steps`. One fault for each rule of `owed` (every change, each type, the documentation that lifts it, `steps.bug-files`, `--owe`, `verify` with `spec`), for each kind of a path and its globs, for each way a path cannot be judged, for what the disk says of it and for each merge of `steps.*` (tests/test_steps_paths.py, tests/test_steps_unknown.py, tests/test_steps_config.py).
+mutations +59
+# The suite checks that every script compiles, one check each: daw/scripts/daw_steps.py is one more.
+checks source-integrity +1

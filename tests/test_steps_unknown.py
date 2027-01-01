@@ -109,8 +109,9 @@ def test_a_fact_that_says_unreadable_is_a_reason_too(steps, rules):
 
 def test_the_steps_are_in_their_order_whatever_asks_for_them(steps, rules):
     assert list(steps.STEPS) == ORDER
-    rows = steps.owed("BUG", ["main.tf"], rules, {}, list(reversed(ORDER)))
-    assert [r["step"] for r in rows] == ORDER
+    for path in ("main.tf", "README.md", "src/auth.py"):
+        rows = steps.owed("BUG", [path], rules, {}, list(reversed(ORDER)))
+        assert [r["step"] for r in rows] == ORDER
     assert all(set(r) == {"step", "rule", "path"} for r in rows)
 
 
