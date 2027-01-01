@@ -174,7 +174,7 @@ what it is doing and the current phase, it stops and reports.
     daw_facts.py                      Checks a Spec's facts again once the branch takes main
     impact_scan.py                    Validates the impact scanner's result before PLAN ends
     daw_split.py                      Splits a ticket by part from a checked plan (`daw split`)
-    daw_steps.py                      The steps a change owes (`daw steps`); it only informs
+    daw_steps.py                      The steps a change or a ticket owes, and the gates it passes
 
 .claude/                     ← THE WIRING (one of these per tool)
   settings.json                     Which hooks run and when

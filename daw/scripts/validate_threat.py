@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_receipt  # noqa: E402 — same directory, resolved above
+import daw_steps  # noqa: E402 — the one reader of the files a BUG's cause names
 
 STRIDE = ("Spoofing", "Tampering", "Repudiation", "Information Disclosure",
           "Denial of Service", "Elevation of Privilege")
@@ -214,6 +215,21 @@ def _find_spec(tm_path, text, explicit):
             if os.path.exists(p):
                 return os.path.normpath(p)
     return None
+
+
+def _cause(tm_path, spec_path):
+    """`(root, the RCA's path in it)` for the model of a BUG that has no Spec, or
+    whose Spec is its RCA; None when there is a Spec to check it against, or no
+    RCA (#260)."""
+    m = re.match(r"threat-(.+)\.md$", os.path.basename(tm_path))
+    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(tm_path)), *[".."] * 3))
+    rel = daw_steps.RCA % m.group(1) if m else None
+    if not m or not os.path.isfile(os.path.join(root, rel)):
+        return None
+    if spec_path and not (os.path.exists(spec_path)
+                          and os.path.samefile(spec_path, os.path.join(root, rel))):
+        return None
+    return root, rel
 
 
 def main():
@@ -407,13 +423,31 @@ def main():
 
     # F-TM-06: the model has to be about THIS design.
     spec_path = _find_spec(args.threat_model, text, args.spec)
+    cause = _cause(args.threat_model, spec_path) if args.tier == "BUG" else None
     spec_text = ""
-    if spec_path:
+    if spec_path and not cause:
         try:
             spec_text = open(spec_path, encoding="utf-8").read()
         except (OSError, UnicodeDecodeError):
             spec_text = ""
-    if not spec_text:
+    if cause:
+        # A BUG may owe a threat model and no Spec: what it is about is then the
+        # files its cause names.
+        try:
+            files = daw_steps.named_by(*cause)
+            named = [f for f in files if f in text]
+            if named:
+                ok("F-TM-06", f"the model names {len(named)} of the {len(files)} file(s) of the "
+                              f"cause, {cause[1]}")
+            else:
+                fail("F-TM-06", f"the model names none of the files of the cause, {cause[1]}: "
+                                f"{daw_steps.shown(', '.join(files))}. A threat model unattached to them "
+                                "protects nothing")
+        except ValueError as why:
+            fail("F-TM-06", f"the model was NOT checked against the cause: "
+                            f"{daw_steps.shown(str(why))}. Write its "
+                            "files there, `- <path>` each")
+    elif not spec_text:
         fail("F-TM-06", "the spec could not be read, so the model was NOT checked against the "
                         "real design. Pass --spec <path> and run again")
     else:

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.32.0
+version: 1.33.0
 ---
 
 # Validation Rules — Central Catalog
@@ -294,7 +294,7 @@ management).
 | F-TM-03 | Threat with no mitigation | Every identified threat must have a documented mitigation OR an accepted risk with formal approval. If a threat is listed with neither mitigation nor acceptance → FAIL. | An identified but untreated threat is worse than an unidentified one: it proves the risk was known and ignoring it was a choice. ISO 27001 §6.1.2: risk treatment. |
 | F-TM-04 | Accepted risk with no approval | If a threat is marked "accepted risk", it must include: (1) who accepted it, (2) the justification, (3) the conditions under which it will be reviewed. If any of the three is missing → FAIL. | ISO 27001 §6.1.3: accepting risk requires approval from the person with authority. A developer cannot self-accept a security risk without the user/owner validating it. |
 | F-TM-05 | Sensitive data with no classification | If the spec handles user data, credentials, tokens, or financial information, the threat model must classify it (PII, credentials, financial, public). If there is unclassified sensitive data → FAIL. | You cannot protect what you have not classified. GDPR Art. 32, OWASP ASVS V8: Data Protection. The classification determines the required controls (encryption, access, retention). |
-| F-TM-06 | Generic threat model | The threat model must reference the spec's real architecture (components, endpoints, specific data flows). If the threat model is a generic template unrelated to the concrete design → FAIL. | A threat model that does not reflect the real system is security theater. It protects nothing. |
+| F-TM-06 | Generic threat model | The threat model must reference the spec's real architecture (components, endpoints, specific data flows). If the threat model is a generic template unrelated to the concrete design → FAIL. **On a BUG** with no Spec, or whose model names the RCA in its `Spec` row, the model must name at least one of the files under the RCA's `## Files`; an RCA that names none → FAIL. | A threat model that does not reflect the real system is security theater. It protects nothing. |
 | F-TM-07 | Sensitive data with no encryption | If the threat model identifies data classified as PII or credentials, it must specify encryption at rest and in transit. If it does not → FAIL. | OWASP ASVS V6: Cryptography. GDPR Art. 32: appropriate technical measures. Storing PII unencrypted is a regulatory violation in most jurisdictions. |
 
 ### WARNING rules

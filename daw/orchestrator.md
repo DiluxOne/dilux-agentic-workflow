@@ -36,7 +36,8 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    closes. `tier` can also be one of the types `FEAT`, `BUG`, `DOC` and `TASK` (#259). **Where these
    rules and the skills name FEATURE, the same holds for FEAT, DOC and TASK; where they name FIX, for
    BUG.** A command's `--tier` takes the ticket's own value: the gate refuses a receipt earned under
-   another.
+   another. And `steps`, the helper's too: the files and the steps a type's ticket was opened with.
+   `daw steps <ID>` says what it owes by them, and each edge asks only for the gates of those.
    `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones
