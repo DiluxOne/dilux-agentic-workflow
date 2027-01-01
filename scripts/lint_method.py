@@ -53,8 +53,14 @@ def rel(root, path):
 
 
 def load_graph(root):
+    """Version 1 of the graph with the tiers of every later version in it (#259):
+    what the prose may name is what any ticket may walk."""
     with open(os.path.join(root, "daw/rules/transition-graph.json"), encoding="utf-8") as fh:
-        return json.load(fh)
+        graph = json.load(fh)
+    for path in sorted(glob.glob(os.path.join(root, "daw/rules/transition-graph-*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            graph.setdefault("tiers", {}).update(json.load(fh).get("tiers", {}))
+    return graph
 
 
 def known_gates(graph):
@@ -769,7 +775,9 @@ def check_tiers_documented(root, graph):
         return
     for rel_path in ("daw/rules/classify.instructions.md", "daw/rules/state.instructions.md"):
         text = read(os.path.join(root, rel_path))
-        missing = sorted(t for t in tiers if t not in text)
+        # As a whole word: `DOC` is in DOCUMENTS and `FIX` in QUICK-FIX.
+        missing = sorted(t for t in tiers
+                         if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(t), text))
         if missing:
             fail(rel_path, "the graph defines %s and this file explains %s — a tier nobody "
                            "documents is one the model cannot choose on purpose"

@@ -113,14 +113,17 @@ def main():
             bad(rel, f"declares version {other!r} while the product is {pv!r} — one product "
                      "shipped six ways is one number, or nobody can say what they are running")
 
-    # 2. The graph's format version, and that the validator knows that major.
-    gpath = os.path.join(root, "daw/rules/transition-graph.json")
-    graph = json.load(open(gpath, encoding="utf-8"))
-    fv = graph.get("format_version")
-    if not fv or not re.match(r"^\d+\.\d+$", str(fv)):
-        bad("daw/rules/transition-graph.json",
-            f"format_version {fv!r} is missing or not MAJOR.MINOR")
-    else:
+    # 2. The format version of each graph (#259: one file per version of the
+    #    paths), and that the validator knows that major.
+    graphs = ["daw/rules/transition-graph.json"] + sorted(
+        os.path.relpath(p, root).replace(os.sep, "/")
+        for p in glob.glob(os.path.join(root, "daw/rules/transition-graph-*.json")))
+    for gpath in graphs:
+        graph = json.load(open(os.path.join(root, gpath), encoding="utf-8"))
+        fv = graph.get("format_version")
+        if not fv or not re.match(r"^\d+\.\d+$", str(fv)):
+            bad(gpath, f"format_version {fv!r} is missing or not MAJOR.MINOR")
+            continue
         src = open(os.path.join(root, "daw/scripts/validate-transition.py"),
                    encoding="utf-8").read()
         m = re.search(r"^GRAPH_FORMAT_MAJOR\s*=\s*(\d+)", src, re.M)
@@ -128,7 +131,7 @@ def main():
             bad("daw/scripts/validate-transition.py",
                 "no GRAPH_FORMAT_MAJOR — nothing refuses a graph of an unknown format")
         elif int(m.group(1)) != int(str(fv).split(".")[0]):
-            bad("daw/rules/transition-graph.json",
+            bad(gpath,
                 f"format {fv} but the validator reads major {m.group(1)} — it would refuse "
                 "the graph shipped beside it")
 

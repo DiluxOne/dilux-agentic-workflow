@@ -17,6 +17,7 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -376,12 +377,10 @@ def test_the_edge_out_of_classify_records_it():
 def test_it_is_refused_dropped_or_changed_mid_ticket(tier, was, now):
     before = in_define(tier, was)
     after = dict(before, graph=now)
-    why = refused(before, after) if now in (None, "2") else ""
-    if now not in (None, "2"):
-        with pytest.raises(vt.Block) as raised:      # before any graph is asked for
-            vt.validate(before, after, _json(GRAPH_2))
-        why = str(raised.value)
-    assert "`graph`" in why, why
+    with pytest.raises(vt.Block) as raised:
+        vt.validate(before, after, _json(GRAPH_2))
+    said = "outside CLASSIFY" if now in (None, "2") else 'must be null or "2"'
+    assert "`graph`" in str(raised.value) and said in str(raised.value), str(raised.value)
     edge = dict(after, phase="PLAN", gates={"define": True},
                 history=HIST + [entry("DEFINE", "PLAN", ticket="FEAT-007", tier=tier)])
     with pytest.raises(vt.Block) as raised:
@@ -416,7 +415,8 @@ def test_a_resume_and_a_split_child_take_the_version_of_the_pause(verb, ticket, 
         return state("DEFINE", tier=tier, ticket=ticket, what="openspec", specs="daw",
                      history=hist + [back], **given)
     assert refused(idle, returned(carried)) == ""
-    assert "`graph`" in refused(idle, returned(None if carried else "2"))
+    why = refused(idle, returned(None if carried else "2"))
+    assert "`graph`" in why and "on the way back in" in why, why
     built = helper.build_next_state(idle, "DEFINE", verb + ": it", [], None, ticket=ticket)
     assert built.get("graph") == carried and built["history"][-1].get("graph") == carried
     assert ("graph" in built) is bool(carried), "an old ticket's file gained a key"
@@ -565,6 +565,49 @@ def test_a_validator_judges_a_type_by_the_rules_of_its_tier(tmp_path, type_, scr
         assert table(type_) != table(other), "the two sets of rules cannot be told apart here"
 
 
+def test_the_tiers_are_known_with_no_graph_to_read(tmp_path, monkeypatch):
+    """A validator whose install has no graph still takes every tier and type."""
+    daw_receipt = importlib.import_module("daw_receipt")
+    monkeypatch.setattr(daw_receipt, "__file__", str(tmp_path / "scripts" / "daw_receipt.py"))
+    assert set(daw_receipt._tiers()) == set(TYPES) | {"DISCOVERY", "FEATURE", "FIX", "QUICK-FIX"}
+
+
+@pytest.mark.parametrize("type_, same, other", [("FEAT", "FEATURE", "FIX"),
+                                                ("TASK", "FEATURE", "FIX"),
+                                                ("BUG", "FIX", "FEATURE")])
+def test_the_change_of_a_type_is_judged_by_the_rules_of_its_tier(tmp_path, type_, same, other):
+    """FEATURE's asks the change for an NFR and for its Out of Scope; FIX's does not."""
+    change = "openspec/changes/feat-001-it"
+    for rel, text in (("proposal.md", "# It\n\n## Why\nIt is slow.\n"),
+                      ("specs/list/spec.md", "## ADDED Requirements\n\n### Requirement: FR-01 It\n"
+                       "THE system SHALL list.\n\n#### Scenario: AC-01 A list\n- **WHEN** asked\n"
+                       "- **THEN** THE system SHALL list\n")):
+        path = tmp_path / change / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    def table(tier):
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), change,
+                            "--check", "--tier", tier], capture_output=True, text=True,
+                           cwd=str(tmp_path))
+        assert r.returncode in (0, 2), r.stderr
+        return r.stdout
+    assert table(type_) == table(same) != table(other)
+
+
+def test_a_bug_may_alter_what_is_described_with_a_change(tmp_path):
+    """As a FIX may, and a QUICK-FIX may not (#211)."""
+    specs = importlib.import_module("daw_specs")
+    change = "openspec/changes/fix-007-it"
+    (tmp_path / change).mkdir(parents=True)
+    (tmp_path / change / "proposal.md").write_text("# It\n", encoding="utf-8")
+    for tier in ("FIX", "BUG"):
+        assert specs.described(str(tmp_path), "FIX-007", tier, "# RCA\n") == (None, change)
+    with pytest.raises(specs.SpecsRefused):
+        specs.described(str(tmp_path), "FIX-007", "QUICK-FIX", "# RCA\n")
+
+
 @pytest.mark.parametrize("type_", sorted(TYPES))
 def test_a_type_owes_the_document_of_its_tier(type_):
     specs = importlib.import_module("daw_specs")
@@ -660,3 +703,51 @@ def test_daw_report_counts_the_way_back_of_a_type(tmp_path):
     (tmp_path / ".daw-state.json").write_text(json.dumps(
         {"phase": "CODE", "history": hist}), encoding="utf-8")
     assert daw.build(str(tmp_path), "TASK-007")["retries"]["backward_edges"] == 1
+
+
+# ── What the repository checks of its own graphs ─────────────────────────────
+
+def _repo_script(name):
+    spec = importlib.util.spec_from_file_location("graph_repo_" + name,
+                                                  os.path.join(ROOT, "scripts", name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("type_", sorted(TYPES))
+def test_the_lint_asks_for_every_type_where_people_read_of_the_tiers(tmp_path, type_):
+    lint = _repo_script("lint_method")
+    graph = lint.load_graph(ROOT)
+    assert set(graph["tiers"]) == set(_json(GRAPH)["tiers"]) | set(TYPES)
+    rules = tmp_path / "daw" / "rules"
+    rules.mkdir(parents=True)
+    for name in ("classify", "state"):
+        with open(os.path.join(RULES, name + ".instructions.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        (rules / (name + ".instructions.md")).write_text(text, encoding="utf-8")
+    lint.check_tiers_documented(str(tmp_path), graph)
+    assert lint.FINDINGS == []
+    # A word that only holds the type does not document it.
+    (rules / "state.instructions.md").write_text(
+        re.sub(r"\b%s\b" % type_, type_ + "S", text), encoding="utf-8")
+    lint.check_tiers_documented(str(tmp_path), graph)
+    assert len(lint.FINDINGS) == 1 and type_ in str(lint.FINDINGS[0]), lint.FINDINGS
+
+
+def test_the_format_of_every_version_is_checked(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT, str(repo), ignore=shutil.ignore_patterns(
+        ".git", "__pycache__", ".dx-*", "tests", "node_modules", "evals", "docs"))
+    path = repo / "daw" / "rules" / "transition-graph-2.json"
+
+    def checked():
+        r = subprocess.run([sys.executable, str(repo / "scripts" / "check_versions.py"), "--repo",
+                            str(repo)], capture_output=True, text=True)
+        return r.returncode, r.stdout
+    assert checked()[0] == 0, checked()[1]
+    graph = _json(GRAPH_2)
+    for declared in (None, "2.0"):
+        path.write_text(json.dumps(dict(graph, format_version=declared)), encoding="utf-8")
+        code, out = checked()
+        assert code == 1 and "transition-graph-2.json" in out, out
