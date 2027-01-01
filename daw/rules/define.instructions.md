@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.23.0
+version: 2.24.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -495,9 +495,31 @@ pause takes the record's parts as its proof. From then on a part's status change
 which it writes only once the forge names a merged pull request of that repository whose branch
 names the part's ticket, `<TICKET>a`; a done part never goes back).
 
-What reads a split by repository (`/daw-family-status`, `daw list`, `V6-family`, a ticket that waits
-on this one) does not read a record by part yet: it refuses it, saying so. Say that to the user, and
-never work around it. **A record split by repository before this** (`| Repo | Depends on | Status |`)
+**Each part is then worked as a ticket of its own**, through CLASSIFY (`classify.instructions.md`
+§ Step 3) and with its own branch and pull request. `/daw-family-status` says which is next: a part
+waits for the own merge of each part it depends on, in the same repository too. In the part's DEFINE,
+start from `daw notes <TICKET>a` and write its own change (`openspec/changes/<ticket>a-<name>`) with
+**exactly the criteria of its row, under the numbers they have there**: F-PRD-05 fails one left out,
+added or repeated. FR and NFR are the part's own and count from 01. A contract it owns needs its test
+written and passing: `daw verify` looks for it (`V8-contracts`).
+
+**The parent has no code and stays open.** While a part is open only its pause is taken: a resume, an
+abandon and a run of it are refused. Once every part is done or dropped it is resumed and abandoned
+(`abandon: its parts are over`), and it never reaches PLAN or CODE.
+
+**To give a part up**, `daw part <TICKET> <letter> --status "dropped: <why>"` needs a destination for
+each of its criteria: `--give AC-02=b`, another open part, or `--drop "AC-03=<reason>"`, which is the
+user's decision, never yours (a run is refused it). Name the criteria it lists, ask where each goes,
+and never make a reason up. A part that goes over `split.criteria` with what it takes needs
+`--reason`. A part that owns a contract an open part uses is refused until the contract has another
+owner.
+
+**A contract found wrong is corrected once, for every part**, never in one part's code alone: say
+what is wrong, and with the user's yes run `python3 .daw/scripts/daw.py contract <TICKET> "<name>"`
+with what changes (`--shape`, `--owner`, `--test`) and `--reason`. It prints the parts that rest on
+it: say which of them are done already.
+
+**A record split by repository before this** (`| Repo | Depends on | Status |`)
 keeps working as it did: `daw part <TICKET> <repo> --status <s>`, `dropped: <why>` included, and
 `/daw-family-status` and `daw verify` read it.
 
