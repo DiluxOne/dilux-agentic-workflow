@@ -183,9 +183,10 @@ def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, 
 # the faults anchored beside them still find what they break (#192, C5). The
 # same holds for the lines #194 changed in verify.yml, mutate.py and
 # DEVELOPMENT.md: every mutation still applies to the changed tree (#194, C4).
+# A copy of the tree asks nothing, as `every_fault_applies` says, and is no skip:
+# "Test first" runs this file in one, where a skipped case is no verdict (#270).
 def test_every_mutation_still_finds_what_it_breaks():
-    if not kit.every_fault_applies():
-        pytest.skip("a copy of the tree: the anchors are asked of the tree itself")
+    kit.every_fault_applies()
 
 
 # The section on CI says where mutations.yml runs and how many of its shards

@@ -117,13 +117,14 @@ def have(tree, *names):
 
 def run(tree, *command, **env):
     """COMMAND (`make pre-pr`) in the tree: (its result, the lines of the log)."""
+    script()
     drop = ("CI", "PYTHONUSERBASE", "OPENCODE_API_KEY", "MAKEFLAGS", "MAKELEVEL", "MFLAGS",
             "PIP_BREAK_SYSTEM_PACKAGES", "GITHUB_PATH", "GITHUB_ENV")
     full = {k: v for k, v in os.environ.items() if k not in drop}
     full.update(PATH=str(tree / "bin"), HOME=str(tree / "home"), TMPDIR=str(tree / "tmp"),
                 FAKE=str(tree), **env)
-    out = subprocess.run(list(command) or [shutil.which("make"), "pre-pr"], cwd=str(tree / "tree"), env=full,
-                         capture_output=True, text=True, timeout=60)
+    out = subprocess.run(list(command) or [shutil.which("make"), "pre-pr"], cwd=str(tree / "tree"),
+                         env=full, capture_output=True, text=True, timeout=60)
     return out, (tree / "log").read_text().splitlines()
 
 
