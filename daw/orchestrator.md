@@ -32,6 +32,11 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    the helper's, never yours to write. And `specs`: with `"daw"`, the edge into CLOSEOUT applies the
    ticket's change to `openspec/specs/` and archives it, so never run `openspec archive`; a fix with
    no change leaves them as they are and says why. Never edit `openspec/specs/` by hand.
+   And `graph`, the helper's too: the version of the transition graph this ticket walks until it
+   closes. `tier` can also be one of the types `FEAT`, `BUG`, `DOC` and `TASK` (#259). **Where these
+   rules and the skills name FEATURE, the same holds for FEAT, DOC and TASK; where they name FIX, for
+   BUG.** A command's `--tier` takes the ticket's own value: the gate refuses a receipt earned under
+   another.
    `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones
@@ -613,6 +618,8 @@ VERIFY **do not exist** for this tier (the graph blocks them).
   **CLOSEOUT**. Do NOT go through VERIFY.
 - **CLOSEOUT:** `Skill(skill="daw-commit")` + `Skill(skill="daw-create-pr")`. Reset to IDLE.
 
+No type walks this path: a FEAT, a BUG, a DOC and a TASK all walk the full pipeline.
+
 Allowed transition graph: `.daw/rules/transition-graph.json`, key `"QUICK-FIX"` under `tiers`. The
 PreToolUse hook `validate-state-transition.sh` validates every transition against that graph;
 attempting `DEFINE→PLAN` or `CODE→VERIFY` with this tier will be blocked.
@@ -657,7 +664,7 @@ Status line: `⚡ QUICK-FIX · {action} | {ticket}: {title}` (no 5-phase numberi
    ticket nobody owns needs no session. A pause frees the ticket;
    so do the closeout and, by hand, `daw.py release <ID> --session <S>` (the closeout's own step does it too).
    A push origin rejects stops the transition with the reason: STOP and report it, never retry it
-   or force it. `--tier` (an enum) and `--ticket` are the
+   or force it. `--tier` (an enum; `--type` is the same flag) and `--ticket` are the
    metadata the helper sets — **set the ticket on the edge that classifies the request**, because a
    gate cannot be claimed without one: the ticket is how every receipt finds its document. In-phase
    updates go through the same helper (`--claim <gate>`, `--block N/M`). The pre hook refuses any

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.24.0
+version: 2.25.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -222,6 +222,11 @@ pipeline — this step informs the classification, it does not permit it.
 ## Step 2: Tier Classification
 
 Analyze the user's request:
+
+> **The four types** `FEAT`, `BUG`, `DOC` and `TASK` are taken too (#259), only when the user names
+> one: otherwise choose a tier as below. Pass it as `--type` to `daw new` and to `transition.py`.
+> Where a rule names FEATURE it holds for FEAT, DOC and TASK, and where it names FIX, for BUG. Each
+> walks the full pipeline, with every gate of it.
 
 ### QUERY (Stateless)
 The user asks something informational, without requesting code changes.
@@ -470,6 +475,7 @@ Only after the user confirms, **BEFORE updating the state:**
    the user pushes them or owns carrying them into the ticket's PR.
    - FEATURE → `feat/<ticket>-<short-name>`
    - FIX and QUICK-FIX → `fix/<ticket>-<short-name>`
+   - FEAT → `feat/`, BUG → `fix/`, DOC → `docs/`, TASK → `chore/`, with the same rest
 2. Confirm to the user: "Branch created: `[name]` from `[base]`"
 
 **Reason:** starting in DEFINE, artifacts are written to disk (PRDs, RCAs). Everything must live on
@@ -542,10 +548,11 @@ to distinguish a run somebody watched from one that did not have anyone to watch
 1. Take the edge with the helper (`transition.py`, with `--write`), passing `--tier`, `--ticket`, `--title`
    and `--branch-name <short-name>` (2–4 kebab-case words, see `.daw/rules/branches.instructions.md`).
    It creates and checks out the branch, then writes `daw/tickets/<ID>/state.json` with:
-   - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"` or `"FREE"`)
+   - `tier` → the confirmed tier (`"QUICK-FIX"`, `"FIX"`, `"FEATURE"` or `"FREE"`), or the type the user
+     named (`"FEAT"`, `"BUG"`, `"DOC"` or `"TASK"`), which also writes `graph: "2"`
    - `autonomy` → `"step-by-step"` unless the user asked for the other one (see below)
    - `phase`:
-     - For `QUICK-FIX`, `FIX`, `FEATURE` → `"DEFINE"`
+     - For `QUICK-FIX`, `FIX`, `FEATURE` and every type → `"DEFINE"`
      - For `FREE` → `"FREE"`
    - `ticket` → the ID `daw new` printed, or the existing record's ID the user named (e.g.
      `"FIX-001"`, `"FEAT-123"`): one with a record on `daw/tickets`, which the

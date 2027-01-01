@@ -57,7 +57,7 @@ no file.
 │    PRD:   docs/daw/prd/prd-{ticket}.md                   │
 │    Spec:  docs/daw/specs/spec-{ticket}.md                │
 │    RCA:   docs/daw/specs/rca-{ticket}.md    (FIX)        │
-│    Branch: feat|fix|discovery/{ticket}-name              │
+│    Branch: feat|fix|docs|chore|discovery/{ticket}-name   │
 │                                                          │
 │  History: [N] transitions recorded                       │
 │                                                          │

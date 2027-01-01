@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.18.0
+version: 2.19.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -85,6 +85,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
   "discovery": "object | null",
   "config": "object | null",
   "specs": "string | null",
+  "graph": "string | null",
   "history": []
 }
 ```
@@ -93,7 +94,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 
 | Field | Type | Valid values | Description |
 |-------|------|--------------|-------------|
-| `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `null` | Tier of the current work. `null` in IDLE. No new ticket enters `"DISCOVERY"`: `/daw-explore` replaced it (#160), and only a ticket opened before goes on in it. |
+| `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `"FEAT"`, `"BUG"`, `"DOC"`, `"TASK"`, `null` | Tier of the current work, or its type (the last four, #259). `null` in IDLE. No new ticket enters `"DISCOVERY"`: `/daw-explore` replaced it (#160), and only a ticket opened before goes on in it. |
 | `phase` | `string` | `"IDLE"`, `"CLASSIFY"`, `"DEFINE"`, `"PLAN"`, `"CODE"`, `"VERIFY"`, `"CLOSEOUT"`, `"DISCOVERY"`, `"FREE"` | Current phase of the state machine. |
 | `ticket` | `string \| null` | An ID with a ticket record on the registry branch `daw/tickets` (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`, `"FEAT-123"`), given by `daw new` (`docs/TICKET-RECORDS.md`) | The ticket identifier. Leaving CLASSIFY with an ID that has no record is refused; a ticket already past CLASSIFY keeps its ID. `null` in IDLE. |
 | `title` | `string \| null` | Free text | Descriptive title of the ticket. `null` in IDLE. |
@@ -104,7 +105,8 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 | `discovery` | `object \| null` | Free object | DISCOVERY's working notes, for a DISCOVERY ticket opened before `/daw-explore`. `/daw-explore` writes no state: the notes of a ticket it creates live on the registry branch (`daw notes <ID>`). |
 | `config` | `object \| null` | `{"workspace_sha": "<sha> \| null", "digest": "<sha256>"}` | The config this ticket recorded when it left CLASSIFY, written by `transition.py` with `.daw-sessions/config-<ticket>.json` (the workspace's commit and the digest of the organization and repository files). Every reader of `.daw/config.yml` reads that record for the rest of the ticket; it cannot change after CLASSIFY, an edited record is refused as tampered, and it is `null` in IDLE. Never write it by hand. |
 | `specs` | `string \| null` | `"daw"`, `null` | Who keeps `openspec/specs/` true. `"daw"`: the edge into CLOSEOUT applies the ticket's OpenSpec change to the descriptions, archives it and writes `receipts/specs-applied.json`; a fix with no change leaves them as they are, and that receipt says why. The edge back out of CLOSEOUT takes it back. Written by `transition.py` when a ticket of any tier but DISCOVERY and FREE leaves CLASSIFY, kept through a pause, a resume and a split, and `null` in IDLE; the hook refuses it dropped or changed. Absent or `null`: a ticket classified before, or of another tier, with no step and a change the user archives. Never write it by hand. |
-| `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
+| `graph` | `string \| null` | `"2"`, `null` | The version of the transition graph this ticket walks (#259). `"2"` is `transition-graph-2.json`, for a ticket opened with a type; absent or `null` is version 1, `transition-graph.json`, for one opened with a tier. Written by `transition.py` when a type leaves CLASSIFY, stamped on every history entry from there, kept through a pause, a resume and a split, and `null` in IDLE; the hook refuses it dropped or changed, and a version whose file is missing. Never write it by hand. |
+| `history` | `array` | Append-only | One entry per transition — plus claim events (`from == to`, `action: "claim: <gates>"`) recording gates earned in phase: `{timestamp, from, to, action, ticket, tier}`, and `graph` on a type's. Entries are **only ever appended at the end** — editing or reordering one invalidates the whole chain. |
 
 ### The history entry
 
@@ -181,7 +183,8 @@ and `CLOSEOUT→CODE` (gives up `tests`, `sast`, `commit` and `pr`).
 Keeping a gate the edge clears is refused, so a write built from a shorter list than the graph's is
 rejected — this paragraph named one gate for `CLOSEOUT→VERIFY` where the graph names three, and the
 model that believed it had its write bounced with no idea why. Read `clears` from
-`transition-graph.json` rather than from here if the two ever disagree again.
+`transition-graph.json` rather than from here if the two ever disagree again. A type's ticket goes
+back as a FEATURE does (`transition-graph-2.json`).
 
 **Under `step-by-step`, the question comes BEFORE the edge.** A backward edge exists because something
 already approved turned out to be wrong — and what there is to ask is never permission to correct

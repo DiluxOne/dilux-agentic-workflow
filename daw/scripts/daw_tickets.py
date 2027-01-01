@@ -985,7 +985,7 @@ def main_notes(root, ticket, out=None, err=None):
     out = out or sys.stdout
     err = err or sys.stderr
     if not _ID.match(ticket or ""):
-        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)"
               % (ticket,), file=err)
         return 2
     root = os.path.abspath(root)
@@ -1027,7 +1027,7 @@ def _rewrite(root, ticket, change, message):
     root = os.path.abspath(root)
     m = _ID.match(ticket or "")
     if not m or int(m.group(2)) == 0:
-        raise Failed("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)" % (ticket,))
+        raise Failed("`%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)" % (ticket,))
     remote, ref = registry(root)
     _author(root)                          # a missing git identity fails before anything
     path = "%s/%s.md" % (FOLDER, ticket)
