@@ -346,7 +346,6 @@ def _files(root, type_, ticket, box):
     for rel in SPECS:
         text = _text(root, rel % ticket)
         if text is not None:
-            import daw_tests
             import validate_spec  # the one reader of what a Spec changes
             named = validate_spec._changed_files(text, daw_tests.blocks(text))
             if not named:

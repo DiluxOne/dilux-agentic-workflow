@@ -12,6 +12,14 @@
                       "TASK", null]},
     "graph": {"description": "The version of the transition graph the ticket walks (#259): 2 is transition-graph-2.json, the types'; null or absent is version 1, transition-graph.json, the tiers'. Written on the edge out of CLASSIFY for a type, stamped on every entry from there, null at IDLE.",
               "type": ["string", "null"], "enum": ["2", null]},
+    "steps": {"description": "What the box named when a type left CLASSIFY (#260): the files the ticket changes and the steps somebody added to the ones it owes. Written by transition.py from --file and --owe, stamped on every entry from there, null at IDLE. Null or absent in a type's ticket opened before #260, which owes every step. What is owed is computed from it (daw/scripts/daw_steps.py) and never stored.",
+              "type": ["object", "null"], "additionalProperties": false,
+              "required": ["files", "added"],
+              "properties": {
+                "files": {"description": "Paths from the repository's root.", "type": "array",
+                          "items": {"type": "string"}},
+                "added": {"description": "Steps, by the name `daw steps` prints.", "type": "array",
+                          "items": {"type": "string"}}}},
     "phase": {"description": "Where the ticket stands in the state machine.",
               "type": "string",
               "enum": ["IDLE", "CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT",
@@ -67,7 +75,12 @@
           "action": {"type": "string"},
           "ticket": {"type": ["string", "null"]},
           "tier": {"type": ["string", "null"]},
-          "graph": {"type": ["string", "null"]}
+          "graph": {"type": ["string", "null"]},
+          "steps": {"type": ["object", "null"], "properties": {}},
+          "passed": {"description": "The gates of this edge the ticket did not owe, each with its reason (#260). Absent when it owed them all.",
+                     "type": "array", "items": {"type": "object", "required": ["gate", "reason"],
+                                                "properties": {"gate": {"type": "string"},
+                                                               "reason": {"type": "string"}}}}
         }
       }
     }

@@ -70,6 +70,7 @@ import daw_park  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_run  # noqa: E402
 import daw_state  # noqa: E402
+import daw_steps  # noqa: E402
 import daw_tests  # noqa: E402
 import daw_worker  # noqa: E402
 import headless  # noqa: E402
@@ -159,8 +160,12 @@ def plan(wt, ticket):
         return None, "only a FEATURE's spec has blocks"
     if limit(wt) <= 1:
         return None, "`%s` is 1" % KEY
+    path = os.path.join(wt, *(SPEC % ticket).split("/"))
+    if st.get("graph") is not None and not os.path.lexists(path) and not any(
+            row["step"] == "spec" for row in daw_steps.of_ticket(wt, st)):
+        return None, "the ticket owes no Spec by the files it names (`daw steps %s`)" % ticket
     try:
-        with open(os.path.join(wt, *(SPEC % ticket).split("/")), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             blocks = block_graph.read(fh.read())
     except (OSError, UnicodeDecodeError) as why:
         raise Refused("%s cannot be read: %s" % (SPEC % ticket, why))

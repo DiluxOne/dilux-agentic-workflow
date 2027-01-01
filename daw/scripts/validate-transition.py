@@ -493,6 +493,12 @@ def _check_idle_invariant(new_state):
             "the transition graph a ticket walks, and it ends with the ticket: the next one records "
             "its own when it leaves CLASSIFY."
         )
+    if new_state.get("steps") is not None:
+        raise Block(
+            f"at IDLE `steps` must be null (it is {new_state.get('steps')!r}). It is the files and "
+            "the steps a ticket left CLASSIFY with, and it ends with the ticket: the next one "
+            "records its own."
+        )
     if new_state.get("config") is not None:
         raise Block(
             "at IDLE `config` must be null. It names the config a ticket recorded when it left "
@@ -706,6 +712,13 @@ def reentry_graph(history, upto, entry):
     return graph if graph in GRAPH_VALUES else None
 
 
+def reentry_steps(history, upto, entry):
+    """The `steps` a resume or a split child re-enters with, as `reentry_what`:
+    the ones its pause carried, null for a ticket opened before #260."""
+    steps = _pause_behind(history, upto, entry).get("steps")
+    return None if steps is None or _daw_module("daw_steps").malformed(steps) else steps
+
+
 def _check_what(old_state, new_state, appended, history_before):
     """`what`, the method version, is recorded on the edge out of CLASSIFY, and
     holds until IDLE.
@@ -845,6 +858,61 @@ def _check_graph(old_state, new_state, appended, history_before):
             f"{graph_of_type(tier) or '1 (null)'} of the transition graph. Take the edge out of "
             "CLASSIFY with `transition.py`, which writes the two together."
         )
+
+
+def _check_steps(old_state, new_state, appended, history_before):
+    """`steps`, the files and the steps the box named, holds from CLASSIFY to IDLE
+    (#260).
+
+    What the ticket owes is computed from it, so taking a file out mid-ticket is
+    a way past a gate. It is guarded as `graph` is, and it belongs to version 2
+    alone; and the entries of the run carry it too, so the header is the one its
+    run was walked with. Null or absent is a type opened before the field
+    existed, which owes every step.
+    """
+    raw_new, old_steps = new_state.get("steps"), old_state.get("steps")
+    if raw_new is not None:
+        wrong = _daw_module("daw_steps").malformed(raw_new)
+        if wrong:
+            raise Block(f"{wrong}, got {raw_new!r}. `transition.py` writes it from `--file` and "
+                        "`--owe`.")
+    edges = [e for e in appended if isinstance(e, dict)]
+    history = list(history_before) + edges
+    phase = new_state.get("phase", IDLE)
+    if phase != IDLE:
+        if raw_new is not None and new_state.get("graph") is None:
+            raise Block("`steps` belongs to a ticket opened with a type: one of version 1 of the "
+                        "transition graph owes the gates of its tier's path.")
+        back_in = False
+        for idx, e in enumerate(edges):
+            if e.get("from") == IDLE and (_is_resume(e) or _is_split_open(e)):
+                expected = reentry_steps(history, len(history_before) + idx, e)
+                if raw_new != expected:
+                    raise Block(
+                        f"`steps` is {raw_new!r} on the way back in, and the pause this rests on "
+                        f"carried {expected!r}. A ticket keeps the files and the steps it was "
+                        "opened with."
+                    )
+                back_in = True
+        leaving = any(e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY)
+                      for e in edges)
+        if old_steps != raw_new and not back_in and not (old_steps is None and leaving):
+            raise Block(
+                f"`steps` changed {old_steps!r}→{raw_new!r} outside CLASSIFY. It is the files and "
+                "the steps the ticket was opened with, recorded on the edge out of CLASSIFY, and "
+                "it holds until the ticket ends. The cause and the Spec name what came up since."
+            )
+    stamps = [e.get("steps") for e in history[_last_idle_reset_index(history):]
+              if isinstance(e, dict) and e.get("to") != CLASSIFY
+              and (e.get("from"), e.get("to")) != (CLASSIFY, IDLE)]
+    carried = raw_new if phase != IDLE else stamps[0] if stamps else None
+    for stamp in stamps:
+        if stamp != carried:
+            raise Block(
+                f"`steps` is {carried!r}, and an entry of this run carries {stamp!r}. Each entry is "
+                "stamped with the files and the steps the ticket was opened with, and they never "
+                "change."
+            )
 
 
 # FREE is the only tier the user has to ASK for, and the rule saying so was
@@ -1542,6 +1610,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_what(old_state, new_state, appended, old_h)
     _check_specs(old_state, new_state, appended, old_h)
     _check_graph(old_state, new_state, appended, old_h)
+    _check_steps(old_state, new_state, appended, old_h)
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
@@ -1688,6 +1757,8 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
         if not isinstance(val, dict):
             raise Block(f"{label} must be an object, got {type(val).__name__}")
     edges = _effective_edges(graph, tier)
+    for entry in appended:
+        _check_passed(graph, tier, entry)
 
     # (The tier lock itself ran here once. It moved to _check_tier(), above every
     # early return, because a write that appends no history entry can change the
@@ -1836,6 +1907,8 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
             available = dict(gates_before) if dst == IDLE else {}
             available.update(gates)
             for gate in gates_required:
+                if gate in _passing(entry):
+                    continue            # not owed: `passed_refusal` computes it again
                 if available.get(gate) is not True:
                     # The MOVE, not only the fact. This is the most-read
                     # refusal in the product, and it named a state of the world
@@ -3253,6 +3326,194 @@ def gate_evidence_missing(root, state, gates):
     return None
 
 
+# ── The gates a ticket does not owe (#260) ───────────────────────────────────
+#
+# An edge of version 2 asks for the gates whose steps the ticket owes, and its
+# entry says which it passed, in `passed`: `[{gate, reason}]`, no key when all
+# are owed. Judged in two halves, as a gate is. `_check_passed`, in
+# `validate()`, asks whether `passed` may be there at all; `passed_refusal`
+# computes it again from the disk. Without the second, writing `passed` by hand
+# would open any gate.
+
+def _edge_gates(graph, tier, entry):
+    """The gates asked of `entry` when it takes a forward edge of version 2; []
+    for anything else: a claim, a walkaway, the way back in, the way back, and
+    every edge of version 1."""
+    src, dst = entry.get("from"), entry.get("to")
+    if (not isinstance(tier, str) or graph_of_type(tier) != "2" or src == dst or src == IDLE
+            or (dst == IDLE and _is_walkaway(entry))):
+        return []
+    cfg = _effective_edges(graph, tier).get("%s->%s" % (src, dst))
+    if not isinstance(cfg, dict) or cfg.get("clears") or not isinstance(cfg.get("gates"), list):
+        return []
+    return cfg["gates"]
+
+
+def _passing(entry):
+    """The names of the gates `entry` passed."""
+    rows = entry.get("passed")
+    return {row.get("gate") for row in rows if isinstance(row, dict)
+            and isinstance(row.get("gate"), str)} if isinstance(rows, list) else set()
+
+
+def _check_passed(graph, tier, entry):
+    """The shape of `passed`, and where it may be: on a forward edge of version 2,
+    with gates of that edge, each once."""
+    if "passed" not in entry:
+        return
+    rows, arrow = entry["passed"], "%s->%s" % (entry.get("from"), entry.get("to"))
+    gates = _edge_gates(graph, tier, entry)
+    if not gates:
+        raise Block(
+            f"the history entry {arrow} carries `passed`, and it asks for no gate a ticket could "
+            "pass. Only a forward edge of a ticket opened with a type has it, and "
+            "`transition.py` writes it."
+        )
+    if not (isinstance(rows, list) and rows and all(
+            isinstance(row, dict) and set(row) == {"gate", "reason"}
+            and all(isinstance(text, str) for text in row.values()) for row in rows)):
+        raise Block(f"`passed` on {arrow} is not `[{{gate, reason}}]`, got {rows!r}. An edge that "
+                    "passes no gate has no `passed`.")
+    names = [row["gate"] for row in rows]
+    if len(set(names)) != len(names) or not set(names) <= set(gates):
+        raise Block(f"`passed` on {arrow} names {', '.join(names)}, and the gates of that edge "
+                    f"are {', '.join(gates)}, each at most once.")
+
+
+def _run_tier(state):
+    """The type or tier of the run `state` ends in, as `run_graph` its version."""
+    if state.get("tier") is not None:
+        return state["tier"]
+    return next((e["tier"] for e in reversed(state.get("history") or [])
+                 if isinstance(e, dict) and e.get("tier")), None)
+
+
+def _owes(root, state):
+    """`daw_steps.of_ticket`; an entry that names no type is refused."""
+    try:
+        return _daw_module("daw_steps").of_ticket(root, state)
+    except ValueError as why:
+        raise Block("what the ticket owes cannot be told: %s" % why)
+
+
+def passed_on(root, state, graph, entry):
+    """What `entry`, an edge the ticket of `state` takes now, passes: the value of
+    its `passed`, [] when every gate is owed."""
+    tier = _run_tier(state)
+    gates = _edge_gates(graph, tier, entry)
+    return _daw_module("daw_steps").passed(tier, gates, _owes(root, state)) if gates else []
+
+
+def _passes_owed(passes, want, rows):
+    """Why the rows `passes` of an entry are not among `want`, the ones DAW would
+    write for a ticket that owes `rows`; None when they are."""
+    steps = _daw_module("daw_steps")
+    for row in passes:
+        if row in want:
+            continue
+        gate = row["gate"]
+        why = next((r for r in rows if r["step"] in steps.OF_GATE.get(gate, ())), None)
+        if why is None:
+            return "its reason for `%s` is not the one DAW writes" % gate
+        return "it passes `%s`, and the ticket owes `%s` (%s%s)" % (
+            gate, why["step"], why["rule"],
+            "" if why["path"] is None else " [%s]" % steps.shown(why["path"]))
+    return None
+
+
+def passed_refusal(root, state, graph, fresh):
+    """Why the edges `fresh`, the ones just taken to reach `state`, do not pass
+    exactly the gates the ticket does not owe, or an earlier one passed a gate
+    it owes now; None when they do. The hook, post mode and `transition.py`
+    ask it, each before the evidence of the gates that are owed."""
+    tier = _run_tier(state)
+    taken = [e for e in fresh if isinstance(e, dict) and _edge_gates(graph, tier, e)]
+    if not taken:
+        return None
+    steps, rows = _daw_module("daw_steps"), _owes(root, state)
+    for entry in taken:
+        want, held = steps.passed(tier, _edge_gates(graph, tier, entry), rows), entry.get("passed")
+        if (held or []) != want:
+            return ("`passed` on %s->%s is not what the files of the ticket say: %s. "
+                    "`transition.py` computes it and writes it, and nobody else does."
+                    % (entry.get("from"), entry.get("to"), _passes_owed(held or [], want, rows)
+                       or "it passes %s, and it should pass %s" % tuple(
+                           ", ".join("`%s`" % row["gate"] for row in some) or "no gate"
+                           for some in (held or [], want))))
+    return standing_refusal(root, state, graph, taken, rows)
+
+
+def standing_edges(state, graph):
+    """`{edge: its last entry}` of the forward edges of version 2 the ticket of
+    `state` stands on: one it went back over is taken again, so it does not."""
+    tier, history, stands = _run_tier(state), state.get("history") or [], {}
+    ticket = state.get("ticket") or next((e["ticket"] for e in reversed(history)
+                                          if isinstance(e, dict) and e.get("ticket")), None)
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("ticket") not in (None, ticket):
+            continue
+        src, dst = entry.get("from"), entry.get("to")
+        if src == CLASSIFY:
+            stands = {}                 # the ticket, opened here
+        elif _edge_gates(graph, tier, entry):
+            stands["%s->%s" % (src, dst)] = entry
+        elif IDLE not in (src, dst):
+            stands.pop("%s->%s" % (dst, src), None)
+    return stands
+
+
+def standing_refusal(root, state, graph, besides=(), rows=None):
+    """Why an edge the ticket stands on, none of `besides`, passed a gate the
+    ticket owes now, naming the phase to go back to; None when none did. What
+    a Spec names may make a step owed after its phase. The other way round is
+    no fault: an edge that asked for more than is owed now did more."""
+    tier = _run_tier(state)
+    passes = {key: e for key, e in standing_edges(state, graph).items()
+              if _passing(e) and not any(e is b for b in besides)}
+    if not passes:
+        return None
+    steps, rows = _daw_module("daw_steps"), _owes(root, state) if rows is None else rows
+    for key, entry in passes.items():
+        why = _passes_owed(entry["passed"], steps.passed(
+            tier, _edge_gates(graph, tier, entry), rows), rows)
+        if why:
+            return ("%s was taken, and %s. Go back to %s, one phase at a time, and earn it there: "
+                    "`transition.py` takes the edge again with the gates the ticket owes now."
+                    % (key, why, key.split("->")[0]))
+    return None
+
+
+def standing_unearned(state, graph):
+    """Why an edge the open ticket stands on has a gate it neither passed nor
+    holds, or None. A closed or a paused ticket's gates are reset, so nothing
+    is asked of them."""
+    if state.get("phase", IDLE) == IDLE:
+        return None
+    tier, gates = state.get("tier"), state.get("gates") or {}
+    for key, entry in standing_edges(state, graph).items():
+        for gate in _edge_gates(graph, tier, entry):
+            if gate not in _passing(entry) and gates.get(gate) is not True:
+                return ("%s was taken with the gate `%s`, and its entry does not say that it was "
+                        "passed nor does the state hold it" % (key, gate))
+    return None
+
+
+def journal_differs(state_path, state):
+    """Why an entry of the state carries other `steps` or `passed` than the journal
+    recorded for it, or None. `_same_entry` tells which two are the same one,
+    and what they carry decides which gates the ticket owes."""
+    recorded = _journal_entries(state_path)
+    for entry in state.get("history") or []:
+        same = [r for r in recorded if _same_entry(entry, r)]
+        for field in ("steps", "passed"):
+            if same and all(entry.get(field) != r.get(field) for r in same):
+                return ("the entry %s->%s of the state carries `%s` as %r, and the ticket's journal "
+                        "recorded %r: it was edited after it was written"
+                        % (entry.get("from"), entry.get("to"), field, entry.get(field),
+                           same[-1].get(field)))
+    return None
+
+
 def _gates_newly_claimed(old_state, new_state):
     """Gates this write turns on. Evidence is owed when the claim is MADE.
 
@@ -3720,19 +3981,28 @@ def _mode_of(entry):
     return stamp if daw_state.is_autopilot(stamp) else "attended"
 
 
+def _passed_of(entry):
+    """` · passed: <gate> (<why>); …`, or "" for an edge that passed no gate."""
+    rows = entry.get("passed")
+    said = ["%s (%s)" % (row.get("gate"), " ".join(str(row.get("reason")).split()))
+            for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    return " · passed: " + "; ".join(said) if said else ""
+
+
 def render_history(state_path):
     """`history.md` as the ticket's journal says it: one line per transition,
-    `- <at> · <from> → <to> · <by> · <mode>`. None when the journal records
-    no transition (nothing to show, and nothing to compare)."""
+    `- <at> · <from> → <to> · <by> · <mode>`, and what the edge passed when it
+    passed a gate. None when the journal records no transition (nothing to
+    show, and nothing to compare)."""
     kind, ticket = daw_state.kind_of(state_path)
     if kind != "ticket":
         return None
     entries = _journal_entries(state_path)
     if not entries:
         return None
-    lines = ["- %s · %s → %s · %s · %s" % (e.get("timestamp") or e.get("at") or "?",
-                                            e.get("from"), e.get("to"),
-                                            e.get("by") or "unknown", _mode_of(e))
+    lines = ["- %s · %s → %s · %s · %s%s" % (e.get("timestamp") or e.get("at") or "?",
+                                              e.get("from"), e.get("to"),
+                                              e.get("by") or "unknown", _mode_of(e), _passed_of(e))
              for e in entries]
     return HISTORY_HEADER.format(ticket=ticket) + "\n".join(lines) + "\n"
 
@@ -4363,12 +4633,16 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
         owed = list(_gates_newly_claimed(old_state, new_state))
         _oh, _nh = (old_state.get("history") or []), (new_state.get("history") or [])
         if len(_nh) > len(_oh):
+            # What the edge passed, computed again before anything rests on it.
+            reason = passed_refusal(root, new_state, graph, _nh[len(_oh):])
+            if reason:
+                return reason
             _edges = _effective_edges(graph,
                                       new_state.get("tier") or old_state.get("tier"))
             _cfg = _edges.get("%s->%s" % (old_state.get("phase", IDLE),
                                           new_state.get("phase", IDLE)))
             if isinstance(_cfg, dict):
-                owed.extend(_cfg.get("gates") or [])
+                owed.extend(g for g in _cfg.get("gates") or [] if g not in _passing(_nh[-1]))
         reason = gate_evidence_missing(root, new_state, sorted(set(owed)))
         if reason:
             return reason
@@ -5394,10 +5668,14 @@ def decide_post(state_path, graph_path):
     known = len(_journal_entries(state_path))
     landed = [e for e in history[known:] if isinstance(e, dict)]
     edges = _effective_edges(graph, tier)
+    reason = (journal_differs(state_path, disk_state)
+              or passed_refusal(daw_state.root_of(state_path), disk_state, graph, landed))
+    if reason:
+        raise Block(reason)
     for entry in landed:
         cfg = edges.get("%s->%s" % (entry.get("from"), entry.get("to")))
         if isinstance(cfg, dict):
-            owed.extend(cfg.get("gates") or [])
+            owed.extend(g for g in cfg.get("gates") or [] if g not in _passing(entry))
     # The header's ticket is null at IDLE by definition, and a receipt resolves
     # its document by the ticket. The entries carry it — that is what stamping
     # them was for — so the run being closed is still identifiable after the
