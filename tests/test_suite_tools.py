@@ -199,3 +199,50 @@ def test_c3_the_suite_says_which_one_is_missing(tmp_path):
         assert out.returncode == 1, out.stdout + out.stderr
         for words in missing:
             assert words in out.stdout, out.stdout + out.stderr
+
+
+# ── C4: with no right to the system's folders, in the user's, and the rest finds it ─
+
+FOUND = " yaml pytest claude"
+
+
+def test_c4_the_checks_that_follow_find_what_went_to_the_users_folder(tree):
+    out, log = run(tree, CI="true")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not os.listdir(tree / "system"), "something was written to the system's folder"
+    assert sorted(os.listdir(tree / "home" / ".local")) == ["bin", "site"]
+    assert len(checks(log)) >= 9 and all(line.endswith(FOUND) for line in checks(log)), log
+
+
+def test_c4_what_python_can_take_in_its_own_folder_goes_there(tree):
+    out, log = run(tree, CI="true", FAKE_ROOT="1")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert sorted(os.listdir(tree / "system")) == ["pytest", "yaml"]
+    assert all(line.endswith(FOUND) for line in checks(log)), log
+
+
+def test_c4_a_folder_the_user_chose_is_the_one_used(tree):
+    chosen = tree / "chosen"
+    out, log = run(tree, CI="true", PYTHONUSERBASE=str(chosen))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert sorted(os.listdir(chosen)) == ["bin", "site"] and not os.listdir(tree / "home")
+    assert all(line.endswith(FOUND) for line in checks(log)), log
+
+
+def test_c4_nothing_in_the_users_folder_hides_a_tool_of_the_machine(tree):
+    write(tree / "home" / ".local" / "bin" / "python3", "#!/bin/sh\nexit 1\n", 0o755)
+    out, _log = run(tree, CI="true")
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+@pytest.mark.parametrize("present", [(), ALL], ids=["installed", "already there"])
+def test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder(tree, present):
+    have(tree, *present)
+    told = {"GITHUB_PATH": tree / "path", "GITHUB_ENV": tree / "env"}
+    for path in told.values():
+        path.write_text("before\n")
+    out, _log = run(tree, "bash", SCRIPT, **{k: str(v) for k, v in told.items()})
+    assert out.returncode == 0, out.stdout + out.stderr
+    base = tree / "home" / ".local"
+    assert told["GITHUB_PATH"].read_text() == "before\n%s\n" % (base / "bin")
+    assert told["GITHUB_ENV"].read_text() == "before\nPYTHONUSERBASE=%s\n" % base

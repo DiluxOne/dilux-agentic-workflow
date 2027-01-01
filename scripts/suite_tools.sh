@@ -24,8 +24,10 @@ pip pytest 9.2.0 pytest
 npm @anthropic-ai/claude-code 2.1.358 claude
 '
 
-# One folder the user can write to, for what cannot go to the system's.
+# One folder the user can write to, for what cannot go to the system's. Its
+# `bin/` is last on the PATH, so nothing in it hides a tool of the machine.
 BASE="${PYTHONUSERBASE:-$HOME/.local}"
+export PYTHONUSERBASE="$BASE" PATH="$PATH:$BASE/bin"
 
 present() {  # <installer> <the module or the command>
   case "$1" in
@@ -52,3 +54,8 @@ while read -r INSTALLER PACKAGE VERSION ASKED; do
   printf 'suite tools: installing %s (%s %s)\n' "$ASKED" "$PACKAGE" "$VERSION"
   install "$INSTALLER" "$PACKAGE" "$VERSION" </dev/null
 done <<< "$TOOLS"
+
+# What runs after this has to look there too. make does it for `make pre-pr`; in
+# GitHub Actions each step is a process of its own, and these two files tell them.
+if [ -n "${GITHUB_PATH:-}" ]; then printf '%s\n' "$BASE/bin" >> "$GITHUB_PATH"; fi
+if [ -n "${GITHUB_ENV:-}" ]; then printf 'PYTHONUSERBASE=%s\n' "$BASE" >> "$GITHUB_ENV"; fi
