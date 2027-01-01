@@ -230,6 +230,45 @@ def _criteria_of_prd(lines):
     return OrderedDict((name, "\n".join(text).rstrip()) for name, text in out.items())
 
 
+# ── What is wrong with a plan ────────────────────────────────────────────────
+
+def faults(plan, criteria, limit):
+    """Every fault of the plan that only the plan and the PRD can show, as
+    sentences; empty when there is none. What a record by part promises by
+    itself (one part for each criterion, no cycle, owners that are parts) is
+    `daw_tickets`' to check, on the rows this plan makes."""
+    parts, out = plan["parts"], []
+    letters, order = [p["part"] for p in parts], list(LETTERS[:len(parts)])
+    if len(parts) < 2:
+        out.append("a split has two parts or more, and this one has %d: with one, the ticket is "
+                   "what it was" % len(parts))
+    if len(parts) > len(LETTERS):
+        out.append("a split has at most %d parts, one for each letter, and this one has %d"
+                   % (len(LETTERS), len(parts)))
+    elif letters != order:
+        out.append("the parts are %s, in that order, and not %s"
+                   % tuple(", ".join("`%s`" % n for n in names) for names in (order, letters)))
+    taken = {c for p in parts for c in p["criteria"]}
+    left = [c for c in criteria if c not in taken]
+    if left:
+        out.append("%s %s in no part, and each criterion of the PRD is in one"
+                   % (", ".join(left), "is" if len(left) == 1 else "are"))
+    offered = {c["name"] for c in plan["contracts"]}
+    for p in parts:
+        alien = [c for c in p["criteria"] if c not in criteria]
+        if alien:
+            out.append("the part `%s` takes %s, which the PRD does not have"
+                       % (p["part"], ", ".join(alien)))
+        for name in p["uses"]:
+            if name not in offered:
+                out.append("the part `%s` uses `%s`, which no contract offers" % (p["part"], name))
+        if len(p["criteria"]) > limit and "reason" not in p:
+            out.append("the part `%s` takes %d criteria, over the %d of `split.criteria`: split "
+                       "it, or write in its `reason` why no smaller part ships"
+                       % (p["part"], len(p["criteria"]), limit))
+    return out
+
+
 # ── The split ────────────────────────────────────────────────────────────────
 
 def ceiling(root):
@@ -285,21 +324,27 @@ def split(root, ticket, plan_path, check=False):
     _may_split(ticket)
     plan = read_plan(root, plan_path)
     copy, criteria = prd_copy(root, ticket)
+    wrong = faults(plan, criteria, ceiling(root))
+    if wrong:
+        raise Failed("; ".join(wrong))
     parts = rows_of(ticket, plan)
     contracts = [dict(c, used=[p["part"] for p in plan["parts"] if c["name"] in p["uses"]])
                  for c in plan["contracts"]]
     who = daw_tickets._author(root)
     reasons = [{"about": p["part"], "reason": p["reason"], "by": who}
                for p in plan["parts"] if "reason" in p]
+    made = {"parts": parts, "criteria": len(criteria), "contracts": contracts, "reasons": reasons}
+    # Asked here too, so that a fault names the plan and no line of a record
+    # that is not written yet.
+    daw_tickets._check_parts(parts, range(1, len(parts) + 1), "the plan", ticket=ticket)
+    daw_tickets._check_split(dict(made, split="approved: " + plan["why"]), "the plan")
 
     def change(rec):
         if daw_tickets.is_split(rec):
             raise Failed("%s is already split (%s): a split is written once, and a part's status "
                          "changes with `daw part %s <part> --status <s>`"
                          % (ticket, ", ".join(daw_tickets.key_of(p) for p in rec["parts"]), ticket))
-        return dict(rec, parts=parts, criteria=len(criteria), contracts=contracts,
-                    reasons=reasons,
-                    split="%s: %s" % (approved_by(root, ticket, rec), plan["why"]))
+        return dict(rec, **made, split="%s: %s" % (approved_by(root, ticket, rec), plan["why"]))
 
     rec = daw_tickets._rewrite(
         root, ticket, change, "daw: %s split into %s" % (ticket, ", ".join(

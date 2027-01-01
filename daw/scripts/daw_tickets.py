@@ -336,6 +336,86 @@ def _check_parts(parts, rows_at, where, ticket=None):
                       % (where, line, " -> ".join(cycle)))
 
 
+def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None):
+    """What a record by part promises about its PRD, checked on every read and
+    every write: each criterion is in one part, or dropped with its reason, and
+    they add up to the header's count; each contract is owned by a part that is
+    not dropped and used by parts. `split.criteria` is never asked here: it may
+    change after the split. `*_at` are the lines of each table's rows."""
+    if not by_part(rec):
+        for key, label in (("criteria", "Criteria"), ("split", "Split"),
+                           ("contracts", "## Contracts"), ("reasons", "## Reasons")):
+            if rec.get(key):
+                raise Invalid("%s: only a record by part has `%s`" % (where, label))
+        return
+    for key, label in (("criteria", "Criteria"), ("split", "Split")):
+        if not rec.get(key):
+            raise Invalid("%s: a record by part has no `%s`" % (where, label))
+    if not _HOW.match(rec["split"]) or cell_problem(rec["split"]):
+        raise Invalid("%s: `Split` is `approved`, `autopilot` or `headless`, a colon and why the "
+                      "ticket was split, in one line with no `|`" % where)
+
+    def rows(key, lines):
+        found = rec.get(key) or []
+        return [(row, "%s:%d" % (where, line))
+                for row, line in zip(found, lines or range(1, len(found) + 1))]
+
+    taken, letters = {}, {p["part"]: p for p in rec["parts"]}
+    for part, at in rows("parts", rows_at):
+        if not part["criteria"] and not part["status"].startswith("dropped: "):
+            raise Invalid("%s: the part `%s` takes no criterion" % (at, part["part"]))
+        for name in part["criteria"]:
+            m = _CRITERION.match(name)
+            if not m:
+                raise Invalid("%s: `%s` is not a criterion (AC-<n>)" % (at, name))
+            if int(m.group(1)) in taken:
+                raise Invalid("%s: `%s` is in the part `%s` and in the part `%s`: each criterion "
+                              "is in one" % (at, name, taken[int(m.group(1))], part["part"]))
+            taken[int(m.group(1))] = part["part"]
+    offered = []
+    for contract, at in rows("contracts", contracts_at):
+        for key in ("name", "shape", "owner", "test"):
+            why = cell_problem(contract[key])
+            if why:
+                raise Invalid("%s: the `%s` of a contract %s" % (at, key, why))
+        name, owner = contract["name"], contract["owner"]
+        if name in offered:
+            raise Invalid("%s: the contract `%s` is written twice" % (at, name))
+        offered.append(name)
+        if owner not in letters:
+            raise Invalid("%s: the contract `%s` is owned by `%s`, which is not a part"
+                          % (at, name, owner))
+        if letters[owner]["status"].startswith("dropped: "):
+            raise Invalid("%s: the contract `%s` is owned by `%s`, which was dropped: another "
+                          "part has to offer it" % (at, name, owner))
+        if not all(contract["test"].partition("::")[::2]):
+            raise Invalid("%s: the test of the contract `%s`, `%s` is not `path::name`"
+                          % (at, name, contract["test"]))
+        for user in contract["used"]:
+            if user not in letters:
+                raise Invalid("%s: the contract `%s` is used by `%s`, which is not a part"
+                              % (at, name, user))
+    dropped = set()
+    for reason, at in rows("reasons", reasons_at):
+        for key in ("about", "reason", "by"):
+            why = cell_problem(reason[key])
+            if why:
+                raise Invalid("%s: the `%s` of a reason %s" % (at, key, why))
+        about = reason["about"]
+        m = _CRITERION.match(about)
+        if m and int(m.group(1)) in taken:
+            raise Invalid("%s: `%s` is dropped here, and the part `%s` takes it"
+                          % (at, about, taken[int(m.group(1))]))
+        if m:
+            dropped.add(int(m.group(1)))
+        elif about not in letters and about not in offered:
+            raise Invalid("%s: a reason is about a part, a dropped criterion or a contract, and "
+                          "`%s` is none of them" % (at, about))
+    if len(taken) + len(dropped) != rec["criteria"]:
+        raise Invalid("%s: the header says %d criteria, and the parts take %d and %d were dropped"
+                      % (where, rec["criteria"], len(taken), len(dropped)))
+
+
 def _check_row(part, names, at):
     """What a row of either form holds: its status, and what it depends on."""
     status = part["status"]
@@ -467,6 +547,7 @@ def render(rec, where="the record"):
     for part in parts:
         if part.get("parked") and not _PARKED.match("parked: %s" % part["parked"]):
             raise Invalid("%s: a part's `parked` is not a reason" % where)
+    _check_split(rec, where)
     lines = ["# %s: %s" % (header["id"], header["title"]), ""]
     for label, key in _FIELDS:
         if key in header:
@@ -569,6 +650,7 @@ def parse(text, where="the record"):
         rows_at.append(n + 1)
     _check_parts(parts, rows_at, where)
     header["parts"] = parts
+    _check_split(header, where)
     return header
 
 
@@ -625,15 +707,18 @@ def _parse_by_part(header, lines, i, where):
                               "used": _listed(c[4], at, "Used by")}),
               ("## Reasons", "reasons", REASON_COLUMNS,
                lambda c, at: {"about": c[0], "reason": c[1], "by": c[2]}))
+    lines_of = {}
     for heading, key, columns, read in tables:
         i = _skip_blank(lines, i)
         if i < len(lines) and lines[i].strip() == heading:
             rows, i = _table(lines, _skip_blank(lines, i + 1), columns, where)
             header[key] = [read(cells, "%s:%d" % (where, line)) for cells, line in rows]
+            lines_of[key + "_at"] = [line for _, line in rows]
     i = _skip_blank(lines, i)
     if i < len(lines):
         raise Invalid("%s:%d: a record by part ends with its table, `## Contracts` and "
                       "`## Reasons`, in that order" % (where, i + 1))
+    _check_split(header, where, rows_at, **lines_of)
     return header
 
 
@@ -1335,6 +1420,10 @@ def part(root, ticket, repo, status):
                          "--repo-row %s --status %s`"
                          % (ticket, legacy_index(root, ticket), ticket, shlex.quote(repo),
                             shlex.quote(status)))
+        if by_part(rec) and status.startswith("dropped: "):
+            raise Failed("a part cannot be dropped by its letter yet: its criteria would be left "
+                         "with nobody, and the record gives each one to a part. Nothing was "
+                         "written")
         rows = [p for p in rec["parts"] if key_of(p) == repo]
         if not rows:
             raise Failed("%s has no part `%s`: its parts are %s"
