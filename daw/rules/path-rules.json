@@ -1,0 +1,53 @@
+{
+  "sensitive": [
+    "**/*auth*", "**/*auth*/**",
+    "**/*guard*", "**/*guard*/**",
+    "**/*middleware*", "**/*middleware*/**",
+    "**/api/**",
+    "**/*payments*", "**/*payments*/**",
+    "**/*secret*", "**/*secret*/**",
+    "**/*credential*", "**/*credential*/**",
+    "**/*password*", "**/*password*/**",
+    "**/*permission*", "**/*permission*/**",
+    "**/*.env", "**/*.env.*", "**/*.env.*/**",
+    "**/routes/**",
+    "**/migrations/**",
+    "**/*schema*", "**/*schema*/**",
+    "**/*.sql",
+    "**/*.pem", "**/*.key",
+    ".github/workflows/**"
+  ],
+  "interface": [
+    "**/openapi*", "**/swagger*", "**/asyncapi*",
+    "**/*.proto", "**/*.graphql", "**/*.gql", "**/*.thrift", "**/*.avsc", "**/*.wsdl", "**/*.xsd",
+    "**/*.d.ts",
+    "**/controllers/**", "**/endpoints/**",
+    "**/cli/**", "**/cli.*"
+  ],
+  "instructions": [
+    "**/skill.md", "**/skills/**/*.md",
+    "**/agent.md", "**/agents*.md", "**/claude.md", "**/claude.local.md", "**/gemini.md",
+    "**/*.instructions.md", "**/*.prompt.md", "**/*.agent.md", "**/*.chatmode.md", "**/*.mdc",
+    "agents/**/*.md", "commands/**/*.md", "plugins/*/agents/**/*.md", "plugins/*/commands/**/*.md",
+    "**/.agents/**", "**/.claude/**", "**/.claude-plugin/**", "**/.codex/**", "**/.codex-plugin/**",
+    "**/.copilot/**", "**/.cursor/**", "**/.cursor-plugin/**", "**/.daw/**", "**/.gemini/**",
+    "**/.opencode/**", ".github/agents/**", ".github/prompts/**", ".github/skills/**",
+    "**/copilot-instructions.md", "**/.cursorrules", "**/.windsurfrules", "**/.clinerules"
+  ],
+  "code": [
+    "**/*.py", "**/*.pyi", "**/*.ipynb",
+    "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts",
+    "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.css", "**/*.scss", "**/*.sass", "**/*.less",
+    "**/*.php", "**/*.rb", "**/*.go", "**/*.rs", "**/*.java", "**/*.kt", "**/*.kts", "**/*.scala",
+    "**/*.groovy", "**/*.cs", "**/*.fs", "**/*.vb", "**/*.swift", "**/*.m", "**/*.mm", "**/*.dart",
+    "**/*.c", "**/*.h", "**/*.cc", "**/*.cpp", "**/*.cxx", "**/*.hpp", "**/*.hh",
+    "**/*.ex", "**/*.exs", "**/*.erl", "**/*.clj", "**/*.hs", "**/*.ml", "**/*.lua", "**/*.pl",
+    "**/*.pm", "**/*.r", "**/*.jl", "**/*.zig", "**/*.sol",
+    "**/*.sh", "**/*.bash", "**/*.zsh", "**/*.fish", "**/*.ps1", "**/*.psm1", "**/*.bat", "**/*.cmd"
+  ],
+  "documentation": [
+    "**/*.md", "**/*.markdown", "**/*.rst", "**/*.adoc", "**/*.asciidoc",
+    "**/readme", "**/license", "**/licence", "**/copying", "**/notice", "**/changelog",
+    "**/contributing", "**/authors"
+  ]
+}
