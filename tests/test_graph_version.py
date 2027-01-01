@@ -54,6 +54,18 @@ def _load(name, as_="graph"):
     return mod
 
 
+class Contract:
+    """A module, and a name it does not have is a failed assertion: on a method
+    with no versions of the graph these tests fail, and never break."""
+
+    def __init__(self, module):
+        self._module = module
+
+    def __getattr__(self, name):
+        assert hasattr(self._module, name), "%s has no `%s`" % (self._module.__name__, name)
+        return getattr(self._module, name)
+
+
 def _script(name):
     spec = importlib.util.spec_from_file_location(
         "graph_script_" + name.replace("-", "_"), os.path.join(SCRIPTS, name + ".py"))
@@ -62,15 +74,21 @@ def _script(name):
     return mod
 
 
+def _module(name):
+    return Contract(importlib.import_module(name))
+
+
 def _json(path):
+    assert os.path.isfile(path), "%s is not there" % path
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
-vt = _script("validate-transition")
-helper = _script("transition")
+vt = Contract(_script("validate-transition"))
+helper = Contract(_script("transition"))
 R = _load("test_retire_spec_format")     # a state and an entry, as the hook judges them
 entry, state = R.entry, R.state
+RECORD = _json(os.path.join(ROOT, "daw", "ticket-record.schema.json"))
 
 
 # ── The walks: the ticket of each tier, from IDLE to the close ───────────────
@@ -267,10 +285,11 @@ def test_version_2_gives_each_type_the_edges_of_a_feature():
         assert vt._effective_edges(two, type_) == vt._effective_edges(one, "FEATURE"), type_
 
 
-@pytest.mark.parametrize("value, name", [({}, GRAPH), ({"graph": None}, GRAPH),
-                                         ({"graph": "2"}, GRAPH_2)])
+@pytest.mark.parametrize("value, name", [({}, "transition-graph.json"),
+                                         ({"graph": None}, "transition-graph.json"),
+                                         ({"graph": "2"}, "transition-graph-2.json")])
 def test_graph_for_loads_the_version_the_state_names(value, name):
-    assert vt.graph_for(GRAPH, value) == _json(name)
+    assert vt.graph_for(GRAPH, value) == _json(os.path.join(RULES, name))
 
 
 @pytest.mark.parametrize("value, named", [
@@ -320,6 +339,7 @@ def test_the_run_of_a_closed_ticket_names_its_version():
 @pytest.mark.parametrize("type_", sorted(TYPES))
 def test_a_type_leaves_classify_with_its_id_its_branch_and_version_2(tmp_path, monkeypatch, type_):
     P = opener()
+    assert type_ in RECORD["properties"]["tier"]["enum"]
     ticket, branch = TYPES[type_][1:]
     repo = in_classify(tmp_path, monkeypatch, P, ticket)
     opened_as(P, repo, type_, "--tier" if type_ == "DOC" else "--type")
@@ -466,16 +486,18 @@ def test_what_lands_on_the_disk_is_judged_by_the_tickets_version(tmp_path):
     """`decide_post`: an edge the journal has not seen yet, and what it owes."""
     path = str(tmp_path / ".daw-state.json")
 
-    def landed(now):
+    def refusal_of(now):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(now, fh)
-        return vt.decide_post(path, GRAPH)
-    assert landed(in_define()) is None
+        try:
+            return vt.decide_post(path, GRAPH) or ""
+        except vt.Block as why:
+            return str(why)
+    assert refusal_of(in_define()) == ""
     (tmp_path / ".daw-journal.jsonl").unlink()
-    with pytest.raises(vt.Block) as why:
-        landed(dict(in_define(), phase="PLAN", gates={"define": True}, history=HIST + [
-            entry("DEFINE", "PLAN", ticket="FEAT-007", tier="FEAT", graph="2")]))
-    assert "the define gate" in str(why.value), str(why.value)
+    why = refusal_of(dict(in_define(), phase="PLAN", gates={"define": True}, history=HIST + [
+        entry("DEFINE", "PLAN", ticket="FEAT-007", tier="FEAT", graph="2")]))
+    assert "the define gate" in why, why
 
 
 # ── A new type, whole: every gate of today's path, and the close ─────────────
@@ -534,7 +556,7 @@ def test_the_status_box_says_what_comes_next_for_a_type(tmp_path):
 # ── Which rules judge a type ─────────────────────────────────────────────────
 
 def test_rules_tier():
-    rules = importlib.import_module("daw_receipt").rules_tier
+    rules = _module("daw_receipt").rules_tier
     assert {t: rules(t) for t in TYPES} == {t: row[0] for t, row in TYPES.items()}
     for tier in ("FEATURE", "FIX", "QUICK-FIX", "DISCOVERY", "FREE", None, "", "feat"):
         assert rules(tier) == tier
@@ -542,10 +564,10 @@ def test_rules_tier():
 
 def test_the_tiers_come_from_both_graphs(tmp_path):
     both = set(_json(GRAPH)["tiers"]) | set(_json(GRAPH_2)["tiers"])
-    assert set(importlib.import_module("daw_receipt").TIERS) == both
+    assert set(_module("daw_receipt").TIERS) == both
     assert set(helper._tiers()) == both
     # And the types whose rules are known are the ones version 2 has.
-    assert set(importlib.import_module("daw_receipt").RULES_TIER) == set(_json(GRAPH_2)["tiers"])
+    assert set(_module("daw_receipt").RULES_TIER) == set(_json(GRAPH_2)["tiers"])
 
 
 DOCUMENTS = [
@@ -614,19 +636,23 @@ def test_the_change_of_a_type_is_judged_by_the_rules_of_its_tier(tmp_path, type_
 
 def test_a_bug_may_alter_what_is_described_with_a_change(tmp_path):
     """As a FIX may, and a QUICK-FIX may not (#211)."""
-    specs = importlib.import_module("daw_specs")
+    specs = _module("daw_specs")
     change = "openspec/changes/fix-007-it"
     (tmp_path / change).mkdir(parents=True)
     (tmp_path / change / "proposal.md").write_text("# It\n", encoding="utf-8")
-    for tier in ("FIX", "BUG"):
-        assert specs.described(str(tmp_path), "FIX-007", tier, "# RCA\n") == (None, change)
-    with pytest.raises(specs.SpecsRefused):
-        specs.described(str(tmp_path), "FIX-007", "QUICK-FIX", "# RCA\n")
+
+    def described(tier):
+        try:
+            return specs.described(str(tmp_path), "FIX-007", tier, "# RCA\n")
+        except specs.SpecsRefused as why:
+            return str(why)
+    assert described("FIX") == described("BUG") == (None, change)
+    assert "is a QUICK-FIX" in described("QUICK-FIX")
 
 
 @pytest.mark.parametrize("type_", sorted(TYPES))
 def test_a_type_owes_the_document_of_its_tier(type_):
-    specs = importlib.import_module("daw_specs")
+    specs = _module("daw_specs")
     rules = TYPES[type_][0]
     assert specs.approved_document("X-1", type_) == specs.approved_document("X-1", rules)
     assert specs.is_fix(type_) is specs.is_fix(rules) is (rules == "FIX")
@@ -698,8 +724,7 @@ def test_the_schemas_know_the_types_and_the_version():
     check = vt.daw_state.validate_schema
     for type_ in TYPES:
         assert check({"phase": "PLAN", "tier": type_, "graph": "2", "history": []}) == []
-        assert type_ in _json(os.path.join(ROOT, "daw", "ticket-record.schema.json"))[
-            "properties"]["tier"]["enum"]
+        assert type_ in RECORD["properties"]["tier"]["enum"]
     assert check({"phase": "PLAN", "graph": None, "history": []}) == []
     assert check({"phase": "PLAN", "graph": "3", "history": []})
     assert check({"phase": "PLAN", "tier": "CHORE", "history": []})
