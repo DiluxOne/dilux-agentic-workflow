@@ -36,9 +36,8 @@ does **not** modify `daw/tickets/<ID>/state.json`, does not start a phase, and i
 field. A request that has nothing to do with the repo's code is not classified at all: DAW governs
 what happens to the code, not everything you are asked for.
 
-**Stateful** — `QUICK-FIX`, `FIX`, `FEATURE`. They record a `tier` in
-the state and advance through phases. FIX/FEATURE walk the full pipeline; QUICK-FIX takes
-a short subset (`CLASSIFY → DEFINE → CODE → CLOSEOUT`, skipping PLAN and VERIFY).
+**Stateful** — the four types, `FEAT`, `BUG`, `DOC` and `TASK`. They record their type in the state
+(`tier`) and advance through the phases, each asking only for the gates the ticket owes.
 
 **An idea, not a change** — `/daw-explore`. A request to think about something rather than change
 it gets no ticket: the skill talks it through, writes no state, and ends with a list of proposed
@@ -46,35 +45,32 @@ tickets; only the ones the user approves are created, each with notes that DEFIN
 replaced the DISCOVERY tier (#160): no new ticket enters DISCOVERY, and one opened before goes on
 and closes by its own rules (`DISCOVERY → IDLE`).
 
-### Tiers (canonical table)
+### Types (canonical table)
 
-| Tier | What it is | Pipeline | Notes |
+| Type | What it is | ID and branch | Notes |
 |---|---|---|---|
 | `QUERY` | An informational question | none (stateless) | Read-only. Does not touch the state. |
-| `QUICK-FIX` | A ≤ 10 LOC change with no attack surface | `CLASSIFY → DEFINE → CODE → CLOSEOUT` | Artifact: a 4-line fix-brief, and the line that says why what is described stays as it is. SAST still blocks. Guarded by the shared gate, on every tool. |
-| `FIX` | A defect in existing behavior, including a live production bug | the full pipeline | Fix-plan instead of a spec with blocks. Requires an RCA, a regression test and a rollback plan. The RCA says why `openspec/specs/` stays as it is, or the ticket has a change that alters it. |
-| `FEATURE` | New functionality | the full pipeline | PRD + spec with blocks + scope control. |
-| `DISCOVERY` | Retired: only a ticket opened before `/daw-explore` | `DISCOVERY → IDLE` | No new ticket enters it; an open one closes with its `commit` and `pr`. |
+| `FEAT` | Something new | `FEAT-`, `feat/` | An OpenSpec change + a spec with blocks + scope control. |
+| `BUG` | Something broke, including a live production bug | `FIX-`, `fix/` | An RCA that names its files, and a regression test. A fix-plan with its rollback plan when its files ask for a Spec. The RCA says why `openspec/specs/` stays as it is, or the ticket has a change that alters it. |
+| `DOC` | Only documents | `DOC-`, `docs/` | Judged by the rules of a FEAT, for the steps it owes. |
+| `TASK` | Any other work | `TASK-`, `chore/` | The same. |
+| `FREE` | Work with no pipeline, when the user asks for it | none | See `classify.instructions.md`. |
 
-A ticket can also be opened with a **type** instead of a tier (#259), when the person names one:
+The type says what the work is, never its size. **What a ticket owes is computed** from its type and
+from the files it changes: `daw steps --type <TYPE> --file <path>` before it is opened, `daw steps
+<ID>` after, and it is asked again when the cause or the Spec names more files. A gate nobody owes is
+passed, and the history says so. The path is in `transition-graph-2.json`, version 2 of the graph,
+and the ticket's state says so in `graph`.
 
-| Type | What it is | ID and branch | Judged by the rules of |
-|---|---|---|---|
-| `FEAT` | New functionality | `FEAT-`, `feat/` | `FEATURE` |
-| `BUG` | A defect in existing behavior | `FIX-`, `fix/` | `FIX` |
-| `DOC` | Documentation | `DOC-`, `docs/` | `FEATURE` |
-| `TASK` | Any other work | `TASK-`, `chore/` | `FEATURE` |
+**Tickets opened before the types (#261).** `FEATURE`, `FIX` and `QUICK-FIX` open no new ticket: what
+replaces each is FEAT, BUG, and BUG (or TASK or DOC, when nothing is broken). One already open walks
+version 1, `transition-graph.json`, with every gate of it, until it closes: FEATURE and FIX the full
+pipeline, QUICK-FIX a short one (`CLASSIFY → DEFINE → CODE → CLOSEOUT`: a 4-line fix-brief, tests
+and SAST, guarded by the shared gate against sensitive paths and more than 10 lines). `DISCOVERY` is
+older still (`DISCOVERY → IDLE`): one open closes with its `commit` and `pr`.
 
-Each type walks the full pipeline and owes every gate of it. Its path is in
-`transition-graph-2.json`, version 2 of the graph, and the ticket's state says so in `graph`. A
-ticket opened with a tier walks version 1, `transition-graph.json`, until it closes.
-
-QUICK-FIX is evaluated FIRST, using a mechanical 5-criteria heuristic (≤ 10 LOC, 1 code file, no
-sensitive paths, no new files, no new dependencies). If any criterion fails, classification
-continues normally. See `classify.instructions.md`.
-
-> ℹ️ Tier names are written to the state as **enum identifiers** — they are what the FSM and
-> `transition-graph.json` validate against, not display text.
+> ℹ️ Type names are written to the state as **enum identifiers** — they are what the FSM and
+> the two graphs validate against, not display text.
 
 ---
 
@@ -91,16 +87,16 @@ runs over the other five: DEFINE(1) → PLAN(2) → CODE(3) → VERIFY(4) → CL
 
 | Phase | What it does | Exit gate |
 |-------|--------------|-----------|
-| **CLASSIFY** | Classifies the tier, reads the stack, assigns a ticket and creates the branch | The user confirms the classification |
+| **CLASSIFY** | Classifies the type, reads the stack, assigns a ticket and creates the branch | The user confirms the classification |
 | **DEFINE** | Writes/reviews the PRD, controls scope | The user approves the PRD |
 | **PLAN** | Designs the technical solution, writes the spec/fix-plan to disk | Spec approved + threat model |
 | **CODE** | Implements block by block, writes tests | Tests pass + clean SAST |
 | **VERIFY** | Cross-verification against the PRD and the spec, written to a report | verify-module passes |
 | **CLOSEOUT** | Commit, PR, tracker update | The user confirms the closeout |
 
-### Behavior by tier in each phase
+### Behavior by type in each phase, when the ticket owes it
 
-| Phase | FEATURE | FIX |
+| Phase | FEAT | BUG |
 |-------|---------|-----|
 | **CLASSIFY** | Classifies, assigns FEAT-NNN | Classifies, assigns FIX-NNN |
 | **DEFINE** | Full PRD + scope control | Root cause analysis + reviews PRDs, gate if there is a gap |
@@ -109,9 +105,7 @@ runs over the other five: DEFINE(1) → PLAN(2) → CODE(3) → VERIFY(4) → CL
 | **VERIFY** | verify-module | verify-module |
 | **CLOSEOUT** | Commit + PR + tracker | Commit + PR + tracker |
 
-> **QUICK-FIX** and **DISCOVERY** are not in this table (which compares FEATURE and FIX):
-> QUICK-FIX uses the short pipeline (DEFINE = fix-brief, CODE = tests + SAST, no PLAN and no
-> VERIFY), and DISCOVERY does not walk the pipeline at all. See the tier table above.
+> A DOC and a TASK do what a FEAT does, for each step they owe.
 
 ---
 
@@ -233,5 +227,5 @@ rule and `scripts/check_versions.py` enforces it.
 
 ## Examples
 
-- [before-after-1.md](examples/before-after-1.md) — A complete FIX flow
-- [before-after-2.md](examples/before-after-2.md) — A FEATURE flow with scope control
+- [before-after-1.md](examples/before-after-1.md) — A complete BUG flow
+- [before-after-2.md](examples/before-after-2.md) — A FEAT flow with scope control

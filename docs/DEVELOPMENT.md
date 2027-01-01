@@ -175,7 +175,7 @@ entry point, `.daw/scripts/hook-gate.py`. It parses that tool's event shape, ask
 `validate-transition.py` the one question worth asking, and answers in that tool's refusal dialect
 (exit 2 everywhere; a JSON verdict as well, where the harness reads one).
 
-The QUICK-FIX ceiling — sensitive paths, and ten added lines over the branch's base — is decided
+The ceiling of a QUICK-FIX opened before the types — sensitive paths, and ten added lines over the branch's base — is decided
 there too, in `quickfix_scope_denied`. It was a Claude-only hook once, which meant the tier's budget
 held for one tool and for nobody else: the same ticket was refused or waved through depending on
 which agent was open. The tier is a field in the state and the limit is a line in the rules, so it
@@ -390,6 +390,14 @@ version whose file is missing is refused by name, never replaced. A change to wh
 a new version, in a file of its own. Before you revert or downgrade past #259, close the tickets
 opened with a type, or abandon them: an older method refuses their type, their `graph` and their
 record.
+
+**No new ticket is opened with a tier of version 1** (#261). Two tables say so and what replaces
+each: `RETIRED` in `daw_tickets.py`, for `daw new` and `daw explore`, and `RETIRED_TIERS` in
+`validate-transition.py`, for the edge out of CLASSIFY however it is written. An edge the journal has
+is not asked again, so a ticket open before the update goes on. A test that needs one opens it with
+`tests/legacy_tiers.py`, which empties both tables in a copy of the method: keep each a single
+assignment under its name. `FORGE_TYPES`, beside `RETIRED`, is what an issue's type on the forge
+means for `daw new --issue`.
 
 **`daw_receipt.rules_tier` says whose rules judge a type**: FIX's for a BUG, FEATURE's for the other
 three. Ask it wherever a tier selects behaviour, never `== "FIX"`; the receipt, and a message that

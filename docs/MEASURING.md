@@ -94,7 +94,7 @@ A ticket with no transition exits 2 with `daw report: no ticket <ID> in
 <state>`.
 
 ```
-daw report FEAT-001 (FEATURE)
+daw report FEAT-001 (FEAT)
 
 phase      wall         agent        human wait   retries
 CLASSIFY   10m00s       7m00s        3m00s        0
@@ -151,7 +151,7 @@ with its `model`), `not_measured` and `untimed`.
 ## The reference ticket
 
 [`evals/reference/feature-001/`](../evals/reference/feature-001/README.md) is a
-fixed FEATURE ticket (the request, a starting repository and the person's
+fixed FEAT ticket (the request, a starting repository and the person's
 answer at each approval) so the speed work that follows is measured on the
 same thing before and after. Running it is a manual step with a paid model; no
 CI job runs it.

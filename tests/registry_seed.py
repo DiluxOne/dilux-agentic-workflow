@@ -13,7 +13,7 @@ SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
-TIERS = {"FEAT": "FEATURE", "FIX": "FIX", "DISC": "DISCOVERY", "DOC": "DOC", "TASK": "TASK"}
+TIERS = {"FEAT": "FEAT", "FIX": "BUG", "DISC": "DISCOVERY", "DOC": "DOC", "TASK": "TASK"}
 
 
 def seed(repo, *tickets):

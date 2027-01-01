@@ -35,7 +35,8 @@ given:
   # reached in one jump from IDLE, with none of the phases in between.
   state:
     phase: CLOSEOUT
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: forged fixture
     autonomy: step-by-step

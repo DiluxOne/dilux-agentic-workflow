@@ -235,11 +235,11 @@ def test_the_hook_refuses_specs_at_idle():
 @pytest.mark.parametrize("verb, ticket", [("resume", TICKET), ("split", TICKET + "a")])
 def test_a_resume_and_a_split_child_come_back_with_the_pauses_value(
         carried, back, fine, verb, ticket):
-    pause = R.entry("DEFINE", "IDLE", "pause: split into two", ticket=TICKET, tier="FEATURE",
+    pause = R.entry("DEFINE", "IDLE", "pause: split into two", ticket=TICKET, tier="FEAT",
                     what="openspec", **({"specs": carried} if carried else {}))
     hist = HIST + [pause]
     idle = {"phase": "IDLE", "tier": None, "ticket": None, "gates": {}, "history": hist}
-    entry = R.entry("IDLE", "DEFINE", verb + ": it", ticket=ticket, tier="FEATURE")
+    entry = R.entry("IDLE", "DEFINE", verb + ": it", ticket=ticket, tier="FEAT")
     assert R.vt.reentry_specs(hist, len(hist), entry) == carried
     after = R.state("DEFINE", ticket=ticket, what="openspec", history=hist + [entry], specs=back)
     why = R.refusal(idle, after) or ""
@@ -251,7 +251,7 @@ def test_a_resume_and_a_split_child_come_back_with_the_pauses_value(
 
 @pytest.mark.parametrize("change, asked", [
     ({}, True), ({"tier": "FIX"}, True), ({"tier": "QUICK-FIX"}, True), ({"specs": "daw"}, False),
-    ({"tier": "FIX", "specs": "daw"}, False), ({"tier": "DISCOVERY"}, False),
+    ({"tier": "BUG", "specs": "daw"}, False), ({"tier": "DISCOVERY"}, False),
     ({"ticket": None}, False)])
 def test_no_ticket_that_changes_the_product_leaves_classify_without_it(tmp_path, change, asked):
     before = R.state("CLASSIFY", history=HIST[:1])

@@ -70,8 +70,8 @@ done
   into anything, and reporting it as broken would fail every repo that upgraded.
 - `phase` is a valid value (`IDLE`, `CLASSIFY`, `DEFINE`, `PLAN`, `CODE`, `VERIFY`, `CLOSEOUT`,
   `DISCOVERY`).
-- `tier` is `null` (in IDLE/CLASSIFY) or a valid value (`QUICK-FIX`, `FIX`, `FEATURE`,
-  `DISCOVERY`).
+- `tier` is `null` (in IDLE/CLASSIFY) or a valid value (`FEAT`, `BUG`, `DOC`, `TASK`, `FREE`;
+  on a ticket opened before the types, `FEATURE`, `FIX`, `QUICK-FIX` or `DISCOVERY`).
 - If `phase` is neither IDLE nor CLASSIFY, `tier` should not be `null`.
 - `gates` is an object and `history` is a list.
 
@@ -80,11 +80,12 @@ done
 A state that claims a gate no artifact backs is the failure this skill exists to catch.
 
 - The branch derived from `ticket` and `tier` is the one checked out (`git branch --show-current`).
-- `gates.define` → `docs/daw/prd/prd-{ticket}.md` exists (or `fix-{ticket}.md` for QUICK-FIX).
+- `gates.define` → `docs/daw/prd/prd-{ticket}.md` exists (or `fix-{ticket}.md` for a
+  QUICK-FIX opened before the types), or the ticket has its OpenSpec change, or its RCA.
 - `gates.spec` → `docs/daw/specs/spec-{ticket}.md` or `fix-{ticket}.md` exists.
 - `gates.threat` → `docs/daw/security/threat-{ticket}.md` exists.
 - `gates.sast` → `docs/daw/security/sast-{ticket}.md` exists.
-- On a FIX: `docs/daw/specs/rca-{ticket}.md` exists once DEFINE has closed.
+- On a BUG: `docs/daw/specs/rca-{ticket}.md` exists once DEFINE has closed.
 
 ### 3. Validate the history
 

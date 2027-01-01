@@ -9,8 +9,8 @@ never name the same thing.)
 ## `daw new`
 
 ```bash
-python3 .daw/scripts/daw.py new --tier FEATURE --title "Product catalog"
-python3 .daw/scripts/daw.py new --tier FIX --title "Login loop" --issue 123
+python3 .daw/scripts/daw.py new --type FEAT --title "Product catalog"
+python3 .daw/scripts/daw.py new --title "Login loop" --issue 123      # the issue says the type
 ```
 
 It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. What it does:
@@ -19,13 +19,14 @@ It prints the ID on its first line, and in CLASSIFY that is the ticket's ID. Wha
    cannot be reached, it fails with git's reason: an ID is never allocated locally. When the
    branch is missing, it creates it, as `/daw-init` does.
 2. Fetches the branch and takes the ID:
-   - **`counter`** (the default): the highest number with the tier's prefix on the branch, plus
+   - **`counter`** (the default): the highest number with the type's prefix on the branch, plus
      one, written with at least three digits (`FEAT-001`, …, `FEAT-1000`);
    - **`issue`**: opens an issue on GitHub (`gh issue create`) or a Task work item on Azure Boards
-     (`az boards work-item create`) with the title and tier, and the ID carries its number
+     (`az boards work-item create`) with the title and the type, and the ID carries its number
      (`FEAT-123`); the issue's link goes in the record. `--issue <n>` names an issue already
      opened instead (read with `gh issue view` / `az boards work-item show`), and is refused when
-     that issue already has a record under any tier (`FIX-123` when `FEAT-123` exists).
+     that issue already has a record under any type (`FIX-123` when `FEAT-123` exists). **The
+     ticket takes the issue's type**, below.
 3. Writes the record's commit with git's plumbing, in a temporary index: the checkout, its branch
    and its index are never touched. The commit is the person's own git identity, signed when
    `commit.gpgsign` says so.
@@ -42,10 +43,30 @@ the issue opened. A missing git identity (`user.name`, `user.email`) fails befor
 A record on the branch that breaks its schema blocks nobody: `daw new` names it (file and line),
 skips it and allocates as usual, and its ID stays taken until someone repairs it.
 
-The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX. FREE takes no ID and no record. A
-ticket can also be opened with a type, `daw new --type <FEAT|BUG|DOC|TASK>` (`--tier` is another name
-of the same flag, and both take a type or a tier): its prefix is `FEAT`, `FIX` for a BUG, `DOC` and
-`TASK`. Two that share a prefix share its counter, so no ID is given twice.
+A ticket is opened with a type, `--type <FEAT|BUG|DOC|TASK>` (`--tier` is another name of the same
+flag). The prefix is `FEAT`, `FIX` for a BUG, `DOC` and `TASK`. FREE takes no ID and no record.
+FEATURE, FIX and QUICK-FIX open no ticket any more (#261): each is refused, naming the type that
+replaces it, and the records written with one still read, with their IDs. They share the prefixes and
+their counters, so no ID is given twice.
+
+With `--issue`, `--type` may be left out, and only there: the ticket takes the type the issue has on
+the forge.
+
+| On the forge, in any case | The ticket |
+|---|---|
+| Bug | `BUG` |
+| Feature, User Story, Product Backlog Item, Requirement | `FEAT` |
+| Docs, Documentation | `DOC` |
+| Task | `TASK`; on Azure DevOps it says nothing, because `daw new` opens every item there as a Task |
+
+- A `--type` the issue contradicts is refused, naming both, before anything is written: change the
+  issue's type, or leave the flag out.
+- An issue with no type, or with a name that is not in the table, needs `--type`, and it is taken.
+- A type that could not be read stops the command with the reason; it is never taken for "no type".
+
+On GitHub this is one more question, `gh api repos/<owner>/<repo>/issues/<n>`; on Azure DevOps it is
+in the answer `daw new` already had.
+
 `DISC` is DISCOVERY's: no new ticket is born in that tier (`daw new --tier DISCOVERY` is refused,
 naming `/daw-explore`, #160), and the `DISC-` records already on the branch still read, keep their
 IDs and still count, so no `DISC-` number is ever given out again. The title may not hold a newline
@@ -72,7 +93,7 @@ to whoever can read the repository.
 ```markdown
 # FEAT-001: Product catalog
 
-- Tier: FEATURE
+- Tier: FEAT
 - Created by: Ana Pérez <ana@example.com>
 - Created: 2026-12-18T09:00:00Z
 - Issue: https://github.com/acme/shop/issues/123
@@ -230,9 +251,10 @@ before it splits.
 
 `FEAT-009a` has no record of its own: its row of the parent's record is what every reader asks.
 
-- **It leaves CLASSIFY** while it is `pending` or `active`, with the tier, the title and the autonomy
-  of the parent's record. `transition.py` takes them from there, and another tier or autonomy is
-  refused.
+- **It leaves CLASSIFY** while it is `pending` or `active`, with the type, the title and the autonomy
+  of the parent's record. `transition.py` takes them from there, and another type or autonomy is
+  refused. A parent opened with a tier from before the types (#261) gives its parts the type that
+  replaces it: `FEAT` for FEATURE, `BUG` for FIX and QUICK-FIX.
 - **It waits** on what its parent waits on, and on each part of its `Depends on` until the forge names
   that part's own merge, whatever its row says. The merge of `a` never counts as `b`'s, also in one
   repository. A person is told and decides; a run stops ([below](#a-ticket-that-waits-on-another-154)).

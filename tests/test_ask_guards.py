@@ -269,7 +269,7 @@ def closed_pr(top):
 
 def in_closeout(top):
     taken(top)
-    put(top, phase="CLOSEOUT", gates={}, tier="FIX")
+    put(top, phase="CLOSEOUT", gates={}, tier="BUG")
 
 
 def classified(top):
@@ -497,7 +497,7 @@ def new_with_notes(world):
     (root / "notes.md").write_text("what was found\n")
     with contextlib.redirect_stderr(io.StringIO()) as err, \
             contextlib.redirect_stdout(io.StringIO()):
-        code = daw_tickets.main_new(str(root), "FEATURE", "a title", notes_file=str(
+        code = daw_tickets.main_new(str(root), "FEAT", "a title", notes_file=str(
             root / "notes.md"))
         read = code or daw_tickets.main_notes(str(root), "FEAT-008")
     return err.getvalue() if code or read else None
@@ -939,7 +939,7 @@ STEPS = [
     ("a claim", in_closeout, lambda w: move(w, "--claim", "commit", "--session", "s-1"), ()),
     ("a pause", in_define, lambda w: move(w, "--to", "IDLE", "--action", "pause: x"), ()),
     ("leaving CLASSIFY", classified, lambda w: move(
-        w, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET, "--title", "t",
+        w, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET, "--title", "t",
         "--branch-name", "product-catalog", "--action", "classified"), ("HEAD", "heads", "worktrees")),
     ("a resume", paused, lambda w: move(w, "--resume", TICKET), ()),
     ("the commit gate", in_define, claim("commit"), ()),

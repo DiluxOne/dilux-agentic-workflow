@@ -89,7 +89,7 @@ def test_c1_counter_on_an_empty_registry_writes_feat_001(tmp_path, env):
     repo = clone(tmp_path, origin, "project", id_source="counter")
     head = git(repo, "rev-parse", "HEAD")
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 0, r.stderr
     assert "FEAT-001" in r.stdout
 
@@ -97,7 +97,7 @@ def test_c1_counter_on_an_empty_registry_writes_feat_001(tmp_path, env):
     text = record_text(origin, "FEAT-001")
     lines = text.splitlines()
     assert lines[0] == "# FEAT-001: x"
-    assert "- Tier: FEATURE" in lines
+    assert "- Tier: FEAT" in lines
     assert "- Created by: Tess T <tess@example.test>" in lines
     assert any(l.startswith("- Created: ") for l in lines)
     assert not any(l.startswith("- Issue:") for l in lines)
@@ -113,7 +113,7 @@ def test_c1_counter_on_an_empty_registry_writes_feat_001(tmp_path, env):
     # The record reads back through the one reader.
     import daw_tickets
     rec = daw_tickets.parse(text, "FEAT-001.md")
-    assert rec["id"] == "FEAT-001" and rec["tier"] == "FEATURE"
+    assert rec["id"] == "FEAT-001" and rec["tier"] == "FEAT"
     assert rec["parts"] == [{"repo": "project", "depends": [], "status": "active"}]
     # The registry is never merged into main.
     assert records_on(origin, "refs/heads/main") == []
@@ -128,10 +128,10 @@ def test_c1_the_next_counter_is_the_highest_plus_one(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")         # no file: counter is the default
     for _ in range(2):
-        assert daw_new(repo, "--tier", "FEATURE", "--title", "x").returncode == 0
-    r = daw_new(repo, "--tier", "QUICK-FIX", "--title", "a fix")
+        assert daw_new(repo, "--type", "FEAT", "--title", "x").returncode == 0
+    r = daw_new(repo, "--tier", "BUG", "--title", "a fix")
     assert r.returncode == 0, r.stderr
-    r = daw_new(repo, "--tier", "FIX", "--title", "another fix")
+    r = daw_new(repo, "--type", "BUG", "--title", "another fix")
     assert r.returncode == 0, r.stderr
     assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md",
                                "daw/tickets/FIX-001.md", "daw/tickets/FIX-002.md"]
@@ -150,9 +150,9 @@ def test_c1_free_takes_no_id_and_a_bad_title_is_refused(tmp_path, env):
     r = daw_new(repo, "--tier", "FREE", "--title", "x")
     assert r.returncode != 0 and "FREE" in r.stderr
     for title in ("a | b", "-x", ""):
-        r = daw_new(repo, "--tier", "FEATURE", "--title", title)
+        r = daw_new(repo, "--type", "FEAT", "--title", title)
         assert r.returncode != 0, title
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "two\nlines")
+    r = daw_new(repo, "--type", "FEAT", "--title", "two\nlines")
     assert r.returncode != 0
     assert records(origin) == []
 
@@ -177,11 +177,11 @@ def test_c2_two_clones_racing_get_two_ids(tmp_path, env):
     a = clone(tmp_path, origin, "a", id_source="counter")
     b = tmp_path / "b"
     git(tmp_path, "clone", "-q", str(origin), str(b))
-    assert daw_new(b, "--tier", "FEATURE", "--title", "first").returncode == 0
-    race_hook(a, "%s %s new --repo %s --tier FEATURE --title 'from b' >/dev/null 2>&1"
+    assert daw_new(b, "--type", "FEAT", "--title", "first").returncode == 0
+    race_hook(a, "%s %s new --repo %s --type FEAT --title 'from b' >/dev/null 2>&1"
               % (sys.executable, DAW, b))
 
-    r = daw_new(a, "--tier", "FEATURE", "--title", "from a")
+    r = daw_new(a, "--type", "FEAT", "--title", "from a")
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-003"
     assert records(origin) == ["daw/tickets/FEAT-001.md", "daw/tickets/FEAT-002.md",
@@ -216,7 +216,7 @@ def test_c2_a_tip_that_moved_after_the_fetch_is_never_overwritten(tmp_path, env)
         "git -C %s push -q origin daw/tickets\nexit 0\n" % (count, count, other, other))
     hook.chmod(0o755)
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 0, r.stderr
     assert count.is_file()
     log = git(origin, "log", "--format=%s", BRANCH).splitlines()
@@ -226,12 +226,12 @@ def test_c2_a_tip_that_moved_after_the_fetch_is_never_overwritten(tmp_path, env)
 def test_c2_a_refusal_that_is_not_a_race_fails_at_once(tmp_path, env):
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
-    assert daw_new(repo, "--tier", "FEATURE", "--title", "first").returncode == 0
+    assert daw_new(repo, "--type", "FEAT", "--title", "first").returncode == 0
     hook = origin / "hooks" / "pre-receive"
     hook.write_text("#!/bin/sh\necho 'no records today' >&2\nexit 1\n")
     hook.chmod(0o755)
     calls = race_hook(repo, "true", times=100)
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "second")
+    r = daw_new(repo, "--type", "FEAT", "--title", "second")
     assert r.returncode == 2
     assert "refused" in r.stderr and "no ID was allocated" in r.stderr
     assert calls.read_text().strip() == "1"           # one attempt: a retry changes nothing
@@ -260,6 +260,14 @@ def forge_origin(tmp_path, monkeypatch, url):
     return origin
 
 
+def gh_issue(number, url, kind=None):
+    """What gh answers of the issue `number` at `url`, whose type is `kind`."""
+    host, _, path = url.split("://")[1].partition("/")
+    return {"issue view %d" % number: {"out": json.dumps({"number": number, "url": url})},
+            "api --hostname %s repos/%s" % (host, path): {"out": json.dumps(
+                {"number": number, "html_url": url, "type": kind and {"id": 1, "name": kind}})}}
+
+
 def issue_repo(tmp_path, monkeypatch, url):
     origin = forge_origin(tmp_path, monkeypatch, url)
     repo = clone(tmp_path, origin, "project", id_source="issue")
@@ -279,7 +287,7 @@ def test_c3_issue_source_takes_the_forges_number_and_link(tmp_path, env, monkeyp
         fake.add("az", {"boards work-item create": {"out": json.dumps(AZ_ITEM)}})
         link = "https://dev.azure.com/o/p/_workitems/edit/123"
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-123"
     assert records(origin) == ["daw/tickets/FEAT-123.md"]
@@ -303,7 +311,7 @@ def test_c3_an_answer_that_is_not_an_issue_allocates_nothing(tmp_path, env, monk
     fake = FakeCLI(tmp_path, monkeypatch)
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
     fake.add("gh", {"issue create": {"out": "created, probably\n"}})
-    r = daw_new(repo, "--tier", "FIX", "--title", "x")
+    r = daw_new(repo, "--type", "BUG", "--title", "x")
     assert r.returncode == 2 and "not an issue" in r.stderr
     assert records(origin) == []
 
@@ -322,7 +330,7 @@ def test_c4_an_unreachable_origin_allocates_nothing(tmp_path, env, monkeypatch, 
     repo = clone(tmp_path, origin, "project", id_source=source)
     git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert "cannot be reached" in r.stderr and "gone.git" in r.stderr
     assert not any("daw/tickets" in ref for ref in local_refs(repo))
@@ -339,7 +347,7 @@ def test_c4_an_unreachable_forge_allocates_nothing(tmp_path, env, monkeypatch, p
     fake.add(provider, {"issue create": {"err": "error connecting to api.github.com\n", "rc": 1},
                         "boards work-item create": {"err": "Failed to establish a connection\n",
                                                     "rc": 1}})
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert "could not open the issue" in r.stderr and "no ID was allocated" in r.stderr
     assert ("error connecting" in r.stderr) if provider == "gh" else ("az:" in r.stderr)
@@ -352,8 +360,7 @@ def test_c4_an_unreachable_forge_allocates_nothing(tmp_path, env, monkeypatch, p
 def test_c5_five_rejections_name_the_issue_and_issue_n_reuses_it(tmp_path, env, monkeypatch):
     fake = FakeCLI(tmp_path, monkeypatch)
     issue = "https://github.com/o/project/issues/123"
-    fake.add("gh", {"issue create": {"out": issue + "\n"},
-                    "issue view 123": {"out": json.dumps({"number": 123, "url": issue})}})
+    fake.add("gh", dict(gh_issue(123, issue), **{"issue create": {"out": issue + "\n"}}))
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
     # Another writer holds the registry, and moves its tip under each push.
     other = tmp_path / "other"
@@ -365,23 +372,24 @@ def test_c5_five_rejections_name_the_issue_and_issue_n_reuses_it(tmp_path, env, 
     count = race_hook(repo, "git -C %s commit -q --allow-empty -m moved && "
                             "git -C %s push -q origin daw/tickets" % (other, other), times=5)
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert count.read_text().strip() == "5"                 # five attempts, then it stops
     assert "#123" in r.stderr and issue in r.stderr
     assert "--issue 123" in r.stderr
     assert records(origin) == []
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x", "--issue", "123")
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-123"
     assert records(origin) == ["daw/tickets/FEAT-123.md"]
     assert "- Issue: %s" % issue in record_text(origin, "FEAT-123").splitlines()
     verbs = [c[:2] for c in fake.calls("gh")]
-    assert verbs == [["issue", "create"], ["issue", "view"]]   # no second issue opened
+    # No second issue opened: the one there is read, and then its type.
+    assert verbs == [["issue", "create"], ["issue", "view"], ["api", "--hostname"]]
 
     # The same issue twice is one record: the second is refused.
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x", "--issue", "123")
     assert r.returncode == 2 and "already has a record" in r.stderr
 
 
@@ -389,12 +397,12 @@ def test_c5_issue_n_with_another_tier_is_refused_when_the_issue_has_a_ticket(
         tmp_path, env, monkeypatch):
     fake = FakeCLI(tmp_path, monkeypatch)
     issue = "https://github.com/o/project/issues/123"
-    fake.add("gh", {"issue view 123": {"out": json.dumps({"number": 123, "url": issue})}})
+    fake.add("gh", gh_issue(123, issue))
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x", "--issue", "123")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x", "--issue", "123")
     assert r.returncode == 0, r.stderr
-    for tier in ("FIX", "QUICK-FIX"):
-        r = daw_new(repo, "--tier", tier, "--title", "x", "--issue", "123")
+    for tier in ("BUG", "TASK"):
+        r = daw_new(repo, "--type", tier, "--title", "x", "--issue", "123")
         assert r.returncode == 2, tier
         assert "issue 123 already has a record" in r.stderr and "FEAT-123.md" in r.stderr
     assert records(origin) == ["daw/tickets/FEAT-123.md"]
@@ -408,7 +416,7 @@ def test_c5_a_collision_after_the_issue_opened_names_it_and_the_remedy(
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
     push_raw(repo, {"daw/tickets/FIX-123.md": GOOD.replace("FEAT-001", "FIX-123")
                     .replace("Tier: FEATURE", "Tier: FIX")})
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert "#123" in r.stderr and issue in r.stderr and "FIX-123.md" in r.stderr
     assert "--issue 123" in r.stderr
@@ -437,7 +445,7 @@ def test_c5_a_record_given_to_the_issue_during_the_retries_names_it_and_the_reme
         "is None\n"
         % (str(SCRIPTS), str(other), str(other), str(other), str(other), fix))
     race_hook(repo, "%s %s >%s 2>&1" % (sys.executable, script, tmp_path / "other.log"))
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2, r.stderr + (tmp_path / "other.log").read_text()
     assert "FIX-123 was given a record by someone else" in r.stderr
     assert "#123" in r.stderr and issue in r.stderr and "--issue 123" in r.stderr
@@ -464,7 +472,7 @@ def test_c5_a_fetch_that_fails_on_the_retry_names_the_issue_and_the_remedy(
                     "git -C %s push -q origin daw/tickets && "
                     "printf '#!/bin/sh\\necho network down >&2\\nexit 255\\n' > %s"
               % (other, other, ssh))
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert "network down" in ssh.read_text()
     assert "#123" in r.stderr and issue in r.stderr and "--issue 123" in r.stderr
@@ -484,7 +492,7 @@ def test_c5_a_missing_git_identity_fails_before_any_issue_opens(tmp_path, env, m
     for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
                 "GIT_COMMITTER_EMAIL", "EMAIL"):
         monkeypatch.delenv(var, raising=False)
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "x")
+    r = daw_new(repo, "--type", "FEAT", "--title", "x")
     assert r.returncode == 2
     assert "no identity" in r.stderr
     assert fake.calls("gh") == []                  # no issue left behind without a record
@@ -496,14 +504,14 @@ def test_c5_issue_takes_digits_only(tmp_path, env, monkeypatch):
     fake.add("gh", {})
     origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
     for bad in ("-1", "12a", "0", "１２"):
-        r = daw_new(repo, "--tier", "FIX", "--title", "x", "--issue", bad)
+        r = daw_new(repo, "--type", "BUG", "--title", "x", "--issue", bad)
         assert r.returncode == 2, bad
     assert fake.calls("gh") == []
 
 
 # ── C8: a record whose table breaks the schema is refused, naming the line ───
 
-GOOD = ("# FEAT-001: x\n\n- Tier: FEATURE\n- Created by: t <t@t>\n- Created: 2026-01-01T00:00:00Z\n"
+GOOD = ("# FEAT-001: x\n\n- Tier: FEAT\n- Created by: t <t@t>\n- Created: 2026-01-01T00:00:00Z\n"
         "\n| Repo | Depends on | Status |\n|------|------------|--------|\n"
         "| project | - | active |\n")
 
@@ -531,7 +539,7 @@ def test_c8_a_corrupted_record_is_named_and_skipped_by_daw_new_and_refused_by_th
 
     # One broken record blocks nobody: daw new names it, skips it, and its ID
     # stays taken.
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
+    r = daw_new(repo, "--type", "FEAT", "--title", "y")
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stderr and "daw/tickets/FEAT-001.md:9" in r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-002"
@@ -546,10 +554,10 @@ def test_c8_a_corrupted_record_is_named_and_skipped_by_daw_new_and_refused_by_th
     ("| project | - | active |\n", "| project | - | active |\n| project | - | done |\n", 10),
     ("|------|------------|--------|", "| -- | -- | -- |", 8),                  # no separator
     ("| Repo | Depends on | Status |", "| Repo | Status |", 7),               # wrong head
-    ("- Tier: FEATURE", "- Tier: FREE", None),                               # not a tier
-    ("- Tier: FEATURE", "- Tier: FIX", 1),                                   # FEAT is not FIX
+    ("- Tier: FEAT", "- Tier: FREE", None),                               # not a tier
+    ("- Tier: FEAT", "- Tier: BUG", 1),                                   # FEAT is not FIX
     ("- Created: 2026-01-01T00:00:00Z", "- Created: yesterday", None),
-    ("- Tier: FEATURE\n", "- Tier: FEATURE\n- Owner: me\n", 4),               # no such field
+    ("- Tier: FEAT\n", "- Tier: FEAT\n- Owner: me\n", 4),               # no such field
     ("# FEAT-001: x", "# FEAT-001 x", 1),
 ])
 def test_c8_the_reader_refuses_each_break(old, new, line):
@@ -594,7 +602,7 @@ def test_c9_a_standalone_repository_holds_its_own_registry(tmp_path, env, monkey
     git(repo, "add", "AGENTS.md")
     git(repo, "commit", "-q", "-m", "agents")
 
-    r = daw_new(repo, "--tier", "FIX", "--title", "a bug")
+    r = daw_new(repo, "--type", "BUG", "--title", "a bug")
     assert r.returncode == 0, r.stderr
     assert records(origin) == ["daw/tickets/FIX-001.md"]
     assert git(ws_origin, "for-each-ref", "refs/heads/daw") == ""
@@ -615,7 +623,7 @@ def test_c9_a_family_member_writes_to_its_workspace(tmp_path, env, monkeypatch):
     git(repo, "add", "AGENTS.md")
     git(repo, "commit", "-q", "-m", "agents")
 
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "across repos")
+    r = daw_new(repo, "--type", "FEAT", "--title", "across repos")
     assert r.returncode == 0, r.stderr
     assert records(ws_origin) == ["daw/tickets/FEAT-001.md"]
     assert git(origin, "for-each-ref", "refs/heads/daw") == ""
@@ -644,19 +652,18 @@ def test_c9_a_familys_issues_are_the_workspaces_so_members_never_share_a_number(
     web = family_member(tmp_path, "web", "web")
 
     fake.add("gh", {"issue create": {"out": "https://github.com/o/ws/issues/5\n"}})
-    r = daw_new(project, "--tier", "FEATURE", "--title", "first")
+    r = daw_new(project, "--type", "FEAT", "--title", "first")
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-5"
 
-    fake.add("gh", {"issue create": {"out": "https://github.com/o/ws/issues/6\n"},
-                    "issue view 5": {"out": json.dumps(
-                        {"number": 5, "url": "https://github.com/o/ws/issues/5"})}})
-    r = daw_new(web, "--tier", "FEATURE", "--title", "second")
+    fake.add("gh", dict(gh_issue(5, "https://github.com/o/ws/issues/5"),
+                        **{"issue create": {"out": "https://github.com/o/ws/issues/6\n"}}))
+    r = daw_new(web, "--type", "FEAT", "--title", "second")
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-6"
     assert "| web | - | active |" in record_text(ws_origin, "FEAT-6").splitlines()
 
-    r = daw_new(web, "--tier", "FIX", "--title", "again", "--issue", "5")
+    r = daw_new(web, "--type", "BUG", "--title", "again", "--issue", "5")
     assert r.returncode == 2 and "FEAT-5" in r.stderr, r.stderr
 
     assert records(ws_origin) == ["daw/tickets/FEAT-5.md", "daw/tickets/FEAT-6.md"]
@@ -706,7 +713,7 @@ def test_c10_daw_new_reaches_no_model_and_no_real_forge(tmp_path, env, monkeypat
     assert (origin / "HEAD").is_file() and git(origin, "rev-parse", "--is-bare-repository") \
         == "true"
 
-    r = subprocess.run([sys.executable, DAW, "new", "--tier", "FEATURE", "--title", "x"],
+    r = subprocess.run([sys.executable, DAW, "new", "--type", "FEAT", "--title", "x"],
                        capture_output=True, text=True, cwd=str(repo),
                        env=dict(os.environ, PATH=path))
     assert r.returncode == 0, r.stderr
@@ -772,6 +779,142 @@ def test_c8_a_record_whose_file_names_another_id_is_refused(tmp_path, env):
     with pytest.raises(daw_tickets.Invalid) as exc:
         daw_tickets.load_all(str(repo), tip)
     assert "FEAT-002.md:1" in str(exc.value)
-    r = daw_new(repo, "--tier", "FEATURE", "--title", "y")
+    r = daw_new(repo, "--type", "FEAT", "--title", "y")
     assert r.returncode == 0 and "FEAT-002.md:1" in r.stderr
     assert r.stdout.splitlines()[0] == "FEAT-003"
+
+
+# ── #261: with `--issue`, the type is the one the issue has on the forge ─────
+
+ISSUE = "https://github.com/o/project/issues/123"
+
+
+def taken(tmp_path, monkeypatch, routes, *args, url=GH_URL, provider="gh"):
+    """`daw new --issue 123` on a forge that answers `routes`."""
+    fake = FakeCLI(tmp_path, monkeypatch).add(provider, routes)
+    origin, repo = issue_repo(tmp_path, monkeypatch, url)
+    return origin, fake, daw_new(repo, "--title", "x", "--issue", "123", *args)
+
+
+def az_item(kind):
+    return {"boards work-item show": {"out": json.dumps(
+        dict(AZ_ITEM, fields={"System.WorkItemType": kind} if kind else {}))}}
+
+
+@pytest.mark.parametrize("name, type_, ticket", [
+    ("Bug", "BUG", "FIX-123"), ("bug", "BUG", "FIX-123"), ("Feature", "FEAT", "FEAT-123"),
+    ("User Story", "FEAT", "FEAT-123"), ("Product Backlog Item", "FEAT", "FEAT-123"),
+    ("Requirement", "FEAT", "FEAT-123"), ("Docs", "DOC", "DOC-123"),
+    ("Documentation", "DOC", "DOC-123"), ("Task", "TASK", "TASK-123")])
+def test_261_the_issues_type_is_the_tickets(tmp_path, env, monkeypatch, name, type_, ticket):
+    origin, fake, r = taken(tmp_path, monkeypatch, gh_issue(123, ISSUE, name))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == ticket and "type %s from its issue" % type_ in r.stdout
+    text = record_text(origin, ticket).splitlines()
+    assert "- Tier: " + type_ in text and "- Issue: " + ISSUE in text
+
+
+def test_261_every_name_of_the_table_is_one_of_the_four_types():
+    import daw_steps
+    import daw_tickets
+    assert set(daw_tickets.FORGE_TYPES.values()) == set(daw_steps.TYPES)
+    assert all(name == name.lower() for name in daw_tickets.FORGE_TYPES)
+
+
+def test_261_a_type_the_issue_contradicts_is_refused_and_writes_nothing(tmp_path, env,
+                                                                         monkeypatch):
+    origin, fake, r = taken(tmp_path, monkeypatch, gh_issue(123, ISSUE, "Bug"), "--type", "FEAT")
+    assert r.returncode == 2 and r.stdout == ""
+    for said in ("issue 123 has the type Bug", "`--type FEAT`", "change the issue's type",
+                 "leave `--type` out", "No ID was allocated"):
+        assert said in r.stderr, r.stderr
+    assert records(origin) == []
+
+
+def test_261_a_type_the_issue_agrees_with_is_taken(tmp_path, env, monkeypatch):
+    origin, fake, r = taken(tmp_path, monkeypatch, gh_issue(123, ISSUE, "Bug"), "--type", "BUG")
+    assert r.returncode == 0 and records(origin) == ["daw/tickets/FIX-123.md"], r.stderr
+    assert r.stderr == "" and "from its issue" not in r.stdout
+
+
+@pytest.mark.parametrize("name, said", [(None, "has no type on the forge"),
+                                        ("Epic", "has the type Epic on the forge, which DAW does not know")])
+def test_261_an_issue_that_says_nothing_asks_for_the_type(tmp_path, env, monkeypatch, name, said):
+    (tmp_path / "with").mkdir()
+    origin, fake, r = taken(tmp_path, monkeypatch, gh_issue(123, ISSUE, name))
+    assert r.returncode == 2 and said in r.stderr and "`--type`" in r.stderr, r.stderr
+    assert records(origin) == []
+    # The person's is taken, and a name nobody knows is said.
+    origin, fake, r = taken(tmp_path / "with", monkeypatch, gh_issue(123, ISSUE, name),
+                            "--type", "DOC")
+    assert r.returncode == 0 and records(origin) == ["daw/tickets/DOC-123.md"], r.stderr
+    assert ("which DAW does not know" in r.stderr) is (name is not None), r.stderr
+
+
+def test_261_a_name_of_the_forge_is_printed_escaped_and_cut_short(tmp_path, env, monkeypatch):
+    origin, fake, r = taken(tmp_path, monkeypatch,
+                            gh_issue(123, ISSUE, "\x1b[2J" + "z" * 500), "--type", "DOC")
+    assert r.returncode == 0 and "\x1b" not in r.stderr and "\\x1b[2Jzz" in r.stderr
+    assert "z" * 61 not in r.stderr
+
+
+@pytest.mark.parametrize("answer, said", [
+    ({"rc": 1, "err": "gh: Not Found (HTTP 404)\n"}, "404"),
+    ({"out": "nothing of use"}, "not the type of issue 123"),
+    ({"out": json.dumps({"number": 124, "type": {"name": "Bug"}})}, "not the type of issue 123"),
+    ({"out": json.dumps({"number": 123, "type": "Bug"})}, "not the type of issue 123"),
+    ({"out": json.dumps({"number": 123, "type": {"name": " "}})}, "not the type of issue 123")])
+def test_261_a_type_that_could_not_be_read_is_a_reason_and_never_no_type(
+        tmp_path, env, monkeypatch, answer, said):
+    routes = gh_issue(123, ISSUE)
+    routes["api --hostname github.com repos/o/project/issues/123"] = answer
+    origin, fake, r = taken(tmp_path, monkeypatch, routes, "--type", "BUG")
+    assert r.returncode == 2 and said in r.stderr, r.stderr
+    assert "could not be read from the forge" in r.stderr and records(origin) == []
+
+
+def test_261_a_url_that_names_no_repository_is_not_asked_about(tmp_path, env, monkeypatch):
+    url = "https://github.com/o/../issues/123"
+    origin, fake, r = taken(tmp_path, monkeypatch, {
+        "issue view 123": {"out": json.dumps({"number": 123, "url": url})}}, "--type", "BUG")
+    assert r.returncode == 2 and "names no repository" in r.stderr, r.stderr
+    assert [c[0] for c in fake.calls("gh")] == ["issue"] and records(origin) == []
+
+
+@pytest.mark.parametrize("kind, args, got", [
+    ("Bug", (), "FIX-123"), ("User Story", (), "FEAT-123"),
+    # `daw new` opens a Task for every ticket there, so a Task contradicts nothing.
+    ("Task", ("--type", "FEAT"), "FEAT-123"),
+    ("Task", (), "which DAW opens every item with"),
+    ("Bug", ("--type", "FEAT"), "change the issue's type"),
+    (None, ("--type", "FEAT"), "no type for work item 123")])
+def test_261_azure_says_the_type_of_its_work_item(tmp_path, env, monkeypatch, kind, args, got):
+    origin, fake, r = taken(tmp_path, monkeypatch, az_item(kind), *args, url=AZ_URL,
+                            provider="az")
+    assert len(fake.calls("az")) == 1              # the answer it already has says it
+    if got.endswith("-123"):
+        assert r.returncode == 0 and r.stdout.splitlines()[0] == got, r.stderr
+        assert r.stderr == ""
+    else:
+        assert r.returncode == 2 and got in r.stderr and records(origin) == [], r.stderr
+
+
+def test_261_with_no_issue_the_type_is_owed(tmp_path, env):
+    origin = make_origin(tmp_path)
+    r = daw_new(clone(tmp_path, origin, "project"), "--title", "x")
+    assert r.returncode == 2 and "`--type` says what the ticket is" in r.stderr
+    assert "FEAT, BUG, DOC or TASK" in r.stderr and "--issue" in r.stderr
+    assert git(origin, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+@pytest.mark.parametrize("tier, type_", [("FEATURE", "FEAT"), ("FIX", "BUG"),
+                                         ("QUICK-FIX", "BUG")])
+def test_261_an_old_tier_opens_nothing_and_names_its_type(tmp_path, env, monkeypatch, tier, type_):
+    fake = FakeCLI(tmp_path, monkeypatch).add("gh", gh_issue(123, ISSUE, "Bug"))
+    origin, repo = issue_repo(tmp_path, monkeypatch, GH_URL)
+    for more in ((), ("--issue", "123")):
+        r = daw_new(repo, "--tier", tier, "--title", "x", *more)
+        assert r.returncode == 2 and "%s no longer opens a ticket" % tier in r.stderr, r.stderr
+        assert "`--type %s`" % type_ in r.stderr
+        assert ("`--type TASK` or `--type DOC`" in r.stderr) is (tier == "QUICK-FIX")
+    assert fake.calls("gh") == [] and records(origin) == []

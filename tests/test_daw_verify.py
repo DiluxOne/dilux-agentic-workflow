@@ -78,7 +78,7 @@ def built(tmp_path_factory):
         P.to_plan(repo)
         P.earn_spec(repo)
         P.write(repo, SAST, _sast_report())
-        P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEATURE",
+        P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_sast.py"), SAST, "--tier", "FEAT",
                    "--today", EARNED.isoformat()))
         P.commit_docs(repo, "docs: the SAST report")
         P.git(repo, "add", "--", "daw/tickets")
@@ -180,7 +180,7 @@ def test_c2_a_spec_edited_after_its_receipt_fails_naming_the_spec_receipt(repo):
 # ── C3: a receipt file edited by hand ────────────────────────────────────────
 
 @pytest.mark.parametrize("edit", [
-    lambda text: text.replace("tier: FEATURE", "tier: FIX"),
+    lambda text: text.replace("tier: FEAT", "tier: BUG"),
     lambda text: text.replace("openspec: openspec/changes/", "openspec: openspec/changes/x"),
     lambda text: text + "reviewed: by hand\n",
 ], ids=["tier", "openspec-seal", "extra-line"])
@@ -327,7 +327,7 @@ def built_member(tmp_path_factory):
         P.write(repo, ".daw-work/impact-%s.md" % TICKET, verdict)
         P.write(repo, ".daw-sessions/impact-validated-%s"
                 % hashlib.sha256(verdict.encode()).hexdigest()[:12], "x\n")
-        P.ok(P.transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+        P.ok(P.transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                           "--title", "the catalog", "--branch-name", "product-catalog",
                           "--action", "classified: a feature", "--write"))
     return base
@@ -577,7 +577,7 @@ def _validated_again(repo):
     first = receipt(repo, "spec-validated").name
     P.git(repo, "checkout", "-q", BRANCH)
     _reword(repo)
-    P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_spec.py"), P.SPEC, "--tier", "FEATURE"))
+    P.ok(P.run(repo, os.path.join(SCRIPTS, "validate_spec.py"), P.SPEC, "--tier", "FEAT"))
     new, = [n for n in os.listdir(folder(repo) / "receipts")
             if n.startswith("spec-validated-") and n != first]
     return first, new

@@ -1,6 +1,6 @@
 # The reference ticket: FEAT-001
 
-A fixed FEATURE ticket, so the speed work that follows (a model per role,
+A fixed FEAT ticket, so the speed work that follows (a model per role,
 parallel blocks, fewer reviews) is measured on the same thing before and
 after. It holds:
 

@@ -123,7 +123,7 @@ def open_ticket(repo):
     assert r.returncode == 0, r.stderr
     (repo / ".daw-work").mkdir(exist_ok=True)
     (repo / ".daw-work" / ("context-check-%s.md" % TICKET)).write_text("Nothing to report.\n")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", TICKET,
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", TICKET,
                    "--title", "the ticket", "--branch-name", "product-catalog",
                    "--action", "classified: a feature", "--write")
     assert r.returncode == 0, r.stderr

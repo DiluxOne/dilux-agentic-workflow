@@ -46,7 +46,7 @@ Write the proposed tickets as JSON (a list, or `{"tickets": [...]}`), one entry 
 ```json
 {"tickets": [
   {"title": "Export the invoice list to CSV",
-   "tier": "FEATURE",
+   "tier": "FEAT",
    "for": "owners who send their invoices to an accountant",
    "decided": ["CSV first, PDF later", "the export keeps the screen's filters"],
    "open": ["the size cap of one export"],
@@ -54,7 +54,8 @@ Write the proposed tickets as JSON (a list, or `{"tickets": [...]}`), one entry 
 ]}
 ```
 
-- `tier` is FEATURE, FIX or QUICK-FIX (never DISCOVERY, which this skill replaced).
+- `tier` is the type: FEAT (something new), BUG (something broke), DOC (only documents) or TASK (any
+  other work). Nothing else is taken: a tier of before the types is refused, naming its type.
 - `for`, `decided`, `open` and `waits-for` are a sentence or a list of sentences.
 
 Then run:

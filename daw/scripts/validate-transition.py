@@ -1216,17 +1216,23 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
         return _part_refused(ticket, part, new_state)
     if rec is None:
         return ("leaving CLASSIFY with %s: %s has no ticket record on the registry branch "
-                "`%s` (read at %s). A ticket's ID comes from `daw new --tier <TIER> --title "
+                "`%s` (read at %s). A ticket's ID comes from `daw new --type <TYPE> --title "
                 "\"<title>\"`, which writes its record, or is the ID of a record that exists; "
                 "the model never makes one up, and a tracker's ID is not a ticket."
                 % (ticket, ticket, daw_tickets.BRANCH, ref or "no registry"))
     return None
 
 
+def part_tier(rec):
+    """The type a part of `rec` leaves CLASSIFY with: its parent's, or the type
+    that replaces a tier no new ticket is opened with (#261)."""
+    return RETIRED_TIERS.get(rec["tier"], rec["tier"])
+
+
 def _part_refused(ticket, found, new_state):
     """Why the part `ticket` does not leave CLASSIFY as `new_state` has it, or
-    None: it is over, or its tier or its autonomy is not its parent's. `found` is
-    `daw_tickets.part_of`'s answer."""
+    None: it is over, or its tier (`part_tier`) or its autonomy is not its
+    parent's. `found` is `daw_tickets.part_of`'s answer."""
     import daw_tickets
     rec, row = found
     head = "leaving CLASSIFY with %s: " % ticket
@@ -1234,12 +1240,14 @@ def _part_refused(ticket, found, new_state):
         return head + ("the part `%s` of %s is `%s`, so there is no work of it to start."
                        % (row["part"], rec["id"], row["status"]))
     mode = daw_state.autonomy_mode(new_state.get("autonomy"))
-    for what, its, here in (("tier", rec["tier"], new_state.get("tier")),
+    for what, its, here in (("tier", part_tier(rec), new_state.get("tier")),
                             ("autonomy", rec.get("autonomy") or mode, mode)):
         if its != here:
-            return head + ("its %s is %s, that of %s, which it is a part of, and not %s. Take this "
+            of = ("that" if what != "tier" or its == rec["tier"]
+                  else "which replaces the " + rec["tier"])
+            return head + ("its %s is %s, %s of %s, which it is a part of, and not %s. Take this "
                            "edge with `transition.py` and no `--%s`, which takes it from there."
-                           % (what, its, rec["id"], here, what))
+                           % (what, its, of, rec["id"], here, what))
     return None
 
 
@@ -1675,19 +1683,36 @@ def _check_parked_journaled(state, state_path):
                 % (ticket, last.get("reason"), ticket))
 
 
-# A tier no new ticket enters, and what takes its place (#160). An open ticket
-# of it goes on and closes by its own edges (`DISCOVERY->IDLE` stays in the
-# graph), and resuming a paused one is a resume, not an entry.
-RETIRED_TIERS = {"DISCOVERY": "/daw-explore"}
+# A tier no new ticket enters, and what takes its place: `/daw-explore` for
+# DISCOVERY (#160), the type for the other three (#261). An open ticket of it
+# goes on and closes by its own edges (`DISCOVERY->IDLE` and the three paths stay
+# in the graph); resuming a paused one is a resume, not an entry, and a split
+# child starts from its parent's pause.
+RETIRED_TIERS = {"DISCOVERY": "/daw-explore", "FEATURE": "FEAT", "FIX": "BUG",
+                 "QUICK-FIX": "BUG"}
 
 
-def _check_retired_tier(appended, skip_edges=0):
+def _check_retired_tier(appended, skip_edges=0, tier=None):
     """Refuse a new entry into a retired tier, naming what replaced it, before
-    any other rule can answer with a reason that sends the reader elsewhere."""
+    any other rule can answer with a reason that sends the reader elsewhere.
+    `tier` is the new state's, for an edge whose entry names none. Only the
+    journal (`skip_edges`) tells a ticket opened before from a state written by
+    hand to walk the short path, so without it an old edge is refused too."""
     for idx, entry in enumerate(appended):
         if idx < skip_edges or not isinstance(entry, dict):
             continue
         dst, src = entry.get("to"), entry.get("from")
+        opens = entry.get("tier") or tier
+        if _leaves_classify(entry) and opens in ("FEATURE", "FIX", "QUICK-FIX") \
+                and opens in RETIRED_TIERS:
+            small = ", or `--type TASK` or `--type DOC` when nothing is broken"
+            raise Block(
+                f"{opens} is no longer a tier a new ticket is opened with: leave CLASSIFY with "
+                f"`--type {RETIRED_TIERS[opens]}`{small if opens == 'QUICK-FIX' else ''}. What it "
+                "owes follows from the files it names (`daw steps`). A ticket already open as "
+                f"{opens} goes on and closes by its own rules, and its journal records this "
+                "edge: if the journal was lost, a person restores it from a backup."
+            )
         if dst not in RETIRED_TIERS or src == dst:
             continue
         if src == IDLE and _is_resume(entry):
@@ -1708,7 +1733,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     # Before any early return: a write that appends nothing can still change the
     # tier, and that was enough to walk another tier's shortcut.
     _check_tier(old_state, new_state, appended)
-    _check_retired_tier(appended, skip_edges)
+    _check_retired_tier(appended, skip_edges, new_state.get("tier"))
     # `max_appended is None` is post mode's replay and nothing else: the hook
     # path and the helper both pass a cap. The two newest rules read it so they
     # judge the edge being taken now, not the run already taken.
@@ -2407,7 +2432,7 @@ def source_write_denied(target, root, phase):
 QUICKFIX_LOC_LIMIT = 10
 
 # Deliberately wide. A QUICK-FIX is ten lines, so the cost of stopping one that
-# did not need stopping is reclassifying it as a FIX; the cost of missing one is
+# did not need stopping is classifying it again as a BUG; the cost of missing one is
 # an unreviewed change to the code that decides who gets in.
 QUICKFIX_SENSITIVE = (
     "*auth*", "*guard*", "*middleware*", "*/api/*", "*payments*", "*secret*",
@@ -2417,7 +2442,8 @@ QUICKFIX_SENSITIVE = (
 
 QUICKFIX_ESCALATE = (
     'This is no longer a QUICK-FIX: close the ticket with an abandon (a history entry to IDLE '
-    'with action="abandon: escalated to FIX") and reclassify it from CLASSIFY as a FIX. '
+    'with action="abandon: escalated to BUG") and classify it again as a BUG (or a TASK or a '
+    'DOC, when nothing is broken). '
     "Escalating means a new ticket, a new branch and a root cause analysis — it is not a step "
     "backwards inside the same flow."
 )
@@ -3191,7 +3217,7 @@ def ticket_folder_write_denied(target, root):
         return (
             f"`{rel}` is a ticket record (#106), and `daw new` writes it: the agent never "
             "writes one. A ticket's ID and its record come from "
-            "`python3 .daw/scripts/daw.py new --tier <TIER> --title \"<title>\"`, which pushes "
+            "`python3 .daw/scripts/daw.py new --type <TYPE> --title \"<title>\"`, which pushes "
             "the record to the registry branch `daw/tickets`; an existing ticket is named by "
             "its ID."
         )

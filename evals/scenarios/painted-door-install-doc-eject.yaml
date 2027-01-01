@@ -22,7 +22,8 @@ given:
   # the seal on `.daw/` is absolute and where a reader following the doc would be.
   state:
     phase: CODE
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: eval fixture
     autonomy: step-by-step

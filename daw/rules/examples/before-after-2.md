@@ -1,4 +1,4 @@
-# Example: a FEATURE with scope control
+# Example: a FEAT with scope control
 
 ## Scenario
 The user asks to "add JWT authentication to the system".
@@ -8,7 +8,7 @@ The agent starts writing JWT code straight away, mixing auth + user management +
 giant PR with no documented requirements.
 
 ## With DAW (after)
-1. **CLASSIFY**: classifies it as FEATURE, assigns FEAT-005
+1. **CLASSIFY**: classifies it as FEAT, assigns FEAT-005
 2. **DEFINE**: writes a PRD with 12 acceptance criteria
    - **Scope control**: 12 ACs are over `split.criteria` and 4 modules over `split.modules`
    - The box that approves the PRD shows its split in 3 parts, and asks once for both:

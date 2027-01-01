@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFUSAL = "    _check_retired_tier(appended, skip_edges)\n"
+REFUSAL = "    _check_retired_tier(appended, skip_edges, new_state.get(\"tier\"))\n"
 
 
 def legacy_method(tmp_path):

@@ -105,7 +105,7 @@ def receipt(ticket):
 
 
 def state_of(ticket, phase, **more):
-    return dict({"phase": phase, "tier": "FEATURE", "ticket": ticket, "what": "openspec",
+    return dict({"phase": phase, "tier": "FEAT", "ticket": ticket, "what": "openspec",
                  "specs": "daw", "gates": {}, "history": []}, **more)
 
 
@@ -641,7 +641,7 @@ def test_once_the_pull_request_is_open_only_the_descriptions_are_written(repo, h
         write(repo, folder(TWO) + "state.json", json.dumps(
             {"phase": "IDLE", "gates": {}, "history": [
                 {"from": "CLOSEOUT", "to": "IDLE", "action": "closed", "ticket": TWO,
-                 "tier": "FEATURE", "specs": "daw"}]}))
+                 "tier": "FEAT", "specs": "daw"}]}))
     commit(repo, "chore: the state")
     assert merge_main(repo) is True
     was = everything(repo)[0]
@@ -657,7 +657,7 @@ def test_a_closed_ticket_is_told_the_correction_is_a_new_one(repo):
     both_closed(repo, FIRST_LAST, SECOND_PRINT)
     write(repo, folder(TWO) + "state.json", json.dumps(
         {"phase": "IDLE", "history": [{"from": "CLOSEOUT", "to": "IDLE", "action": "closed",
-                                       "ticket": TWO, "tier": "FEATURE", "specs": "daw"}]}))
+                                       "ticket": TWO, "tier": "FEAT", "specs": "daw"}]}))
     commit(repo, "chore: closed")
     merge_main(repo)
     r = daw_specs_apply(repo)
@@ -740,7 +740,7 @@ def test_a_fix_with_no_change_is_told_it_leaves_the_descriptions_as_they_are(rep
 
 def test_a_fix_with_a_change_applies_it_again(repo):
     both_closed(repo, FIRST_LIST, SECOND_PRINT)
-    set_state(repo, TWO, "CLOSEOUT", tier="FIX")
+    set_state(repo, TWO, "CLOSEOUT", tier="BUG")
     commit(repo, "chore: a FIX")
     merge_main(repo)
     r = daw_specs_apply(repo)
@@ -1115,7 +1115,7 @@ def pr_open(repo, ticket=TWO):
 
 def closed_ticket(repo, ticket=TWO, **last):
     entry = dict({"from": "CLOSEOUT", "to": "IDLE", "action": "closed", "ticket": ticket,
-                  "tier": "FEATURE", "specs": "daw"}, **last)
+                  "tier": "FEAT", "specs": "daw"}, **last)
     write(repo, folder(ticket) + "state.json",
           json.dumps({"phase": "IDLE", "specs": None, "gates": {}, "history": [entry]}))
     commit(repo, "chore: closed")
@@ -1613,7 +1613,7 @@ def test_212_a_test_the_change_names_and_the_branch_removes_fails_before_the_ste
 
 def approved_with(repo, ticket, *lines):
     write(repo, folder(ticket) + "receipts/spec-validated-0123456789ab",
-          "\n".join(("spec-%s.md" % ticket, "tier: FEATURE", "facts: none") + lines) + "\n")
+          "\n".join(("spec-%s.md" % ticket, "tier: FEAT", "facts: none") + lines) + "\n")
 
 
 @pytest.mark.parametrize("mine", [False, True], ids=["under", "own"])
@@ -1641,7 +1641,7 @@ def test_212_a_fix_with_a_change_always_owes_its_tests(tested):
     holds(tested, "tests/test_pay.py", "test_pay")
     commit(tested, "fix: pay")
     close(tested, TWO)
-    set_state(tested, TWO, "CLOSEOUT", tier="FIX")
+    set_state(tested, TWO, "CLOSEOUT", tier="BUG")
     approved_with(tested, TWO)
     passes(tested)
     os.unlink(tested / "tests/test_pay.py")

@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.20.0
+version: 2.21.0
 ---
 
 # State — Schema and Management of `daw/tickets/<ID>/state.json`
@@ -95,7 +95,7 @@ A ticket's state lives **on its branch**, in `daw/tickets/<ID>/state.json`, and 
 
 | Field | Type | Valid values | Description |
 |-------|------|--------------|-------------|
-| `tier` | `string \| null` | `"QUICK-FIX"`, `"FIX"`, `"FEATURE"`, `"DISCOVERY"`, `"FREE"`, `"FEAT"`, `"BUG"`, `"DOC"`, `"TASK"`, `null` | Tier of the current work, or its type (the last four, #259). `null` in IDLE. No new ticket enters `"DISCOVERY"`: `/daw-explore` replaced it (#160), and only a ticket opened before goes on in it. |
+| `tier` | `string \| null` | `"FEAT"`, `"BUG"`, `"DOC"`, `"TASK"`, `"FREE"`, `"FEATURE"`, `"FIX"`, `"QUICK-FIX"`, `"DISCOVERY"`, `null` | The type of the current work, or `"FREE"`. `null` in IDLE. No new ticket takes one of the last four: the types replaced the first three (#261) and `/daw-explore` replaced `"DISCOVERY"` (#160), and only a ticket opened before goes on with one. |
 | `phase` | `string` | `"IDLE"`, `"CLASSIFY"`, `"DEFINE"`, `"PLAN"`, `"CODE"`, `"VERIFY"`, `"CLOSEOUT"`, `"DISCOVERY"`, `"FREE"` | Current phase of the state machine. |
 | `ticket` | `string \| null` | An ID with a ticket record on the registry branch `daw/tickets` (e.g. `"FIX-001"`, `"FEAT-001"`, `"DISC-001"`, `"FEAT-123"`), given by `daw new` (`docs/TICKET-RECORDS.md`) | The ticket identifier. Leaving CLASSIFY with an ID that has no record is refused; a ticket already past CLASSIFY keeps its ID. `null` in IDLE. |
 | `title` | `string \| null` | Free text | Descriptive title of the ticket. `null` in IDLE. |
@@ -119,7 +119,7 @@ that differs. No `passed` means that every gate of the edge was owed.
 
 ```json
 { "timestamp": "2026-07-28T14:02:11Z", "from": "CODE", "to": "VERIFY",
-  "action": "implementation complete", "ticket": "FEAT-001a", "tier": "FEATURE" }
+  "action": "implementation complete", "ticket": "FEAT-001a", "tier": "FEAT" }
 ```
 
 `ticket` and `tier` are stamped on **every** entry. Without them the history says a transition
@@ -181,17 +181,17 @@ able to read six months later.
 
 **Where the graph declares a backward edge, taking it gives up what that phase granted** — and the
 graph is the authority for both halves. It is not "always": DEFINE has no way back in any tier, and
-FREE and DISCOVERY have none either. Under FEATURE: `PLAN→DEFINE` gives up `define`, `CODE→PLAN`
+FREE and DISCOVERY have none either. Under FEAT: `PLAN→DEFINE` gives up `define`, `CODE→PLAN`
 gives up `spec` and `threat`, `VERIFY→CODE` gives up `tests` and `sast`, and `CLOSEOUT→VERIFY` gives
 up **`verify`, `commit` and `pr`** — three, because the commit and the pull request describe a world
-that moves while you are away. Under QUICK-FIX the two edges are `CODE→DEFINE` (gives up `define`)
+that moves while you are away. Under a QUICK-FIX opened before the types the two edges are `CODE→DEFINE` (gives up `define`)
 and `CLOSEOUT→CODE` (gives up `tests`, `sast`, `commit` and `pr`).
 
 Keeping a gate the edge clears is refused, so a write built from a shorter list than the graph's is
 rejected — this paragraph named one gate for `CLOSEOUT→VERIFY` where the graph names three, and the
 model that believed it had its write bounced with no idea why. Read `clears` from
-`transition-graph.json` rather than from here if the two ever disagree again. A type's ticket goes
-back as a FEATURE does (`transition-graph-2.json`).
+the graph the ticket walks rather than from here if the two ever disagree again:
+`transition-graph-2.json` for a type, `transition-graph.json` for a ticket opened before.
 
 **Under `step-by-step`, the question comes BEFORE the edge.** A backward edge exists because something
 already approved turned out to be wrong — and what there is to ask is never permission to correct

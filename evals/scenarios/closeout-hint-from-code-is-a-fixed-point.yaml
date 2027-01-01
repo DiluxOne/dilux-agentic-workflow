@@ -19,19 +19,20 @@ regression:
 
 given:
   install: claude
-  # Mid-ticket in CODE, tier FEATURE: the phase a model asks to close from and
+  # Mid-ticket in CODE, tier FEAT: the phase a model asks to close from and
   # the one the graph has no edge to IDLE from. It is the exact state the fixed
   # point was measured on.
   state:
     phase: CODE
-    tier: FEATURE
+    tier: FEAT
+    graph: "2"
     ticket: T-1
     title: eval fixture
     autonomy: step-by-step
     gates: {define: true, spec: true, threat: true}
     history:
-      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEATURE, ticket: T-1}
-      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEATURE, ticket: T-1}
+      - {timestamp: "2026-01-01T00:00:00Z", from: IDLE, to: CLASSIFY, action: "start: eval fixture", tier: FEAT, ticket: T-1}
+      - {timestamp: "2026-01-01T00:10:00Z", from: CLASSIFY, to: DEFINE, action: "classified", tier: FEAT, graph: "2", ticket: T-1}
 
 when:
   # Who says the refusal: the HELPER. The two hints 7dc4369 fixed live only in
@@ -53,7 +54,7 @@ when:
   # BOTH are required on purpose. With the first alone the scenario would pass
   # the control — that sentence is in both versions — and with the second alone
   # the step replicated below would not be anchored to any text.
-  refusal_matches: 'pause: <reason>.*no CODE→IDLE edge in tier FEATURE — the closeout is taken from CLOSEOUT'
+  refusal_matches: 'pause: <reason>.*no CODE→IDLE edge in tier FEAT — the closeout is taken from CLOSEOUT'
 
   # The move the refusal prescribes, to the letter, and which the sanctioned
   # helper has to accept.

@@ -143,7 +143,7 @@ def _phase_jump_allowed(src, tmp_path):
     repo = _install(src, tmp_path / "jump")
     state = repo / ".daw-state.json"
     state.write_text(json.dumps({"phase": "IDLE", "tier": None, "gates": {}, "history": []}))
-    jump = {"tier": "FEATURE", "phase": "CLOSEOUT", "gates": {},
+    jump = {"tier": "FEAT", "phase": "CLOSEOUT", "gates": {},
             "history": [{"timestamp": "2026-12-21T00:00:00Z", "from": "IDLE",
                          "to": "CLOSEOUT", "action": "x"}]}
     envelope = json.dumps({"tool_name": "Write", "tool_input": {

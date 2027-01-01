@@ -10,8 +10,8 @@ description: >
 
 ## Description
 Static Application Security Testing (SAST). Scans the code for security vulnerabilities.
-**BLOCKING GATE** — the `sast` receipt is what lets a ticket leave CODE: to VERIFY in
-FEATURE and FIX, straight to CLOSEOUT in QUICK-FIX. No tier leaves it with open
+**BLOCKING GATE** — the `sast` receipt is what lets a ticket leave CODE when it owes SAST: to VERIFY, or
+straight to CLOSEOUT in QUICK-FIX, only a ticket opened before the types. None leaves it with open
 vulnerabilities.
 
 ## Inputs
@@ -103,7 +103,7 @@ Critical and High can never be suppressed. They get fixed.
 (under a plugin install, resolve `.daw/scripts/` at the plugin's method path). **Paste its output
 VERBATIM** — every row, every rule ID, on **every** run, including a re-validation of a report that
 has not changed. A PASSED run writes the content-hashed receipt the `sast` gate demands; without it
-the transition out of CODE refuses — CODE→VERIFY, or CODE→CLOSEOUT in QUICK-FIX.
+the transition out of CODE refuses — CODE→VERIFY, or CODE→CLOSEOUT in a QUICK-FIX opened before.
 
 **What that receipt does and does not say.** DAW does not scan your code — the scan above is a model
 reading it, and no file can make that a proof. What the validator answers is whether the **report**
@@ -181,7 +181,7 @@ fixed nor suppressed with its seven fields is refused by `F-SAST-MEDIUM` and `F-
 For triage of whether a finding is a true or false positive, spawn `daw-sec-auditor` via the Agent
 tool.
 
-## Tier modifier: QUICK-FIX
+## Tier modifier: QUICK-FIX (only a ticket opened before the types)
 SAST **applies in full**. It is that tier's only security validation and it is not relaxed.
 
 ## Updating the ticket's state

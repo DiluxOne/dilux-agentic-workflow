@@ -12,6 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import legacy_tiers  # noqa: E402  (a ticket opened before the types, #261)
 from registry_seed import seed  # noqa: E402  (#106: a ticket is born in the registry)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -68,7 +69,7 @@ def context_check(repo, ticket):
     (repo / ".daw-work" / ("context-check-%s.md" % ticket)).write_text("Nothing to report.\n")
 
 
-def open_ticket(repo, ticket="FEAT-007", short="product-catalog", tier="FEATURE", to="DEFINE",
+def open_ticket(repo, ticket="FEAT-007", short="product-catalog", tier="FEAT", to="DEFINE",
                 action="classified: a feature"):
     r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
@@ -200,8 +201,12 @@ def _receipt(repo, rel, tier):
 
 
 def _to_code(repo, ticket="FIX-002"):
-    r = open_ticket(repo, ticket=ticket, short="typo-log-message", tier="QUICK-FIX")
+    """A QUICK-FIX opened before #261, the short way to CODE, by `legacy_tiers`."""
+    r = transition(repo, "--to", "CLASSIFY", "--action", "classify: the request", "--write")
     assert r.returncode == 0, r.stderr
+    context_check(repo, ticket)
+    legacy_tiers.leave_classify(repo.parent, repo, "QUICK-FIX", ticket, "--title", "the ticket",
+                                "--branch-name", "typo-log-message", "--action", "classified")
     brief = repo / "docs" / "daw" / "prd" / ("fix-%s.md" % ticket)
     brief.parent.mkdir(parents=True)
     brief.write_text("# Fix %s\n\nThe log message has a typo.\n" % ticket)
@@ -320,7 +325,7 @@ def test_c6_a_classify_started_on_a_paused_tickets_branch_is_the_state(tmp_path,
     assert r.returncode == 0, r.stderr
     assert daw_state.resolve(str(repo))[0] == "classify"
     context_check(repo, "FEAT-009")
-    r = transition(repo, "--to", "DEFINE", "--tier", "FEATURE", "--ticket", "FEAT-009",
+    r = transition(repo, "--to", "DEFINE", "--type", "FEAT", "--ticket", "FEAT-009",
                    "--title", "t", "--branch-name", "other-thing", "--action", "classified: x",
                    "--write")
     assert r.returncode == 0, r.stderr

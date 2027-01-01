@@ -127,8 +127,8 @@ becomes countable. It comes out of safety-critical engineering at Rolls-Royce, a
 it for spec-driven work with agents for the same reason.
 
 **The cost.** EARS is more rigid than prose and its `SHALL` reads bureaucratic to people who do not
-write requirements for a living. QUICK-FIX is exempt for that reason, and so is a DISCOVERY ticket
-opened before `/daw-explore` replaced the tier.
+write requirements for a living. A DISCOVERY ticket opened before `/daw-explore` replaced the tier is
+exempt for that reason, and so is a QUICK-FIX opened before the types did.
 
 **Sources.** [EARS](https://en.wikipedia.org/wiki/Easy_Approach_to_Requirements_Syntax) ·
 [Kiro feature specs](https://kiro.dev/docs/specs/feature-specs/)
@@ -724,8 +724,9 @@ DAW's own files, the journal and the state are exactly as sealed in `FREE` as an
 turns the pipeline off; it does not hand over the thing that would turn it off for good.
 
 **The cost.** Touching one line of product code now requires either a ticket or an explicit
-`FREE`. For a one-character fix that is real friction, and the honest mitigation is that `QUICK-FIX`
-exists and costs about two minutes. The alternative was a guarantee that anyone could decline by
+`FREE`. For a one-character fix that is real friction, and the honest mitigation is that a ticket
+owes only what its type and its files ask for (`daw steps`): one file nobody calls sensitive has no
+Spec, no threat model and no VERIFY to pay. The alternative was a guarantee that anyone could decline by
 saying so, which is not a guarantee.
 
 ---

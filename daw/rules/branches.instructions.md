@@ -42,16 +42,14 @@ written on `main`.
 
 ### Prefixes by Tier
 
-| Tier | Prefix | What it groups | Example |
+| Type | Prefix | What it groups | Example |
 |------|--------|----------------|---------|
-| FEATURE | `feat/` | Features and functional changes | `feat/PROJ-108-product-catalog` |
-| QUICK-FIX | `fix/` | Sub-10-LOC fixes with no attack surface | `fix/FIX-002-typo-log-message` |
-| FIX | `fix/` | Bug fixes | `fix/PROJ-42-cors-header` |
+| FEAT | `feat/` | Something new | `feat/PROJ-108-product-catalog` |
+| BUG | `fix/` | Something broke | `fix/PROJ-42-cors-header` |
+| DOC | `docs/` | Only documents | `docs/DOC-001-install-guide` |
+| TASK | `chore/` | Any other work | `chore/TASK-002-update-linter` |
+| FEATURE, FIX, QUICK-FIX | `feat/`, `fix/`, `fix/` | Only a ticket opened before the types (#261) | `fix/FIX-002-typo-log-message` |
 | DISCOVERY | `discovery/` | Only a DISCOVERY ticket opened before `/daw-explore` replaced the tier (#160) | `discovery/DISC-001-marketplace` |
-| FEAT | `feat/` | A ticket opened with this type (#259) | `feat/FEAT-003-product-search` |
-| BUG | `fix/` | A ticket opened with this type | `fix/FIX-004-login-loop` |
-| DOC | `docs/` | A ticket opened with this type | `docs/DOC-001-install-guide` |
-| TASK | `chore/` | A ticket opened with this type | `chore/TASK-001-update-runner` |
 | FREE | `free/` | Work outside the pipeline, on the record | `free/FREE-001-quick-look` |
 
 **What does the `/` in the prefix do?** In git, `/` creates visual grouping. In GitHub, GitLab and
@@ -160,7 +158,7 @@ still cheap to act on.
 
 ### After taking another branch: `daw specs apply`
 
-A ticket with `specs: "daw"` in its state and an OpenSpec change (a FEATURE, or a FIX that alters what
+A ticket with `specs: "daw"` in its state and an OpenSpec change (a FEAT, or a BUG that alters what
 is described) shares `openspec/specs/` with every other ticket, and
 git's text merge does not know what a requirement is. So right after the branch takes the default
 branch, or the branch under this one, by merge or by rebase and in any phase:
@@ -230,9 +228,9 @@ Paths are derived from the ticket; they are not saved in the state:
 | Sub-ticket PRD | `docs/daw/prd/prd-{ticket}a.md`, `prd-{ticket}b.md`, etc. |
 | PRD (DISCOVERY, opened before `/daw-explore`) | `docs/daw/prd/prd-{ticket}-{NN}.md` (e.g. `prd-DISC-001-01.md`) |
 | Concept (DISCOVERY, opened before `/daw-explore`) | `docs/daw/discovery/concept-{ticket}.md` |
-| Fix-brief (QUICK-FIX) | `docs/daw/prd/fix-{ticket}.md` (a lightweight PRD substitute; not to be confused with the Fix-plan in `docs/daw/specs/`) |
+| Fix-brief (QUICK-FIX, only a ticket opened before the types) | `docs/daw/prd/fix-{ticket}.md` (a lightweight PRD substitute; not to be confused with the Fix-plan in `docs/daw/specs/`) |
 | Spec / Fix-plan | `docs/daw/specs/spec-{ticket}.md` or `docs/daw/specs/fix-{ticket}.md` |
-| RCA (FIX only) | `docs/daw/specs/rca-{ticket}.md` |
+| RCA (BUG only) | `docs/daw/specs/rca-{ticket}.md` |
 | Threat model | `docs/daw/security/threat-{ticket}.md` |
 | SAST report | `docs/daw/security/sast-{ticket}.md` |
 | Verification verdict | `docs/daw/reports/verify-{ticket}.md` | VERIFY | The `verify` gate's receipt names its bytes |

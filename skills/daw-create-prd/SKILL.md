@@ -1,9 +1,9 @@
 ---
 name: daw-create-prd
 description: >
-  Creates or updates a FEATURE's what, as an OpenSpec change: proposal and capability specs with
-  functional and non-functional requirements, acceptance criteria, scope and risks (and a
-  QUICK-FIX's fix-brief, and the change of a FIX that alters what is described). Trigger: /daw-create-prd, during DAW's DEFINE phase.
+  Creates or updates a FEAT's what, as an OpenSpec change: proposal and capability specs with
+  functional and non-functional requirements, acceptance criteria, scope and risks (and the
+  change of a BUG that alters what is described). Trigger: /daw-create-prd, during DAW's DEFINE phase.
 ---
 
 # Skill: /daw-create-prd
@@ -15,7 +15,7 @@ description: >
 > is a hash of the final content: create first, validate after, always.
 
 ## Description
-Creates a FEATURE's what, or updates it: an OpenSpec change,
+Creates a FEAT's what, or updates it: an OpenSpec change,
 `openspec/changes/{ticket-lowercase}-{short-name}/`, that defines WHAT will be built — functional
 requirements, non-functional requirements, acceptance criteria, scope and risks. The skill keeps
 its name from when the what was a PRD; a ticket whose state has no `what` was
@@ -47,9 +47,9 @@ another language? If yes it is a requirement. If no it is design.
 
 ## Execution Protocol
 
-### Branch: tier = QUICK-FIX
+### Branch: tier = QUICK-FIX (only a ticket opened before the types)
 
-If `daw/tickets/<ID>/state.json` has `tier == "QUICK-FIX"`, do NOT produce a change. Produce a **4-line
+No new ticket is a QUICK-FIX. If `daw/tickets/<ID>/state.json` has `tier == "QUICK-FIX"`, do NOT produce a change. Produce a **4-line
 fix-brief** and mark the `define` gate:
 
 - **Path:** `docs/daw/prd/fix-{ticket}.md` (the convention is defined in
@@ -70,15 +70,15 @@ fix-brief** and mark the `define` gate:
   reason on the same line, for the person who approves it: *"the message had a typo; nothing describes
   its text"*. `openspec/specs/` then stays as it is and the reason goes in the ticket's receipt. A fix
   that has to alter what is described there is not a QUICK-FIX: abandon the ticket and classify it as a
-  FIX, which writes a change.
+  BUG, which writes a change.
 - Validation: the 4 sections present and non-empty, and that line → verdict **PASS**. Do NOT run the
   other `F-PRD-*` rules (see "Tier Modifier: QUICK-FIX" in `.daw/rules/validation-rules.instructions.md`).
 - Set `gates.define = true` on the DEFINE→CODE transition.
-- Do NOT invoke `daw-validate-prd` with FEATURE rules.
+- Do NOT invoke `daw-validate-prd` with FEAT rules.
 
-### Branch: tier = FIX
+### Branch: type = BUG
 
-A FIX's document is its RCA, `docs/daw/specs/rca-{ticket}.md`, which DEFINE writes
+A BUG's document is its RCA, `docs/daw/specs/rca-{ticket}.md`, which DEFINE writes
 (`.daw/rules/define.instructions.md`, "Root Cause Analysis"), and it says what the fix does to what
 `openspec/specs/` describes, one of the two:
 
@@ -89,7 +89,7 @@ A FIX's document is its RCA, `docs/daw/specs/rca-{ticket}.md`, which DEFINE writ
   `NFR`: write one only if the fix is about it. Run `daw-validate-prd` on the RCA, never on the change's
   folder: it judges both, and one receipt seals both.
 
-### Branch: tier = FEATURE
+### Branch: type = FEAT, or a DOC or a TASK that owes a change
 
 The proposal never has a `**Described behaviour:**` line: its requirements say what changes. The what is an OpenSpec change, `openspec/changes/{ticket-lowercase}-{short-name}/` (e.g.
 `openspec/changes/feat-001-invoice-export/`), holding:
@@ -149,7 +149,7 @@ every `NFR` states a number.
 
 ## OpenSpec Change Templates
 
-For a FEATURE, and for a FIX that alters what is described (the branches above).
+For a FEAT, and for a BUG that alters what is described (the branches above).
 
 ### Proposal template (`proposal.md`)
 
@@ -251,8 +251,8 @@ THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
   least one `IF … THEN`** wherever the feature can fail, be misused, or depend on something that
   might not answer — that pattern exists for exactly the cases everyone forgets, and W-PRD-04 counts
   them. What nobody writes here is what nobody tests three phases later.
-  *(Exceptions: a DISCOVERY ticket opened before `/daw-explore`, which is exploratory, and
-  QUICK-FIX, whose artifact is the fix-brief. Notes from `/daw-explore` are never the PRD: read
+  *(Exceptions: a DISCOVERY ticket opened before `/daw-explore`, which is exploratory, and a
+  QUICK-FIX opened before the types, whose artifact is the fix-brief. Notes from `/daw-explore` are never the PRD: read
   them with `daw notes <ID>` and write the change as always.)*
 - **No ambiguity:** avoid "fast", "efficient", "easy" without concrete metrics.
 - **Explicit Out of Scope:** what is NOT included matters as much as what is.
@@ -280,7 +280,7 @@ THE [system] SHALL [quality, always with a number: "in under 500 ms at p95"].
 ## Updating the ticket's state
 - `gates.define` → `true` once the user approves the change. The path is derived from the ticket:
   `openspec/changes/{ticket-lowercase}-*`.
-- `gates.define` → `true` for tier QUICK-FIX, once the 4-section fix-brief is produced and
+- `gates.define` → `true` for a QUICK-FIX opened before the types, once the 4-section fix-brief is produced and
   validated. The path is derived from the ticket: `docs/daw/prd/fix-{ticket}.md`.
 
 ## Language
