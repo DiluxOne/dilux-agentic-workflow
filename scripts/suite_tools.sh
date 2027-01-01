@@ -52,7 +52,12 @@ while read -r INSTALLER PACKAGE VERSION ASKED; do
   # Any version that is there will do: only what is missing is installed.
   if present "$INSTALLER" "$ASKED"; then continue; fi
   printf 'suite tools: installing %s (%s %s)\n' "$ASKED" "$PACKAGE" "$VERSION"
-  install "$INSTALLER" "$PACKAGE" "$VERSION" </dev/null
+  # Asked again after: an install that exits 0 and leaves no tool has failed.
+  if ! install "$INSTALLER" "$PACKAGE" "$VERSION" </dev/null || ! present "$INSTALLER" "$ASKED"; then
+    printf 'suite_tools.sh: %s is missing and could not be installed (%s %s, with %s), so nothing else ran\n' \
+      "$ASKED" "$PACKAGE" "$VERSION" "$INSTALLER" >&2
+    exit 1
+  fi
 done <<< "$TOOLS"
 
 # What runs after this has to look there too. make does it for `make pre-pr`; in

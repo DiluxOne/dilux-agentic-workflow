@@ -246,3 +246,30 @@ def test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder(tree, pr
     base = tree / "home" / ".local"
     assert told["GITHUB_PATH"].read_text() == "before\n%s\n" % (base / "bin")
     assert told["GITHUB_ENV"].read_text() == "before\nPYTHONUSERBASE=%s\n" % base
+
+
+# ── C5: an install that fails stops it there, and says which tool ─────────────
+
+@pytest.mark.parametrize("how", ["FAKE_FAILS", "FAKE_EMPTY"], ids=["fails", "leaves no tool"])
+@pytest.mark.parametrize("n", [0, 1, 2], ids=["pyyaml", "pytest", "claude"])
+def test_c5_an_install_that_fails_names_the_tool_and_no_check_runs(tree, n, how):
+    listed = tools()
+    _installer, package, version, asks = listed[n]
+    out, log = run(tree, CI="true", **{how: package})
+    assert out.returncode != 0, out.stdout
+    assert checks(log) == [], log
+    assert len(asked(log)) == n + 1, "it went on after the failure: %s" % log
+    last = [line for line in out.stderr.splitlines() if line.startswith("suite_tools.sh: ")]
+    assert len(last) == 1 and asks in last[0] and "%s %s" % (package, version) in last[0], out.stderr
+
+
+def test_c5_with_no_installer_it_names_the_tool_too(tree):
+    (tree / "bin" / "npm").unlink()
+    out, log = run(tree, CI="true")
+    assert out.returncode != 0 and checks(log) == [], log
+    assert "suite_tools.sh: claude " in out.stderr, out.stderr
+
+
+def test_c5_the_steps_that_follow_are_told_nothing(tree):
+    out, _log = run(tree, "bash", SCRIPT, FAKE_FAILS="pytest", GITHUB_ENV=str(tree / "env"))
+    assert out.returncode == 1 and not (tree / "env").exists()
