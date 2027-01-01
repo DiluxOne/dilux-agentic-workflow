@@ -4301,7 +4301,7 @@ MUTATIONS = [
           "        if outside:\n            # The plugin root:",
           "        if False:\n            # The plugin root:")),
     ("a tier can be added to the graph and explained nowhere",
-     edit("scripts/lint_method.py", "    check_tiers_documented(root, graph)\n", "")),
+     edit("scripts/lint_method.py", "        check_tiers_documented(root, where, version)\n", "")),
     # The mutations job's timeout, the only 75 in the file: a shard of it is
     # planned at twenty-four minutes, which is over two thirds of 30. The kill
     # map's own limit has its faults beside its plan's, below.
@@ -9229,8 +9229,8 @@ MUTATIONS = [
           "\"DISCOVERY\", \"FEAT\", \"BUG\", \"DOC\"]")),
     ("#259 lint: the types of version 2 are not read",
      edit("scripts/lint_method.py",
-          "            graph.setdefault(\"tiers\", {}).update(json.load(fh).get(\"tiers\", {}))\n",
-          "            pass\n")),
+          "        tiers.update(graph.get(\"tiers\", {}))\n",
+          "        tiers = tiers or graph.get(\"tiers\", {})\n")),
     ("#259 lint: a word that holds a type documents it",
      edit("scripts/lint_method.py",
           "                         if not re.search(r\"(?<![\\w-])%s(?![\\w-])\" % re.escape(t), text))\n",

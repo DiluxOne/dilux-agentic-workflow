@@ -734,20 +734,23 @@ def _repo_script(name):
 @pytest.mark.parametrize("type_", sorted(TYPES))
 def test_the_lint_asks_for_every_type_where_people_read_of_the_tiers(tmp_path, type_):
     lint = _repo_script("lint_method")
-    graph = lint.load_graph(ROOT)
-    assert set(graph["tiers"]) == set(_json(GRAPH)["tiers"]) | set(TYPES)
+    assert set(lint.load_graph(ROOT)["tiers"]) == set(_json(GRAPH)["tiers"]) | set(TYPES)
+    (first, one), (second, two) = lint.load_graphs(ROOT)
+    assert (first, second) == ("daw/rules/transition-graph.json",
+                               "daw/rules/transition-graph-2.json")
+    assert (one, two) == (_json(GRAPH), _json(GRAPH_2))
     rules = tmp_path / "daw" / "rules"
     rules.mkdir(parents=True)
     for name in ("classify", "state"):
         with open(os.path.join(RULES, name + ".instructions.md"), encoding="utf-8") as fh:
             text = fh.read()
         (rules / (name + ".instructions.md")).write_text(text, encoding="utf-8")
-    lint.check_tiers_documented(str(tmp_path), graph)
+    lint.check_tiers_documented(str(tmp_path), second, two)
     assert lint.FINDINGS == []
     # A word that only holds the type does not document it.
     (rules / "state.instructions.md").write_text(
         re.sub(r"\b%s\b" % type_, type_ + "S", text), encoding="utf-8")
-    lint.check_tiers_documented(str(tmp_path), graph)
+    lint.check_tiers_documented(str(tmp_path), second, two)
     assert len(lint.FINDINGS) == 1 and type_ in str(lint.FINDINGS[0]), lint.FINDINGS
 
 
