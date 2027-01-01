@@ -294,9 +294,10 @@ def main():
     ap.add_argument("--prd", default=None)
     ap.add_argument("--spec", default=None)
     args = ap.parse_args()
+    rules = daw_receipt.rules_tier(args.tier)       # the receipt keeps the real type
     daw_receipt.CHECK = args.check
 
-    if args.tier == "QUICK-FIX":
+    if rules == "QUICK-FIX":
         print("validate_verify: tier QUICK-FIX has no VERIFY phase (catalog §Tier Modifier). "
               "Nothing to validate.", file=sys.stderr)
         sys.exit(3)
@@ -327,7 +328,7 @@ def main():
     # A fix-plan is read as a fix-plan: by the tier, or by the document the
     # ticket resolved to. Reading one as a spec asked it for `## Block N` and
     # `test_x` names it never has, and refused every correct FIX.
-    is_fix = args.tier == "FIX" or bool(
+    is_fix = rules == "FIX" or bool(
         spec_path and os.path.basename(spec_path).startswith("fix-"))
 
     # `--prd` and `--spec` are chosen by whoever runs this, and nothing tied
@@ -367,7 +368,7 @@ def main():
         what_error = str(why)
     where = "the change" if change and not what_error else "the PRD"
     acs = [i["id"] for i in what["AC"]] if what else []
-    if args.tier == "FIX" and not prd_path and not change and not what_error:
+    if rules == "FIX" and not prd_path and not change and not what_error:
         # FIX's DEFINE writes an RCA, often no PRD, and the skill takes a PRD
         # only for FEATURE. With none passed and none found, the fix-plan IS
         # the contract, and F-VER-02/06 below hold the report to all of it. A

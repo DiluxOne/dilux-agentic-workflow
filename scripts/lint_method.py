@@ -52,9 +52,25 @@ def rel(root, path):
     return os.path.relpath(path, root)
 
 
+def load_graphs(root):
+    """`[(its path, the graph)]`, one per version of the transition graph (#259)."""
+    paths = [os.path.join(root, "daw/rules/transition-graph.json")] + sorted(
+        glob.glob(os.path.join(root, "daw/rules/transition-graph-*.json")))
+    out = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            out.append((rel(root, path), json.load(fh)))
+    return out
+
+
 def load_graph(root):
-    with open(os.path.join(root, "daw/rules/transition-graph.json"), encoding="utf-8") as fh:
-        return json.load(fh)
+    """Version 1 of the graph with the tiers of every later version in it (#259):
+    what any ticket may walk."""
+    graphs = [graph for _, graph in load_graphs(root)]
+    tiers = {}
+    for graph in graphs:
+        tiers.update(graph.get("tiers", {}))
+    return dict(graphs[0], tiers=tiers)
 
 
 def known_gates(graph):
@@ -84,8 +100,10 @@ def known_phases(graph):
     return out
 
 
-def check_gate_names(root, graph):
-    """`gates.X` in the prose must be a gate the graph actually carries.
+def check_gate_names(root, where, graph):
+    """`gates.X` in the prose must be a gate the graph actually carries: every
+    version of it, `where` being this one's path, because the prose is read by
+    the tickets of all of them.
 
     This is how `gates.prd` outlived its rename to `gates.define`, and how
     `gates.dast` survived the control being removed: prose keeps citing a name
@@ -101,7 +119,7 @@ def check_gate_names(root, graph):
             if name not in gates:
                 line = text[:m.start()].count("\n") + 1
                 fail(f"{rel(root, path)}:{line}",
-                     f"cites `gates.{name}`, which no edge in the graph requires. "
+                     f"cites `gates.{name}`, which no edge in {where} requires. "
                      f"Known gates: {', '.join(sorted(gates))}")
 
 
@@ -749,7 +767,7 @@ def check_commit_granularity(root):
                      "daw/rules/commits.instructions.md")
 
 
-def check_tiers_documented(root, graph):
+def check_tiers_documented(root, where, graph):
     """Every tier the graph defines is explained where a person will look.
 
     The graph is the authority for which tiers exist, and adding one there is
@@ -765,13 +783,15 @@ def check_tiers_documented(root, graph):
     """
     tiers = set(graph.get("tiers", {}))
     if not tiers:
-        fail("daw/rules/transition-graph.json", "defines no tier at all")
+        fail(where, "defines no tier at all")
         return
     for rel_path in ("daw/rules/classify.instructions.md", "daw/rules/state.instructions.md"):
         text = read(os.path.join(root, rel_path))
-        missing = sorted(t for t in tiers if t not in text)
+        # As a whole word: `DOC` is in DOCUMENTS and `FIX` in QUICK-FIX.
+        missing = sorted(t for t in tiers
+                         if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(t), text))
         if missing:
-            fail(rel_path, "the graph defines %s and this file explains %s — a tier nobody "
+            fail(rel_path, "a graph defines %s and this file explains %s — a tier nobody "
                            "documents is one the model cannot choose on purpose"
                  % (", ".join(sorted(tiers)), "none of them" if len(missing) == len(tiers)
                     else "neither " + " nor ".join(missing) if len(missing) > 1
@@ -1149,7 +1169,9 @@ def main():
     root = os.path.abspath(args.repo)
 
     graph = load_graph(root)
-    check_gate_names(root, graph)
+    for where, version in load_graphs(root):
+        check_gate_names(root, where, version)
+        check_tiers_documented(root, where, version)
     check_rule_ids(root)
     check_paths(root)
     check_skill_and_agent_refs(root)
@@ -1166,7 +1188,6 @@ def main():
     check_commit_granularity(root)
     check_phase_names(root, graph)
     check_blocked_marks_enforcement(root)
-    check_tiers_documented(root, graph)
     check_free_tiers_explained_to_people(root, graph)
     check_compaction_envelopes(root)
     check_ticket_retarget(root)

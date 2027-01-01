@@ -367,7 +367,22 @@ rule of the catalog whose row names `tests.levels`.
 ## Rules
 
 Per-phase instructions in `.daw/rules/`. The orchestrator loads them dynamically based on the
-current phase. The transition graph lives in `transition-graph.json`.
+current phase.
+
+**The transition graph has versions, and a ticket keeps its own** (#259). `transition-graph.json` is
+version 1: the tiers' paths, never edited again, and a test holds its digest. `transition-graph-2.json`
+is version 2: the types FEAT, BUG, DOC and TASK, each with FEATURE's path. The state's `graph` names
+the version from the edge out of CLASSIFY until the ticket closes, and absent is version 1, so a
+ticket opened before keeps its path with its files unedited. `graph_for` in `validate-transition.py`
+is the one function that loads it, for the hooks, `transition.py`, `daw verify` and `daw report`: a
+version whose file is missing is refused by name, never replaced. A change to what a path asks for is
+a new version, in a file of its own. Before you revert or downgrade past #259, close the tickets
+opened with a type, or abandon them: an older method refuses their type, their `graph` and their
+record.
+
+**`daw_receipt.rules_tier` says whose rules judge a type**: FIX's for a BUG, FEATURE's for the other
+three. Ask it wherever a tier selects behaviour, never `== "FIX"`; the receipt, and a message that
+prints a command, keep the real type.
 
 ## Language
 
@@ -382,9 +397,11 @@ language into the rules.
 ## How to add a new tier
 
 A tier is **declarative**: the FSM validator indexes by tier generically (`_effective_edges` merges
-`common` + `tiers[<tier>]`), so you do not touch the `.py`. Adding a tier means editing:
+`common` + `tiers[<tier>]`), so you do not touch its `.py`. Adding a tier means editing:
 
-1. `rules/transition-graph.json` — an entry under `tiers` with its edges and gates.
+1. The newest `rules/transition-graph-<n>.json`: an entry under `tiers` with its edges and gates,
+   and `RULES_TIER` in `daw_receipt.py`, `PREFIX` in `daw_state.py` and in `daw_tickets.py`, and the
+   two schemas, which name it. Never `transition-graph.json`, which is the path of tickets already open.
 2. `rules/classify.instructions.md` — the detection heuristic and the tier→phase mapping.
 3. `daw/orchestrator.md` — emoji + status-line example + router section.
 4. `rules/validation-rules.instructions.md` — the rules' conditionality for that tier.

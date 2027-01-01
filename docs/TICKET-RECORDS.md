@@ -42,7 +42,10 @@ the issue opened. A missing git identity (`user.name`, `user.email`) fails befor
 A record on the branch that breaks its schema blocks nobody: `daw new` names it (file and line),
 skips it and allocates as usual, and its ID stays taken until someone repairs it.
 
-The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX. FREE takes no ID and no record.
+The prefix is `FEAT` for FEATURE, `FIX` for FIX and QUICK-FIX. FREE takes no ID and no record. A
+ticket can also be opened with a type, `daw new --type <FEAT|BUG|DOC|TASK>` (`--tier` is another name
+of the same flag, and both take a type or a tier): its prefix is `FEAT`, `FIX` for a BUG, `DOC` and
+`TASK`. Two that share a prefix share its counter, so no ID is given twice.
 `DISC` is DISCOVERY's: no new ticket is born in that tier (`daw new --tier DISCOVERY` is refused,
 naming `/daw-explore`, #160), and the `DISC-` records already on the branch still read, keep their
 IDs and still count, so no `DISC-` number is ever given out again. The title may not hold a newline

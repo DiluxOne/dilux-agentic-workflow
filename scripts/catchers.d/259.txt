@@ -1,0 +1,67 @@
+# What catches each fault #259 adds.
+#259 graph_for: a missing version is replaced by version 1	test	tests/test_graph_version.py::test_a_version_with_no_file_is_refused_and_never_replaced
+#259 graph_for: a value that names no version is read as one	test	tests/test_graph_version.py::test_a_version_with_no_file_is_refused_and_never_replaced
+#259 version: the hook judges a write by version 1	test	tests/test_graph_version.py::test_a_write_through_the_hook_is_judged_by_the_tickets_version
+#259 version: the hook judges what is on the disk by version 1	test	tests/test_graph_version.py::test_what_lands_on_the_disk_is_judged_by_the_tickets_version
+#259 version: the helper judges a claim and a block by version 1	test	tests/test_graph_version.py::test_a_missing_graph_file_stops_only_the_tickets_of_that_version
+#259 version: the helper judges an edge by version 1	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 version: `daw verify` replays a run on version 1	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 version: `daw report` reads the way back in version 1	test	tests/test_graph_version.py::test_daw_report_counts_the_way_back_of_a_type
+#259 version: the closing edge forgets the one the ticket walked	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 version: a closed run names none	test	tests/test_graph_version.py::test_the_run_of_a_closed_ticket_names_its_version
+#259 version: a closed run takes the one of the run before it	test	tests/test_graph_version.py::test_the_run_of_a_closed_ticket_names_its_version
+#259 state: a type leaves CLASSIFY with no `graph`	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 state: the entry of an edge is not stamped with it	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 state: the entry of a claim is not stamped with it	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 state: it is not reset at IDLE	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 state: a resume and a split child do not take it back	test	tests/test_graph_version.py::test_a_resume_and_a_split_child_take_the_version_of_the_pause
+#259 state: the file of an old ticket gains the key	test	tests/test_graph_version.py::test_a_resume_and_a_split_child_take_the_version_of_the_pause
+#259 guard: nothing guards `graph`	test	tests/test_graph_version.py::test_the_edge_out_of_classify_records_it
+#259 guard: any value is a version	test	tests/test_graph_version.py::test_it_is_refused_dropped_or_changed_mid_ticket
+#259 guard: it changes outside CLASSIFY	test	tests/test_graph_version.py::test_it_is_refused_dropped_or_changed_mid_ticket
+#259 guard: a ticket comes back from a pause under another version	test	tests/test_graph_version.py::test_a_resume_and_a_split_child_take_the_version_of_the_pause
+#259 guard: a type has no version and an old tier has one	test	tests/test_graph_version.py::test_the_edge_out_of_classify_records_it
+#259 guard: IDLE keeps it	test	tests/test_graph_version.py::test_it_is_refused_at_idle
+#259 rules: a FEAT is judged as a FIX	test	tests/test_graph_version.py::test_rules_tier
+#259 rules: a BUG is judged as a FEATURE	test	tests/test_graph_version.py::test_rules_tier
+#259 rules: a DOC is judged as a QUICK-FIX	test	tests/test_graph_version.py::test_rules_tier
+#259 rules: a TASK is judged as a QUICK-FIX	test	tests/test_graph_version.py::test_rules_tier
+#259 rules: an old tier is not judged by its own	test	tests/test_graph_version.py::test_rules_tier
+#259 rules: validate_prd.py reads the type and no rule of its tier	test	tests/test_graph_version.py::test_a_validator_judges_a_type_by_the_rules_of_its_tier
+#259 rules: the change of a type is asked for less	test	tests/test_graph_version.py::test_the_change_of_a_type_is_judged_by_the_rules_of_its_tier
+#259 rules: validate_spec.py reads a BUG's fix-plan as a spec	test	tests/test_graph_version.py::test_a_validator_judges_a_type_by_the_rules_of_its_tier
+#259 rules: validate_verify.py reads a BUG's report as a FEATURE's	test	tests/test_graph_version.py::test_a_validator_judges_a_type_by_the_rules_of_its_tier
+#259 rules: the receipt of a change names the tier and not the type	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 rules: the receipt of a verdict names the tier and not the type	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 rules: a type leaves CLASSIFY without `specs`	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_specs
+#259 rules: the define gate asks a BUG for a change	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes
+#259 rules: the define gate names the command of another tier	test	tests/test_graph_version.py::test_the_define_gate_names_the_command_with_the_type
+#259 rules: a BUG may not leave what is described as it is	test	tests/test_graph_version.py::test_a_type_owes_the_document_of_its_tier
+#259 rules: a BUG is asked for a fix-brief	test	tests/test_graph_version.py::test_a_type_owes_the_document_of_its_tier
+#259 rules: a BUG that alters what is described is refused as a QUICK-FIX	test	tests/test_graph_version.py::test_a_bug_may_alter_what_is_described_with_a_change
+#259 rules: the blocks of a type's spec run in no run of their own	test	tests/test_graph_version.py::test_the_blocks_of_a_spec_run_for_every_type_that_writes_one
+#259 rules: the status box shows a BUG's change as its what	test	tests/test_graph_version.py::test_the_status_line_names_the_change_of_a_type_and_not_of_a_bug
+#259 names: a BUG's ID is another prefix	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: a FEAT's ID is another prefix	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: a DOC's ID is another prefix	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: a TASK's ID is another prefix	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: `DOC-` and `TASK-` are no ticket IDs	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: a BUG's branch is another prefix	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 names: a DOC's branch is another prefix	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 names: a TASK's branch is another prefix	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 names: a FEAT's branch is another prefix	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 names: `transition.py` takes no `--type`	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 names: `daw new` takes no `--type`	test	tests/test_graph_version.py::test_daw_new_gives_each_type_its_prefix
+#259 names: `/daw-explore` proposes no type	test	tests/test_graph_version.py::test_daw_explore_proposes_the_types
+#259 names: the types of version 2 are not read	test	tests/test_graph_version.py::test_the_tiers_come_from_both_graphs
+#259 names: with no graph to read no tier is known	test	tests/test_graph_version.py::test_the_tiers_are_known_with_no_graph_to_read
+#259 schema: the state does not know a type	test	tests/test_graph_version.py::test_the_schemas_know_the_types_and_the_version
+#259 schema: the state takes any version	test	tests/test_graph_version.py::test_the_schemas_know_the_types_and_the_version
+#259 schema: the record does not know a type	test	tests/test_graph_version.py::test_the_schemas_know_the_types_and_the_version
+#259 lint: the types of version 2 are not read	test	tests/test_graph_version.py::test_the_lint_asks_for_every_type_where_people_read_of_the_tiers
+#259 lint: a word that holds a type documents it	test	tests/test_graph_version.py::test_the_lint_asks_for_every_type_where_people_read_of_the_tiers
+#259 versions: the format of version 2 is not checked	test	tests/test_graph_version.py::test_the_format_of_every_version_is_checked
+#259 graph 2: a type owes no threat model	test	tests/test_graph_version.py::test_version_2_gives_each_type_the_edges_of_a_feature
+#259 graph 2: going back from CODE keeps the gates of PLAN	test	tests/test_graph_version.py::test_version_2_gives_each_type_the_edges_of_a_feature
+#259 graph 2: a type has an edge of its own that skips VERIFY	test	tests/test_graph_version.py::test_version_2_gives_each_type_the_edges_of_a_feature
+#259 graph 1: the path of the tickets already open is edited	test	tests/test_graph_version.py::test_version_1_is_the_file_it_was

@@ -1,0 +1,2 @@
+# #259: each ticket keeps the version of the transition graph it was opened under. One fault for each caller of `graph_for` that stops asking for the version, each way the state's `graph` is not written, stamped, reset or guarded, each rule that stops taking a type for its tier, each name of a type, and version 2 of the graph itself (tests/test_graph_version.py).
+mutations +66

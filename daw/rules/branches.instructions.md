@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.6.0
+version: 2.7.0
 ---
 
 # Branch Conventions
@@ -48,6 +48,10 @@ written on `main`.
 | QUICK-FIX | `fix/` | Sub-10-LOC fixes with no attack surface | `fix/FIX-002-typo-log-message` |
 | FIX | `fix/` | Bug fixes | `fix/PROJ-42-cors-header` |
 | DISCOVERY | `discovery/` | Only a DISCOVERY ticket opened before `/daw-explore` replaced the tier (#160) | `discovery/DISC-001-marketplace` |
+| FEAT | `feat/` | A ticket opened with this type (#259) | `feat/FEAT-003-product-search` |
+| BUG | `fix/` | A ticket opened with this type | `fix/FIX-004-login-loop` |
+| DOC | `docs/` | A ticket opened with this type | `docs/DOC-001-install-guide` |
+| TASK | `chore/` | A ticket opened with this type | `chore/TASK-001-update-runner` |
 | FREE | `free/` | Work outside the pipeline, on the record | `free/FREE-001-quick-look` |
 
 **What does the `/` in the prefix do?** In git, `/` creates visual grouping. In GitHub, GitLab and
@@ -234,7 +238,7 @@ Paths are derived from the ticket; they are not saved in the state:
 | Verification verdict | `docs/daw/reports/verify-{ticket}.md` | VERIFY | The `verify` gate's receipt names its bytes |
 | Test run report | `docs/daw/reports/tests-{ticket}.md` | CODE | The `tests` gate's receipt names its bytes |
 | ADR | `docs/adr/adr-NNN-title.md` — **outside `docs/daw/`, deliberately** |
-| Branch | `feat/{ticket}` or `fix/{ticket}` (`discovery/{ticket}` only for a DISCOVERY ticket opened before `/daw-explore`) |
+| Branch | `feat/{ticket}`, `fix/{ticket}`, `docs/{ticket}` or `chore/{ticket}` (`discovery/{ticket}` only for a DISCOVERY ticket opened before `/daw-explore`) |
 
 **This table is the single definition of where every artifact lives**, and every path in the method
 derives from it — nothing is stored in the state, and no phase decides for itself. That is what makes

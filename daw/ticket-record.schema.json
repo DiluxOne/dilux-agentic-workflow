@@ -8,7 +8,7 @@
   "required": ["id", "title", "tier", "created-by", "created"],
   "properties": {
     "id": {
-      "description": "The ticket's ID: FEAT, FIX or DISC, a dash and a number, never reused.",
+      "description": "The ticket's ID: FEAT, FIX, DOC, TASK or DISC, a dash and a number, never reused.",
       "type": "string"
     },
     "title": {
@@ -16,8 +16,8 @@
       "type": "string"
     },
     "tier": {
-      "description": "The tier the ticket was opened in. FREE takes no ID and so no record.",
-      "enum": ["FEATURE", "FIX", "QUICK-FIX", "DISCOVERY"]
+      "description": "The tier the ticket was opened in, or its type (#259). FREE takes no ID and so no record.",
+      "enum": ["FEATURE", "FIX", "QUICK-FIX", "DISCOVERY", "FEAT", "BUG", "DOC", "TASK"]
     },
     "created-by": {
       "description": "The git identity that pushed the record: `Name <email>`.",

@@ -155,7 +155,7 @@ def plan(wt, ticket):
     CODE implements them in its one session. Raises Refused when the spec
     declares an order nothing can follow."""
     st = daw_run._state(wt, ticket) or {}
-    if st.get("tier") != "FEATURE":
+    if daw_receipt.rules_tier(st.get("tier")) != "FEATURE":
         return None, "only a FEATURE's spec has blocks"
     if limit(wt) <= 1:
         return None, "`%s` is 1" % KEY

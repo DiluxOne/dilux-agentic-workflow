@@ -6,9 +6,12 @@
   "type": "object",
   "required": ["phase", "history"],
   "properties": {
-    "tier": {"description": "The tier the ticket runs under; null at IDLE.",
+    "tier": {"description": "The tier the ticket runs under, or its type (FEAT, BUG, DOC or TASK, #259); null at IDLE.",
              "type": ["string", "null"],
-             "enum": ["QUICK-FIX", "FIX", "FEATURE", "DISCOVERY", "FREE", null]},
+             "enum": ["QUICK-FIX", "FIX", "FEATURE", "DISCOVERY", "FREE", "FEAT", "BUG", "DOC",
+                      "TASK", null]},
+    "graph": {"description": "The version of the transition graph the ticket walks (#259): 2 is transition-graph-2.json, the types'; null or absent is version 1, transition-graph.json, the tiers'. Written on the edge out of CLASSIFY for a type, stamped on every entry from there, null at IDLE.",
+              "type": ["string", "null"], "enum": ["2", null]},
     "phase": {"description": "Where the ticket stands in the state machine.",
               "type": "string",
               "enum": ["IDLE", "CLASSIFY", "DEFINE", "PLAN", "CODE", "VERIFY", "CLOSEOUT",
@@ -63,7 +66,8 @@
           "to": {"type": "string"},
           "action": {"type": "string"},
           "ticket": {"type": ["string", "null"]},
-          "tier": {"type": ["string", "null"]}
+          "tier": {"type": ["string", "null"]},
+          "graph": {"type": ["string", "null"]}
         }
       }
     }

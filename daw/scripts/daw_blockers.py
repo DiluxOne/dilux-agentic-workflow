@@ -488,7 +488,7 @@ def _may_write(ticket, by, env=None):
     for name in (ticket, by):
         m = daw_tickets._ID.match(name or "")
         if not m or int(m.group(2)) == 0:
-            raise Refused("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+            raise Refused("`%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)"
                           % _o(name))
     if daw_state.run_scope(env):
         raise Refused("this is a run, and what a ticket waits on is a person's to decide: say "

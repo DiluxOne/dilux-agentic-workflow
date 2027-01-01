@@ -56,6 +56,19 @@ and closes by its own rules (`DISCOVERY → IDLE`).
 | `FEATURE` | New functionality | the full pipeline | PRD + spec with blocks + scope control. |
 | `DISCOVERY` | Retired: only a ticket opened before `/daw-explore` | `DISCOVERY → IDLE` | No new ticket enters it; an open one closes with its `commit` and `pr`. |
 
+A ticket can also be opened with a **type** instead of a tier (#259), when the person names one:
+
+| Type | What it is | ID and branch | Judged by the rules of |
+|---|---|---|---|
+| `FEAT` | New functionality | `FEAT-`, `feat/` | `FEATURE` |
+| `BUG` | A defect in existing behavior | `FIX-`, `fix/` | `FIX` |
+| `DOC` | Documentation | `DOC-`, `docs/` | `FEATURE` |
+| `TASK` | Any other work | `TASK-`, `chore/` | `FEATURE` |
+
+Each type walks the full pipeline and owes every gate of it. Its path is in
+`transition-graph-2.json`, version 2 of the graph, and the ticket's state says so in `graph`. A
+ticket opened with a tier walks version 1, `transition-graph.json`, until it closes.
+
 QUICK-FIX is evaluated FIRST, using a mechanical 5-criteria heuristic (≤ 10 LOC, 1 code file, no
 sensitive paths, no new files, no new dependencies). If any criterion fails, classification
 continues normally. See `classify.instructions.md`.
@@ -143,7 +156,8 @@ what it is doing and the current phase, it stops and reports.
     security.instructions.md          Convention: security and SAST
     tracker.instructions.md           Convention: tracker integration
     branches.instructions.md          Convention: branching and naming
-    transition-graph.json             Legal transitions + required gates
+    transition-graph.json             Legal transitions + required gates, for a ticket of a tier
+    transition-graph-2.json           The same, for a ticket of a type (FEAT, BUG, DOC, TASK)
     path-rules.json                   The kinds of a path, which `daw steps` reads
   scripts/
     transition.py                     Builds the next state (the sanctioned write)
