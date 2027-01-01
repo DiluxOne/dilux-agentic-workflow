@@ -477,8 +477,8 @@ change first, as for any FEATURE. Then write the plan, `.daw-work/plan.json`: tw
 with letters from `a`, each with its repository as a slug (`owner/repo` on GitHub,
 `org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the contracts it uses
 and what it ships alone; and the contracts, what the parts share, each with its owner and the test
-that holds it. The plan's keys are in `docs/TICKET-RECORDS.md`. Check it, show what the check
-prints, and on approval write it:
+that holds it. `.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
+what the check prints, and on approval write it:
 
 ```bash
 python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check
