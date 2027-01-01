@@ -2,7 +2,7 @@
 #259 graph_for: a missing version is replaced by version 1	test	tests/test_graph_version.py::test_a_version_with_no_file_is_refused_and_never_replaced
 #259 graph_for: a value that names no version is read as one	test	tests/test_graph_version.py::test_a_version_with_no_file_is_refused_and_never_replaced
 #259 version: the hook judges a write by version 1	test	tests/test_graph_version.py::test_a_write_through_the_hook_is_judged_by_the_tickets_version
-#259 version: the hook judges what is on the disk by version 1	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
+#259 version: the hook judges what is on the disk by version 1	test	tests/test_graph_version.py::test_what_lands_on_the_disk_is_judged_by_the_tickets_version
 #259 version: the helper judges a claim and a block by version 1	test	tests/test_graph_version.py::test_a_missing_graph_file_stops_only_the_tickets_of_that_version
 #259 version: the helper judges an edge by version 1	test	tests/test_graph_version.py::test_a_type_leaves_classify_with_its_id_its_branch_and_version_2
 #259 version: `daw verify` replays a run on version 1	test	tests/test_graph_version.py::test_a_type_owes_todays_path_and_closes

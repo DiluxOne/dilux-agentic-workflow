@@ -462,6 +462,22 @@ def test_a_write_through_the_hook_is_judged_by_the_tickets_version(tmp_path):
     assert "`graph`" in write(None)
 
 
+def test_what_lands_on_the_disk_is_judged_by_the_tickets_version(tmp_path):
+    """`decide_post`: an edge the journal has not seen yet, and what it owes."""
+    path = str(tmp_path / ".daw-state.json")
+
+    def landed(now):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(now, fh)
+        return vt.decide_post(path, GRAPH)
+    assert landed(in_define()) is None
+    (tmp_path / ".daw-journal.jsonl").unlink()
+    with pytest.raises(vt.Block) as why:
+        landed(dict(in_define(), phase="PLAN", gates={"define": True}, history=HIST + [
+            entry("DEFINE", "PLAN", ticket="FEAT-007", tier="FEAT", graph="2")]))
+    assert "the define gate" in str(why.value), str(why.value)
+
+
 # ── A new type, whole: every gate of today's path, and the close ─────────────
 
 @pytest.mark.parametrize("type_", ["FEAT", "BUG"])
