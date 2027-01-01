@@ -329,6 +329,66 @@
         }
       }
     },
+    "steps": {
+      "description": "What the steps of a change are worked out from (#258): `daw steps` (daw/scripts/daw_steps.py), which only informs. No key has a default, so a config that sets none is the same as before.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-daw-levels": ["organization", "repository"],
+      "x-daw-merge": "own",
+      "properties": {
+        "paths": {
+          "description": "Rules for this project's paths, added to the built-in ones (daw/rules/path-rules.json): for each kind, strictest first, globs from the repository's root (`**` is any number of folders), compared ignoring case. A path takes every kind it matches and the strictest counts.",
+          "type": "object",
+          "additionalProperties": false,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "own",
+          "properties": {
+            "sensitive": {
+              "description": "Globs of the files that decide who gets in, what is kept or what is paid: each also owes a threat model.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "superset"
+            },
+            "interface": {
+              "description": "Globs of the files somebody outside this repository depends on: each owes the change's description.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "superset"
+            },
+            "instructions": {
+              "description": "Globs of the files an agent obeys: each owes the Spec, and is never documentation.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "superset"
+            },
+            "code": {
+              "description": "Globs of the files that run: each owes its test first and the SAST.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "superset"
+            },
+            "documentation": {
+              "description": "Globs of the files for people only. It holds only where nothing stricter matches, so it reaches the paths no other rule knows.",
+              "type": "array",
+              "items": {"type": "string"},
+              "x-daw-levels": ["organization", "repository"],
+              "x-daw-merge": "superset"
+            }
+          }
+        },
+        "bug-files": {
+          "description": "How many files a BUG may name, tests and documentation not counted, before it owes a Spec (3 when unset). A lower level may only lower it.",
+          "type": "integer",
+          "minimum": 0,
+          "x-daw-levels": ["organization", "repository"],
+          "x-daw-merge": "lower"
+        }
+      }
+    },
     "limits": {
       "description": "Where a ticket stops on its own and waits for a person (#109): at a limit it is parked with the matching reason (`parked` in its state), and every forward transition is refused until `daw unpark`. Each limit is counted in the ticket's journal (`attempt` records) and an unpark of its reason starts it again at zero.",
       "type": "object",

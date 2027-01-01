@@ -403,6 +403,23 @@ chain (with a cycle guard) and a tier's own edges override what it inherits.
 
 ---
 
+## The steps a change owes
+
+`daw steps` (#258) says which steps a change owes by its type and its paths. It only informs: the
+tiers above are still what a ticket walks.
+
+- **The rule** is `owed(type, files, rules, facts, added)` in `daw/scripts/daw_steps.py`, and it is
+  pure: no clock, file, network or model. What a type owes is its table `OF_TYPE`, what a kind of
+  path owes is `OF_KIND`, and the order of the steps is `STEPS`.
+- **The kinds of a path** are data, `daw/rules/path-rules.json`, strictest first. The matcher is
+  `daw_tests._glob_re`, on lower case. The added globs (`steps.paths`) reach `owed` apart from the
+  built-in ones, because a document for people is sensitive only by an added rule.
+- **What the disk and the settings say** reaches it as `facts` (`facts_of`): a link or a folder, the
+  limit of a BUG's files, the globs of the tests.
+- **A new rule** comes with its test in `tests/test_steps_paths.py` and its fault in
+  `scripts/mutate.py`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test
+  holds the built-in rules to at least what the short lane stops.
+
 ## How this repo is kept honest
 
 DAW is mostly prompts, and prompts do not crash. A rule that cites a gate which
