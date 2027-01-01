@@ -1218,7 +1218,7 @@ def main():
             deny(args.dialect, "DAW blocked this command: it writes the ticket registry, the "
                  "branch `daw/tickets`, which `daw new` writes and the agent never does. A "
                  "ticket's ID and its record come from `python3 .daw/scripts/daw.py new --type "
-                 "<TIER> --title \"<title>\"`; the branch is never checked out, moved, merged or "
+                 "<TYPE> --title \"<title>\"`; the branch is never checked out, moved, merged or "
                  "force-pushed.")
         if isinstance(_shell, str) and shell_runs_unpark(_shell):
             deny(args.dialect, "DAW blocked this command: `daw unpark` is a person's answer to "
