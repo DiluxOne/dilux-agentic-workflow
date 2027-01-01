@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""The steps a change owes, by its type and by the paths it touches (#258).
+"""The steps a change owes, by its type and by the paths it touches (#258), and
+the ones a ticket owes, by the files it names (#260).
 
 `owed(type, files, rules, facts, added)` is the rule, and it is pure: no clock,
 file, network or model, so the same question always has the same answer. The
 rest of this module gathers what it is given: `rules_of`, the kinds of a path
 (`daw/rules/path-rules.json` and `steps.paths` of `.daw/config.yml`);
-`facts_of`, what only the disk and the config say; and `main`, `daw steps`.
+`facts_of`, what only the disk and the config say; `of_ticket`, all of it for a
+ticket, from the files its box, its cause and its Spec name; and `main`,
+`daw steps`.
 
-It only informs: no ticket, gate or tier reads it yet.
+A ticket of version 2 of the graph passes the gates of an edge it does not owe:
+`OF_GATE` says which steps a gate is for, and `passed` what its edge writes.
 
 A step is owed for the first of these reasons that asks for it:
 
@@ -60,6 +64,12 @@ TESTS = ("tests/**", "test/**", "**/tests/**", "**/test/**", "**/__tests__/**", 
          "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/*_test.go", "**/*_spec.rb",
          "**/*.test.*", "**/*.spec.*")
 LATER = "decided when the Spec or the cause names the files"
+# The steps each gate of the graph is for: a gate is owed when one of them is.
+OF_GATE = {"define": ("cause", "change"), "spec": ("spec",), "threat": ("threat",),
+           "tests": ("test-first", "bug-test"), "sast": ("sast",), "verify": ("verify",),
+           "commit": ("commit",), "pr": ("pr",)}
+RCA = "docs/daw/specs/rca-%s.md"                      # a BUG's cause
+SPECS = ("docs/daw/specs/spec-%s.md", "docs/daw/specs/fix-%s.md")
 
 
 class Unreadable(ValueError):
@@ -90,7 +100,7 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
         why = unjudged(path) or facts.get("unreadable", {}).get(path)
         kinds[path] = None if why else kind_of(path, rules)
         if kinds[path] is None:
-            owe([s for s in STEPS if type == "BUG" or s not in ONLY_BUG],
+            owe(_every(type),
                 "`%s` cannot be judged, so every step is owed: %s"
                 % (shown(path), why or "no rule knows it"), path)
     owe(("commit", "pr"), "every change")
@@ -113,11 +123,15 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
     return [out[step] for step in STEPS if step in out]
 
 
+def _every(type_):
+    return [s for s in STEPS if type_ == "BUG" or s not in ONLY_BUG]
+
+
 def known(type_, added):
     """`ValueError`, naming it, for a type or a step nobody knows."""
     for given, what, those in [(type_, "type", TYPES)] + [(s, "step", STEPS) for s in added]:
         if given not in those:
-            raise ValueError("`%s` is not a %s (%s)" % (shown(given), what, ", ".join(those)))
+            raise ValueError("`%s` is not a %s (%s)" % (shown(str(given)), what, ", ".join(those)))
 
 
 def kind_of(path, rules):
@@ -172,6 +186,17 @@ def shown(text):
     """`text` on one line, with what does not print escaped."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode()
                    for c in text)
+
+
+def passed(type_, gates, rows):
+    """`[{gate, reason}]` of the `gates` of an edge that a ticket owing `rows`
+    does not owe, in the edge's order. The reason is the type's and the gate's
+    alone, so it reads the same when it is computed again. A gate this module
+    does not know is owed."""
+    steps = {row["step"] for row in rows}
+    return [{"gate": gate, "reason": "a %s owes no %s for the files it names" % (
+        type_, " or ".join("`%s`" % s for s in OF_GATE[gate] if s in _every(type_)))}
+        for gate in gates if gate in OF_GATE and not steps & set(OF_GATE[gate])]
 
 
 # ── What it is given ─────────────────────────────────────────────────────────
@@ -238,11 +263,173 @@ def _unreadable(root, path):
     return None if stat.S_ISREG(mode) else "it is unreadable: not a regular file"
 
 
+# ── A ticket ─────────────────────────────────────────────────────────────────
+
+class _Untold(ValueError):
+    """What the ticket owes cannot be told, and this says why."""
+
+
+def of_ticket(root, state):
+    """What `owed` returns, for the ticket of `state`, whose folder is in `root`.
+
+    Its files are the ones of the box (`state.steps.files`), of a BUG's cause
+    (`named_by`) and of its Spec; `state.steps.added` adds steps; the rules are
+    those of the config the ticket recorded. When one of them cannot be told,
+    or no file is named and one should be by now, it owes every step, and each
+    rule says why. A closed or a paused ticket is read as its last entry left
+    it. A `ValueError` for a ticket with no type."""
+    return _answer(root, state)[0]
+
+
+def carried(state):
+    """`state`, or, at IDLE, where the header is reset, what its last entry
+    carries: the ticket, its type, its version, its `steps` and its phase."""
+    if state.get("phase", "IDLE") != "IDLE":
+        return state
+    history = state.get("history") or []
+    last = history[-1] if history and isinstance(history[-1], dict) else {}
+    return dict(state, phase=last.get("from"),
+                **{key: last.get(key) for key in ("ticket", "tier", "graph", "steps")})
+
+
+def _answer(root, state):
+    """`(the steps, are they all there is to say?)`: not while the files of the
+    ticket are still to be named."""
+    now = carried(state)
+    type_, steps = now.get("tier"), now.get("steps")
+    known(type_, ())
+    try:
+        if steps is None:
+            raise _Untold("the ticket's state has no `steps`")
+        wrong = malformed(steps)
+        if wrong:
+            raise _Untold(wrong)
+        ticket = now.get("ticket")
+        files = _files(root, type_, ticket, steps["files"])
+        if not files and not (type_ == "FEAT" and now.get("phase") == "DEFINE"):
+            raise _Untold("no file is named, and %s" % {
+                "BUG": "a BUG names them under `## Files` in its cause",
+                "FEAT": "a FEAT names them in its Spec"}.get(
+                    type_, "a %s names them with `--file` when it leaves CLASSIFY" % type_))
+        data = _recorded(root, ticket, state)
+        return (owed(type_, files, rules_of(data), facts_of(root, data, files), steps["added"]),
+                bool(files))
+    except (_Untold, Unreadable, daw_config.Invalid) as why:
+        added = steps["added"] if steps and not malformed(steps) else ()
+        return [{"step": step, "rule": "%s, so every step is owed" % shown(str(why)), "path": None}
+                for step in STEPS if step in _every(type_) or step in added], True
+
+
+def malformed(steps):
+    """Why `steps` is not what a state holds, `{files: [path], added: [step]}`,
+    or None."""
+    if not isinstance(steps, dict) or set(steps) != {"files", "added"} or not all(
+            isinstance(steps[key], list) and all(isinstance(one, str) for one in steps[key])
+            for key in steps):
+        return "`steps` is not `{files: [path], added: [step]}`"
+    try:
+        known(TYPES[0], steps["added"])
+    except ValueError as why:
+        return "`steps` adds a step nobody knows: %s" % why
+    return None
+
+
+def _files(root, type_, ticket, box):
+    """Every file the ticket names, once. `_Untold` when its cause or its Spec
+    is there and does not say which."""
+    import daw_state  # same directory
+    if not daw_state.ticket_id_ok(ticket):
+        raise _Untold("the ticket has no ID to find its documents by")
+    files = list(box)
+    if type_ == "BUG":
+        files += named_by(root, RCA % ticket) or []
+    for rel in SPECS:
+        text = _text(root, rel % ticket)
+        if text is not None:
+            import daw_tests
+            import validate_spec  # the one reader of what a Spec changes
+            named = validate_spec._changed_files(text, daw_tests.blocks(text))
+            if not named:
+                raise _Untold("%s names no file" % (rel % ticket))
+            files += named
+    return list(dict.fromkeys(files))
+
+
+def named_by(root, rel):
+    """The files the cause `rel` names, or None when it is not there: the items
+    `- <path>` under its `## Files`, the path in backticks or not. Raises a
+    `ValueError` that says why for a cause that names none or holds another
+    line there."""
+    text = _text(root, rel)
+    if text is None:
+        return None
+    files, inside = [], False
+    for line in text.splitlines():
+        if re.match(r"#{1,2}\s", line):
+            inside = re.fullmatch(r"##\s+Files\s*", line) is not None
+        elif inside and line.strip():
+            item = re.fullmatch(r"- (`?)([^`]*[^`\s])\1\s*", line)
+            if not item:
+                raise _Untold("%s has a line under `## Files` that is not `- <path>`: %s"
+                              % (rel, line.strip()[:80]))
+            files.append(item.group(2))
+    if not files:
+        raise _Untold("no file is named under `## Files` in %s" % rel)
+    return files
+
+
+def _text(root, rel):
+    """The text of the document `rel`, None when it is not there."""
+    path = os.path.join(root, *rel.split("/"))
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise _Untold("%s cannot be read: it is not a regular file" % rel)
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as why:
+        raise _Untold("%s cannot be read (%s)" % (rel, why.__class__.__name__))
+
+
+def _recorded(root, ticket, state):
+    """The settings the ticket recorded when it left CLASSIFY. At IDLE its state
+    names none any more, and they are the ones its journal witnessed."""
+    expected = state.get("config")
+    if expected is None and state.get("phase", "IDLE") == "IDLE":
+        name = daw_config.record_name(ticket)
+        seen = [r.get("digest") for r in daw_tests._journal(root, ticket) if r.get("name") == name]
+        try:
+            with open(daw_config.record_path(root, ticket), encoding="utf-8") as fh:
+                workspace = json.load(fh).get("workspace") or {}
+            expected = {"digest": seen[-1], "workspace_sha": workspace.get("sha")}
+        except (OSError, ValueError, AttributeError, IndexError):
+            raise _Untold("the config %s recorded cannot be read" % ticket)
+    return daw_config.verify_record(root, ticket, expected)
+
+
 # ── The command ──────────────────────────────────────────────────────────────
 
+def _of_id(root, ticket):
+    """What the ticket `ticket` owes and whether that is all, as `_answer`.
+    `Unreadable` when it has no state here, or none with steps."""
+    import daw_state  # same directory
+    path = daw_state.ticket_path(root, ticket) if daw_state.ticket_id_ok(ticket) else ""
+    if not os.path.isfile(path):
+        raise Unreadable("%s has no state here (daw/tickets/<ID>/state.json, on its branch)"
+                         % ticket)
+    state = daw_state._read_json(path) or {"phase": "?"}
+    if state.get("phase") == "?":
+        raise Unreadable("the state of %s cannot be read" % ticket)
+    if carried(state).get("tier") not in TYPES:
+        raise Unreadable("%s walks version 1 of the transition graph, whose tiers owe the gates of "
+                         "their path and have no steps" % ticket)
+    return _answer(root, state)
+
+
 def main(args):
-    """`daw steps`. Exit: 0 = printed · 2 = the config or the built-in rules
-    cannot be read, with the reason on stderr."""
+    """`daw steps`. Exit: 0 = printed · 2 = the ticket, the config or the
+    built-in rules cannot be read, with the reason on stderr."""
     import daw_state  # same directory
     root = os.path.abspath(args.repo) if args.repo != "." else (
         daw_state.find_root() or os.path.abspath("."))
@@ -250,16 +437,24 @@ def main(args):
         print("daw steps: %s is not a folder" % shown(root), file=sys.stderr)
         return 2
     try:
+        if args.ticket is not None:
+            return _print(*_of_id(root, args.ticket))
         data = daw_config.load(root)
         rules, facts = rules_of(data), facts_of(root, data, args.file)
     except (daw_config.Invalid, Unreadable) as why:
         print("daw steps: %s" % shown(str(why)), file=sys.stderr)
         return 2
-    rows = owed(args.type, args.file, rules, facts, args.owe)
-    if not args.file:
+    return _print(owed(args.type, args.file, rules, facts, args.owe), bool(args.file), args.type)
+
+
+def _print(rows, whole, type_="FEAT"):
+    """Each step with its rule and its path; when they are not the whole answer
+    yet, the other steps of `type_` too, as what a file could still ask for. Of
+    a ticket, only a FEAT's is ever not whole: in DEFINE, before its Spec."""
+    if not whole:
         have = {row["step"] for row in rows}
-        rows += [{"step": step, "rule": LATER, "path": None} for step in STEPS
-                 if step not in have and (args.type == "BUG" or step not in ONLY_BUG)]
+        rows = rows + [{"step": step, "rule": LATER, "path": None} for step in _every(type_)
+                       if step not in have]
     for row in rows:
         path = "" if row["path"] is None else "  [%s]" % shown(row["path"])
         print("%-10s  %s%s" % (row["step"], row["rule"], path))
