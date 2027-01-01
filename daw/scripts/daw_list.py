@@ -10,6 +10,9 @@ It adds no reader and no rule of its own:
 - **The repository of a part** is the current repository when the part names
   it, else the sibling clone next to it, `<parent>/<name>`: never a clone made
   for the list. A name that is not one path segment is refused.
+- **A part of a split ticket** (#156) is a ticket of its own: its row has its own
+  ID (`FEAT-009a`), and the phase, the owner and the blockers of that ticket's
+  branch. Its parent has no row.
 - **The branch** is found with one `git ls-remote --heads origin` per
   repository and the matcher of ticket branches (`FEAT-1` never matches
   `FEAT-11`). No branch: the part's status from the record, no phase, no
@@ -139,10 +142,8 @@ class _Repos:
 
 
 def _part(repos, ticket, rec, part):
+    ticket = part.get("ticket", ticket)            # a part of a split is its own ticket (#156)
     row = _row(ticket, rec, part.get("repo"), part.get("status"))
-    unread = daw_tickets.not_by_part(rec, "`daw list`")
-    if unread:
-        return _unknown(row, unread)
     clone, names, why = repos.heads(part.get("repo"))
     if clone is None:
         return _unknown(row, why)
@@ -191,8 +192,9 @@ def _waits(asker, records, listed):
     (None: a finished ticket, not asked about), and `blocked_by`: each blocker,
     then what is wrong with the ticket's links themselves, with no `id`."""
     for row in listed:
-        parts = records[row["id"]].get("parts") or []
-        if all(p["status"] == "done" or p["status"].startswith("dropped: ") for p in parts):
+        part = daw_tickets.part_in(row["id"], records.get)       # a ticket of its own (#156)
+        parts = [part[1]] if part else records[row["id"]].get("parts") or []
+        if all(p["status"] == "done" or daw_tickets.is_dropped(p) for p in parts):
             continue
         verdict = asker.blocked(row["id"])
         row["blocked"] = verdict["state"]
@@ -305,8 +307,8 @@ def blocked_cell(row):
     cells = []
     for b in _still(row):
         if b["state"] == daw_blockers.DROPPED:
-            cells.append("%s (dropped; a person removes the link with: %s)"
-                         % (b["id"], b["remove"]))
+            cells.append("%s (dropped%s)" % (b["id"], "; a person removes the link with: %s"
+                                             % b["remove"] if b["remove"] else ""))
         elif b["state"] == daw_blockers.BLOCKED:
             cells.append(b["id"])
         else:

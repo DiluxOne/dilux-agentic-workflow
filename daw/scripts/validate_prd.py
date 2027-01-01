@@ -29,6 +29,7 @@ import daw_change  # noqa: E402 — the change model, beside it
 import daw_park  # noqa: E402 — the counters and the limits (#109)
 import daw_specs  # noqa: E402 — what a ticket does to `openspec/specs/` (#207, #211)
 import daw_state  # noqa: E402 — which names can be a ticket's
+import daw_tickets  # noqa: E402 — the criteria a part takes (#156)
 
 
 def _familia_members(mapa_path):
@@ -205,6 +206,37 @@ def _split_parent(prd_path):
     return None
 
 
+def _part_row(root, ticket, fail, warn):
+    """`(whose word it is, the criteria it gives)` when `ticket` is a part of a
+    ticket split by part (#156), from its parent's record as last fetched; the
+    criteria are None when nobody here can say them. None for any other ticket.
+
+    A record that cannot be read is a FAIL: its criteria are never counted from
+    AC-01 as if the part were a ticket of its own. A checkout with no clone of
+    its workspace has no registry to name, and that is said as a warning."""
+    try:
+        found = daw_tickets.part_of(root, ticket)
+    except daw_tickets.NoClone as why:
+        warn("F-PRD-05", "which criteria %s takes is not known here, so they were not compared with "
+                         "its row: %s" % (ticket, why))
+        return ticket, None
+    except (daw_tickets.Failed, daw_tickets.Invalid) as why:
+        fail("F-PRD-05", "which criteria %s takes is not known: %s" % (ticket, why))
+        return ticket, None
+    return found and ("the record of %s" % found[0]["id"], found[1]["criteria"])
+
+
+def _off_its_row(nums, sub, source, assigned):
+    """What the numbers `nums` of a part's criteria leave out of the ones
+    `source` gives `sub`, and what they add to them."""
+    if assigned is None:
+        return []
+    want = {int(a.split("-")[1]) for a in assigned}
+    lost = sorted(want - set(nums))
+    return (["missing " + ", ".join("AC-%02d" % n for n in lost)] if lost else []) + [
+        "AC-%02d is not assigned to %s by %s" % (n, sub, source) for n in sorted(set(nums) - want)]
+
+
 def _after_id(item_id, text):
     """The requirement itself, with its identifier removed.
 
@@ -338,10 +370,11 @@ def _quote(text, limit=200):
     return "\"%s\"" % (text if len(text) <= limit else text[:limit - 1] + "…")
 
 
-def _judge_change(parsed, tier, fail, ok, warn, rows):
+def _judge_change(parsed, tier, fail, ok, warn, rows, ticket=None, row=None):
     """F-PRD-01…09 and W-PRD-01…06 on a parsed change — the PRD's rules, with
     their ids, on the elements that now carry what the PRD carried (the
-    catalog's §1 table says which)."""
+    catalog's §1 table says which). `row` is `_part_row` of `ticket`, whose
+    criteria keep the numbers of its parent's PRD."""
     reqs = parsed["requirements"]
     sections = parsed["sections"]
     live = [r for r in reqs if r["delta"] != "REMOVED"]
@@ -388,13 +421,19 @@ def _judge_change(parsed, tier, fail, ok, warn, rows):
         if dupes:
             problems.append("duplicated " + ", ".join(dupes))
         nums = sorted(int(i.split("-")[1]) for i in set(ids))
+        if prefix == "AC" and row:
+            problems += _off_its_row(nums, ticket, *row)
+            continue
         gaps = ["%s-%02d" % (prefix, n) for n in range(1, nums[-1] + 1) if n not in nums] \
             if nums else []
         if gaps:
             problems.append("missing " + ", ".join(gaps))
     if problems:
         fail("F-PRD-05", "; ".join(problems))
-    else:
+    elif row and row[1] is not None:
+        ok("F-PRD-05", "%d FR, %d NFR, %d AC — unique across the change, FR/NFR gapless, the ACs "
+           "exactly those %s assigns" % (len(frs), len(nfrs), len(scenarios), row[0]))
+    elif not row:
         ok("F-PRD-05", "%d FR, %d NFR, %d AC — unique across the change, gapless"
            % (len(frs), len(nfrs), len(scenarios)))
 
@@ -576,7 +615,8 @@ def _fix_rules(root, ticket, state, text, fail, ok, warn, rows):
     def of_the_change(add):
         return lambda rule, msg: add(rule, "the change: " + msg)
     # The rules the script leaves to the reader are printed once, with the RCA's.
-    _judge_change(parsed, "FIX", of_the_change(fail), of_the_change(ok), of_the_change(warn), [])
+    _judge_change(parsed, "FIX", of_the_change(fail), of_the_change(ok), of_the_change(warn), [],
+                  ticket, _part_row(root, ticket, fail, warn))
     _trial(root, ticket, state, fail, ok, warn, rows)
     return change, sealed
 
@@ -653,7 +693,8 @@ def _main_change(args, root, change):
                  if daw_receipt.rules_tier(state["tier"]) == "FIX"
                  else "a QUICK-FIX has no change"), file=sys.stderr)
         return 3
-    _judge_change(parsed, daw_receipt.rules_tier(args.tier), fail, ok, warn, rows)
+    _judge_change(parsed, daw_receipt.rules_tier(args.tier), fail, ok, warn, rows,
+                  owner, _part_row(root, owner, fail, warn))
     if state:
         try:
             said = daw_change.unchanged_reason(parsed["proposal"]) is not None
@@ -993,10 +1034,10 @@ def main():
                              "measured nothing must not pass" % ", ".join(empty))
         else:
             # A split child keeps the global AC ids its index hands it
-            # (F-PRD-11), so AC-09..AC-17 has a "gap" from AC-01 by design: its
-            # ACs are held to exactly that row instead. FR and NFR are the
-            # child's own and still count from 1.
-            parent = _split_parent(args.prd)
+            # (F-PRD-11), or its parent's record (#156), so AC-09..AC-17 has a
+            # "gap" from AC-01 by design: its ACs are held to exactly that row
+            # instead. FR and NFR are the child's own and still count from 1.
+            parent = _split_parent(args.prd) or _part_row(root, ticket, fail, warn)
             dup_msgs = []
             for prefix, items in (("FR", frs), ("NFR", nfrs), ("AC", acs)):
                 ids = [i for i, _ in items]
@@ -1005,14 +1046,7 @@ def main():
                     dup_msgs.append(f"duplicated {', '.join(dupes)}")
                 nums = sorted(int(i.split('-')[1]) for i in set(ids))
                 if prefix == "AC" and parent:
-                    index, assigned = parent
-                    want = {int(a.split('-')[1]) for a in assigned}
-                    lost = sorted(want - set(nums))
-                    if lost:
-                        dup_msgs.append("missing " + ", ".join(f"AC-{n:02d}" for n in lost))
-                    for n in sorted(set(nums) - want):
-                        sub = os.path.basename(args.prd)[len("prd-"):-len(".md")]
-                        dup_msgs.append(f"AC-{n:02d} is not assigned to {sub} by {index}")
+                    dup_msgs += _off_its_row(nums, ticket, *parent)
                     continue
                 gaps = [f"{prefix}-{n:02d}" for n in range(1, nums[-1] + 1)
                         if nums and n not in nums] if nums else []
@@ -1020,10 +1054,10 @@ def main():
                     dup_msgs.append(f"missing {', '.join(gaps)}")
             if dup_msgs:
                 fail("F-PRD-05", "; ".join(dup_msgs))
-            elif parent:
+            elif parent and parent[1] is not None:
                 ok("F-PRD-05", f"{len(frs)} FR, {len(nfrs)} NFR, {len(acs)} AC — unique, FR/NFR "
                                f"gapless, the ACs exactly those {parent[0]} assigns")
-            else:
+            elif not parent:
                 ok("F-PRD-05", f"{len(frs)} FR, {len(nfrs)} NFR, {len(acs)} AC — unique, gapless")
 
         # F-PRD-01: every FR referenced by at least one AC.

@@ -114,9 +114,13 @@ are in [`TICKET-RECORDS.md`](TICKET-RECORDS.md).
 
 A split by part (#156) is written by `daw/scripts/daw_split.py`: the plan, its checks, the box and the
 PRD's copy. The record is still `daw_tickets.py`'s alone, which never imports it: `_check_split` holds
-what such a record promises on every read and write, `part_of` is the one place an ID such as
-`FEAT-009a` is resolved, and a reader that only knows repositories refuses the record with
-`not_by_part`.
+what such a record promises on every read and write, and `part_in` is the one place an ID such as
+`FEAT-009a` is resolved (`part_of` reads the record for it). Every reader that works a part as a ticket
+asks one of the two, and none reads a letter off an ID by itself. What corrects a split, `drop` and
+`correct` (`daw contract`), is in `daw_split.py` too, each rule inside the change `_rewrite` applies, so
+it is asked again on the tip the write lands on. The parent's hold is `split_parent_held` in
+`validate-transition.py`, an edge gate the hook and `transition.py` both call, and `daw run` asks its
+`split_parent_reason`.
 
 Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
 `transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read

@@ -17,6 +17,10 @@
                                      [--json] [--repos A,B,C] [--repo .]
     python3 .daw/scripts/daw.py split <ID> --from <plan.json> [--check] [--root .]
     python3 .daw/scripts/daw.py part <ID> <part|repo> --status <status> [--root .]
+                                     [--give AC-NN=<part>]… [--drop "AC-NN=<reason>"]…
+                                     [--reason "<text>"]
+    python3 .daw/scripts/daw.py contract <ID> "<name>" [--shape "<text>"] [--owner <part>]
+                                         [--test <path>::<name>] --reason "<text>" [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
                                                | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
@@ -86,9 +90,20 @@ written, or it could be · 2 = refused (the fault on stderr), nothing pushed.
 
 `part` sets one part's status in the record, named by its letter, or by its
 repository in a record split by repository (#107): `pending`, `active`,
-`dropped: <why>` (by repository alone), or `done`, written only when the forge
+`dropped: <why>`, or `done`, written only when the forge
 names a merged pull request of that repository whose branch names the ticket,
-or the part's own. Exit: 0 = written · 2 = refused (the reason on stderr).
+or the part's own. A part with a letter is dropped once each of its criteria has
+a destination: `--give AC-02=b`, another open part, or `--drop "AC-03=<reason>"`,
+which a run may not say. The criteria left are named. It is refused while an
+open part uses a contract the part owns, and when a part goes over
+`split.criteria` with no `--reason`. Exit: 0 = written · 2 = refused (the
+reason on stderr).
+
+`contract` corrects one contract of a ticket split by part, its shape, its
+owner or its test, in the row every part reads, with the reason beside it, and
+prints the parts that own or use it. It is a person's: a run is refused. The
+rules of both are `daw_split.py`'s. Exit: 0 = written · 2 = refused (the reason
+on stderr).
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
@@ -116,7 +131,7 @@ Exit: 0 = printed · 2 = the config cannot be read (the reason on stderr).
 
 `verify` is the pull request check of a repository that uses DAW: it
 recomputes the ticket's proof committed in `daw/tickets/<ID>/` and prints each
-validator's table, one line per check (rules V0 to V6) and `PASSED` or
+validator's table, one line per check (rules V0 to V8) and `PASSED` or
 `FAILED (n)`. It only reads. Exit: 0 = passed · 1 = failed · 2 = no verdict.
 `daw_verify.py` holds it, and docs/CI.md says how to make it required.
 
@@ -860,7 +875,24 @@ def main(argv=None):
     prt.add_argument("--status", required=True,
                      help="pending, active, done (once the forge confirms the merge) or "
                           "\"dropped: <why>\"")
+    prt.add_argument("--give", action="append", default=None, metavar="AC-NN=PART",
+                     help="with \"dropped: <why>\": the open part that takes this criterion, once "
+                          "for each")
+    prt.add_argument("--drop", action="append", default=None, metavar="AC-NN=REASON",
+                     help="with \"dropped: <why>\": why nobody takes this criterion, a person's "
+                          "to say, once for each")
+    prt.add_argument("--reason", default=None,
+                     help="with --give: why the part that takes them goes over split.criteria")
     prt.add_argument("--root", default=".", help="the repository (default: .)")
+    con = sub.add_parser("contract", help="correct what the parts of a split ticket share, for "
+                                          "every part at once (#156)")
+    con.add_argument("ticket")
+    con.add_argument("name", help="the contract, by the name the record has")
+    con.add_argument("--shape", default=None, help="its shape from now on")
+    con.add_argument("--owner", default=None, metavar="PART", help="the open part that owns it now")
+    con.add_argument("--test", default=None, metavar="PATH::NAME", help="the test that holds it now")
+    con.add_argument("--reason", default=None, help="why, written in the record")
+    con.add_argument("--root", default=".", help="the repository (default: .)")
     park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")
     park.add_argument("ticket")
     why = park.add_mutually_exclusive_group(required=True)
@@ -979,8 +1011,15 @@ def main(argv=None):
         return daw_split.main_split(args.root, args.ticket, args.plan, args.check, args.part)
     if args.cmd == "part":
         sys.path.insert(0, _HERE)
-        import daw_tickets  # same directory
-        return daw_tickets.main_part(args.root, args.ticket, args.part_repo, args.status)
+        import daw_split  # same directory
+        return daw_split.main_part(args.root, args.ticket, args.part_repo, args.status,
+                                   args.give, args.drop, args.reason)
+    if args.cmd == "contract":
+        sys.path.insert(0, _HERE)
+        import daw_split  # same directory
+        return daw_split.main_contract(
+            args.root, args.ticket, args.name,
+            {"shape": args.shape, "owner": args.owner, "test": args.test}, args.reason)
     sys.path.insert(0, _HERE)
     if args.cmd == "test":
         import daw_tests  # same directory

@@ -201,9 +201,10 @@ def change_of(path):
 
 
 def ticket_of(change):
-    """The ticket a change belongs to, upper-cased, from its `<ticket>-` prefix."""
-    m = re.match(r"^([a-z]+-\d+[a-z]?)-", change.rsplit("/", 1)[-1])
-    return m.group(1).upper() if m else None
+    """The ticket a change belongs to, from its `<ticket>-` prefix: upper-cased,
+    but for the letter of a part (`FEAT-009a`)."""
+    m = re.match(r"^([a-z]+-\d+)([a-z]?)-", change.rsplit("/", 1)[-1])
+    return m.group(1).upper() + m.group(2) if m else None
 
 
 def _section(text, names):

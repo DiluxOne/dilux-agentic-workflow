@@ -5,7 +5,8 @@ description: >
   record's parts on the registry branch (or, for an initiative opened before, the index at the
   workspace's origin), asks the forge which children actually merged, and puts exactly one
   verdict on screen — the stale row to correct first, the next repo to walk to with its command,
-  the blockers by name, or all-done. Read-only on every repo. Trigger: /daw-family-status
+  the blockers by name, or all-done. A ticket split by part is walked part by part, also in one
+  repository. Read-only on every repo. Trigger: /daw-family-status
   [TICKET], in any repo that declares `## Repo family`.
 ---
 
@@ -19,7 +20,7 @@ conductor — and the skill adds only what a script cannot: finding the ticket w
 not name it, and walking to the repo the verdict points at.
 
 It writes NOTHING, in this repo or any other. When the verdict is a row update, the way back is
-`daw.py part <TICKET> <repo> --status done` for a ticket whose record holds its parts, or
+`daw.py part <TICKET> <part|repo> --status done` for a ticket whose record holds its parts, or
 `family_index_pr.py update-row` for an initiative opened before (its index) — every write
 travels through the registry branch or the forge.
 
@@ -27,7 +28,7 @@ travels through the registry branch or the forge.
 
 1. **Resolve the initiative's ticket.** The user's argument wins. Without one: the standing
    repo's `daw/tickets/<ID>/state.json` ticket, or the parent named in its PRD's family row. Two candidates
-   → ask, one line.
+   → ask, one line. The ID of a part (`FEAT-009a`) answers for its parent's walk.
 
 2. **Ask the conductor** (script, not memory):
 
@@ -40,14 +41,14 @@ travels through the registry branch or the forge.
    (`gh` for `owner/repo`, `az` for `org/project/repo`). For an initiative opened before the
    record held its parts, it reads the index from the workspace's **origin/main** (fetched
    first, never a stale local copy) as it always did. A dependency is satisfied by a merge,
-   never by another row's recorded status. A record split by part (`FEAT-009a`) is refused until a
-   later version reads it: say what it printed, and stop. Where the record or index and the forge disagree, the
+   never by another row's recorded status. A record split by part is asked part by part, each by its
+   own ticket (`FEAT-009a`) in its repository, so the merge of one never counts as another's. Where the record or index and the forge disagree, the
    forge wins and the row is the bug; a forge that cannot be asked is no verdict, never "not
    merged".
 
 3. **Put the one verdict on screen**, verbatim in meaning:
    - **update** — the record (or index) is behind the forge. Offer the exact command the
-     conductor prints: `daw.py part <TICKET> <repo> --status done` for a record, which pushes the
+     conductor prints: `daw.py part <TICKET> <part|repo> --status done` for a record, which pushes the
      row to the registry branch; `family_index_pr.py update-row … --status done` for a legacy
      index, whose row lands as a workspace PR merged by the one-approve leash. Run it with the
      user's ok.
@@ -56,6 +57,9 @@ travels through the registry branch or the forge.
      state, hooks and gates rule in its own directory. When the conductor also prints the
      `∥ EN PARALELO` block, relay it: those parts may run at the same time, each in its own
      clone — in a tool that cannot orchestrate subprocesses, walk them in the printed order.
+     Of a ticket split by part, name the part and its ticket, and open THAT ticket's run
+     (`classify.instructions.md` § Step 3). Two parts ready in one repository come with a
+     `ticket_worktree.py open` line each: run it, and work each part in its own checkout.
    - **waiting** — every blocker by name, and whose merge each part waits on. Nothing to force;
      the answer is a fact.
    - **all-done** — the initiative is ready to close in the workspace.
