@@ -1119,7 +1119,8 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
     fetches it first). An edge gate, asked for the one fresh edge only, so a
     ticket already past CLASSIFY (a legacy state, a paused or resumed ticket)
     never meets it. FREE and IDLE take no ID, and a legacy state file is
-    exempt. The reason, or None."""
+    exempt. A part of a split ticket (#156, `FEAT-009a`) has its row in its
+    parent's record instead. The reason, or None."""
     old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
     fresh = new_h[len(old_h):]
     if len(fresh) != 1 or not _leaves_classify(fresh[0]):
@@ -1136,18 +1137,95 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
     try:
         ref = daw_tickets.tracking_ref(root)
         rec = daw_tickets.load(root, ticket, ref) if ref else None
+        part = daw_tickets.part_of(root, ticket, ref) if ref and rec is None else None
     except daw_tickets.Failed as why:
         return ("leaving CLASSIFY with %s: whether it has a ticket record is not known, so it "
                 "does not leave. %s" % (ticket, why))
     except daw_tickets.Invalid as bad:
         return ("leaving CLASSIFY with %s: its ticket record breaks its schema (%s). It is "
                 "written by `daw new` and nothing else." % (ticket, bad))
+    if part:
+        return _part_refused(ticket, part, new_state)
     if rec is None:
         return ("leaving CLASSIFY with %s: %s has no ticket record on the registry branch "
                 "`%s` (read at %s). A ticket's ID comes from `daw new --tier <TIER> --title "
                 "\"<title>\"`, which writes its record, or is the ID of a record that exists; "
                 "the model never makes one up, and a tracker's ID is not a ticket."
                 % (ticket, ticket, daw_tickets.BRANCH, ref or "no registry"))
+    return None
+
+
+def _part_refused(ticket, found, new_state):
+    """Why the part `ticket` does not leave CLASSIFY as `new_state` has it, or
+    None: it is over, or its tier or its autonomy is not its parent's. `found` is
+    `daw_tickets.part_of`'s answer."""
+    import daw_tickets
+    rec, row = found
+    head = "leaving CLASSIFY with %s: " % ticket
+    if row["status"] not in daw_tickets.OPEN:
+        return head + ("the part `%s` of %s is `%s`, so there is no work of it to start."
+                       % (row["part"], rec["id"], row["status"]))
+    mode = daw_state.autonomy_mode(new_state.get("autonomy"))
+    for what, its, here in (("tier", rec["tier"], new_state.get("tier")),
+                            ("autonomy", rec.get("autonomy") or mode, mode)):
+        if its != here:
+            return head + ("its %s is %s, that of %s, which it is a part of, and not %s. Take this "
+                           "edge with `transition.py` and no `--%s`, which takes it from there."
+                           % (what, its, rec["id"], here, what))
+    return None
+
+
+def split_parent_held(root, old_state, new_state, state_path):
+    """Why the edge about to land is not one a ticket split by part (#156) may
+    take, or None. An edge gate, asked by the hook and by `transition.py`.
+
+    Its pause passes, which closes nothing, and so does a claim, which moves
+    nothing. The ticket is the one whose folder holds the state file, whatever
+    the edge is stamped with. A legacy state file is exempt: its ticket was born
+    in no registry."""
+    fresh = (new_state.get("history") or [])[len(old_state.get("history") or []):]
+    entry = fresh[-1] if fresh and isinstance(fresh[-1], dict) else {}
+    src, dst = entry.get("from"), entry.get("to")
+    if src == dst or (dst == IDLE and _is_pause(entry)):
+        return None
+    kind, ticket = daw_state.kind_of(state_path)
+    if kind == "classify":
+        ticket = new_state.get("ticket")
+    return split_parent_reason(root, ticket, dst) if kind != "legacy" else None
+
+
+def split_parent_reason(root, ticket, to=None):
+    """Why `ticket` does not go to the phase `to`, or to work at all when none is
+    named (`daw run`), because it is split by part; None for any other ticket.
+
+    While a part is open nothing moves it: it stays open until its parts end.
+    Once they have, it may come back and be abandoned, and never reaches PLAN or
+    CODE: its work was its parts'. Offline, as every gate. A registry that could
+    not be asked is a reason; a record that breaks its schema is `daw_blockers`'
+    to refuse, and none here."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import daw_tickets
+    if not daw_tickets._ID.match(ticket or ""):
+        return None                     # a part, or an ID of no registry
+    try:
+        rec = daw_tickets.load(root, ticket)
+    except daw_tickets.Failed as why:
+        return ("whether %s is split by part is not known, so it does not move: %s"
+                % (ticket, why))
+    except daw_tickets.Invalid:
+        return None
+    if not daw_tickets.by_part(rec):
+        return None
+    still = [p["ticket"] for p in daw_tickets.open_parts(rec)]
+    if still:
+        return ("%s is split by part, and %s %s not over: it has no code of its own and stays open "
+                "while its parts are, so only its pause is taken. "
+                "`python3 .daw/scripts/family_next.py %s` says which part is next."
+                % (ticket, ", ".join(still), "is" if len(still) == 1 else "are", ticket))
+    if to in (None, "PLAN", "CODE"):
+        return ("%s is split by part, and its parts are over: its work was theirs, so it has none "
+                "of its own%s. What ends it is an entry whose action is `abandon: its parts are "
+                "over`." % (ticket, " to take to %s" % to if to else ""))
     return None
 
 
@@ -4407,6 +4485,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             if reason:
                 return reason
             reason = _check_ticket_registered(root, old_state, new_state, state_path)
+            if reason:
+                return reason
+            reason = split_parent_held(root, old_state, new_state, state_path)
             if reason:
                 return reason
             _record_arrow(root)

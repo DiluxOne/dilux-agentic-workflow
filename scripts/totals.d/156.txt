@@ -2,3 +2,11 @@
 mutations +78
 # The suite checks that every script compiles, one check each: daw/scripts/daw_split.py is one more.
 checks source-integrity +1
+# #156, P2 (#266): a part is worked as a ticket, and a drop needs a destination for each criterion. One fault for each rule, and the six of P1 that held each reader to refuse a record by part go with the refusal.
+mutations +48
+mutations -1 "#156: readers: one by repository reads a record by part": `not_by_part` is gone with its last caller, every reader reads a record by part now
+mutations -1 "#156: readers: the walk reads a record by part": the walk reads it by letter, which the `#156: next:` faults hold
+mutations -1 "#156: readers: a ticket split by part is closed once its parent's pull request merged": each part's own merge is asked, which the `#156: blocked:` faults hold
+mutations -1 "#156: readers: daw list gives every part the parent's phase": each row is its part's ticket, which the `#156: list:` faults hold
+mutations -1 "#156: readers: a park marks the first part of its repository": a part's own row is marked, which the `#156: park:` faults hold
+mutations -1 "#156: readers: daw verify judges each part by the parent's merge": each part's own merge is asked, which the `#156: verify:` faults hold

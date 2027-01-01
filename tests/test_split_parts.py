@@ -1,11 +1,14 @@
-"""#156 (P1, #265): a ticket is split by part, checked before it is written.
+"""#156 (P1, #265; P2, #266): a ticket is split by part, and each part is worked.
 
 `daw split <ID> --from plan.json` writes a record whose rows are parts, each a
 ticket of its own (`FEAT-009a`) with its criteria, what the parts share and
 the reasons, and copies the PRD beside it, in one commit on the registry
-branch. Every test runs on local bare repositories and the fake `gh` of
+branch. A part is then worked as a ticket: it leaves CLASSIFY, waits on the
+merge of each part it depends on, and is listed, parked and verified by its own
+ID. Every test runs on local bare repositories and the fake `gh` of
 `fakecli.py`, with no model and no network.
 """
+import importlib.util
 import json
 import os
 import re
@@ -873,6 +876,15 @@ def listed(root, ticket):
     return [row for row in json.loads(r.stdout) if row["id"] == ticket]
 
 
+def judge():
+    """`validate-transition.py`, the hooks' judge."""
+    spec = importlib.util.spec_from_file_location(
+        "vt_split_parts", os.path.join(SCRIPTS, "validate-transition.py"))
+    vt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vt)
+    return vt
+
+
 def family_checks(root, ticket):
     """What `V6-family` of `daw verify` says of `ticket`, as (verdict, reason)."""
     import daw_verify
@@ -975,51 +987,346 @@ def test_c7_an_open_family_index_is_moved_by_its_own_command(tmp_path, env):
     assert registry_tip(clone) == before
 
 
-# ── Until P2, a reader by repository refuses a record by part, saying so ─────
-
-NOT_YET = "FEAT-009 is split by part (a, b, c)"
-
-
-def test_c7_the_walk_over_repositories_refuses_a_record_by_part(shop, tmp_path, monkeypatch):
+def test_c7_the_pause_of_a_split_takes_either_record_as_its_proof(shop):
+    vt = judge()
+    hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
+             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
+    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": hist}
+    new = dict(old, phase="IDLE", tier=None, ticket=None, history=hist + [
+        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEATURE",
+         "ticket": TICKET, "action": "pause: multirepo split into acme/api, acme/web"}])
+    assert vt.family_split_pause_missing(str(shop), old, new) is not None
     assert split(shop, plan_of_eleven()).returncode == 0
-    cli = FakeCLI(tmp_path, monkeypatch).add("gh", {})
+    assert vt.family_split_pause_missing(str(shop), old, new) is None
+
+
+# ── C5: a part is worked as a ticket, next only after the merges it waits on ──
+
+def record_by_part(root, *changes):
+    """The record of eleven on the registry, as if its parts had moved on:
+    each of `changes` is a text of it and what it is now."""
+    text = SPLIT_RECORD
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    raw(root, TICKET, text + "\n")
+
+
+A_DONE = ("| - | active |", "| - | done |")
+B_ACTIVE = ("| a | pending |", "| a | active |")
+C_DROPPED = ("| AC-09, AC-10, AC-11 | a | pending |", "| - | a | dropped: no time |")
+C_GAVE = ("AC-05, AC-06, AC-07, AC-08", "AC-05, AC-06, AC-07, AC-08, AC-09, AC-10, AC-11")
+B_ALONE = (C_DROPPED, C_GAVE)                # `c` was dropped, and `b` took what it had
+C_AFTER_B = ("| AC-09, AC-10, AC-11 | a |", "| AC-09, AC-10, AC-11 | b |")
+ALL_DONE = (A_DONE, ("| a | pending |", "| a | done |"), ("| a | pending |", "| a | done |"))
+
+
+def forge(tmp_path, monkeypatch, *heads, **more):
+    """The fake `gh`, whose acme/shop merged the pull requests of `heads`, and
+    another repository those `more` names, as `web=[heads]`."""
+    routes = {ASKED: {"out": merged(*heads)}}
+    for name, those in more.items():
+        routes["pr list --repo acme/" + name] = {"out": merged(*those)}
+    return FakeCLI(tmp_path, monkeypatch).add("gh", routes)
+
+
+def silent(tmp_path, monkeypatch):
+    return FakeCLI(tmp_path, monkeypatch).add("gh", {"pr list": {"rc": 1, "err": "HTTP 502\n"}})
+
+
+def test_c5_the_next_part_waits_for_the_one_before_its_own_merge(shop, tmp_path, monkeypatch):
+    record_by_part(shop, C_AFTER_B)
+    # The parent's merge, and another part's, are not `a`'s.
+    forge(tmp_path, monkeypatch, "feat/FEAT-009-x", "feat/FEAT-009ab-x")
     r = family_next(shop)
-    assert r.returncode == 2 and NOT_YET in r.stderr and r.stdout == "", r.stdout + r.stderr
-    assert cli.calls("gh") == []
+    assert r.returncode == 0 and "NEXT: part `a`, FEAT-009a in acme/shop" in r.stdout, r.stdout
+    assert "FEAT-009b in" not in r.stdout.split("NEXT:")[1], r.stdout
+
+    # `a` merged: its row says it first, and the merge is not `b`'s.
+    cli = forge(tmp_path, monkeypatch, "feat/FEAT-009a-api")
+    r = family_next(shop)
+    assert r.returncode == 0 and "part `a` merged (PR #40)" in r.stdout, r.stdout
+    assert "daw.py part FEAT-009 a --status done" in r.stdout and "NEXT" not in r.stdout
+    assert re.search(r"· b +FEAT-009b .*forge: no merge", r.stdout), r.stdout
+    asked = {c[c.index("--search") + 1] for c in cli.calls("gh") if "--search" in c}
+    assert asked == {"head:FEAT-009a", "head:FEAT-009b", "head:FEAT-009c"}
+
+    assert daw(shop, "part", TICKET, "a", "--status", "done").returncode == 0
+    r = family_next(shop)
+    assert r.returncode == 0 and "NEXT: part `b`, FEAT-009b in acme/shop" in r.stdout, r.stdout
+    assert "FEAT-009c" not in r.stdout.split("NEXT:")[1], r.stdout
 
 
-def test_c7_a_ticket_that_waits_on_one_split_by_part_keeps_waiting(shop, tmp_path, monkeypatch):
-    record(shop, "FEAT-002", by=[TICKET])
-    assert split(shop, plan_of_eleven()).returncode == 0
-    FakeCLI(tmp_path, monkeypatch).add("gh", {ASKED: {"out": merged("feat/FEAT-009-x")}})
+def test_c5_the_record_says_done_and_the_forge_says_what_is_next(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE, C_AFTER_B)
+    forge(tmp_path, monkeypatch)
+    r = family_next(shop)
+    assert r.returncode == 0 and "NEXT" not in r.stdout, r.stdout
+    assert "b waits for the merge of a" in r.stdout and "c waits for the merge of b" in r.stdout
+
+
+def test_c5_two_parts_ready_in_one_repository_have_a_checkout_each(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE)
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-api")
+    r = family_next(shop)
+    assert r.returncode == 0, r.stderr
+    for ticket in ("FEAT-009b", "FEAT-009c"):
+        assert "cd %s && python3 .daw/scripts/ticket_worktree.py open --ticket %s\n" % (
+            shop, ticket) in r.stdout, r.stdout
+    assert "--ticket FEAT-009a" not in r.stdout
+
+
+def test_c5_two_parts_ready_in_two_repositories_have_their_clones(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE, ("| c | acme/shop |", "| c | acme/web |"))
+    cli = forge(tmp_path, monkeypatch, "feat/FEAT-009a-api", web=["feat/FEAT-009b-other"])
+    r = family_next(shop)
+    web = os.path.join(os.path.dirname(str(shop)), "web")
+    assert r.returncode == 0 and "FEAT-009c in acme/web: cd %s\n" % web in r.stdout, r.stdout
+    assert "FEAT-009b in acme/shop: cd %s\n" % shop in r.stdout, r.stdout
+    assert "ticket_worktree" not in r.stdout
+    assert ["pr", "list", "--repo", "acme/web"] in [c[:4] for c in cli.calls("gh")]
+
+
+@pytest.mark.parametrize("args", [(TICKET,), ("--ticket", TICKET), ("FEAT-009b",)])
+def test_c5_the_walk_takes_the_id_both_ways_and_a_parts_too(shop, tmp_path, monkeypatch, args):
+    record_by_part(shop)
+    forge(tmp_path, monkeypatch)
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "family_next.py"), *args, "--root",
+                        str(shop)], capture_output=True, text=True)
+    assert r.returncode == 0 and "Ticket FEAT-009" in r.stdout and "part `a`" in r.stdout, r.stderr
+
+
+def test_c5_the_walk_gives_no_verdict_when_the_forge_does_not_answer(shop, tmp_path, monkeypatch):
+    record_by_part(shop)
+    silent(tmp_path, monkeypatch)
+    r = family_next(shop)
+    assert r.returncode == 2 and "no verdict" in r.stderr and "HTTP 502" in r.stderr, r.stderr
+    assert r.stdout == ""
+
+
+def test_c5_the_walk_ends_when_every_part_is_done_or_dropped(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE, ("| a | pending |", "| a | done |"), *B_ALONE)
+    cli = forge(tmp_path, monkeypatch, "feat/FEAT-009a-x", "feat/FEAT-009b-x")
+    r = family_next(shop)
+    assert r.returncode == 0 and "ready to close" in r.stdout, r.stdout
+    assert "head:FEAT-009c" not in [a for c in cli.calls("gh") for a in c], "a dropped part is asked"
+
+
+# What a part waits on
+
+def waits(root, ticket):
     import daw_blockers
-    got = daw_blockers.blocked(str(shop), "FEAT-002")
-    assert got["state"] == "refused" and NOT_YET in got["blockers"][0]["reason"], got
-    # Nor is a new link to it written.
+    return daw_blockers.blocked(str(root), ticket)
+
+
+def test_c5_a_part_waits_on_the_merge_of_each_part_it_depends_on(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE)
+    forge(tmp_path, monkeypatch, "feat/FEAT-009-x", "feat/FEAT-009b-x")
+    got = waits(shop, "FEAT-009b")
+    assert got["state"] == "blocked", "the row's `done` is no merge: %s" % got
+    assert [b["id"] for b in got["blockers"]] == ["FEAT-009a"]
+    assert "no merged pull request names FEAT-009a in acme/shop" in got["reasons"][0]
+    import daw_blockers
+    said, = daw_blockers.lines(got)
+    assert "FEAT-009b waits on FEAT-009a (blocked)" in said and "removes the link" not in said
+    assert waits(shop, "FEAT-009a")["state"] == "clear"
+
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-x")
+    assert waits(shop, "FEAT-009b")["state"] == "clear"
+    silent(tmp_path, monkeypatch)
+    got = waits(shop, "FEAT-009b")
+    assert got["state"] == "unknown" and "HTTP 502" in got["reasons"][0], got
+
+
+def test_c5_a_part_waits_on_what_its_parent_waits_on(shop, tmp_path, monkeypatch):
+    record(shop, "FEAT-001")
+    record_by_part(shop, ("- Criteria:", "- Blocked by: FEAT-001\n- Criteria:"))
+    forge(tmp_path, monkeypatch)
+    got = waits(shop, "FEAT-009a")
+    assert got["state"] == "blocked" and [b["id"] for b in got["blockers"]] == ["FEAT-001"], got
+    assert got["blockers"][0]["remove"] == "daw unblock FEAT-009 --by FEAT-001"
+    assert got["ticket"] == "FEAT-009a"
+
+
+def test_c5_a_part_that_waits_on_a_dropped_one_says_who_repairs_it(shop, tmp_path, monkeypatch):
+    """Only a record written by hand: the drop moves what waited on the part."""
+    record_by_part(shop, ("| a | pending |", "| c | pending |"), *B_ALONE)
+    forge(tmp_path, monkeypatch)
+    got = waits(shop, "FEAT-009b")
+    assert got["state"] == "blocked" and "FEAT-009c was dropped" in got["reasons"][0], got
+    row, = listed(shop, "FEAT-009b")
+    assert row["blocked"] == "blocked"
+    assert "None" not in daw(shop, "list").stdout
+
+
+def test_c5_a_part_of_a_record_that_cannot_be_read_is_refused(shop):
+    raw(shop, TICKET, "# FEAT-009: broken\n\nnot a header\n")
+    got = waits(shop, "FEAT-009b")
+    assert got["state"] == "refused" and "breaks its schema" in got["reasons"][0], got
+    assert waits(shop, "FEAT-001a")["state"] == "clear", "an ID of no record waits on nothing"
+
+
+def test_c5_a_ticket_waits_on_every_part_of_the_one_it_waits_on(shop, tmp_path, monkeypatch):
+    record(shop, "FEAT-002", by=[TICKET])
+    record_by_part(shop, *B_ALONE)
+    branch(shop, TICKET, "IDLE", action="pause: split into a/b")      # the parent's, for good
+    branch(shop, "FEAT-009b", "CODE")
+    both = ("feat/FEAT-009a-x", "feat/FEAT-009b-x")
+    forge(tmp_path, monkeypatch, "feat/FEAT-009-x", both[0])
+    got = waits(shop, "FEAT-002")
+    assert got["state"] == "blocked" and "FEAT-009b is not closed" in got["reasons"][0], got
+    branch(shop, "FEAT-009b", "CLOSEOUT")
+    got = waits(shop, "FEAT-002")
+    assert got["state"] == "blocked", got
+    assert "no merged pull request names FEAT-009b in acme/shop" in got["reasons"][0], got
+    forge(tmp_path, monkeypatch, *both)
+    assert waits(shop, "FEAT-002")["state"] == "clear"
     record(shop, "FEAT-003")
-    r = daw(shop, "block", "FEAT-003", "--by", TICKET)
-    assert r.returncode == 2 and NOT_YET in r.stderr, r.stderr
+    assert daw(shop, "block", "FEAT-003", "--by", TICKET).returncode == 0
 
 
-def test_c7_the_list_says_unknown_for_its_rows_and_shows_every_other_ticket(shop):
-    record(shop, "FEAT-002")
-    assert split(shop, plan_of_eleven()).returncode == 0
-    branch(shop, TICKET, "CODE")
-    rows = listed(shop, TICKET)
-    assert [(r["repo"], r["status"], r["phase"]) for r in rows] == [
-        (HERE, "active", "unknown"), (HERE, "pending", "unknown"), (HERE, "pending", "unknown")]
-    assert all(NOT_YET in r["unknown"] for r in rows), rows
-    assert [r["unknown"] for r in listed(shop, "FEAT-002")] == [None]
+def test_c5_under_issue_the_parents_issue_is_closed_and_so_is_each_part(shop, tmp_path,
+                                                                        monkeypatch):
+    import daw_blockers
+    record_by_part(shop, *B_ALONE)
+    branch(shop, "FEAT-009b", "CODE")
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-x", "feat/FEAT-009b-x")
+
+    def state(said):
+        asker = daw_blockers.Asker(str(shop))
+        asker._load()
+        return asker._issue_state("FEAT-002", {"number": 9, "elsewhere": False, "state": said,
+                                               "url": "issue 9", "said": said, "id": 1})["state"]
+    assert state("open") == "blocked"
+    assert state("closed") == "blocked", "a part is still worked"
+    branch(shop, "FEAT-009b", "CLOSEOUT")
+    assert state("closed") == "clear" and state("open") == "blocked"
 
 
-def test_c7_verify_gives_no_verdict_on_it_and_judges_a_parts_branch_as_before(shop):
-    assert split(shop, plan_of_eleven()).returncode == 0
-    (verdict, reason), = family_checks(shop, TICKET)
-    assert verdict == "NO VERDICT" and NOT_YET in reason
-    assert family_checks(shop, "FEAT-009a") == [("PASS", "its record has no split: not a family")]
+# Leaving CLASSIFY
+
+def classify(root, ticket, *more):
+    """The ticket's run from CLASSIFY into DEFINE, with its context check."""
+    gate = [sys.executable, os.path.join(SCRIPTS, "transition.py"), "--graph",
+            os.path.join(os.path.dirname(SCRIPTS), "rules", "transition-graph.json"), "--write"]
+    r = subprocess.run(gate + ["--to", "CLASSIFY", "--action", "classify: it"],
+                       capture_output=True, text=True, cwd=str(root))
+    assert r.returncode == 0, r.stderr
+    write(root, {".daw-work/context-check-%s.md" % ticket: "Nothing to report.\n"})
+    r = subprocess.run(gate + ["--to", "DEFINE", "--ticket", ticket, "--branch-name", "the-page",
+                               "--action", "classified: a part", *more],
+                       capture_output=True, text=True, cwd=str(root))
+    if r.returncode:
+        os.unlink(os.path.join(str(root), ".daw-sessions", "classify.json"))
+    return r
 
 
-def test_c7_a_park_works_and_says_that_no_row_shows_it(tmp_path, env):
+def state_of(root, ticket):
+    with open(os.path.join(str(root), "daw", "tickets", ticket, "state.json")) as fh:
+        return json.load(fh)
+
+
+def test_c5_a_part_leaves_classify_with_its_parents_tier_title_and_autonomy(shop, tmp_path,
+                                                                            monkeypatch):
+    record_by_part(shop, ("- Criteria:", "- Autonomy: autopilot\n- Criteria:"))
+    forge(tmp_path, monkeypatch)
+    for more, said in ((("--tier", "FIX"), "its tier is FEATURE"),
+                       (("--autonomy", "step-by-step"), "its autonomy is autopilot")):
+        r = classify(shop, "FEAT-009a", *more)
+        assert r.returncode == 2 and said in r.stderr and "FEAT-009" in r.stderr, r.stderr
+    r = classify(shop, "FEAT-009a")
+    assert r.returncode == 0, r.stderr
+    st = state_of(shop, "FEAT-009a")
+    assert (st["phase"], st["ticket"], st["tier"], st["title"], st["autonomy"]) == (
+        "DEFINE", "FEAT-009a", "FEATURE", "the ticket FEAT-009", "autopilot")
+    assert git(shop, "rev-parse", "--abbrev-ref", "HEAD") == "feat/FEAT-009a-the-page"
+
+
+def test_c5_a_part_that_waits_is_said_to_a_person_and_stops_a_run(shop, tmp_path, monkeypatch):
+    record_by_part(shop)
+    forge(tmp_path, monkeypatch)
+    monkeypatch.setenv("DAW_RUN_TICKET", "FEAT-009b")
+    import daw_blockers
+    vt = os.path.join(SCRIPTS, "transition.py")
+    monkeypatch.syspath_prepend(SCRIPTS)
+    spec = importlib.util.spec_from_file_location("transition_split_parts", vt)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    assert helper._check_blockers(str(shop), "FEAT-009b") is False
+    assert daw_blockers.blocked(str(shop), "FEAT-009a")["state"] == "clear"
+    monkeypatch.delenv("DAW_RUN_TICKET")
+    r = classify(shop, "FEAT-009b", "--title", "the page")
+    assert r.returncode == 0 and "FEAT-009b waits on FEAT-009a (blocked)" in r.stderr, r.stderr
+    assert state_of(shop, "FEAT-009b")["title"] == "the page"
+
+
+@pytest.mark.parametrize("ticket,said", [
+    ("FEAT-009a", "the part `a` of FEAT-009 is `done`"),
+    ("FEAT-009c", "the part `c` of FEAT-009 is `dropped: no time`"),
+    ("FEAT-009z", "FEAT-009z has no ticket record"), ("FEAT-010a", "has no ticket record")])
+def test_c5_what_is_no_open_part_does_not_leave_classify(shop, ticket, said):
+    record_by_part(shop, A_DONE, *B_ALONE)
+    r = classify(shop, ticket, "--tier", "FEATURE")
+    assert r.returncode == 2 and said in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(str(shop), "daw", "tickets", ticket))
+
+
+def leaving(ticket, **more):
+    """(old, new) of the edge that takes `ticket` out of CLASSIFY."""
+    old = {"phase": "CLASSIFY", "history": []}
+    return old, dict({"phase": "DEFINE", "ticket": ticket, "tier": "FEATURE", "history": [
+        {"from": "CLASSIFY", "to": "DEFINE", "ticket": ticket, "action": "classified"}]}, **more)
+
+
+def test_c5_the_hook_holds_a_part_to_its_parents_record_too(shop):
+    record_by_part(shop, ("- Criteria:", "- Autonomy: autopilot\n- Criteria:"))
+    gate = judge()._check_ticket_registered
+    assert gate(str(shop), *leaving("FEAT-009a", autonomy="autopilot")) is None
+    # The mode's name before #161 is the same mode, and none at all is step-by-step.
+    assert gate(str(shop), *leaving("FEAT-009a", autonomy="minimal")) is None
+    assert "its autonomy is autopilot" in gate(str(shop), *leaving("FEAT-009a"))
+    assert "its tier is FEATURE" in gate(str(shop), *leaving("FEAT-009a", tier="FIX",
+                                                             autonomy="autopilot"))
+    raw(shop, TICKET, "# FEAT-009: broken\n\nnot a header\n")
+    assert "breaks its schema" in gate(str(shop), *leaving("FEAT-009a"))
+
+
+# The list, the park
+
+def test_c5_the_list_has_a_row_for_each_part_with_its_own_phase(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE)
+    forge(tmp_path, monkeypatch)
+    branch(shop, TICKET, "IDLE", action="pause: split into a/b/c")
+    branch(shop, "FEAT-009b", "CODE", owner={"who": "Ana <ana@example.test>", "session": "s",
+                                             "host": "h", "at": "2026-01-01T00:00:00Z"})
+    rows = [r for t in ("FEAT-009a", "FEAT-009b", "FEAT-009c") for r in listed(shop, t)]
+    assert [(r["id"], r["repo"], r["status"], r["phase"]) for r in rows] == [
+        ("FEAT-009a", HERE, "done", ""), ("FEAT-009b", HERE, "pending", "CODE"),
+        ("FEAT-009c", HERE, "pending", "")]
+    assert [r["blocked"] for r in rows] == [None, "blocked", "blocked"], rows
+    assert rows[1]["owner"]["who"].startswith("Ana") and rows[2]["owner"] is None
+    assert listed(shop, TICKET) == [], "the parent has no row of its own"
+    r = daw(shop, "list", "--blocked-by", "FEAT-009a", "--json")
+    assert [row["id"] for row in json.loads(r.stdout)] == ["FEAT-009b", "FEAT-009c"]
+
+
+def test_c5_a_parked_part_is_marked_in_its_row_of_the_parents_record(shop):
+    dt = tickets()
+    record_by_part(shop)
+    assert dt.set_parked(str(shop), "FEAT-009b", None, "question") is None
+    text = registry_text(shop, TICKET)
+    assert "| FEAT-009b | AC-05, AC-06, AC-07, AC-08 | a | pending | parked: question |" in text
+    assert text.count("parked: ") == 1 and "| catalog api |" in text
+    assert dt.set_parked(str(shop), "FEAT-009b", None, None) is None
+    assert registry_text(shop, TICKET) == SPLIT_RECORD
+    before = registry_tip(shop)
+    for ticket, said in ((TICKET, "FEAT-009 is split by part (a, b, c)"),
+                         ("FEAT-009z", "FEAT-009z has no ticket record")):
+        assert said in dt.set_parked(str(shop), ticket, None, "question")
+    assert registry_tip(shop) == before
+
+
+def test_c5_the_parents_own_park_works_and_says_that_no_row_shows_it(tmp_path, env):
     import test_park as park
     _, clone = park.open_ticket(tmp_path)
     raw(clone, park.TICKET, SPLIT_RECORD.replace("FEAT-009", park.TICKET) + "\n")
@@ -1031,18 +1338,280 @@ def test_c7_a_park_works_and_says_that_no_row_shows_it(tmp_path, env):
     assert registry_tip(clone) == before
 
 
-def test_c7_the_pause_of_a_split_takes_either_record_as_its_proof(shop):
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "vt_split_parts", os.path.join(SCRIPTS, "validate-transition.py"))
-    vt = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(vt)
-    hist = [{"timestamp": "2026-08-06T10:00:00Z", "from": "CLASSIFY", "to": "DEFINE",
-             "action": "x", "tier": "FEATURE", "ticket": TICKET}]
-    old = {"phase": "DEFINE", "tier": "FEATURE", "ticket": TICKET, "gates": {}, "history": hist}
-    new = dict(old, phase="IDLE", tier=None, ticket=None, history=hist + [
-        {"timestamp": "2026-08-06T10:02:00Z", "from": "DEFINE", "to": "IDLE", "tier": "FEATURE",
-         "ticket": TICKET, "action": "pause: multirepo split into acme/api, acme/web"}])
-    assert vt.family_split_pause_missing(str(shop), old, new) is not None
-    assert split(shop, plan_of_eleven()).returncode == 0
-    assert vt.family_split_pause_missing(str(shop), old, new) is None
+# The criteria of a part's PRD
+
+def prd_row(root, ticket, numbers, tier="FEATURE", path=None):
+    """What F-PRD-05 says of a part's change that carries the criteria `numbers`."""
+    change = path or "openspec/changes/%s-page" % ticket.lower()
+    text = ["## ADDED Requirements", "", "### Requirement: FR-01 the page", "",
+            "The shop SHALL show the page.", ""]
+    for n in numbers:
+        text += ["#### Scenario: AC-%02d case %d" % (n, n), "", "- **WHEN** a person asks for %d" % n,
+                 "- **THEN** the shop answers %d" % n, ""]
+    text += ["### Requirement: NFR-01 speed", "", "The page SHALL load in 2 seconds.", ""]
+    write(root, {change + "/proposal.md": "## Why\n\nThe page.\n",
+                 change + "/specs/page/spec.md": "\n".join(text)})
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"),
+                        os.path.join(str(root), change), "--tier", tier, "--check"],
+                       capture_output=True, text=True, cwd=str(root))
+    row, = [ln for ln in r.stdout.splitlines() if "F-PRD-05" in ln]
+    return row
+
+
+@pytest.mark.parametrize("numbers,said", [
+    ((5, 6, 7, 8), None), ((5, 6, 8), "missing AC-07"),
+    ((5, 6, 7, 8, 9), "AC-09 is not assigned to FEAT-009b by the record of FEAT-009"),
+    ((5, 6, 7, 8, 8), "duplicated AC-08"), ((1, 2, 3, 4), "missing AC-05, AC-06, AC-07, AC-08")])
+def test_c5_a_parts_prd_has_exactly_the_criteria_of_its_row(shop, numbers, said):
+    record_by_part(shop)
+    row = prd_row(shop, "FEAT-009b", numbers)
+    if said is None:
+        assert "✅" in row and "the ACs exactly those the record of FEAT-009 assigns" in row, row
+    else:
+        assert "❌" in row and said in row, row
+
+
+def test_c5_a_parts_prd_in_one_file_is_held_to_its_row(shop):
+    record_by_part(shop)
+    prd = "docs/daw/prd/prd-FEAT-009b.md"
+
+    def row(*numbers):
+        write(shop, {prd: "# PRD\n\n- FR-01: the page SHALL be.\n- NFR-01: in 2 seconds.\n" + "".join(
+            "- AC-%02d (FR-01): WHEN asked, THE shop SHALL answer.\n" % n for n in numbers)})
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_prd.py"), prd, "--tier",
+                            "FEATURE", "--check"], capture_output=True, text=True, cwd=str(shop))
+        return [ln for ln in r.stdout.splitlines() if "F-PRD-05" in ln][0]
+    assert "✅" in row(5, 6, 7, 8) and "missing AC-08" in row(5, 6, 7)
+
+
+def test_c5_a_ticket_that_is_no_part_still_counts_from_one(shop):
+    record_by_part(shop)
+    assert "missing AC-01" in prd_row(shop, "FEAT-010", (2, 3))
+    assert "missing AC-01" in prd_row(shop, "FEAT-010a", (2, 3))
+
+
+def test_c5_a_registry_nobody_can_read_passes_no_parts_prd(shop, tmp_path, env):
+    raw(shop, TICKET, "# FEAT-009: broken\n\nnot a header\n")
+    row = prd_row(shop, "FEAT-009b", (5, 6, 7, 8))
+    assert "❌" in row and "is not a header field" in row, row
+    # A member with no clone of its workspace names no registry: said, not failed.
+    member = repo(tmp_path, "api")
+    (member / "AGENTS.md").write_text(
+        "# api\n\n## Repo family\n\n| Field | Value |\n|---|---|\n| Workspace | acme/ws |\n")
+    git(member, "add", "AGENTS.md")
+    git(member, "commit", "-q", "-m", "docs: family")
+    row = prd_row(member, "FEAT-009b", (5, 6, 7, 8))
+    assert "⚠️" in row and "acme/ws" in row, row
+
+
+# `daw verify`
+
+def test_c5_verify_asks_the_merge_of_each_part_a_part_depends_on(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE)
+    forge(tmp_path, monkeypatch, "feat/FEAT-009-x")
+    (verdict, reason), = family_checks(shop, "FEAT-009b")
+    assert verdict == "FAIL" and "no merged pull request names FEAT-009a" in reason, reason
+    (verdict, reason), = family_checks(shop, "FEAT-009a")
+    assert verdict == "PASS" and "waits on no other part" in reason
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-x")
+    (verdict, reason), = family_checks(shop, "FEAT-009b")
+    assert verdict == "PASS" and "#40" in reason, reason
+    silent(tmp_path, monkeypatch)
+    (verdict, reason), = family_checks(shop, "FEAT-009b")
+    assert verdict == "NO VERDICT" and "HTTP 502" in reason, reason
+
+
+def test_c5_verify_fails_the_parent_while_a_part_is_open(shop, tmp_path, monkeypatch):
+    record_by_part(shop, A_DONE, B_ACTIVE)
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-x", "feat/FEAT-009-x")
+    got = family_checks(shop, TICKET)
+    assert got[0][0] == "PASS" and "#40" in got[0][1], got
+    assert got[1][0] == "FAIL" and "b, c" in got[1][1] and len(got) == 2, got
+    # A `done` nobody merged, pushed by hand, is asked of the forge.
+    record_by_part(shop, A_DONE, ("| a | pending |", "| a | done |"), *B_ALONE)
+    got = family_checks(shop, TICKET)
+    assert [v for v, _ in got] == ["PASS", "FAIL"] and "names FEAT-009b" in got[1][1], got
+
+
+def contract_checks(root, ticket):
+    """What `V8-contracts` says on the branch of `ticket`, as (verdict, reason)."""
+    import daw_verify
+    run = daw_verify.Run(False)
+    tickets().fetch(str(root))
+    daw_verify._check_contracts(run, str(root), ticket)
+    return [(c["verdict"], c["reason"]) for c in run.checks if c["rule"] == "V8-contracts"]
+
+
+SHAPE = "tests/test_catalog.py"
+
+
+def test_c5_verify_wants_the_test_of_a_contract_where_it_is_owned_and_used(shop):
+    record_by_part(shop)
+    for ticket in ("FEAT-009a", "FEAT-009b"):
+        (verdict, reason), = contract_checks(shop, ticket)
+        assert verdict == "FAIL" and "tests/test_catalog.py::test_shape" in reason, reason
+    for text, verdict, said in (("def test_other():\n    pass\n", "FAIL", "is not there"),
+                                ("import pytest\n\n\n@pytest.mark.skip\ndef test_shape():\n"
+                                 "    pass\n", "FAIL", "is skipped"),
+                                ("def test_shape(:\n", "FAIL", "cannot be parsed"),
+                                ("def test_shape():\n    assert True\n", "PASS", "is there")):
+        write(shop, {SHAPE: text})
+        for ticket in ("FEAT-009a", "FEAT-009b"):
+            (got, reason), = contract_checks(shop, ticket)
+            assert got == verdict and said in reason, (text, ticket, reason)
+    assert contract_checks(shop, TICKET) == [] == contract_checks(shop, "FEAT-001")
+
+
+def test_c5_verify_says_the_contract_of_another_repository_or_still_to_merge(shop):
+    web = ("| a | acme/shop |", "| a | acme/web |")
+    record_by_part(shop, web)
+    (verdict, reason), = contract_checks(shop, "FEAT-009b")
+    assert verdict == "PASS" and "acme/web" in reason, reason
+    # `c` does not wait on `a`, which has not merged.
+    free = ("| AC-09, AC-10, AC-11 | a |", "| AC-09, AC-10, AC-11 | - |")
+    record_by_part(shop, free)
+    (verdict, reason), = contract_checks(shop, "FEAT-009c")
+    assert verdict == "PASS" and "has not merged" in reason, reason
+    record_by_part(shop, free, A_DONE)
+    (verdict, _), = contract_checks(shop, "FEAT-009c")
+    assert verdict == "FAIL"
+
+
+@pytest.mark.parametrize("path", ["../out.py", "/etc/passwd"])
+def test_c5_verify_reads_no_test_outside_the_checkout(shop, path):
+    write(os.path.dirname(str(shop)), {"out.py": "def test_shape():\n    pass\n"})
+    record_by_part(shop, (SHAPE, path))
+    (verdict, reason), = contract_checks(shop, "FEAT-009a")
+    assert verdict == "FAIL" and "outside this checkout" in reason, reason
+
+
+def test_c5_verify_on_a_parts_branch_runs_every_check_of_it(shop, tmp_path, monkeypatch):
+    """The whole command, from a clone that never fetched the registry."""
+    record_by_part(shop, A_DONE)
+    forge(tmp_path, monkeypatch, "feat/FEAT-009a-x")
+    name = branch(shop, "FEAT-009b", "DEFINE")
+    git(shop, "checkout", "-q", "--detach", "origin/" + name)
+    git(shop, "update-ref", "-d", "refs/remotes/origin/daw/tickets")
+    r = daw(shop, "verify", "--branch", name, "--json")
+    checks = {c["rule"]: c for c in json.loads(r.stdout)["checks"]}
+    assert checks["V6-family"]["verdict"] == "PASS", checks["V6-family"]
+    assert checks["V8-contracts"]["verdict"] == "FAIL", checks["V8-contracts"]
+
+
+def test_c5_verify_reads_the_row_of_a_part_it_had_never_fetched(shop, tmp_path, monkeypatch):
+    """F-PRD-05 reads the registry when a receipt is computed again: it is
+    fetched before the first one."""
+    import daw_state
+    import daw_verify
+    dt = tickets()
+    record_by_part(shop)
+    forge(tmp_path, monkeypatch)
+    name = branch(shop, "FEAT-009a", "DEFINE")
+    git(shop, "checkout", "-q", "--detach", "origin/" + name)
+    write(shop, {"daw/tickets/FEAT-009a/receipts/prd-validated-000000000000": "proposal.md\n"})
+    git(shop, "update-ref", "-d", "refs/remotes/origin/daw/tickets")
+    seen = []
+    monkeypatch.setattr(daw_verify, "_check_receipt", lambda run, root, ticket, *rest: seen.append(
+        dt.part_of(root, ticket)))
+    monkeypatch.setenv(daw_state.DETACHED_BRANCH_ENV, name)
+    daw_verify.verify(str(shop), name, as_json=True)
+    assert len(seen) == 1 and seen[0][1]["criteria"] == ac(1, 2, 3, 4), seen
+
+
+# The parent, while a part is open and after
+
+def edge_of(root, ticket, frm, to, action, stamped=None, kind="ticket"):
+    """What holds the edge of the state file of `ticket`, or None."""
+    vt = judge()
+    import daw_state
+    path = {"ticket": daw_state.ticket_path(str(root), ticket),
+            "classify": daw_state.classify_path(str(root)),
+            "legacy": daw_state.legacy_path(str(root))}[kind]
+    named = stamped or ticket
+    return vt.split_parent_held(
+        str(root), {"phase": frm, "ticket": None if frm == "IDLE" else named, "history": []},
+        {"phase": to, "ticket": None if to == "IDLE" else named, "history": [
+            {"from": frm, "to": to, "ticket": named, "action": action}]}, path)
+
+
+def test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open(shop):
+    record_by_part(shop, A_DONE, B_ACTIVE)
+    for frm, to, action in (("IDLE", "DEFINE", "resume: FEAT-009"), ("DEFINE", "PLAN", "defined"),
+                            ("DEFINE", "IDLE", "abandon: no"), ("CLOSEOUT", "IDLE", "closed")):
+        said = edge_of(shop, TICKET, frm, to, action)
+        assert said and "FEAT-009b, FEAT-009c" in said, (frm, to, said)
+    assert edge_of(shop, TICKET, "DEFINE", "IDLE", "pause: split into a/b/c") is None
+    assert edge_of(shop, TICKET, "DEFINE", "DEFINE", "claim: define") is None
+    # A part's ID stamped on an edge of the parent's own file dodges nothing.
+    assert edge_of(shop, TICKET, "IDLE", "DEFINE", "split: abrir FEAT-009a", stamped="FEAT-009a")
+    # Nor is the parent classified again from another clone.
+    assert edge_of(shop, TICKET, "CLASSIFY", "DEFINE", "classified", kind="classify")
+    # The parts move, and so does a ticket opened before the registry.
+    assert edge_of(shop, "FEAT-009b", "DEFINE", "PLAN", "defined") is None
+    assert edge_of(shop, TICKET, "DEFINE", "PLAN", "defined", kind="legacy") is None
+
+
+def test_c5_once_no_part_is_open_the_parent_ends_and_has_no_code(shop):
+    record_by_part(shop, *ALL_DONE)
+    assert edge_of(shop, TICKET, "IDLE", "DEFINE", "resume: FEAT-009") is None
+    assert edge_of(shop, TICKET, "DEFINE", "IDLE", "abandon: its parts are done") is None
+    for frm, to in (("DEFINE", "PLAN"), ("PLAN", "CODE"), ("DEFINE", "CODE")):
+        said = edge_of(shop, TICKET, frm, to, "on")
+        assert said and "its parts" in said, said
+
+
+def test_c5_a_ticket_not_split_by_part_moves_as_before(shop, tmp_path, env, monkeypatch):
+    assert edge_of(shop, TICKET, "DEFINE", "PLAN", "defined") is None
+    raw(shop, TICKET, BY_REPOSITORY)
+    assert edge_of(shop, TICKET, "DEFINE", "PLAN", "defined") is None
+    assert edge_of(shop, "FEAT-001", "DEFINE", "PLAN", "defined") is None
+    alone = repo(tmp_path, "alone")
+    assert edge_of(alone, TICKET, "DEFINE", "PLAN", "defined") is None
+    # A record that breaks its schema is `daw_blockers`' to refuse; a question
+    # git did not answer is no "not split".
+    raw(shop, TICKET, "# FEAT-009: broken\n\nnot a header\n")
+    assert edge_of(shop, TICKET, "DEFINE", "PLAN", "defined") is None
+    import daw_tickets as dt
+
+    def cannot(*args, **kw):
+        raise dt.Failed("git did not answer")
+    monkeypatch.setattr(dt, "load", cannot)
+    assert "git did not answer" in edge_of(shop, TICKET, "DEFINE", "PLAN", "defined")
+    assert edge_of(shop, TICKET, "DEFINE", "IDLE", "pause: for today") is None
+
+
+def test_c5_the_helper_and_the_hook_hold_the_parent(tmp_path, env):
+    import test_park as park
+    _, clone = park.open_ticket(tmp_path)
+    raw(clone, park.TICKET, SPLIT_RECORD.replace("FEAT-009", park.TICKET) + "\n")
+    r = park.transition(clone, "--to", "IDLE", "--action", "abandon: not now", "--write")
+    assert r.returncode == 2 and "FEAT-007a, FEAT-007b, FEAT-007c" in r.stderr, r.stderr
+    old = park.state(clone)
+    new = dict(old, phase="IDLE", tier=None, ticket=None, title=None, gates={}, what=None,
+               specs=None, config=None, owner=None, history=old["history"] + [
+                   {"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "IDLE",
+                    "tier": "FEATURE", "ticket": park.TICKET, "action": "abandon: not now",
+                    "what": "openspec", "specs": "daw"}])
+    path = str(clone / park.STATE)
+    # The hook refuses the write of a ticket's state first; what it asks of the edge
+    # has to hold without that.
+    vt = judge()
+    vt.ticket_folder_write_denied = lambda *args: None
+    said = vt.decide_pre(path, park.GRAPH, "Write", {
+        "file_path": path, "content": json.dumps(new)}, [path], repo=str(clone))
+    assert said and "FEAT-007a" in said, said
+    r = park.transition(clone, "--to", "IDLE", "--action", "pause: split into a/b/c", "--write")
+    assert r.returncode == 0, r.stderr
+    r = park.transition(clone, "--resume", park.TICKET, "--write")
+    assert r.returncode == 2 and "FEAT-007a" in r.stderr, r.stderr
+
+
+def test_c5_no_run_starts_on_the_parent(shop, tmp_path, monkeypatch):
+    import daw_run
+    monkeypatch.setattr(daw_run, "check_tool", lambda root, tool, env: "claude")
+    branch(shop, TICKET, "DEFINE")
+    for changes in ((), ALL_DONE):
+        record_by_part(shop, *changes)
+        with pytest.raises(daw_run.Refused) as why:
+            daw_run.run(str(shop), TICKET)
+        assert "its parts" in str(why.value), why.value

@@ -24,7 +24,12 @@ mutated as such. The forge is asked, never trusted from the index: a row's
 `Status` says what somebody recorded; a MERGED pull request says what
 happened. Where the two disagree, the forge wins and the index is the bug.
 
+A ticket split by part (#156) is walked by letter: each part is asked of the
+forge by its own ticket (`FEAT-009a`), so the merge of one never answers for
+another in the same repository.
+
 Usage:
+  python3 family_next.py <TICKET> [--root .]
   python3 family_next.py --ticket <TICKET> [--root .]
 """
 import argparse
@@ -259,21 +264,110 @@ def walk_record(root, ticket, rec, note=None):
     return 0
 
 
+def _where(row, siblings, apart):
+    """How to stand where a part is worked: its repository's clone, or, when
+    another part is ready in that repository too, a checkout of its own."""
+    clone = os.path.join(siblings, row["slug"].rsplit("/", 1)[-1])
+    if not apart:
+        return "cd %s" % clone
+    return "cd %s && python3 .daw/scripts/ticket_worktree.py open --ticket %s" % (
+        clone, row["ticket"])
+
+
+def walk_parts(root, rec, note=None):
+    """The walk over a record split by part (#156): the rows `decide()` and
+    `ready()` read are keyed by letter, and each part not dropped is asked of the
+    forge by its repository and its own ticket. Exit code."""
+    import daw_tickets
+    import forge
+    ticket = rec["id"]
+    rows = [{"repo": p["part"], "ticket": p["ticket"], "slug": p["repo"], "scope": "",
+             "deps": list(p["depends"]), "status": p["status"], "done": p["status"] == "done",
+             "raw": ""} for p in rec["parts"]]
+    if note:
+        print("family_next: " + note, file=sys.stderr)
+    merged = {}
+    for r, part in zip(rows, rec["parts"]):
+        if daw_tickets.is_dropped(part):
+            merged[r["repo"]] = None         # out of play: nothing to ask
+            continue
+        why = []
+        pr = forge.merged_pr_for(r["slug"], r["ticket"], cwd=root, why=why)
+        if pr is forge.NO_VERDICT:
+            # As in `walk_record`: no word of the forge, no verdict.
+            print("family_next: no verdict: the forge could not say whether a pull request "
+                  "naming %s merged in %s: %s"
+                  % (r["ticket"], r["slug"], (why[0] if why else "no reason given")[:300]),
+                  file=sys.stderr)
+            return 2
+        merged[r["repo"]] = pr
+
+    print("Ticket %s — %d part(s), per the forge:" % (ticket, len(rows)))
+    for r in rows:
+        print("  · %s  %-12s %-28s record: %-24s forge: %s" % (
+            r["repo"], r["ticket"], r["slug"], r["status"],
+            "PR #%s merged" % merged[r["repo"]] if merged[r["repo"]] else "no merge"))
+
+    by_letter = {r["repo"]: r for r in rows}
+    siblings = os.path.dirname(os.path.abspath(root))
+    verdict = decide(rows, merged)
+    if verdict["kind"] == "update":
+        print("\n➡ FIRST the record's truth: part `%s` merged (PR #%s) and its row does not say so."
+              % (verdict["repo"], verdict["pr"]))
+        print("  python3 .daw/scripts/daw.py part %s %s --status done" % (ticket, verdict["repo"]))
+    elif verdict["kind"] == "next":
+        able = ready(rows, merged)
+        clones = [r["slug"].rsplit("/", 1)[-1] for r in able]
+        where = {r["repo"]: _where(r, siblings, clones.count(clone) > 1)
+                 for r, clone in zip(able, clones)}
+        first = by_letter[verdict["repo"]]
+        print("\n➡ NEXT: part `%s`, %s in %s (its dependencies are merged)."
+              % (first["repo"], first["ticket"], first["slug"]))
+        print("  %s   →   Implement %s" % (where[first["repo"]], first["ticket"]))
+        if len(able) > 1:
+            print("\n∥ IN PARALLEL — %d parts have every dependency merged, and may be worked at "
+                  "the same time, each in its own checkout:" % len(able))
+            for r in able:
+                print("  · %s in %s: %s" % (r["ticket"], r["slug"], where[r["repo"]]))
+            print("  (only when your tool runs sessions side by side; if not, in this order)")
+    elif verdict["kind"] == "waiting":
+        print("\n⏳ Nothing is unblocked:")
+        for w in verdict["waits"]:
+            print("  · %s waits for the merge of %s" % (w["repo"], ", ".join(w["on"])))
+    else:
+        print("\n✅ Every part is done or dropped: the ticket is ready to close.")
+    return 0
+
+
+def _parent_of(root, ticket, rec, note):
+    """`(the record by part, note)` when `ticket` is the ID of one of its parts:
+    the walk is its parent's, whoever asks. Else `rec` and `note` as they are."""
+    import daw_tickets
+    if rec is not None:
+        return rec, note
+    try:
+        found = daw_tickets.part_of(root, ticket)
+    except (daw_tickets.Invalid, daw_tickets.Failed) as why:
+        return rec, "the record of the ticket %s is a part of could not be read: %s" % (ticket, why)
+    return (found[0] if found else rec), note
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ticket", required=True)
+    asked = ap.add_mutually_exclusive_group(required=True)
+    asked.add_argument("id", nargs="?", metavar="TICKET")
+    asked.add_argument("--ticket")
     ap.add_argument("--root", default=".")
     args = ap.parse_args()
+    args.ticket = args.ticket or args.id
     root = os.path.abspath(args.root)
 
     # #107: a ticket born in the registry holds its parts in its record; an
     # initiative opened before keeps its index, read below as it always was.
-    rec, note = _read_record(root, args.ticket)
+    rec, note = _parent_of(root, args.ticket, *_read_record(root, args.ticket))
     import daw_tickets
-    unread = daw_tickets.not_by_part(rec, "the walk over the repositories")
-    if unread:
-        print("family_next: " + unread, file=sys.stderr)
-        return 2
+    if daw_tickets.by_part(rec):
+        return walk_parts(root, rec, note)
     if daw_tickets.is_split(rec):
         return walk_record(root, args.ticket, rec, note)
     if note:

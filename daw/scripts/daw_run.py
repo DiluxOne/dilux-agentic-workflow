@@ -59,6 +59,7 @@ import daw_models  # noqa: E402
 import daw_park  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
+import daw_verify  # noqa: E402  (it loads the hooks' judge once)
 import daw_worker  # noqa: E402
 import headless  # noqa: E402
 
@@ -291,6 +292,9 @@ def run(root, ticket, tool=None, until=None, env=None, poll=POLL_SECONDS,
     if waits["state"] != daw_blockers.CLEAR:
         raise Refused("whether %s may start is `%s`, and a run starts only when it is `clear`. %s"
                       % (ticket, waits["state"], " ".join(daw_blockers.lines(waits))))
+    parent = daw_verify._vt().split_parent_reason(root, ticket)
+    if parent:
+        raise Refused(parent)
     session = new_session()
     daw_lease.record_live(root, session, os.getpid())
     try:

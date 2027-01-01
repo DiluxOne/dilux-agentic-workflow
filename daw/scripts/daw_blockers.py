@@ -11,7 +11,8 @@
   lets an unattended session go on. When several apply the order is `refused`,
   `blocked`, `unknown`, `clear`, and `reasons` lists them all.
 - **blockers** are the tickets it was told to wait on, each with its own state
-  (those four, or `dropped`), why, and the command that removes the link.
+  (those four, or `dropped`), why, and the command that removes the link (None
+  for a part another part depends on: no command takes that out).
 - **notes** are what is wrong with the ticket itself and no one blocker: its
   links are a cycle, or could not be read.
 
@@ -31,6 +32,12 @@ Under `counter`, origin has no branch of it, or its state there is in CLOSEOUT
 with nobody owning it (what the closeout's release pushes) or in IDLE by an
 edge that is not a pause. A blocker whose parts are all `dropped`, or whose
 issue was closed as not planned, keeps blocking, and a person removes the link.
+
+**A part of a split ticket** (#156, `FEAT-009a`) has no record of its own: it
+waits on what its parent waits on, and on each part its row depends on, until
+the forge names that part's own merge. A ticket that waits on a parent split by
+part waits for the merge and the end of every part that was not dropped, each
+under its own ID; the parent's branch, paused for good, is not asked.
 
 **Refused**: a blocker with no record, a ticket that waits on itself, and a
 cycle, which is named. The same rules hold when `daw block` writes a link,
@@ -86,8 +93,9 @@ def lines(verdict):
     command that removes its link."""
     out = ["%s: %s" % (verdict["ticket"], note["reason"]) for note in verdict["notes"]]
     for b in waiting(verdict):
-        out.append("%s waits on %s (%s): %s. A person removes the link with: %s"
-                   % (verdict["ticket"], b["id"], b["state"], b["reason"], b["remove"]))
+        out.append("%s waits on %s (%s): %s.%s"
+                   % (verdict["ticket"], b["id"], b["state"], b["reason"],
+                      " A person removes the link with: %s" % b["remove"] if b["remove"] else ""))
     return out
 
 
@@ -186,7 +194,9 @@ class Asker:
     # ── The question ─────────────────────────────────────────────────────────
 
     def _judge(self, ticket):
-        if not isinstance(ticket, str) or not daw_tickets._ID.match(ticket):
+        named = ticket if isinstance(ticket, str) else ""
+        part = daw_tickets.PART_ID.match(named)
+        if not part and not daw_tickets._ID.match(named):
             return _verdict(ticket)           # born in no registry: it has no record
         try:
             self._load()
@@ -194,10 +204,13 @@ class Asker:
             return _verdict(ticket, notes=[_said(
                 UNKNOWN, "the ticket registry could not be read, so what blocks it is not "
                 "known: %s" % _o(why))])
-        if ticket in self.broken:
+        born = part.group(1) if part else ticket
+        if born in self.broken:
             return _verdict(ticket, notes=[_said(
                 REFUSED, "its record breaks its schema, so what blocks it cannot be read: %s"
-                % _o(self.broken[ticket]))])
+                % _o(self.broken[born]))])
+        if part:
+            return self._of_part(ticket, daw_tickets.part_in(ticket, self.records.get))
         rec = self.records.get(ticket)
         if rec is None or not (rec.get("blocked-by") or rec.get("issue")):
             return _verdict(ticket)           # no field and no issue: no source has a link
@@ -210,6 +223,26 @@ class Asker:
             return self._by_issue(ticket, rec)
         return self._by_record(ticket, rec)
 
+    def _of_part(self, ticket, found):
+        """A part's verdict: what its parent waits on, then each part it depends on."""
+        if found is None:
+            return _verdict(ticket)           # a part of no record: nothing says what it waits on
+        rec, row = found
+        parent = self.blocked(rec["id"])
+        return _verdict(ticket, parent["blockers"] + [
+            dict(self._before(dep, ticket), id=dep["ticket"], remove=None)
+            for dep in rec["parts"] if dep["part"] in row["depends"]], parent["notes"])
+
+    def _before(self, dep, ticket):
+        """The state of `dep`, a part `ticket` depends on: its own merge, whatever its row says."""
+        if daw_tickets.is_dropped(dep):
+            return _said(DROPPED, "%s was dropped, and the record still makes %s depend on it: a "
+                         "person corrects its `Depends on`" % (dep["ticket"], ticket))
+        merged, why = self._merge(dep["ticket"], dep["repo"])
+        if merged:
+            return _said(CLEAR, "%s is merged" % dep["ticket"])
+        return _said(BLOCKED if merged is False else UNKNOWN, why)
+
     def _by_record(self, ticket, rec):
         """`counter`: the links are the record's own."""
         blockers = [dict(self._linked(ticket, by), id=by, remove=unblock_command(ticket, by))
@@ -220,8 +253,7 @@ class Asker:
 
     def wrong(self, ticket, by):
         """Why no link may say that `ticket` waits on `by`, or None: `by` is
-        the ticket itself, has no record that can be read, or is split by part,
-        whose merges nothing here reads yet (#156)."""
+        the ticket itself, or has no record that can be read."""
         if by == ticket:
             return "%s is blocked by itself, so it could never start" % ticket
         if by in self.broken:
@@ -230,8 +262,7 @@ class Asker:
         if by not in self.records:
             return ("%s is blocked by %s, which has no record on `%s`"
                     % (ticket, by, daw_tickets.BRANCH))
-        unread = daw_tickets.not_by_part(self.records[by], "what says whether a ticket is closed")
-        return unread and "%s is blocked by %s: %s" % (ticket, by, unread)
+        return None
 
     def cycle(self, ticket):
         """The cycle `ticket`'s links lead to in the registry, or None. A link
@@ -332,6 +363,8 @@ class Asker:
         if link["state"] == "open":
             return _said(BLOCKED, "%s is not closed: its issue %s is in state `%s`"
                          % (by, url, _o(link["said"])))
+        if daw_tickets.by_part(self.records[by]):
+            return self._over(by, parts)      # its issue says nothing of each part's work
         return self._landed(by, parts, [])
 
     def _linked(self, ticket, by):
@@ -340,11 +373,13 @@ class Asker:
         if wrong:
             return _said(REFUSED, wrong)
         parts = self._live_parts(by)
-        if not parts:
-            return self._dropped(by)
+        return self._over(by, parts) if parts else self._dropped(by)
+
+    def _over(self, by, parts):
+        """Is the work of every one of `parts` closed on origin, and then merged?"""
         still, unknown = [], []
         for part in parts:
-            closed, why = self._closed(by, part["repo"])
+            closed, why = self._closed(part.get("ticket", by), part["repo"])
             if closed is False:
                 still.append(why)
             elif closed is None:
@@ -357,7 +392,7 @@ class Asker:
 
     def _live_parts(self, by):
         """The parts of `by` that were not dropped."""
-        return [p for p in self.records[by]["parts"] if not p["status"].startswith("dropped: ")]
+        return [p for p in self.records[by]["parts"] if not daw_tickets.is_dropped(p)]
 
     @staticmethod
     def _dropped(by):
@@ -369,7 +404,7 @@ class Asker:
         `unknown` holds what could not be read before this."""
         still, unknown = [], list(unknown)
         for part in parts:
-            merged, why = self._merge(by, part["repo"])
+            merged, why = self._merge(part.get("ticket", by), part["repo"])
             if merged is False:
                 still.append(why)
             elif merged is None:

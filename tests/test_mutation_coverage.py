@@ -1493,18 +1493,102 @@ RULES_156 = {
         "test_c1_notes_of_a_part_leaves_out_the_contracts_of_others",
     "#156: notes: what the copy holds can drive the terminal":
         "test_c1_what_the_copy_holds_cannot_drive_the_terminal",
-    "#156: readers: one by repository reads a record by part":
-        "test_c7_the_walk_over_repositories_refuses_a_record_by_part",
-    "#156: readers: the walk reads a record by part":
-        "test_c7_the_walk_over_repositories_refuses_a_record_by_part",
-    "#156: readers: a ticket split by part is closed once its parent's pull request merged":
-        "test_c7_a_ticket_that_waits_on_one_split_by_part_keeps_waiting",
-    "#156: readers: daw list gives every part the parent's phase":
-        "test_c7_the_list_says_unknown_for_its_rows_and_shows_every_other_ticket",
-    "#156: readers: a park marks the first part of its repository":
-        "test_c7_a_park_works_and_says_that_no_row_shows_it",
-    "#156: readers: daw verify judges each part by the parent's merge":
-        "test_c7_verify_gives_no_verdict_on_it_and_judges_a_parts_branch_as_before",
+    "#156: next: the forge is asked for the parent's merge":
+        "test_c5_the_next_part_waits_for_the_one_before_its_own_merge",
+    "#156: next: a forge that does not answer is no merge":
+        "test_c5_the_walk_gives_no_verdict_when_the_forge_does_not_answer",
+    "#156: next: a dropped part is asked about":
+        "test_c5_the_walk_ends_when_every_part_is_done_or_dropped",
+    "#156: next: two parts of one repository share its checkout":
+        "test_c5_two_parts_ready_in_one_repository_have_a_checkout_each",
+    "#156: next: two parts of two repositories have a worktree each":
+        "test_c5_two_parts_ready_in_two_repositories_have_their_clones",
+    "#156: next: a part's ID names no walk":
+        "test_c5_the_walk_takes_the_id_both_ways_and_a_parts_too",
+    "#156: blocked: a part waits on nothing":
+        "test_c5_a_part_waits_on_the_merge_of_each_part_it_depends_on",
+    "#156: blocked: a part's wait is over by the parent's merge":
+        "test_c5_a_part_waits_on_the_merge_of_each_part_it_depends_on",
+    "#156: blocked: a part's wait nobody can judge is a wait":
+        "test_c5_a_part_waits_on_the_merge_of_each_part_it_depends_on",
+    "#156: blocked: a part does not wait on what its parent waits on":
+        "test_c5_a_part_waits_on_what_its_parent_waits_on",
+    "#156: blocked: a part that waits on a dropped one goes on":
+        "test_c5_a_part_that_waits_on_a_dropped_one_says_who_repairs_it",
+    "#156: blocked: a part of a record nobody can read waits on nothing":
+        "test_c5_a_part_of_a_record_that_cannot_be_read_is_refused",
+    "#156: blocked: a ticket waits on the parent's branch and not on its parts'":
+        "test_c5_a_ticket_waits_on_every_part_of_the_one_it_waits_on",
+    "#156: blocked: a ticket waits on the parent's merge and not on its parts'":
+        "test_c5_a_ticket_waits_on_every_part_of_the_one_it_waits_on",
+    "#156: blocked: under issue the parent's closed issue ends its parts":
+        "test_c5_under_issue_the_parents_issue_is_closed_and_so_is_each_part",
+    "#156: classify: a part is no ticket":
+        "test_c5_a_part_leaves_classify_with_its_parents_tier_title_and_autonomy",
+    "#156: classify: a part that is over starts again":
+        "test_c5_what_is_no_open_part_does_not_leave_classify",
+    "#156: classify: a part takes another tier or autonomy":
+        "test_c5_the_hook_holds_a_part_to_its_parents_record_too",
+    "#156: classify: the helper does not fill what the parent's record says":
+        "test_c5_a_part_leaves_classify_with_its_parents_tier_title_and_autonomy",
+    "#156: classify: the helper writes the parent's title over the one it was given":
+        "test_c5_a_part_that_waits_is_said_to_a_person_and_stops_a_run",
+    "#156: parent: it moves while a part is open":
+        "test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open",
+    "#156: parent: its pause is refused":
+        "test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open",
+    "#156: parent: an edge stamped with a part's ID moves it":
+        "test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open",
+    "#156: parent: another clone classifies it again":
+        "test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open",
+    "#156: parent: once its parts are over it takes their code":
+        "test_c5_once_no_part_is_open_the_parent_ends_and_has_no_code",
+    "#156: parent: a registry nobody could ask lets it move":
+        "test_c5_a_ticket_not_split_by_part_moves_as_before",
+    "#156: parent: the hook does not hold it":
+        "test_c5_the_helper_and_the_hook_hold_the_parent",
+    "#156: parent: the helper does not hold it":
+        "test_c5_the_helper_and_the_hook_hold_the_parent",
+    "#156: parent: a run starts on it":
+        "test_c5_no_run_starts_on_the_parent",
+    "#156: list: a part has the parent's ID and phase":
+        "test_c5_the_list_has_a_row_for_each_part_with_its_own_phase",
+    "#156: list: a finished part is asked about until they all are":
+        "test_c5_the_list_has_a_row_for_each_part_with_its_own_phase",
+    "#156: park: a part's park marks no row":
+        "test_c5_a_parked_part_is_marked_in_its_row_of_the_parents_record",
+    "#156: park: the parent's park marks the first part of its repository":
+        "test_c5_the_parents_own_park_works_and_says_that_no_row_shows_it",
+    "#156: prd: a part's criteria are counted from AC-01":
+        "test_c5_a_parts_prd_has_exactly_the_criteria_of_its_row",
+    "#156: prd: a part may leave a criterion of its row out":
+        "test_c5_a_parts_prd_has_exactly_the_criteria_of_its_row",
+    "#156: prd: a part may take a criterion of another":
+        "test_c5_a_parts_prd_has_exactly_the_criteria_of_its_row",
+    "#156: prd: a part whose record cannot be read passes":
+        "test_c5_a_registry_nobody_can_read_passes_no_parts_prd",
+    "#156: prd: the letter of a part's change is a capital":
+        "test_c5_a_parts_prd_has_exactly_the_criteria_of_its_row",
+    "#156: verify: a part's branch is judged as no family":
+        "test_c5_verify_asks_the_merge_of_each_part_a_part_depends_on",
+    "#156: verify: a part done is judged by the parent's merge":
+        "test_c5_verify_fails_the_parent_while_a_part_is_open",
+    "#156: verify: the parent passes with a part open":
+        "test_c5_verify_fails_the_parent_while_a_part_is_open",
+    "#156: verify: the receipts are computed again before the registry is fetched":
+        "test_c5_verify_reads_the_row_of_a_part_it_had_never_fetched",
+    "#156: verify: no contract's test is looked for":
+        "test_c5_verify_on_a_parts_branch_runs_every_check_of_it",
+    "#156: verify: a contract's test that is not there passes":
+        "test_c5_verify_wants_the_test_of_a_contract_where_it_is_owned_and_used",
+    "#156: verify: a contract's test that is skipped passes":
+        "test_c5_verify_wants_the_test_of_a_contract_where_it_is_owned_and_used",
+    "#156: verify: a contract's test is read outside the checkout":
+        "test_c5_verify_reads_no_test_outside_the_checkout",
+    "#156: verify: a contract of another repository has its test here":
+        "test_c5_verify_says_the_contract_of_another_repository_or_still_to_merge",
+    "#156: verify: a contract whose owner has not merged has its test here":
+        "test_c5_verify_says_the_contract_of_another_repository_or_still_to_merge",
     "#156: config: the ceiling with no config is another":
         "test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says",
 }
@@ -1530,5 +1614,5 @@ def test_156_the_tests_reach_no_forge_no_network_and_no_model():
     assert "from fakecli import FakeCLI" in text and "from blockers_kit import" in text
     assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
     assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "https?://")), text)
-    for n in (1, 2, 7):
+    for n in (1, 2, 5, 7):
         assert "\ndef test_c%d_" % n in text, "no test for C%d" % n

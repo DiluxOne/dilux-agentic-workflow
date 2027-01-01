@@ -1161,6 +1161,20 @@ def _check_blockers(root, ticket):
     return not unattended
 
 
+def _from_its_parent(root, ticket, args, old_state):
+    """Fill `args` with the tier, the title and the autonomy of a part's parent
+    (#156), where neither the command line nor the state says one. A part that
+    cannot be read fills nothing: `_check_ticket_registered` says why."""
+    import daw_tickets
+    try:
+        found = daw_tickets.part_of(root, ticket)
+    except (daw_tickets.Failed, daw_tickets.Invalid):
+        return
+    for name in ("tier", "title", "autonomy") if found else ():
+        if getattr(args, name) is None and old_state.get(name) is None:
+            setattr(args, name, found[0].get(name))
+
+
 def _pre_pause_header(root, ticket):
     """The ticket's state as its branch last committed it outside IDLE: what the
     pause set aside. {} when git has no such version. Raises when git cannot
@@ -1538,8 +1552,10 @@ def main():
                 print("daw-transition: whether %s has a ticket record is not known, so it does not "
                       "leave CLASSIFY and nothing was written: %s" % (_tid, _why), file=sys.stderr)
                 sys.exit(2)
+            _from_its_parent(_root, _tid, args, old_state)
             _probe = dict(old_state, history=list(old_state.get("history") or []))
             _leaving = dict(_probe, ticket=_tid, tier=args.tier or old_state.get("tier"),
+                            autonomy=args.autonomy or old_state.get("autonomy"),
                             history=_probe["history"] + [{"from": "CLASSIFY", "to": args.to}])
             _reason = vt._check_ticket_registered(_root, _probe, _leaving)
             if _reason:
@@ -1583,6 +1599,13 @@ def main():
             and vt.forward_edges(old_state, new_state, _appended, graph)
             and not _check_blockers(daw_state.root_of(args.state),
                                     new_state.get("ticket") or old_state.get("ticket"))):
+        sys.exit(2)
+
+    # A ticket split by part (#156) has no work but its parts': asked after the
+    # blockers, whose answer fetched the registry this reads.
+    _reason = vt.split_parent_held(daw_state.root_of(args.state), old_state, new_state, args.state)
+    if _reason:
+        print("daw-transition: " + _reason, file=sys.stderr)
         sys.exit(2)
 
     # A resume takes back what the ticket held when it was paused: the header

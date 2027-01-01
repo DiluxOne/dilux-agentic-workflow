@@ -77,6 +77,7 @@ RETIRED = {"DISCOVERY": "DISCOVERY is no longer a tier for a new ticket: to thin
                         "the tickets the user approves, created as FEATURE, FIX or QUICK-FIX"}
 ID_SOURCES = ("issue", "counter")
 STATUSES = ("pending", "active", "done")
+OPEN = ("pending", "active")
 TABLE_HEAD = "| Repo | Depends on | Status |"
 # The fourth column (#109): `parked: <reason>` while that part's ticket is
 # parked, else empty. Written only when a part is parked; a record of three
@@ -274,15 +275,14 @@ def by_part(rec):
     return bool(rec) and any("part" in p for p in rec.get("parts") or [])
 
 
-def not_by_part(rec, reader):
-    """What `reader`, which reads a split by repository, says of a record by
-    part: one repository may have many of its rows, so an answer by repository
-    would be another part's. None for every other record."""
-    if not by_part(rec):
-        return None
-    return ("%s is split by part (%s), and %s reads a split by repository: it does not read this "
-            "record yet (docs/TICKET-RECORDS.md)"
-            % (rec["id"], ", ".join(key_of(p) for p in rec["parts"]), reader))
+def open_parts(rec):
+    """The parts of a record by part whose work is not over, `pending` or
+    `active`. None of them in every other record."""
+    return [p for p in rec["parts"] if p["status"] in OPEN] if by_part(rec) else []
+
+
+def is_dropped(part):
+    return part["status"].startswith("dropped: ")
 
 
 def key_of(part):
@@ -869,14 +869,21 @@ def load(root, ticket, ref=None):
 
 def part_of(root, ticket, ref=None):
     """`(the parent's record, the part's row)` for the ID of a part, such as
-    `FEAT-009a`, at the registry's tracking ref (or `ref`): the one place a
-    part's ID is resolved. None when the ID is not a part's: it has no letter,
-    or its parent has no record by part, or not that letter. Raises `Failed` or
-    `Invalid` when the registry or the record cannot be read."""
+    `FEAT-009a`, at the registry's tracking ref (or `ref`), as `part_in` answers
+    it. Raises `Failed` or `Invalid` when the registry or the record cannot be
+    read."""
+    return part_in(ticket, lambda parent: load(root, parent, ref or registry(root)[1]))
+
+
+def part_in(ticket, lookup):
+    """`(the parent's record, the part's row)` for the ID of a part, its parent's
+    record being what `lookup(<the parent's ID>)` gives: the one place a part's
+    ID is resolved. None when the ID is not a part's: it has no letter, or its
+    parent has no record by part, or not that letter."""
     m = PART_ID.match(ticket or "")
     if not m:
         return None
-    rec = load(root, m.group(1), ref or registry(root)[1])
+    rec = lookup(m.group(1))
     if not by_part(rec):
         return None
     row = next((p for p in rec["parts"] if p["part"] == m.group(2)), None)
@@ -1190,7 +1197,8 @@ def _push_record(root, remote, ref, tip, source, prefix, tier, title, number, ur
 
 def set_parked(root, ticket, repo, reason):
     """Show `parked: <reason>` (None: nothing) in this repository's row of the
-    ticket's record, committed and pushed the way `daw new` pushes, with the
+    ticket's record, or in the row of its parent's record when the ticket is a
+    part (#156), committed and pushed the way `daw new` pushes, with the
     same retry when the branch moved. The part keeps its status: parking is
     not one. Returns None when the row says it, else the notice to print;
     never raises for a ticket with no record or a registry out of reach."""
@@ -1199,18 +1207,19 @@ def set_parked(root, ticket, repo, reason):
     try:
         remote, ref = registry(root)
         name = repo or repo_name(root)
-        path = "%s/%s.md" % (FOLDER, ticket)
         last = None
         for _ in range(ATTEMPTS):
             tip = fetch(root, remote, ref)
-            rec = load(root, ticket, ref) if tip else None
+            rec, row = load(root, ticket, ref) if tip else None, None
+            if tip and rec is None:
+                rec, row = part_of(root, ticket, ref) or (None, None)
             if rec is None:
                 return "%s has no ticket record on `%s`, so no row shows it parked" % (
                     ticket, BRANCH)
-            unread = not_by_part(rec, "the Parked column")
-            if unread:
-                return unread
-            row = next((p for p in rec["parts"] if p["repo"] == name), None)
+            if by_part(rec) and row is None:
+                return ("%s is split by part (%s): each row is a part's, so none shows %s itself "
+                        "parked" % (ticket, ", ".join(key_of(p) for p in rec["parts"]), ticket))
+            row = row or next((p for p in rec["parts"] if p["repo"] == name), None)
             if row is None:
                 return "the record of %s has no row for %s, so no row shows it parked" % (
                     ticket, name)
@@ -1220,6 +1229,7 @@ def set_parked(root, ticket, repo, reason):
                 row["parked"] = reason
             else:
                 row.pop("parked", None)
+            path = "%s/%s.md" % (FOLDER, rec["id"])
             text = render(rec, path)
             message = ("daw: %s parked: %s" % (ticket, reason) if reason
                        else "daw: %s unparked" % ticket)
