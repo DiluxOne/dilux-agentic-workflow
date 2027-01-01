@@ -150,3 +150,22 @@ def test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first
     assert log[:3] == want, log
     assert asked(log) == want, log
     assert log[3].startswith("check scripts/lint_method.py"), log
+
+
+# ── C2: what is there is left as it is ────────────────────────────────────────
+
+def test_c2_in_ci_with_the_three_present_nothing_is_installed(tree):
+    have(tree, *ALL)
+    out, log = run(tree, CI="true")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "scripts/suite_tools.sh" in out.stdout, "in CI the script was not asked:\n" + out.stdout
+    assert asked(log) == [] and checks(log), log
+
+
+@pytest.mark.parametrize("missing", ALL)
+def test_c2_only_the_one_that_is_missing_is_installed(tree, missing):
+    have(tree, *[name for name in ALL if name != missing])
+    out, log = run(tree, CI="true")
+    assert out.returncode == 0, out.stdout + out.stderr
+    package = {asks: p for _i, p, _v, asks in tools()}[missing]
+    assert len(asked(log)) == 1 and package in asked(log)[0], log

@@ -27,6 +27,13 @@ npm @anthropic-ai/claude-code 2.1.358 claude
 # One folder the user can write to, for what cannot go to the system's.
 BASE="${PYTHONUSERBASE:-$HOME/.local}"
 
+present() {  # <installer> <the module or the command>
+  case "$1" in
+    pip) python3 -c "import $2" >/dev/null 2>&1 ;;
+    npm) command -v "$2" >/dev/null 2>&1 ;;
+  esac
+}
+
 install() {  # <installer> <package> <version>
   case "$1" in
     # No --user: pip writes to Python's own folder when it can (setup-python, a
@@ -40,6 +47,8 @@ install() {  # <installer> <package> <version>
 
 while read -r INSTALLER PACKAGE VERSION ASKED; do
   [ -n "$INSTALLER" ] || continue
+  # Any version that is there will do: only what is missing is installed.
+  if present "$INSTALLER" "$ASKED"; then continue; fi
   printf 'suite tools: installing %s (%s %s)\n' "$ASKED" "$PACKAGE" "$VERSION"
   install "$INSTALLER" "$PACKAGE" "$VERSION" </dev/null
 done <<< "$TOOLS"
