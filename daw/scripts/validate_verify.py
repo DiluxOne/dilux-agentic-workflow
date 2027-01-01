@@ -535,8 +535,10 @@ def main():
     except Exception as exc:                                  # noqa: BLE001
         fail("F-VER-08", "the coverage could not be judged (%s)" % ask.told(exc))
 
-    # F-VER-09 and F-VER-10 (#252): the levels of `tests.levels`, and the tests
-    # that were there at the merge base and are gone, or skipped, now.
+    # F-VER-09 (#252, #253): each test is where the tests of its level are, and
+    # the receipts of `daw test` record its red and its green run at that level.
+    # F-VER-10 (#252): the tests that were there at the merge base and are gone,
+    # or skipped, now.
     try:
         import daw_levels  # same directory
         _root = daw_receipt.repo_root(args.report)
@@ -548,8 +550,8 @@ def main():
         fail("F-VER-09", "the test levels, and the tests removed or skipped, could not be judged "
                          "(%s)" % ask.told(exc))
 
-    rows.append("  👁  F-VER-07 and F-VER-08 rest on runs DAW made (`daw test green`), and F-VER-10,")
-    rows.append("      with `tests.levels` set, on the test files against the merge base; the other")
+    rows.append("  👁  F-VER-07, F-VER-08 and, with `tests.levels` set, F-VER-09 rest on runs DAW made")
+    rows.append("      (`daw test`), and F-VER-10 on the test files against the merge base; the other")
     rows.append("      numbers are the report's. What else is checked is that the verdict is COMPLETE.")
 
     result = "PASSED" if fails == 0 else f"FAILED ({fails} FAIL{'S' if fails > 1 else ''})"

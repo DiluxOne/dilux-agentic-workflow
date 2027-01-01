@@ -626,16 +626,7 @@ def _level_rules(text, repo, name, fail, ok, warn, rows):
                     "had to say their level (#251)")
         return None
     tests, blocks = daw_levels.tests_of(text), daw_tests.blocks(text)
-    where = {}
-    for b in blocks:
-        where.setdefault(b["number"], []).extend(b["files"])
-
-    def under(file, paths):
-        return daw_tests.is_test_file(block_graph.normal(file), paths)
-
-    def said(t):
-        return "%s`%s`" % ("" if t["block"] is None else "Block %d: " % t["block"], t["test"])
-
+    under, said = daw_levels.under, daw_levels.said
     unmarked = ["%s has %s" % (said(t), "%d levels (%s)" % (len(t["levels"]), ", ".join(
         t["levels"])) if t["levels"] else "no level") for t in tests if len(t["levels"]) != 1]
     if not tests:
@@ -646,22 +637,7 @@ def _level_rules(text, repo, name, fail, ok, warn, rows):
                           "in backticks: `` `<file>::<name>` (unit) ``, or (integration), or (e2e)"
              % "; ".join(unmarked))
 
-    outside = []
-    for t in tests:
-        level = t["levels"][0] if len(t["levels"]) == 1 else None
-        paths = levels[level]["paths"] if level in levels else []
-        if not paths:
-            continue
-        if t["file"]:
-            why = None if under(t["file"], paths) else "its file is not"
-        elif t["block"] is None:
-            why = "it names no file (write it whole, `<file>::<name>`), so nothing says it is"
-        else:
-            why = None if any(under(f, paths) for f in where[t["block"]]) else (
-                "it names no file, and none its block lists is")
-        if why:
-            outside.append("%s is marked (%s) and %s under `tests.levels.%s.paths` (%s)"
-                           % (said(t), level, why, level, ", ".join(paths)))
+    outside = [why for _, why in daw_levels.outside(tests, blocks, levels)]
     if outside:
         fail("F-SPEC-27", "%s. Move the test, or mark the level it is of" % "; ".join(outside))
 
