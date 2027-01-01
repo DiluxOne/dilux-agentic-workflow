@@ -524,8 +524,8 @@ MUTATIONS = [
           "ask however you like")),
     ("a sub-ticket bigger than the whole stops being reported",
      edit("daw/scripts/validate_prd.py",
-          '        if rules == "FEATURE" and len(acs) > 7:',
-          '        if rules == "FEATURE" and len(acs) > 99999:')),
+          "            _size_rule(root, ticket, len(acs), None, warn,",
+          "            _size_rule(root, ticket, 0, None, warn,")),
     # ── The gate the six tools run ───────────────────────────────────────────
     ("the shared gate stops capping transitions per write",
      edit("daw/scripts/hook-gate.py", "vt.decide_pre(", "vt.decide_pre_UNCAPPED(")),
@@ -1991,8 +1991,7 @@ MUTATIONS = [
           "    if not FAMILY_MARKER.search(content):\n        if False:")),
     ("the multirepo pause stops spending the receipt",
      edit("daw/scripts/validate-transition.py",
-          '    if (entry.get("from") != "DEFINE" or entry.get("to") != IDLE\n'
-          '            or not action.startswith("pause") or "multirepo" not in action):\n'
+          '    if "multirepo" not in action:\n'
           "        return None",
           "    if True:\n        return None")),
     ("the pause gate disappears from the sanctioned helper",
@@ -7556,7 +7555,7 @@ MUTATIONS = [
     ("#211: the change of a FIX is not judged with its RCA",
      edit("daw/scripts/validate_prd.py",
           "    _judge_change(parsed, \"FIX\", of_the_change(fail), of_the_change(ok), of_the_change(warn), [],\n"
-          "                  ticket, _part_row(root, ticket, fail, warn))\n",
+          "                  root, ticket, _part_row(root, ticket, fail, warn))\n",
           "")),
     ("#211: a fix is asked to invent an NFR",
      edit("daw/scripts/validate_prd.py",
@@ -9840,6 +9839,302 @@ MUTATIONS = [
           '          "default": 7,\n',
           '          "minimum": 1,\n'
           '          "default": 9,\n')),
+    # #156, P3 (#267): DEFINE decides the size of a ticket once. One fault for each rule of the
+    # two lines of the Impact, the limits, the validator, the gate, `--keep`, the box, the rules,
+    # the run and the pause, killed by tests/test_split_define.py.
+    ("#156: scope: two lines of one name are read as one",
+     edit("daw/scripts/daw_change.py",
+          '        if name in found:\n',
+          '        if False:\n')),
+    ("#156: scope: a module named twice is two",
+     edit("daw/scripts/daw_change.py",
+          '            if name.casefold() in seen:\n',
+          '            if False:\n')),
+    ("#156: scope: the template's line says a module",
+     edit("daw/scripts/daw_change.py",
+          '        if not any(c.isalnum() for c in _PLACEHOLDER.sub("", value)):\n',
+          '        if False:\n')),
+    ("#156: scope: an empty name is a module",
+     edit("daw/scripts/daw_change.py",
+          '            if not any(c.isalnum() for c in _PLACEHOLDER.sub("", name)):\n',
+          '            if False:\n')),
+    ("#156: scope: a line that goes on is cut where it breaks",
+     edit("daw/scripts/daw_change.py",
+          '        if after.strip() and not (bullet and len(bullet.group(1)) <= len(m.group(1))):\n',
+          '        if False:\n')),
+    ("#156: scope: a line in a code fence says the modules",
+     edit("daw/scripts/daw_change.py",
+          '    for n, (ln, code) in enumerate(zip(lines, fenced(lines))):\n'
+          '        if code:\n',
+          '    for n, (ln, code) in enumerate(zip(lines, fenced(lines))):\n'
+          '        if False:\n')),
+    ("#156: scope: a line of any section says the modules",
+     edit("daw/scripts/daw_change.py",
+          '            inside = ln.strip().lstrip("#").strip().lower().startswith("impact")\n',
+          '            inside = True\n')),
+    ("#156: size: the limits are not those of the ticket's config",
+     edit("daw/scripts/daw_split.py",
+          '        said = (daw_config.load(root) or {}).get("split") or {}\n',
+          '        said = {}\n')),
+    ("#156: size: limits nobody can read are the defaults",
+     edit("daw/scripts/daw_split.py",
+          '    except (daw_config.Invalid, OSError, ValueError, ask.CouldNotAsk) as why:\n'
+          '        raise Failed("the limits of',
+          '    except (daw_config.Invalid, OSError, ValueError, ask.CouldNotAsk) as why:\n'
+          '        return {"criteria": 7, "modules": 3}\n'
+          '        raise Failed("the limits of')),
+    ("#156: size: as many criteria as the limit are over it",
+     edit("daw/scripts/daw_split.py",
+          '    if criteria > limit["criteria"]:\n',
+          '    if criteria >= limit["criteria"]:\n')),
+    ("#156: size: as many modules as the limit are over it",
+     edit("daw/scripts/daw_split.py",
+          '    if len(modules or ()) > limit["modules"]:\n',
+          '    if len(modules or ()) >= limit["modules"]:\n')),
+    ("#156: size: no number of modules is over the limit",
+     edit("daw/scripts/daw_split.py",
+          '    if len(modules or ()) > limit["modules"]:\n',
+          '    if False:\n')),
+    ("#156: size: a ticket no registry gave is asked",
+     edit("daw/scripts/daw_split.py",
+          '    return bool(daw_tickets._ID.match(ticket or "") and isinstance(state, dict)\n',
+          '    return bool(isinstance(state, dict)\n')),
+    ("#156: size: a ticket of a PRD in one file is asked",
+     edit("daw/scripts/daw_split.py",
+          '                and state.get("what") == daw_receipt.WHAT_OPENSPEC\n',
+          '')),
+    ("#156: size: a fix is asked",
+     edit("daw/scripts/daw_split.py",
+          '                and daw_receipt.rules_tier(state.get("tier")) == "FEATURE")\n',
+          '                )\n')),
+    ("#156: size: a DOC or a TASK is not asked",
+     edit("daw/scripts/daw_split.py",
+          '                and daw_receipt.rules_tier(state.get("tier")) == "FEATURE")\n',
+          '                and state.get("tier") == "FEATURE")\n')),
+    ("#156: config: how many modules with no config is another",
+     edit("daw/config.schema.json",
+          '          "default": 3,\n'
+          '          "x-daw-levels": ["organization"],\n'
+          '          "x-daw-merge": "fixed"\n'
+          '        }\n'
+          '      }\n'
+          '    },\n'
+          '    "limits"',
+          '          "default": 4,\n'
+          '          "x-daw-levels": ["organization"],\n'
+          '          "x-daw-merge": "fixed"\n'
+          '        }\n'
+          '      }\n'
+          '    },\n'
+          '    "limits"')),
+    ("#156: prd: a change in DEFINE says no modules and passes",
+     edit("daw/scripts/validate_prd.py",
+          '    elif unsaid and tier == "FEATURE" and _in_define(root, ticket):\n',
+          '    elif False:\n')),
+    ("#156: prd: the change of a fix owes its modules",
+     edit("daw/scripts/validate_prd.py",
+          '    elif unsaid and tier == "FEATURE" and _in_define(root, ticket):\n',
+          '    elif unsaid and (tier != "FEATURE" or _in_define(root, ticket)):\n')),
+    ("#156: prd: a ticket past DEFINE is asked for its modules",
+     edit("daw/scripts/validate_prd.py",
+          '    return state.get("ticket") == ticket and state.get("phase") == "DEFINE"\n',
+          '    return state.get("ticket") == ticket\n')),
+    ("#156: prd: a state nobody can read is past DEFINE",
+     edit("daw/scripts/validate_prd.py",
+          '    except (OSError, ValueError, ask.CouldNotAsk):\n'
+          '        return True\n',
+          '    except (OSError, ValueError, ask.CouldNotAsk):\n'
+          '        return False\n')),
+    ("#156: prd: the warning takes a line nobody gave for a person's",
+     edit("daw/scripts/validate_prd.py",
+          '    elif kept and daw_split.kept_by_person(root, ticket, kept):\n',
+          '    elif kept:\n')),
+    ("#156: prd: the warning does not show the person's reason",
+     edit("daw/scripts/validate_prd.py",
+          '        end = "a person keeps the ticket whole: %s" % kept\n',
+          '        end = "a person keeps the ticket whole"\n')),
+    ("#156: prd: the warning asks a part for a split",
+     edit("daw/scripts/validate_prd.py",
+          '    if part:\n'
+          '        end =',
+          '    if False:\n'
+          '        end =')),
+    ("#156: gate: the helper does not hold the size",
+     edit("daw/scripts/transition.py",
+          '        _reason = _reason or vt.scope_undecided(_root, old_state, new_state)\n',
+          '')),
+    ("#156: gate: the hook does not hold the size",
+     edit("daw/scripts/validate-transition.py",
+          '            reason = scope_undecided(root, old_state, new_state)\n',
+          '            reason = None\n')),
+    ("#156: gate: an edge that passes `define` is asked for the size",
+     edit("daw/scripts/validate-transition.py",
+          '("DEFINE", "PLAN") or "define" in _passing(entry)\n',
+          '("DEFINE", "PLAN")\n')),
+    ("#156: gate: an edge that does not claim `define` is asked for the size",
+     edit("daw/scripts/validate-transition.py",
+          '            or (new_state.get("gates") or {}).get("define") is not True):\n',
+          '            ):\n')),
+    ("#156: gate: a size nobody knows is under the limits",
+     edit("daw/scripts/validate-transition.py",
+          '    except split.Failed as why:\n'
+          '        return ("the size of',
+          '    except split.Failed as why:\n'
+          '        return why and None\n'
+          '        return ("the size of')),
+    ("#156: gate: a reason written by hand keeps the ticket whole",
+     edit("daw/scripts/validate-transition.py",
+          '(size["kept"] and split.kept_by_person(root, ticket, size["kept"]))',
+          'size["kept"]')),
+    ("#156: gate: a run is told it may keep the ticket whole",
+     edit("daw/scripts/validate-transition.py",
+          '    if not daw_state.run_scope():\n'
+          '        way +=',
+          '    if True:\n'
+          '        way +=')),
+    ("#156: keep: any record of the journal witnesses any reason",
+     edit("daw/scripts/daw_split.py",
+          '    return any(rec.get("record") == KEPT and rec.get("digest") == _digest(reason)\n',
+          '    return any(rec.get("record") == KEPT\n')),
+    ("#156: keep: a run keeps the ticket whole",
+     edit("daw/scripts/daw_split.py",
+          '    if daw_state.run_scope():\n'
+          '        raise Failed("this is a run, and to keep',
+          '    if False:\n'
+          '        raise Failed("this is a run, and to keep')),
+    ("#156: keep: a part is told that it is no ticket",
+     edit("daw/scripts/daw_split.py",
+          '    if daw_tickets.PART_ID.match(ticket or ""):\n'
+          '        raise Failed("%s is a part',
+          '    if False:\n'
+          '        raise Failed("%s is a part')),
+    ("#156: keep: a reason is empty or writes a line of its own",
+     edit("daw/scripts/daw_split.py",
+          '    reason = _text(reason, "the reason of --keep")\n',
+          '    reason = reason.strip()\n')),
+    ("#156: keep: a ticket past DEFINE is kept whole",
+     edit("daw/scripts/daw_split.py",
+          '    if state.get("phase") != "DEFINE":\n',
+          '    if not state:\n')),
+    ("#156: keep: a ticket whose size is not asked is kept whole",
+     edit("daw/scripts/daw_split.py",
+          '    if not sized(ticket, state):\n'
+          '        raise',
+          '    if False:\n'
+          '        raise')),
+    ("#156: keep: a split ticket is kept whole",
+     edit("daw/scripts/daw_split.py",
+          '    if daw_tickets.is_split(daw_tickets.load(root, ticket)):\n'
+          '        raise',
+          '    if False:\n'
+          '        raise')),
+    ("#156: keep: a ticket under both limits is kept whole",
+     edit("daw/scripts/daw_split.py",
+          '    if not size["over"]:\n',
+          '    if False:\n')),
+    ("#156: keep: a proposal is written through a symlink",
+     edit("daw/scripts/daw_split.py",
+          '    if os.path.realpath(path) != os.path.join(os.path.realpath(root), *size["path"].sp'
+          'lit("/")):\n',
+          '    if False:\n')),
+    ("#156: keep: it goes with a plan or a check",
+     edit("daw/scripts/daw_split.py",
+          '            if plan_path or check:\n',
+          '            if False:\n')),
+    ("#156: keep: a second reason is written beside the first",
+     edit("daw/scripts/daw_split.py",
+          '    if "kept" in at:\n',
+          '    if False:\n')),
+    ("#156: keep: the proposal stays changed when the journal cannot be written",
+     edit("daw/scripts/daw_split.py",
+          '        _replaced(root, path, before)\n',
+          '')),
+    ("#156: keep: nobody is told to validate the change again",
+     edit("daw/scripts/daw_split.py",
+          'Run `python3 .daw/scripts/validate_prd.py %s "\n'
+          '                      "--tier %s` again before PLAN: its receipt sealed the text before.',
+          'It is %s, "\n'
+          '                      "a %s.')),
+    ("#156: box: the limits passed are not shown",
+     edit("daw/scripts/daw_split.py",
+          '           "Limits passed: %s" % passed]\n',
+          '           ]\n')),
+    ("#156: box: nobody is told that the modules are not said",
+     edit("daw/scripts/daw_split.py",
+          '"" if modules else\n'
+          '                     " (its PRD does not say which modules it touches)")',
+          '"")')),
+    ("#156: box: the pause to take is not printed",
+     edit("daw/scripts/daw_split.py",
+          '--action \\"pause: split into "\n',
+          '--action \\"pause: "\n')),
+    ("#156: rules: the size has a box and a question of its own",
+     edit("daw/rules/define.instructions.md",
+          '### Split Protocol\n',
+          '```\n'
+          '┌──┐\n'
+          '│  DEFINE — Scope Check\n'
+          '│  Do you want to split it, or keep it as is?\n'
+          '└──┘\n'
+          '```\n'
+          '\n'
+          '### Split Protocol\n')),
+    ("#156: rules: the box over a limit asks twice",
+     edit("daw/rules/define.instructions.md",
+          '│  → Do you approve this PRD, split this way? You can      │',
+          '│  → Do you approve this PRD? Do you approve its split?    │')),
+    ("#156: run: nobody tells DEFINE to split alone",
+     edit("daw/scripts/daw_run.py",
+          '        note = split_note(ticket, phase, _state(wt, ticket), session)\n',
+          '        note = ""\n')),
+    ("#156: run: a part or a fix is told to split",
+     edit("daw/scripts/daw_run.py",
+          '    if phase != "DEFINE" or not daw_split.sized(ticket, state):\n',
+          '    if phase != "DEFINE":\n')),
+    ("#156: run: every phase is told to split",
+     edit("daw/scripts/daw_run.py",
+          '    if phase != "DEFINE" or not daw_split.sized(ticket, state):\n',
+          '    if not daw_split.sized(ticket, state):\n')),
+    ("#156: run: a ticket that was split is closed",
+     edit("daw/scripts/daw_run.py",
+          '    if not daw_tickets.by_part(rec):\n'
+          '        return "%s is closed',
+          '    if True:\n'
+          '        return "%s is closed')),
+    ("#156: run: a record nobody can read is a closed ticket's",
+     edit("daw/scripts/daw_run.py",
+          '        return ("%s is in IDLE; the run ends. Whether',
+          '        return "%s is closed; the run ends." % ticket\n'
+          '        return ("%s is in IDLE; the run ends. Whether')),
+    ("#156: run: the split ticket's state is gone before the run reads it",
+     edit("daw/scripts/transition.py",
+          '        if step == "done" and pausing and not splits_alone:\n',
+          '        if step == "done" and pausing:\n')),
+    ("#156: pause: one that announces a split nobody wrote is taken",
+     edit("daw/scripts/validate-transition.py",
+          '    if _SPLIT_PAUSE.match(action) and old_state.get("what") == "openspec":\n',
+          '    if False:\n')),
+    ("#156: pause: a ticket of a PRD in one file is asked for its record",
+     edit("daw/scripts/validate-transition.py",
+          '    if _SPLIT_PAUSE.match(action) and old_state.get("what") == "openspec":\n',
+          '    if _SPLIT_PAUSE.match(action):\n')),
+    ("#156: pause: an ID no registry gave is asked for its record",
+     edit("daw/scripts/validate-transition.py",
+          '    if not daw_tickets._ID.match(ticket or ""):\n'
+          '        return None\n'
+          '    try:\n'
+          '        if _split_recorded(root, ticket):\n'
+          '            return None\n'
+          '    except daw_tickets.Failed',
+          '    try:\n'
+          '        if _split_recorded(root, ticket):\n'
+          '            return None\n'
+          '    except daw_tickets.Failed')),
+    ("#156: pause: a registry nobody could ask has the split",
+     edit("daw/scripts/validate-transition.py",
+          '        return ("the pause says that %s is split, and whether',
+          '        return None\n'
+          '        return ("the pause says that %s is split, and whether')),
     # #259: each ticket keeps the version of the graph it was opened under. One fault for
     # each caller that stops asking for it, each way the state's `graph` is lost or let
     # change, each rule that takes a type for another tier, each name of a type and each

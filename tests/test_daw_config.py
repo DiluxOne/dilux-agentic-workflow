@@ -21,8 +21,8 @@ TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-mi
            # #109's limits, where a ticket parks on its own.
            "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180},
            "parallel": {"blocks": 1},
-           # #156's ceiling of a part's criteria.
-           "split": {"criteria": 7}}
+           # #156's limits of a ticket's size.
+           "split": {"criteria": 7, "modules": 3}}
 # The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
 RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
                         "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
@@ -35,6 +35,7 @@ SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "limits.ticket-minutes": {"value": 180, "level": "default"},
          "parallel.blocks": {"value": 1, "level": "default"},
          "split.criteria": {"value": 7, "level": "default"},
+         "split.modules": {"value": 3, "level": "default"},
          "run.timeout-minutes": {"value": 20, "level": "default"}}
 INIT = os.path.join(SCRIPTS, "daw_init.py")
 BOOT = os.path.join(SCRIPTS, "session-boot.py")

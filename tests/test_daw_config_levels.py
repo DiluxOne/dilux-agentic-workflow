@@ -22,8 +22,8 @@ TICKETS = {"tickets": {"id-source": "counter", "heartbeat-minutes": 5, "lease-mi
            # #109's limits, where a ticket parks on its own.
            "limits": {"gate-attempts": 3, "review-rounds": 3, "ticket-minutes": 180},
            "parallel": {"blocks": 1},
-           # #156's ceiling of a part's criteria.
-           "split": {"criteria": 7}}
+           # #156's limits of a ticket's size.
+           "split": {"criteria": 7, "modules": 3}}
 # The default #111 added (`run.full-access`), and #112's tool and tools: `load` carries them.
 RUN_DEFAULTS = {"run": {"full-access": False, "timeout-minutes": 20, "tool": "claude",
                         "tools": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"]}}
@@ -36,6 +36,7 @@ SHOWN = {"tickets.id-source": {"value": "counter", "level": "default"},
          "limits.ticket-minutes": {"value": 180, "level": "default"},
          "parallel.blocks": {"value": 1, "level": "default"},
          "split.criteria": {"value": 7, "level": "default"},
+         "split.modules": {"value": 3, "level": "default"},
          "run.timeout-minutes": {"value": 20, "level": "default"}}
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema.json")
 
@@ -781,24 +782,30 @@ def test_118_a_repository_cannot_set_how_many_blocks_run_at_once():
     assert "parallel" in str(why.value) and "repository" in str(why.value), why.value
 
 
-# ── #156: `split.criteria` is the organization's alone ───────────────────────
+# ── #156: the limits of a ticket's size are the organization's alone ─────────
 
-def ceiling_of(level=None, value=None):
-    """`split.criteria` as the bundled schema resolves it, set at `level`."""
+def size_limit(key="criteria", level=None, value=None):
+    """`split.<key>` as the bundled schema resolves it, set at `level`."""
     texts = [] if level is None else [(level, daw_config.parse(
-        "version: 2\nsplit:\n  criteria: %s\n" % value))]
+        "version: 2\nsplit:\n  %s: %s\n" % (key, value)))]
     effective, origin = daw_config.resolve([(lv, "%s's file" % lv, data) for lv, data in texts])
-    return effective["split"]["criteria"], origin["split.criteria"]
+    return effective["split"][key], origin["split." + key]
 
 
 def test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says():
-    assert ceiling_of() == (7, "default")
-    assert ceiling_of("organization", 12) == (12, "organization")
+    assert size_limit() == (7, "default")
+    assert size_limit("criteria", "organization", 12) == (12, "organization")
 
 
+def test_156_a_ticket_touches_three_modules_or_what_the_organization_says():
+    assert size_limit("modules") == (3, "default")
+    assert size_limit("modules", "organization", 5) == (5, "organization")
+
+
+@pytest.mark.parametrize("key", ["criteria", "modules"])
 @pytest.mark.parametrize("level,value", [("repository", 5), ("user", 5), ("organization", 0),
                                          ("organization", "many")])
-def test_156_no_other_level_sets_it_and_it_is_a_number_from_one(level, value):
+def test_156_no_other_level_sets_it_and_it_is_a_number_from_one(key, level, value):
     with pytest.raises(daw_config.Invalid) as why:
-        ceiling_of(level, value)
+        size_limit(key, level, value)
     assert "split" in str(why.value), why.value

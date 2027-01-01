@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.27.0
+version: 2.28.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -162,11 +162,10 @@ the validated verdict's receipt. The step (`/daw-family-impact` is the full prot
      writes outside its own repo, ever). Name the move and stop: `cd <workspace clone>` and open
      the initiative there — the verdict travels with you (paste it; the workspace re-earns its
      own receipt).
-   - **This repo IS the workspace** → classify the initiative as a FEAT whose DEFINE writes
-     the **multirepo index** (`define.instructions.md` § Multirepo split): one row per impacted
-     repo, the order from the dependency chain, the children run in their own repositories —
-     and the index must agree with the verdict: same impacted set, the excluded members carried
-     with their reasons.
+   - **This repo IS the workspace** → classify the initiative as a FEAT that DEFINE **splits
+     by part** (`define.instructions.md` § Split Protocol): at least one part per impacted repo,
+     the order from the dependency chain, each part run in its own repository — and the parts
+     must agree with the verdict: the same impacted set, and no excluded member.
 
 A child ticket opened FROM a parent initiative (the request names it, or the PRD parent's row does)
 reads the parent index from the workspace clone or the forge — **read-only** — and, when its row
@@ -336,6 +335,9 @@ If the classification is **QUERY**:
 
 ### First: is this continuing a split PRD?
 
+This is a ticket split in an index before its record held the parts. A ticket split by part is the
+next section's.
+
 Before asking anything, list `docs/daw/prd/`. A file named `prd-{TICKET}{letter}.md` whose ticket has
 no closeout in `history` is work that was already defined and never run — and if the user just said
 something like *"continue with the PRD"* or *"the next one"*, that is almost certainly what they
@@ -373,7 +375,7 @@ what they asked. This is a proposal, not a redirection.
 
 ### Or a part of a ticket split by part (`FEAT-009a`)?
 
-A ticket split by part (#156, `define.instructions.md` § Multirepo split) has a row per part in its
+A ticket split by part (#156, `define.instructions.md` § Split Protocol) has a row per part in its
 record, and each part is a ticket of its own, already born: never run `daw new` for it, in one
 repository or in several.
 

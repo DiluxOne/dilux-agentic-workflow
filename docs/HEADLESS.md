@@ -77,6 +77,13 @@ asked to stop, or `refused` with the reason.
   file (`daw/rules/<phase>.instructions.md`) and how to ask for an approval. Nothing in it comes from
   the model or from the ticket's text. The tool's output is captured and written, redacted, to
   `.daw-work/runs/<ID>-<n>.log`.
+- **A PRD too big for one ticket is split with no question.** In DEFINE the prompt also says to split a
+  change over `split.criteria` or `split.modules`
+  ([TICKET-RECORDS.md](TICKET-RECORDS.md#when-a-ticket-is-split)), take the ticket's pause and stop. The
+  record says `Split: headless: <why>`. Under `step-by-step` too: neither the split nor its pause is
+  parked for an approval, and any other approval is. The run then ends, says that the work is the parts'
+  and names `family_next.py <ID>`. A run cannot keep a ticket whole, and the edge to PLAN is refused to a
+  tool that did not split it. A part of a split ticket is not split again.
 - **The model** is the one of the phase's role, when the organization gives the role a size and the
   person who runs it maps the size to a model for this tool
   ([INSTALL.md](INSTALL.md#a-model-for-each-role-models)): it is passed with the profile's

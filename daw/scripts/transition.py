@@ -1090,14 +1090,18 @@ def _destination(args, root, kind, old_state, new_state):
             return args.state, release
         return args.state, None
     verb = str(new_state.get("history", [{}])[-1].get("action") or "").strip().lower()
-    pausing = to == "IDLE" and verb.split(":", 1)[0].strip() in ("pause", "paused")
+    kind_said, _, why = verb.partition(":")
+    pausing = to == "IDLE" and kind_said.strip() in ("pause", "paused")
+    # A run that split its ticket (#156) is not over: `daw run` reads the state this
+    # leaves, on the ticket's branch, to say how it ended and to release the ticket.
+    splits_alone = daw_state.run_scope() is not None and why.strip().startswith("split into")
 
     def record(step):
         if step == "commit":
             return _commit_and_push(root, ticket, frm, to)
         if step == "done" and releasing:
             _end_heartbeat(root, ticket)
-        if step == "done" and pausing:
+        if step == "done" and pausing and not splits_alone:
             _back_to_default(root)
         return None
     return args.state, record
@@ -1752,6 +1756,8 @@ def main():
         _reason = _reason or vt.facts_recheck_missing(_root, old_state, new_state)
         _reason = _reason or vt.config_record_missing(_root, old_state, new_state)
         _reason = _reason or vt.specs_missing(_root, old_state, new_state, args.state)
+        # #156: over a limit, a ticket leaves DEFINE split or kept whole by a person.
+        _reason = _reason or vt.scope_undecided(_root, old_state, new_state)
         if _reason:
             print("daw-transition: " + _reason, file=sys.stderr)
             sys.exit(2)

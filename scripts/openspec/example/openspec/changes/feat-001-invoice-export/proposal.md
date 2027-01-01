@@ -24,3 +24,4 @@ An accountant needs the invoices of a month in one file, and gets the whole list
 
 ## Impact
 - Affected specs: invoices, legacy, reports
+- Modules: invoices, reports
