@@ -10,17 +10,22 @@ It only informs: no ticket, gate or tier reads it yet.
 
 A step is owed for the first of these reasons that asks for it:
 
-1. every change owes `commit` and `pr`;
-2. the type, unless every file named is documentation (`OF_TYPE`);
-3. the strictest kind of each path (`OF_KIND`);
-4. a step somebody added;
-5. `verify` is owed exactly when `spec` is, whichever of the two was asked for.
+1. a path nobody can judge asks for every step (`cause` and `bug-test` only in
+   a BUG): no rule knows it, it is absolute, it holds `..`, it is unreadable;
+2. every change owes `commit` and `pr`;
+3. the type, unless every file named is documentation (`OF_TYPE`);
+4. the strictest kind of each path (`OF_KIND`);
+5. a step somebody added;
+6. `verify` is owed exactly when `spec` is, whichever of the two was asked for.
 
 docs/INSTALL.md has the table for the person who reads the answer.
 """
 import json
 import os
+import re
+import stat
 import sys
+import unicodedata
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -45,6 +50,7 @@ OF_KIND = {
 }
 OF_TYPE = {"FEAT": ("change", "spec"), "BUG": ("cause", "bug-test"), "DOC": (), "TASK": ()}
 ONLY_BUG = ("cause", "bug-test")
+MAX_PATH = 4096             # characters of a path a glob is matched against
 LATER = "decided when the Spec or the cause names the files"
 
 
@@ -59,7 +65,8 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
     is None when no path asked for the step.
 
     `rules` is what `rules_of` gives: the built-in globs of each kind and the
-    added ones, apart. `facts` is what `facts_of` gives. `added` are steps asked for by name: they only add. An unknown type or step
+    added ones, apart. `facts` is what `facts_of` gives: `unreadable`
+    (`{path: why}`). `added` are steps asked for by name: they only add. An unknown type or step
     is a `ValueError`.
     """
     known(type, added)
@@ -71,7 +78,12 @@ def owed(type, files, rules, facts, added):  # noqa: A002 — the contract's nam
 
     kinds = {}
     for path in files:
-        kinds[path] = kind_of(path, rules)
+        why = unjudged(path) or facts.get("unreadable", {}).get(path)
+        kinds[path] = None if why else kind_of(path, rules)
+        if kinds[path] is None:
+            owe([s for s in STEPS if type == "BUG" or s not in ONLY_BUG],
+                "`%s` cannot be judged, so every step is owed: %s"
+                % (shown(path), why or "no rule knows it"), path)
     owe(("commit", "pr"), "every change")
     if not files or any(k is None or k[0] != "documentation" for k in kinds.values()):
         owe(OF_TYPE[type], "every %s, unless it only touches documentation" % type)
@@ -119,6 +131,27 @@ def _match(path, globs):
     return next((g for g in globs if daw_tests._glob_re(g.lower()).match(path.lower())), None)
 
 
+def unjudged(path):
+    """Why the text of `path` is no path of a file of the repository, or None.
+    It is never put right: a path that has to be is not one to trust."""
+    if not path.strip():
+        return "it is empty"
+    if path[0] in "/\\" or re.match(r"~[^/\\]*[/\\]|~\Z|[A-Za-z]:", path):
+        return "it is absolute, and a path is the repository's own"
+    parts = re.split(r"[/\\]", path)
+    if ".." in parts:
+        return "it holds `..`"
+    if len(path) > MAX_PATH:
+        return "it is unreadable: over %d characters" % MAX_PATH
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in path):
+        return "it is unreadable: a control character, or bytes that are not UTF-8"
+    if path[-1] in "/\\":
+        return "it is unreadable: a folder"
+    if "\\" in path or "." in parts or "" in parts:
+        return "it is not written as git writes it (`src/app.py`: no `./`, `//` or `\\`)"
+    return None
+
+
 def shown(text):
     """`text` on one line, with what does not print escaped."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode()
@@ -145,8 +178,28 @@ def rules_of(data):
 
 
 def facts_of(root, data, files):
-    """What `owed` is told of the disk and of `data`: nothing yet."""
-    return {}
+    """What `owed` is told of the disk and of `data`, an effective config (or
+    None): why a file of `files` is unreadable. It opens no file."""
+    unreadable = {path: _unreadable(root, path) for path in files if not unjudged(path)}
+    return {"unreadable": {path: why for path, why in unreadable.items() if why}}
+
+
+def _unreadable(root, path):
+    """Why the system does not say that `path` is a file of `root`, or None. One
+    that does not exist yet is fine: steps are asked of files to be written."""
+    top = os.path.realpath(root)
+    full = os.path.join(top, *path.split("/"))
+    try:
+        if os.path.normcase(os.path.realpath(full)) != os.path.normcase(full):
+            return "it is unreadable: it is, or goes through, a link"
+        mode = os.lstat(full).st_mode
+    except FileNotFoundError:
+        return None
+    except OSError as why:
+        return "it is unreadable: %s" % (why.strerror or why.__class__.__name__)
+    if stat.S_ISDIR(mode):
+        return "it is unreadable: a folder"
+    return None if stat.S_ISREG(mode) else "it is unreadable: not a regular file"
 
 
 # ── The command ──────────────────────────────────────────────────────────────
