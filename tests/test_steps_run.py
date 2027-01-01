@@ -205,6 +205,7 @@ SAYS = {
     "eval": ("evals/scenarios/a.yaml", 'argv: ["--to", "DEFINE", "--tier", "FIX"]\n', "as FIX"),
     "adapter": ("adapters/x/hook.sh", 'case "$T" in BUG) exit 0 ;; esac\n', "names BUG"),
     "box": (CLASSIFY, BOX.replace("Steps", "Notes"), "no `Steps:` line"),
+    "no-box": (CLASSIFY, "Run `daw.py steps --type <TYPE>`.\n", "no classification box"),
     "guess": (CLASSIFY, BOX.replace("steps --type", "list --tier"), "would be a guess"),
 }
 

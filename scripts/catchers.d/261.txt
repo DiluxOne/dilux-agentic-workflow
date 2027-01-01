@@ -41,6 +41,9 @@
 #261 rules: the box is filled in with no `daw steps`	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
 #261 rules: a page tells to open a FEATURE	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
 #261 rules: `/daw-explore` proposes a FEATURE	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 box: there is no box to confirm	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 rules: an eval opens a FEATURE	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
+#261 rules: an adapter names a type	test	tests/test_steps_run.py::test_the_lint_holds_what_this_tree_says
 #261 lint: a text may open a ticket with an old tier	test	tests/test_steps_run.py::test_the_lint_refuses[command]
 #261 lint: a command over two lines is not read	test	tests/test_steps_run.py::test_the_lint_refuses[two-lines]
 #261 lint: the proposal of `/daw-explore` is not read	test	tests/test_steps_run.py::test_the_lint_refuses[proposal]
