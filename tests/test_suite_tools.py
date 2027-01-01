@@ -95,7 +95,7 @@ def tree(tmp_path):
     write(top / "scripts" / "verify_install.sh", 'exec python3 "$0"\n')
     if os.path.isfile(os.path.join(ROOT, SCRIPT)):
         write(top / SCRIPT, script())
-    for name in ("bash", "sh", "make", "sed", "paste", "mkdir", "chmod"):
+    for name in ("bash", "sh", "sed", "paste", "mkdir", "chmod"):
         (tmp_path / "bin").mkdir(exist_ok=True)
         os.symlink(shutil.which(name), tmp_path / "bin" / name)
     write(tmp_path / "bin" / "python3", PYTHON, 0o755)
@@ -122,7 +122,7 @@ def run(tree, *command, **env):
     full = {k: v for k, v in os.environ.items() if k not in drop}
     full.update(PATH=str(tree / "bin"), HOME=str(tree / "home"), TMPDIR=str(tree / "tmp"),
                 FAKE=str(tree), **env)
-    out = subprocess.run(list(command) or ["make", "pre-pr"], cwd=str(tree / "tree"), env=full,
+    out = subprocess.run(list(command) or [shutil.which("make"), "pre-pr"], cwd=str(tree / "tree"), env=full,
                          capture_output=True, text=True, timeout=60)
     return out, (tree / "log").read_text().splitlines()
 
