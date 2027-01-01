@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""`daw split`: a ticket's PRD in parts, checked whole before it is written (#156).
+
+A plan, a JSON file of the checkout, says which part takes each criterion, in
+which repository, what it waits on and what the parts share. `split` checks it
+against the PRD and writes, in one commit on the registry branch:
+
+- the record by part, `daw/tickets/<ID>.md`: one row per part, each a ticket of
+  its own (`FEAT-009a`), then `## Contracts` and `## Reasons`;
+- the PRD's copy, `daw/tickets/prd/<ID>.md`, which `daw notes <ID><letter>`
+  reads in any clone, where the change of DEFINE is not.
+
+`--check` does all of it but the commit. The record itself is `daw_tickets`',
+its one reader and writer, and this module imports it, never the other way.
+
+The plan:
+
+    {"why": "11 criteria, over the 7 of a ticket",
+     "parts": [{"part": "a", "repo": "owner/api", "criteria": ["AC-01"],
+                "depends": [], "uses": [], "ships": "what a person can do with it",
+                "reason": "only when it is over split.criteria"}],
+     "contracts": [{"name": "catalog api", "shape": "GET /catalog -> [...]",
+                    "owner": "a", "test": "tests/test_catalog.py::test_shape"}]}
+
+Standard library only, like every script the hooks run.
+"""
+import json
+import os
+import re
+import sys
+from collections import OrderedDict
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import ask  # noqa: E402  (the one place that starts git, #236)
+import daw_change  # noqa: E402
+import daw_receipt  # noqa: E402
+import daw_state  # noqa: E402
+import daw_tickets  # noqa: E402
+from daw_tickets import Failed, Invalid  # noqa: E402
+
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+MAX_PLAN = 64 * 1024
+MAX_PRD = 512 * 1024
+# The keys of the plan and the type of each: one is a text, [one] a list of them.
+_PLAN = {"why": str, "parts": list, "contracts": list}
+_PART = {"part": str, "repo": str, "criteria": [str], "depends": [str], "uses": [str],
+         "ships": str}
+_CONTRACT = {"name": str, "shape": str, "owner": str, "test": str}
+
+
+# ── The plan ─────────────────────────────────────────────────────────────────
+
+def _once(pairs):
+    """An object of the plan whose keys are all different: of two, JSON would
+    keep the last and say nothing."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise Failed("the plan writes the key `%s` twice" % key)
+        out[key] = value
+    return out
+
+
+def _text(value, at):
+    """`value` as a cell of the record, or `Failed` naming where it is."""
+    if not isinstance(value, str):
+        raise Failed("%s is not a text" % at)
+    why = daw_tickets.cell_problem(value)
+    if why:
+        raise Failed("%s %s" % (at, why))
+    return value.strip()
+
+
+def _object(data, keys, at, optional=()):
+    """`data` with exactly `keys` (and, where it has them, `optional`), each of
+    its type, its texts ready for the record."""
+    if not isinstance(data, dict):
+        raise Failed("%s is not an object" % at)
+    for key in data:
+        if key not in keys and key not in optional:
+            raise Failed("%s has the key `%s`, which a plan does not have (%s)"
+                         % (at, key, ", ".join(list(keys) + list(optional))))
+    out = {}
+    for key in list(keys) + [k for k in optional if k in data]:
+        if key not in data:
+            raise Failed("%s has no `%s`" % (at, key))
+        kind, value, where = keys.get(key, str), data[key], "`%s` of %s" % (key, at)
+        if kind is str:
+            out[key] = _text(value, where)
+        elif not isinstance(value, list):
+            raise Failed("%s is not a list" % where)
+        else:
+            out[key] = value if kind is list else [_text(v, "a value of " + where) for v in value]
+    return out
+
+
+def read_plan(path_root, path):
+    """The plan at `path`, its shape checked: a file this checkout would publish
+    (or one of `.daw-work/`), as `daw new --notes` takes one, for the record it
+    makes goes to every clone."""
+    if not daw_tickets.inside_checkout(path_root, path):
+        raise Failed("--from: %s is outside this checkout; what the plan says is pushed to the "
+                     "registry branch, so name a file of the repository" % path)
+    why = daw_tickets.unpublished(path_root, path)
+    if why:
+        raise Failed("--from: %s is not for the registry branch: %s; name a tracked file, or "
+                     "one in .daw-work/" % (path, why))
+    text = daw_tickets.read_text(path, "--from", MAX_PLAN)
+    try:
+        data = json.loads(text, object_pairs_hook=_once)
+    except (ValueError, RecursionError) as why:
+        raise Failed("--from: %s is not JSON (%s)" % (path, why))
+    plan = _object(data, _PLAN, "the plan")
+    plan["parts"] = [_object(p, _PART, "part %d of the plan" % n, optional=("reason",))
+                     for n, p in enumerate(plan["parts"], 1)]
+    plan["contracts"] = [_object(c, _CONTRACT, "contract %d of the plan" % n)
+                         for n, c in enumerate(plan["contracts"], 1)]
+    return plan
+
+
+# ── The PRD, its copy and its criteria ───────────────────────────────────────
+
+_MARK = re.compile(r"^<!-- (openspec/changes/[a-z0-9-]+/\S.*) -->$")
+_PRD_CRITERION = re.compile(r"\s*[-*]\s+\**(AC-\d+)\**\s*[:.(]")
+_BULLET = re.compile(r"(\s*)([-*]|\d+[.)])\s")
+
+
+def _change_copy(root, change):
+    """The change's proposal and its spec files, each under a comment with its
+    path. The files are read as a receipt seals them: no symlink, its caps."""
+    try:
+        files = daw_receipt.change_files(root, change)
+    except daw_receipt.SealError as why:
+        raise Failed("the PRD cannot be copied: %s" % why)
+    chosen = []
+    for path, text in files:
+        inside = path[len(change) + 1:].split("/")
+        if inside == ["proposal.md"]:
+            chosen.insert(0, (path, text))
+        elif (inside[0] == "specs" and inside[-1] == "spec.md"
+                and not any(name.startswith(".") for name in inside)):
+            chosen.append((path, text))
+    return "\n\n".join("<!-- %s -->\n\n%s" % (path, text.strip()) for path, text in chosen) + "\n"
+
+
+def prd_copy(root, ticket):
+    """`(the text to copy, its criteria)` of the ticket's what: the document
+    `daw_change` says it is. Raises `Failed` when there is none, when it has no
+    criterion, or when its copy would not say the same ones."""
+    try:
+        what, source = daw_change.what_of(root, ticket)
+    except daw_change.ChangeError as why:
+        raise Failed("the PRD of %s cannot be read: %s" % (ticket, why))
+    if source is None:
+        raise Failed("%s has no PRD in this checkout: neither a change openspec/changes/%s-<name> "
+                     "nor docs/daw/prd/prd-%s.md is its what. Split it where DEFINE wrote it"
+                     % (ticket, ticket.lower(), ticket))
+    if source.startswith("openspec/changes/"):
+        copy = _change_copy(root, source)
+    else:
+        if os.path.realpath(source) != os.path.join(
+                os.path.realpath(root), "docs", "daw", "prd", "prd-%s.md" % ticket):
+            raise Failed("the PRD of %s is reached through a symlink; the file itself is copied"
+                         % ticket)
+        copy = daw_tickets.read_text(source, "the PRD", MAX_PRD)
+    if not what["AC"]:
+        raise Failed("%s has no acceptance criterion (AC-<n>) in %s: there is nothing to give to "
+                     "its parts" % (ticket, os.path.relpath(source, root)
+                                    if os.path.isabs(source) else source))
+    criteria = criteria_in(copy)
+    if set(criteria) != {c["id"] for c in what["AC"]}:
+        raise Failed("the copy of the PRD of %s does not say the criteria DEFINE reads in it "
+                     "(only in one of the two: %s)" % (ticket, ", ".join(sorted(
+                         set(criteria) ^ {c["id"] for c in what["AC"]}))))
+    return copy, criteria
+
+
+def criteria_in(copy):
+    """{criterion: its text} of a PRD's copy, in its order: each scenario of a
+    change, or each bullet of a PRD in one file. The one reader of a copy."""
+    lines = copy.split("\n")
+    if not _MARK.match(lines[0]):
+        return _criteria_of_prd(copy.splitlines())
+    out, files = OrderedDict(), []
+    for line in lines:
+        m = _MARK.match(line)
+        if m:
+            files.append((m.group(1), []))
+        else:
+            files[-1][1].append(line)
+    for path, body in files:
+        if not path.endswith("/proposal.md"):
+            _criteria_of_spec(body, out)
+    return OrderedDict((name, "\n".join(text).rstrip()) for name, text in out.items())
+
+
+def _criteria_of_spec(lines, out):
+    """Adds to `out` the lines of each numbered scenario of a requirement."""
+    requirement, current = False, None
+    for line, (kind, head) in zip(lines, daw_change.headings(lines)):
+        if kind in ("requirement", "heading"):
+            requirement, current = kind == "requirement", None
+        elif kind == "scenario":
+            m = re.match(r"^(AC-\d+)\b", head) if requirement else None
+            current = m.group(1) if m and m.group(1) not in out else None
+            if current:
+                out[current] = [line]
+        elif current:
+            out[current].append(line)
+
+
+def _criteria_of_prd(lines):
+    """Each bullet `daw_change.what_from_prd` takes for a criterion, with the
+    lines that go on with it."""
+    out, current, depth = OrderedDict(), None, 0
+    for line in lines:
+        m, bullet = _PRD_CRITERION.match(line), _BULLET.match(line)
+        if m:
+            current = m.group(1) if m.group(1) not in out else None
+            depth = len(bullet.group(1))
+            if current:
+                out[current] = [line]
+        elif (not line.strip() or line.startswith("#")
+                or (bullet and len(bullet.group(1)) <= depth)):
+            current = None
+        elif current:
+            out[current].append(line)
+    return OrderedDict((name, "\n".join(text).rstrip()) for name, text in out.items())
+
+
+# ── The split ────────────────────────────────────────────────────────────────
+
+def ceiling(root):
+    """`split.criteria`: how many criteria a part takes with no reason."""
+    return (daw_tickets.effective_config(root, "split").get("split") or {}).get("criteria", 7)
+
+
+def _may_split(ticket):
+    """Raises `Failed` for what no split takes: an ID that is not one, and a run
+    that is not this ticket's own, or is one of its blocks'."""
+    m = daw_tickets._ID.match(ticket or "")
+    if not m or int(m.group(2)) == 0:
+        raise Failed("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)" % (ticket,))
+    scope = daw_state.run_scope()
+    if scope and scope[0] != ticket:
+        raise Failed("this run is scoped to %s, and a run splits only its own ticket, not %s"
+                     % (scope[0], ticket))
+    why = daw_state.run_block_reason("a split")
+    if why:
+        raise Failed(why)
+
+
+def approved_by(root, ticket, rec):
+    """How the split is approved, as the run or the ticket says it and never as
+    the plan does: `headless` in a run, `autopilot` when the ticket is in it,
+    else `approved`, by the person who was asked."""
+    if daw_state.run_scope():
+        return "headless"
+    try:
+        state = daw_state.load(daw_state.state_path(root)) or {}
+    except (ValueError, OSError, ask.CouldNotAsk) as why:
+        raise Failed("how the split was approved is not known: %s" % why)
+    modes = [rec.get("autonomy")]
+    if state.get("ticket") == ticket:
+        modes.append(state.get("autonomy"))
+    return "autopilot" if any(daw_state.is_autopilot(m) for m in modes) else "approved"
+
+
+def rows_of(ticket, plan):
+    """The plan's parts as rows of the record: the first that waits on no other
+    is `active`, and the rest `pending`."""
+    first = next((p["part"] for p in plan["parts"] if not p["depends"]), None)
+    return [{"part": p["part"], "repo": p["repo"], "ticket": ticket + p["part"],
+             "criteria": p["criteria"], "depends": p["depends"],
+             "status": "active" if p["part"] == first else "pending"} for p in plan["parts"]]
+
+
+def split(root, ticket, plan_path, check=False):
+    """Write the plan's parts into `ticket`'s record, with the PRD's copy, or
+    with `check` only say that they could be. `(record, plan)`. Raises `Failed`
+    or `Invalid` naming the fault, with nothing pushed."""
+    root = os.path.abspath(root)
+    _may_split(ticket)
+    plan = read_plan(root, plan_path)
+    copy, criteria = prd_copy(root, ticket)
+    parts = rows_of(ticket, plan)
+    contracts = [dict(c, used=[p["part"] for p in plan["parts"] if c["name"] in p["uses"]])
+                 for c in plan["contracts"]]
+    who = daw_tickets._author(root)
+    reasons = [{"about": p["part"], "reason": p["reason"], "by": who}
+               for p in plan["parts"] if "reason" in p]
+
+    def change(rec):
+        if daw_tickets.is_split(rec):
+            raise Failed("%s is already split (%s): a split is written once, and a part's status "
+                         "changes with `daw part %s <part> --status <s>`"
+                         % (ticket, ", ".join(daw_tickets.key_of(p) for p in rec["parts"]), ticket))
+        return dict(rec, parts=parts, criteria=len(criteria), contracts=contracts,
+                    reasons=reasons,
+                    split="%s: %s" % (approved_by(root, ticket, rec), plan["why"]))
+
+    rec = daw_tickets._rewrite(
+        root, ticket, change, "daw: %s split into %s" % (ticket, ", ".join(
+            p["ticket"] for p in parts)),
+        also={daw_tickets.prd_path(ticket): copy}, check=check)
+    return rec, plan
+
+
+def box(rec, plan):
+    """The split as the person who approves it reads it."""
+    def count(names):
+        return "%d criteri%s" % (len(names), "on" if len(names) == 1 else "a")
+
+    out = ["%s: %s" % (rec["id"], rec["title"]),
+           "%d criteria in %d parts. Split: %s" % (rec["criteria"], len(rec["parts"]),
+                                                   rec["split"])]
+    for row, planned in zip(rec["parts"], plan["parts"]):
+        out += ["", "%s. %s in %s (%s)" % (row["part"], row["ticket"], row["repo"], row["status"]),
+                "   %s: %s" % (count(row["criteria"]), ", ".join(row["criteria"])),
+                "   depends on: %s" % (", ".join(row["depends"]) or "none"),
+                "   ships: %s" % planned["ships"]]
+    if rec["contracts"]:
+        out += ["", "Contracts:"]
+    for c in rec["contracts"]:
+        out += ["- %s (owner %s, used by %s)" % (c["name"], c["owner"],
+                                                 ", ".join(c["used"]) or "none"),
+                "  shape: %s" % c["shape"], "  test: %s" % c["test"]]
+    if rec["reasons"]:
+        out += ["", "Reasons:"]
+    out += ["- %s: %s (%s)" % (r["about"], r["reason"], r["by"]) for r in rec["reasons"]]
+    return "\n".join(out) + "\n"
+
+
+def main_split(root, ticket, plan_path, check=False, by_repo=None, out=None, err=None):
+    """`daw split`: exit 0 once the record holds the parts (with `check`, once
+    they could be written), or 2 with the fault and nothing pushed."""
+    out, err = out or sys.stdout, err or sys.stderr
+    try:
+        if by_repo:
+            raise Failed("`--part` is gone: a split is written from a plan that gives each part "
+                         "its criteria. Write it and run `daw split %s --from <plan.json>`"
+                         % ticket)
+        if not plan_path:
+            raise Failed("name the plan: `daw split %s --from <plan.json>`" % ticket)
+        rec, plan = split(root, ticket, plan_path, check)
+    except (Failed, Invalid) as why:
+        print("daw split: %s" % why, file=err)
+        return 2
+    out.write(box(rec, plan))
+    out.write("daw split: the plan can be written; nothing was written.\n" if check else
+              "daw split: %s is split on `%s`, with its PRD at %s.\n"
+              % (ticket, daw_tickets.BRANCH, daw_tickets.prd_path(ticket)))
+    return 0
+
+
+# ── `daw notes <ID><letter>` ─────────────────────────────────────────────────
+
+def part_notes(root, ticket, ref):
+    """What whoever works on the part `ticket` reads first: its row, the
+    contracts it owns or uses, and the text of its criteria from the PRD's
+    copy. Raises `Failed` or `Invalid`."""
+    found = daw_tickets.part_of(root, ticket, ref)
+    if found is None:
+        raise Failed("%s is no part of a ticket split by part on `%s`"
+                     % (ticket, daw_tickets.BRANCH))
+    rec, row = found
+    path, copy = daw_tickets.prd_path(rec["id"]), daw_tickets.load_prd(root, rec["id"], ref)
+    texts = criteria_in(copy) if copy else {}
+    gone = [c for c in row["criteria"] if c not in texts]
+    if gone:
+        raise Failed("%s on `%s` does not have %s, which %s takes"
+                     % (path, daw_tickets.BRANCH, ", ".join(gone), ticket))
+    lines = ["# %s: part %s of %s, %s" % (ticket, row["part"], rec["id"], rec["title"]), ""]
+    lines += daw_tickets.parts_table([row])
+    shared = [c for c in rec.get("contracts") or []
+              if row["part"] == c["owner"] or row["part"] in c["used"]]
+    if shared:
+        lines += ["", "## Contracts", ""] + daw_tickets.contracts_table(shared)
+    lines += ["", "## Criteria"]
+    for name in row["criteria"]:
+        # Another clone pushed it: nothing in it may drive this terminal.
+        lines += ["", "".join(c if c.isprintable() or c in "\n\t" else "?" for c in texts[name])]
+    return "\n".join(lines) + "\n"
+
+
+def main_notes(root, ticket, out=None, err=None):
+    """`daw notes <ID><letter>`: exit 0 printed, or 2 with the reason."""
+    out, err = out or sys.stdout, err or sys.stderr
+    root = os.path.abspath(root)
+    try:
+        remote, ref = daw_tickets.registry(root)
+        try:
+            daw_tickets.fetch(root, remote, ref)
+        except Failed as why:                # offline: what this clone fetched last
+            print("daw notes: the registry could not be fetched (%s); reading the last copy "
+                  "fetched here" % why, file=err)
+        text = part_notes(root, ticket, ref)
+    except (Failed, Invalid) as why:
+        print("daw notes: %s" % why, file=err)
+        return 2
+    out.write(text)
+    return 0

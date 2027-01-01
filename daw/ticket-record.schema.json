@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/ticket-record.schema.json",
   "title": "The header of a ticket record: daw/tickets/<ID>.md on the branch daw/tickets",
-  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`, with a fourth column `Parked` while a part is parked, #109) is checked in code. docs/TICKET-RECORDS.md describes the record.",
+  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`, with a fourth column `Parked` while a part is parked, #109; or, once it is split by part, `| Part | Repo | Ticket | Criteria | Depends on | Status |` and the tables `## Contracts` and `## Reasons`, #156) is checked in code. docs/TICKET-RECORDS.md describes the record.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "tier", "created-by", "created"],
@@ -37,6 +37,15 @@
     },
     "blocked-by": {
       "description": "The tickets this one waits on (#154), under `tickets.id-source: counter`: a comma list of IDs, none twice, written by `daw block` and `daw unblock`. Under `issue` the links are the forge's, and a record that carries the field is refused by daw_blockers.",
+      "type": "string"
+    },
+    "criteria": {
+      "description": "How many criteria the PRD of a ticket split by part has (#156): the parts' criteria and the dropped ones add up to it. Only a record by part has it.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "split": {
+      "description": "How a split by part was approved and why it was made (#156): `approved`, `autopilot` or `headless`, a colon and the reason. Only a record by part has it.",
       "type": "string"
     }
   }

@@ -1748,8 +1748,10 @@ MUTATIONS = [
     # #107: the multirepo index becomes the ticket record's table of parts.
     ("a split's rows may be names that are not slugs",
      edit("daw/scripts/daw_tickets.py",
-          '        if split or "/" in part["repo"]:',
-          '        if "/" in part["repo"]:')),
+          '    why = slug_problem(part["repo"])\n'
+          "    if why:\n"
+          '        raise Invalid("%s: %s" % (at, why))\n',
+          "")),
     ("a slug segment may start with `-`",
      edit("daw/scripts/daw_tickets.py",
           '_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")',
@@ -1767,8 +1769,8 @@ MUTATIONS = [
           "    cycle = _cycle(parts)\n",
           "    cycle = None\n")),
     ("daw split rewrites a record already split",
-     edit("daw/scripts/daw_tickets.py",
-          "        if is_split(rec):\n"
+     edit("daw/scripts/daw_split.py",
+          "        if daw_tickets.is_split(rec):\n"
           '            raise Failed("%s is already split',
           "        if False:\n"
           '            raise Failed("%s is already split')),
