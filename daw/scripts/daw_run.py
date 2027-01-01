@@ -25,7 +25,9 @@ exist and adds the loop between them.
    The session starts on the model of its phase's role (`daw_models.for_run`,
    #115), or on the tool's own when none is chosen. In CODE, with
    `parallel.blocks` above 1, the spec's blocks run first, several at once
-   (`daw_blocks`, #118), and the session only closes the phase.
+   (`daw_blocks`, #118), and the session only closes the phase. DEFINE's prompt
+   says to split a ticket too big for one with no question (#156); the run ends
+   then, because its work is its parts'.
 4. **Each run** is journaled by `daw_park.record_run` (an `attempt` with its
    outcome, duration and model), which parks `no-progress`, `stopped`,
    `error` or `time-limit`. Under `step-by-step`, an arrow taken parks `approval` before
@@ -58,7 +60,9 @@ import daw_lease  # noqa: E402
 import daw_models  # noqa: E402
 import daw_park  # noqa: E402
 import daw_receipt  # noqa: E402
+import daw_split  # noqa: E402  (when a ticket is too big for one, #156)
 import daw_state  # noqa: E402
+import daw_tickets  # noqa: E402
 import daw_verify  # noqa: E402  (it loads the hooks' judge once)
 import daw_worker  # noqa: E402
 import headless  # noqa: E402
@@ -87,6 +91,16 @@ BLOCKS_DONE = (
     "commit each. Implement none of them: do the phase's closeout. Each block's report is in "
     ".daw-work/blocks/{ticket}/block-<N>-report.md: record from them the assumptions the rules "
     "ask for.\n")
+# Added to DEFINE's prompt when the size of the ticket is asked (#156): nobody reads
+# the box that would show its split, and the gate on DEFINE to PLAN holds it anyway.
+SPLIT_ALONE = (
+    "When the change is over `split.criteria` or `split.modules` (W-PRD-06 of its validation names "
+    "the limit), split the ticket with no question: write the plan, {plan}, whose `why` says the "
+    "limit passed and how the parts were cut, run `daw split {ticket} --from {plan}`, take the pause "
+    "its last line prints, adding `--session {session}`, and stop. Neither the split nor its pause "
+    "waits for an approval, whatever the ticket's autonomy. Commit the change only when that needs "
+    "none: its copy is on the registry branch. `--keep` is a person's, and a run is refused it.\n")
+PLAN_FILE = ".daw-work/plan.json"
 
 
 class Refused(Exception):
@@ -148,6 +162,14 @@ def build_prompt(wt, ticket, phase):
     return PROMPT.format(ticket=ticket, phase=phase, rules=rules_path(wt, phase))
 
 
+def split_note(ticket, phase, state, session):
+    """What DEFINE's prompt says of splitting `ticket` alone; empty in another
+    phase, and for a ticket whose size is not asked (`daw_split.sized`)."""
+    if phase != "DEFINE" or not daw_split.sized(ticket, state):
+        return ""
+    return SPLIT_ALONE.format(ticket=ticket, plan=PLAN_FILE, session=session)
+
+
 # ── The ticket as this checkout has it ───────────────────────────────────────
 
 def _state(wt, ticket):
@@ -161,6 +183,21 @@ def _state(wt, ticket):
 def _phase(wt, ticket):
     st = _state(wt, ticket)
     return st.get("phase") if st else None
+
+
+def ended(wt, ticket):
+    """How a run that finds its ticket in IDLE says it ended: split by part, its
+    work is its parts' and goes on; any other is closed."""
+    try:
+        rec = daw_tickets.load(wt, ticket)
+    except (daw_tickets.Failed, daw_tickets.Invalid) as why:
+        return ("%s is in IDLE; the run ends. Whether it is split by part is not known: %s"
+                % (ticket, why))
+    if not daw_tickets.by_part(rec):
+        return "%s is closed; the run ends." % ticket
+    return ("%s is split by part (%s), and its work is theirs; the run ends. "
+            "`python3 .daw/scripts/family_next.py %s` says which part is next."
+            % (ticket, ", ".join(p["part"] for p in rec["parts"]), ticket))
 
 
 def stop_file(root, wt):
@@ -365,7 +402,7 @@ def _loop(root, wt, ticket, tool, until, session, env, poll, owner_every, lost, 
         if until and phase == until:
             return "%s is in %s, where this run was told to stop." % (ticket, until)
         if phase == "IDLE":
-            return "%s is closed; the run ends." % ticket
+            return ended(wt, ticket)
         if daw_park.parked_of(wt, ticket):
             return "%s." % daw_park.describe(ticket, daw_park.parked_of(wt, ticket))
         if stop_file(root, wt):
@@ -380,7 +417,7 @@ def _loop(root, wt, ticket, tool, until, session, env, poll, owner_every, lost, 
                        "(step-by-step)" % (ticket, phase), env,
                        needs=daw_park.needs_for("approval", approver(env)))
             return "%s waits for the approval of its next arrow, from %s." % (ticket, phase)
-        note = ""
+        note = split_note(ticket, phase, _state(wt, ticket), session)
         if phase == "CODE":
             how, why = _blocks(root, wt, ticket, tool, session, env, poll, owner_every, lost, say)
             if how == "done":

@@ -13,6 +13,12 @@ against the PRD and writes, in one commit on the registry branch:
 `--check` does all of it but the commit. The record itself is `daw_tickets`',
 its one reader and writer, and this module imports it, never the other way.
 
+Whether a ticket is too big is said here, once: `limits` are the two of the
+organization, `over` says which are passed, and the validator, the gate on
+DEFINE to PLAN, the box and `keep` ask them. `keep` (`daw split <ID> --keep
+"<why>"`) is a person's answer that the ticket stays whole: a line of its
+proposal, witnessed by a record of its journal.
+
 What corrects a split is here too, each written through `daw_tickets._rewrite`,
 so its rules are asked again on the tip the write lands on: `drop` (`daw part
 <ID> <letter> --status "dropped: <why>"`), which needs a destination for each
@@ -30,10 +36,12 @@ The plan:
 
 Standard library only, like every script the hooks run.
 """
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import sys
 from collections import OrderedDict
 
@@ -45,6 +53,7 @@ import daw_change  # noqa: E402
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402
 import daw_tickets  # noqa: E402
+import daw_worker  # noqa: E402
 from daw_tickets import Failed, Invalid  # noqa: E402
 
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
@@ -276,6 +285,165 @@ def faults(plan, criteria, limit):
     return out
 
 
+# ── Too big for one ticket ───────────────────────────────────────────────────
+
+LIMITS = ("criteria", "modules")
+KEPT = "kept"                            # the journal's record of a person's reason
+
+
+def sized(ticket, state):
+    """Is the size of `ticket` asked in DEFINE? That of a ticket of the registry
+    whose what is an OpenSpec change judged by FEATURE's rules. A part's was
+    approved with the split that made it."""
+    return bool(daw_tickets._ID.match(ticket or "") and isinstance(state, dict)
+                and state.get("what") == daw_receipt.WHAT_OPENSPEC
+                and daw_receipt.rules_tier(state.get("tier")) == "FEATURE")
+
+
+def limits(root):
+    """`{"criteria": n, "modules": n}`: `split.criteria` and `split.modules` as
+    the config the ticket recorded has them, or the schema's defaults. Offline.
+    Raises `Failed` for a config that cannot be read: never a default then."""
+    import daw_config
+    try:
+        said = (daw_config.load(root) or {}).get("split") or {}
+        default = daw_config._defaults(daw_config.load_schema(), "", {})
+    except (daw_config.Invalid, OSError, ValueError, ask.CouldNotAsk) as why:
+        raise Failed("the limits of a ticket's size (`split.criteria`, `split.modules`) cannot be "
+                     "read: %s" % why)
+    return {key: said.get(key, default["split." + key]) for key in LIMITS}
+
+
+def over(criteria, modules, limit):
+    """Which of the limits `criteria`, a count, and `modules`, their names or None
+    when nobody says them, pass: a sentence for each, empty when none is."""
+    out = []
+    if criteria > limit["criteria"]:
+        out.append("%d acceptance criteria, over the %d of `split.criteria`"
+                   % (criteria, limit["criteria"]))
+    if len(modules or ()) > limit["modules"]:
+        out.append("%d modules (%s), over the %d of `split.modules`"
+                   % (len(modules), ", ".join(modules), limit["modules"]))
+    return out
+
+
+def size_of(root, ticket):
+    """`{"path": the proposal, "modules", "kept", "at", "criteria": how many,
+    "over": the limits passed}` of the ticket's change in this checkout. Raises
+    `Failed` when it has none, when its modules are not said, or when any of it
+    cannot be read."""
+    try:
+        change = daw_change.define_change(root, ticket)
+        if change is None:
+            raise Failed("%s has no OpenSpec change in this checkout (openspec/changes/%s-<name>)"
+                         % (ticket, ticket.lower()))
+        parsed = daw_change.parse_change(root, change)
+        said = daw_change.scope_of(parsed["proposal"])
+        place = daw_change.change_folder(root, change) + "/proposal.md"
+    except daw_change.ChangeError as why:
+        raise Failed("the size of %s is not known: %s" % (ticket, why))
+    except (OSError, UnicodeDecodeError) as why:
+        raise Failed("the change of %s cannot be read: %s" % (ticket, why))
+    if said["modules"] is None:
+        raise Failed("%s does not say which modules the ticket touches: add `%s` to its Impact"
+                     % (place, daw_change.MODULES_LINE))
+    criteria = len(daw_change.what_from_change(parsed)["AC"])
+    return dict(said, path=place, criteria=criteria,
+                over=over(criteria, said["modules"], limits(root)))
+
+
+def _digest(reason):
+    return hashlib.sha256(reason.encode("utf-8")).hexdigest()
+
+
+def kept_by_person(root, ticket, reason):
+    """Did a person say `reason` with `daw split --keep`? The ticket's journal
+    does: the line of the proposal alone is one anybody can write."""
+    import daw_park
+    return any(rec.get("record") == KEPT and rec.get("digest") == _digest(reason)
+               for rec in daw_park.records(root, ticket))
+
+
+def _replaced(root, path, data):
+    """Write `data`, bytes, over the file `path`, whole or not at all: first in
+    DAW's own ignored folder, so a run killed half way leaves nothing in the
+    change, whose every file its receipt seals."""
+    tmp = os.path.join(root, daw_state.SESSIONS, "proposal.tmp")
+    os.makedirs(os.path.dirname(tmp), exist_ok=True)
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+def keep(root, ticket, reason):
+    """Write in the ticket's proposal that a person keeps it whole, and why, with
+    the journal's record of it. `(what `size_of` says, the reason)`. Raises
+    `Failed` with the reason it is not written, and nothing changes then."""
+    root = os.path.abspath(root)
+    if daw_state.run_scope():
+        raise Failed("this is a run, and to keep a ticket whole over a limit is a person's to "
+                     "decide: split it with `daw split %s --from <plan.json>`" % ticket)
+    if daw_tickets.PART_ID.match(ticket or ""):
+        raise Failed("%s is a part of a split ticket: its size was approved with the split"
+                     % ticket)
+    _may_split(ticket)
+    reason = _text(reason, "the reason of --keep")
+    try:
+        state = daw_state.load(daw_state.ticket_path(root, ticket)) or {}
+    except (ValueError, OSError) as why:
+        raise Failed("the state of %s cannot be read: %s" % (ticket, why))
+    if state.get("phase") != "DEFINE":
+        raise Failed("%s is not in DEFINE in this checkout (%s), and its size is decided there"
+                     % (ticket, state.get("phase") or "it has no state here"))
+    if not sized(ticket, state):
+        raise Failed("the size of %s is not asked: only a ticket whose what is an OpenSpec change, "
+                     "judged as a FEATURE, is split or kept whole" % ticket)
+    if daw_tickets.is_split(daw_tickets.load(root, ticket)):
+        raise Failed("%s is split already, so it is not kept whole" % ticket)
+    size = size_of(root, ticket)
+    if not size["over"]:
+        raise Failed("%s is under both limits (%d criteria, %d modules): there is nothing to decide"
+                     % (ticket, size["criteria"], len(size["modules"])))
+    path = os.path.join(root, *size["path"].split("/"))
+    if os.path.realpath(path) != os.path.join(os.path.realpath(root), *size["path"].split("/")):
+        raise Failed("%s is reached through a symlink, so it is not written" % size["path"])
+
+    with open(path, "rb") as fh:
+        before = fh.read()
+    lines = before.decode("utf-8").splitlines(keepends=True)
+    line, at = daw_change.KEPT_LINE % reason, size["at"]
+    if "kept" in at:
+        lines[at["kept"]] = line + _ending(lines[at["kept"]])
+    else:
+        mark = lines[at["modules"]]
+        end = _ending(mark) or _ending(lines[0]) or "\n"
+        lines[at["modules"]:at["modules"] + 1] = [mark.rstrip("\r\n") + end, line + end]
+    after = "".join(lines)
+    try:
+        said = daw_change.scope_of(after)["kept"]
+    except daw_change.ChangeError as why:
+        raise Failed("the reason of --keep cannot be written in %s: %s" % (size["path"], why))
+    record = {"record": KEPT, "ticket": ticket, "digest": _digest(said),
+              "by": daw_tickets._author(root), "at": daw_receipt.now_iso()}
+    try:
+        _replaced(root, path, after.encode("utf-8"))
+    except OSError as why:
+        raise Failed("%s cannot be written: %s" % (size["path"], why))
+    try:
+        with open(daw_state.ticket_journal_path(root, ticket), "a", encoding="utf-8") as fh:
+            fh.write(daw_worker.journal_line(record) + "\n")
+    except OSError as why:
+        _replaced(root, path, before)
+        raise Failed("the journal of %s cannot be written, so its proposal stays as it was: %s"
+                     % (ticket, why))
+    return dict(size, tier=state["tier"]), said
+
+
+def _ending(line):
+    return line[len(line.rstrip("\r\n")):]
+
+
 # ── The split ────────────────────────────────────────────────────────────────
 
 def ceiling(root):
@@ -360,14 +528,27 @@ def split(root, ticket, plan_path, check=False):
     return rec, plan
 
 
-def box(rec, plan):
-    """The split as the person who approves it reads it."""
+def passed_by(root, ticket, criteria, limit):
+    """Which limits the ticket of `criteria` criteria passes, for the box. What
+    its PRD does not say of its modules is said here, and refuses no split."""
+    try:
+        modules = size_of(root, ticket)["modules"]
+    except Failed:
+        modules = None
+    return "%s%s" % ("; ".join(over(criteria, modules, limit)) or "none", "" if modules else
+                     " (its PRD does not say which modules it touches)")
+
+
+def box(rec, plan, passed):
+    """The split as the person who approves it reads it, in the one box that
+    approves the PRD. `passed` is `passed_by`'s."""
     def count(names):
         return "%d criteri%s" % (len(names), "on" if len(names) == 1 else "a")
 
     out = ["%s: %s" % (rec["id"], rec["title"]),
            "%d criteria in %d parts. Split: %s" % (rec["criteria"], len(rec["parts"]),
-                                                   rec["split"])]
+                                                   rec["split"]),
+           "Limits passed: %s" % passed]
     for row, planned in zip(rec["parts"], plan["parts"]):
         out += ["", "%s. %s in %s (%s)" % (row["part"], row["ticket"], row["repo"], row["status"]),
                 "   %s: %s" % (count(row["criteria"]), ", ".join(row["criteria"])),
@@ -385,25 +566,42 @@ def box(rec, plan):
     return "\n".join(out) + "\n"
 
 
-def main_split(root, ticket, plan_path, check=False, by_repo=None, out=None, err=None):
+def main_split(root, ticket, plan_path, check=False, by_repo=None, whole=None, out=None,
+               err=None):
     """`daw split`: exit 0 once the record holds the parts (with `check`, once
-    they could be written), or 2 with the fault and nothing pushed."""
+    they could be written; with `whole`, a person's reason, once the ticket is
+    kept whole), or 2 with the fault and nothing pushed."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
         if by_repo:
             raise Failed("`--part` is gone: a split is written from a plan that gives each part "
                          "its criteria. Write it and run `daw split %s --from <plan.json>`"
                          % ticket)
+        if whole is not None:
+            if plan_path or check:
+                raise Failed("--keep says that %s is not split, so it goes with no --from and no "
+                             "--check" % ticket)
+            size, why = keep(root, ticket, whole)
+            out.write("daw split: %s stays whole, over %s: %s\n"
+                      "daw split: written in %s. Run `python3 .daw/scripts/validate_prd.py %s "
+                      "--tier %s` again before PLAN: its receipt sealed the text before.\n"
+                      % (ticket, " and ".join(size["over"]), why, size["path"],
+                         size["path"].rsplit("/", 1)[0], size["tier"]))
+            return 0
         if not plan_path:
             raise Failed("name the plan: `daw split %s --from <plan.json>`" % ticket)
+        limit = limits(root)             # before anything is pushed: it may not be readable
         rec, plan = split(root, ticket, plan_path, check)
     except (Failed, Invalid) as why:
         print("daw split: %s" % why, file=err)
         return 2
-    out.write(box(rec, plan))
+    out.write(box(rec, plan, passed_by(root, ticket, rec["criteria"], limit)))
     out.write("daw split: the plan can be written; nothing was written.\n" if check else
-              "daw split: %s is split on `%s`, with its PRD at %s.\n"
-              % (ticket, daw_tickets.BRANCH, daw_tickets.prd_path(ticket)))
+              "daw split: %s is split on `%s`, with its PRD at %s. Pause it now, its work is its "
+              "parts': `python3 .daw/scripts/transition.py --to IDLE --action \"pause: split into "
+              "%s\" --write`\n"
+              % (ticket, daw_tickets.BRANCH, daw_tickets.prd_path(ticket),
+                 ", ".join(p["ticket"] for p in rec["parts"])))
     return 0
 
 

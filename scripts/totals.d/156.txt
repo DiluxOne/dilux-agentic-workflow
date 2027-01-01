@@ -10,3 +10,5 @@ mutations -1 "#156: readers: a ticket split by part is closed once its parent's 
 mutations -1 "#156: readers: daw list gives every part the parent's phase": each row is its part's ticket, which the `#156: list:` faults hold
 mutations -1 "#156: readers: a park marks the first part of its repository": a part's own row is marked, which the `#156: park:` faults hold
 mutations -1 "#156: readers: daw verify judges each part by the parent's merge": each part's own merge is asked, which the `#156: verify:` faults hold
+# #156, P3 (#267): DEFINE decides the size of a ticket once: one fault for each rule (tests/test_split_define.py, tests/test_daw_config_levels.py).
+mutations +59

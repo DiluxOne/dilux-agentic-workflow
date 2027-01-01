@@ -5721,12 +5721,12 @@ grep -q "put the motivating question FIRST" "$PLN2" \
 # W-PRD-06 says "legitimate if it was decided" and names the user as the one
 # who decides — and a live run watched the model decide instead: 17 ACs, the
 # warning shown verbatim, self-judged "does not block" in the next sentence,
-# and approval requested as if the report were clean. The DEFINE steps now bind
-# the warning to the Scope Check box.
+# and approval requested as if the report were clean. The DEFINE steps bind the
+# warning to the box that approves the PRD, which shows its split (#156).
 DEF2="$SELF/daw/rules/define.instructions.md"
 grep -q "A ⚠️ W-PRD-06 in the report you just showed IS this" "$DEF2" \
   && grep -q "W-PRD-06 in the validation report means it is" "$DEF2" \
-  && ok "a W-PRD-06 warning routes to the Scope Check box: the scope decision is the user's, not the model's" \
+  && ok "a W-PRD-06 warning routes to the box that approves the PRD and shows its split: the scope decision is the user's, not the model's" \
   || bad "W-PRD-06 is a warning the model may wave through again — the scope decision nobody made"
 
 # The threat gate was decorative for anyone who did what the skill says. The
@@ -6495,7 +6495,7 @@ case "$CFERR" in
   *) bad "a config that still sets spec-format is not warned about: $CFERR" ;;
 esac
 CFJSON="$( cd "$CF" && HOME="$CFH" python3 .daw/scripts/daw.py config show --json 2>/dev/null )"
-if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "run.timeout-minutes": {"value": 20, "level": "default"}, "run.tool": {"value": "claude", "level": "default"}, "run.tools": {"value": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"], "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "parallel.blocks": {"value": 1, "level": "default"}, "split.criteria": {"value": 7, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
+if python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(d != {"forge": {"value": "azure", "level": "organization"}, "run.full-access": {"value": False, "level": "default"}, "run.timeout-minutes": {"value": 20, "level": "default"}, "run.tool": {"value": "claude", "level": "default"}, "run.tools": {"value": ["claude", "codex", "copilot", "cursor", "gemini", "opencode"], "level": "default"}, "tickets.id-source": {"value": "counter", "level": "default"}, "tickets.heartbeat-minutes": {"value": 5, "level": "default"}, "tickets.lease-minutes": {"value": 30, "level": "default"}, "tickets.clock-tolerance-minutes": {"value": 5, "level": "default"}, "limits.gate-attempts": {"value": 3, "level": "default"}, "limits.review-rounds": {"value": 3, "level": "default"}, "limits.ticket-minutes": {"value": 180, "level": "default"}, "parallel.blocks": {"value": 1, "level": "default"}, "split.criteria": {"value": 7, "level": "default"}, "split.modules": {"value": 3, "level": "default"}, "verify.allow-legacy": {"value": True, "level": "default"}, "verify.allow-no-ticket": {"value": False, "level": "default"}})' "$CFJSON" 2>/dev/null; then
   ok "daw config show --json, installed, prints each value with the level that set it"
 else
   bad "daw config show --json, installed, does not print the value and its level: $CFJSON"
@@ -9241,6 +9241,7 @@ Customers file their invoices with their accountant and copy them by hand.
 
 ## Impact
 - Affected specs: invoices.
+- Modules: invoices
 """
 SPEC = """## ADDED Requirements
 

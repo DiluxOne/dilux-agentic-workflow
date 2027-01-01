@@ -1305,6 +1305,43 @@ def split_parent_reason(root, ticket, to=None):
     return None
 
 
+def scope_undecided(root, old_state, new_state):
+    """Why DEFINE does not hand this ticket to PLAN yet, or None: its size is not
+    decided (#156). An edge gate, asked by the hook and by `transition.py`.
+
+    Over `split.criteria` or `split.modules`, a ticket is split, or a person
+    keeps it whole with `daw split --keep`, whose line in the proposal counts
+    with the journal's record of it and never alone. Modules nobody said, and
+    limits that cannot be read, are refused too: neither is a ticket under the
+    limits. Asked of what `daw_split.sized` says, when the edge owes `define`.
+    Offline, as every gate."""
+    fresh = (new_state.get("history") or [])[len(old_state.get("history") or []):]
+    entry = fresh[-1] if fresh and isinstance(fresh[-1], dict) else {}
+    if ((entry.get("from"), entry.get("to")) != ("DEFINE", "PLAN") or "define" in _passing(entry)
+            or (new_state.get("gates") or {}).get("define") is not True):
+        return None                     # `define` is not owed, or its own gate refuses the edge
+    ticket = new_state.get("ticket") or old_state.get("ticket")
+    split = _daw_module("daw_split")
+    if not split.sized(ticket, new_state):
+        return None
+    try:
+        size = split.size_of(root, ticket)
+    except split.Failed as why:
+        return ("the size of %s is decided in DEFINE, and it is not known: %s. Put it right, run "
+                "`validate_prd.py` on the change again and take this edge then." % (ticket, why))
+    if not size["over"] or (size["kept"] and split.kept_by_person(root, ticket, size["kept"])):
+        return None
+    way = ("Split it: `python3 .daw/scripts/daw.py split %s --from <plan.json>`, and pause it"
+           % ticket)
+    if not daw_state.run_scope():
+        way += (". Or, when that is the person's answer, keep it whole: `python3 .daw/scripts/"
+                "daw.py split %s --keep \"<why>\"`" % ticket)
+    return ("%s is over the size of one ticket (%s), and it is not split%s. %s."
+            % (ticket, "; ".join(size["over"]),
+               ", and its `Kept whole` line is not one `daw split --keep` wrote" if size["kept"]
+               else "", way))
+
+
 def _check_config_record(old_state, new_state, appended, state_path, replaying=False,
                          skip_edges=0):
     """The config a ticket left CLASSIFY with is recorded, and holds (#100).
@@ -4775,6 +4812,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             reason = family_split_pause_missing(root, old_state, new_state)
             if reason:
                 return reason
+            reason = scope_undecided(root, old_state, new_state)
+            if reason:
+                return reason
             reason = config_record_missing(root, old_state, new_state)
             if reason:
                 return reason
@@ -5507,8 +5547,30 @@ def family_index_write_denied(target, root, tool_name, tool_input):
     return None
 
 
+_SPLIT_PAUSE = re.compile(r"paused?\s*:\s*split into\b")
+
+
+def _split_unwritten(root, ticket):
+    """Why `ticket` is not paused as split, when its record does not hold the
+    split; None when it does, and for an ID the registry does not give, which
+    has no record to split."""
+    daw_tickets = _daw_module("daw_tickets")
+    if not daw_tickets._ID.match(ticket or ""):
+        return None
+    try:
+        if _split_recorded(root, ticket):
+            return None
+    except daw_tickets.Failed as why:
+        return ("the pause says that %s is split, and whether its record says so is not known: %s"
+                % (ticket, why))
+    return ("the pause says that %s is split, and its record does not have that split. Write it "
+            "first: `python3 .daw/scripts/daw.py split %s --from <plan.json>`. A pause that is not "
+            "a split says another reason." % (ticket, ticket))
+
+
 def family_split_pause_missing(root, old_state, new_state):
-    """The multirepo pause spends the index's receipt — or does not happen.
+    """The pause that announces a split has the split as its proof — or does not
+    happen.
 
     The parent of a multirepo initiative leaves DEFINE by a pause, and a pause
     is gated by nothing — which left the one receipt this layer writes
@@ -5519,10 +5581,11 @@ def family_split_pause_missing(root, old_state, new_state):
     the exact shape `context_check_missing` and `decisions_record_missing`
     already have.
 
-    Fires only on the edge the multirepo protocol itself mandates —
-    `DEFINE → IDLE` with `pause: multirepo split into <repos>` — so an
-    ordinary pause ("lo retomo mañana") stays gated by nothing, as every
-    walkaway is.
+    Fires only on the edge a split itself mandates, `DEFINE → IDLE`:
+    `pause: multirepo split into <repos>`, and `pause: split into <parts>`
+    of a ticket of the registry whose what is an OpenSpec change (#156),
+    whose split is its record's and nothing else's. So an ordinary pause
+    ("lo retomo mañana") stays gated by nothing, as every walkaway is.
     """
     old_h = old_state.get("history") or []
     new_h = new_state.get("history") or []
@@ -5530,10 +5593,13 @@ def family_split_pause_missing(root, old_state, new_state):
         return None
     entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
     action = (entry.get("action") or "").strip().lower()
-    if (entry.get("from") != "DEFINE" or entry.get("to") != IDLE
-            or not action.startswith("pause") or "multirepo" not in action):
+    if entry.get("from") != "DEFINE" or entry.get("to") != IDLE or not action.startswith("pause"):
         return None
     ticket = entry.get("ticket") or old_state.get("ticket")
+    if _SPLIT_PAUSE.match(action) and old_state.get("what") == "openspec":
+        return _split_unwritten(root, ticket)
+    if "multirepo" not in action:
+        return None
     tier = entry.get("tier") or old_state.get("tier")
     if not ticket:
         return None                     # an unnamed pause is refused elsewhere, with its reason

@@ -403,6 +403,14 @@
           "default": 7,
           "x-daw-levels": ["organization"],
           "x-daw-merge": "fixed"
+        },
+        "modules": {
+          "description": "How many modules (the `Modules` line of the proposal's Impact) a PRD touches before it splits. Over this or `split.criteria`, a ticket leaves DEFINE split or with a person's reason to keep it whole. Asked in DEFINE, never of a record that is read.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "x-daw-levels": ["organization"],
+          "x-daw-merge": "fixed"
         }
       }
     },

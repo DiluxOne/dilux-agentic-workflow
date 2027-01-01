@@ -55,8 +55,8 @@ A repo with no `## Repo family` section never needs this: single-repo flow, unto
    demands. Editing the verdict afterwards kills the receipt — revalidate.
 
 4. **Classify with the verdict in hand**: one impacted repo (this one) → an ordinary local
-   ticket, normal pipeline. Multiple impacted repos → a multirepo initiative: the index in the
-   workspace, per `define.instructions.md` § Multirepo split.
+   ticket, normal pipeline. Multiple impacted repos → a multirepo initiative: a ticket of
+   the workspace, split by part, per `define.instructions.md` § Split Protocol.
 
 ## The honest bargain
 

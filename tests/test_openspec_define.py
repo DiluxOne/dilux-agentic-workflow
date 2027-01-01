@@ -74,6 +74,7 @@ Customers file their invoices with their accountant and today copy them by hand,
 
 ## Impact
 - Affected specs: invoices.
+- Modules: invoices
 """
 
 SPEC_MD = """## ADDED Requirements
