@@ -32,17 +32,16 @@ ALWAYS = ["commit", "pr"]
 LATER = "decided when the Spec or the cause names the files"
 
 
-@pytest.fixture(scope="module")
 def steps():
+    """The module, asked for inside a test: without it the test fails an assertion."""
     assert os.path.isfile(MODULE), "daw/scripts/daw_steps.py is not there"
     assert os.path.isfile(RULES), "daw/rules/path-rules.json is not there"
     import daw_steps
     return daw_steps
 
 
-@pytest.fixture(scope="module")
-def built_in(steps):
-    return steps.rules_of(None)
+def built_in():
+    return steps().rules_of(None)
 
 
 @pytest.fixture()
@@ -56,8 +55,8 @@ def repo(tmp_path, monkeypatch):
     return r
 
 
-def owed(steps, type_, files, rules, added=(), facts=None):
-    return steps.owed(type_, files, rules, facts or {}, added)
+def owed(type_, files, rules, added=(), facts=None):
+    return steps().owed(type_, files, rules, facts or {}, added)
 
 
 def names(rows):
@@ -87,8 +86,8 @@ def test_the_rule_its_data_and_the_command_are_there():
 
 @pytest.mark.parametrize("path", ["skills/daw-help/SKILL.md", "AGENTS.md", "docs/x/AGENTS.md",
                                   "SKILL.md", "Skills/Help/skill.MD"])
-def test_c4_what_an_agent_obeys_is_not_documentation(steps, built_in, path):
-    rows = by_step(owed(steps, "DOC", [path], built_in))
+def test_c4_what_an_agent_obeys_is_not_documentation(path):
+    rows = by_step(owed("DOC", [path], built_in()))
     assert set(rows) == {"spec", "test-first", "sast", "verify", "commit", "pr"}
     assert "instructions" in rows["spec"]["rule"] and rows["spec"]["path"] == path
 
@@ -96,8 +95,8 @@ def test_c4_what_an_agent_obeys_is_not_documentation(steps, built_in, path):
 @pytest.mark.parametrize("type_", TYPES)
 @pytest.mark.parametrize("path", ["docs/guide.md", "README.md", "docs/API/Users.MD", "LICENSE",
                                   "docs/setup.rst"])
-def test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request(steps, built_in, type_, path):
-    assert names(owed(steps, type_, [path], built_in)) == ALWAYS
+def test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request(type_, path):
+    assert names(owed(type_, [path], built_in())) == ALWAYS
 
 
 # ── The kinds ────────────────────────────────────────────────────────────────
@@ -108,12 +107,12 @@ def test_c4_a_guide_for_people_owes_the_commit_and_the_pull_request(steps, built
     ("proto/user.proto", "interface", ["spec", "verify", "change"]),
     ("src/auth.py", "sensitive", ["spec", "verify", "change", "threat"]),
 ])
-def test_each_kind_owes_what_the_one_below_it_owes_and_more(steps, built_in, path, kind, more):
-    rows = owed(steps, "TASK", [path], built_in)
+def test_each_kind_owes_what_the_one_below_it_owes_and_more(path, kind, more):
+    rows = owed("TASK", [path], built_in())
     assert names(rows) == in_order("test-first", "sast", "commit", "pr", *more)
     first = by_step(rows)["test-first"]
     assert kind in first["rule"] and first["path"] == path
-    assert any("`%s`" % glob in first["rule"] for glob in built_in["built-in"][kind])
+    assert any("`%s`" % glob in first["rule"] for glob in built_in()["built-in"][kind])
 
 
 @pytest.mark.parametrize("path, kind", [
@@ -126,42 +125,43 @@ def test_each_kind_owes_what_the_one_below_it_owes_and_more(steps, built_in, pat
     ("api/openapi.yaml", "sensitive"), ("openapi.yaml", "interface"),
     (".github/workflows/ci.yml", "sensitive"),
 ])
-def test_the_built_in_kinds(steps, built_in, path, kind):
-    assert kind in by_step(owed(steps, "DOC", [path], built_in))["sast"]["rule"]
+def test_the_built_in_kinds(path, kind):
+    assert kind in by_step(owed("DOC", [path], built_in()))["sast"]["rule"]
 
 
-def test_the_strictest_kind_of_a_path_counts(steps, built_in):
+def test_the_strictest_kind_of_a_path_counts():
     """`src/auth.py` is code and sensitive; a skill about secrets is both too."""
     for path in ("src/auth.py", "skills/secrets/SKILL.md"):
-        assert "sensitive" in by_step(owed(steps, "DOC", [path], built_in))["threat"]["rule"]
+        assert "sensitive" in by_step(owed("DOC", [path], built_in()))["threat"]["rule"]
 
 
-def test_case_does_not_count(steps, built_in):
-    rows = by_step(owed(steps, "TASK", ["SRC/Auth/Login.PY"], built_in))
+def test_case_does_not_count():
+    rows = by_step(owed("TASK", ["SRC/Auth/Login.PY"], built_in()))
     assert "sensitive" in rows["threat"]["rule"]
-    added = with_added(built_in, sensitive=["Src/Pay/**"])
-    rows = by_step(owed(steps, "TASK", ["src/pay/run.py"], added))
+    added = with_added(built_in(), sensitive=["Src/Pay/**"])
+    rows = by_step(owed("TASK", ["src/pay/run.py"], added))
     assert "`Src/Pay/**`" in rows["threat"]["rule"]
 
 
-def test_a_document_for_people_is_sensitive_only_by_an_added_rule(steps, built_in):
+def test_a_document_for_people_is_sensitive_only_by_an_added_rule():
     path = "docs/auth.md"
-    assert names(owed(steps, "TASK", [path], built_in)) == ALWAYS
-    rows = by_step(owed(steps, "TASK", [path], with_added(built_in, sensitive=["docs/auth*"])))
+    assert names(owed("TASK", [path], built_in())) == ALWAYS
+    rows = by_step(owed("TASK", [path], with_added(built_in(), sensitive=["docs/auth*"])))
     assert "threat" in rows
     assert "steps.paths.sensitive" in rows["threat"]["rule"]
     assert "`docs/auth*`" in rows["threat"]["rule"] and rows["threat"]["path"] == path
 
 
-def test_an_added_documentation_rule_takes_nothing_from_a_stricter_one(steps, built_in):
-    added = with_added(built_in, documentation=["**"])
+def test_an_added_documentation_rule_takes_nothing_from_a_stricter_one():
+    added = with_added(built_in(), documentation=["**"])
     for path in ("src/auth.py", "src/app.py", "AGENTS.md", "proto/user.proto"):
-        assert owed(steps, "TASK", [path], added) == owed(steps, "TASK", [path], built_in)
+        assert owed("TASK", [path], added) == owed("TASK", [path], built_in())
     # It reaches only what no rule knew.
-    assert names(owed(steps, "FEAT", ["art/logo.xcf"], added)) == ALWAYS
+    assert names(owed("FEAT", ["art/logo.xcf"], added)) == ALWAYS
 
 
-def test_the_built_in_rules_are_the_five_kinds(steps):
+def test_the_built_in_rules_are_the_five_kinds():
+    assert os.path.isfile(RULES)
     with open(RULES, encoding="utf-8") as fh:
         rules = json.load(fh)
     assert list(rules) == ["sensitive", "interface", "instructions", "code", "documentation"]
@@ -178,7 +178,7 @@ def _quickfix_sensitive():
     return module.QUICKFIX_SENSITIVE
 
 
-def test_what_the_short_lane_stops_is_sensitive_here_too(steps, built_in):
+def test_what_the_short_lane_stops_is_sensitive_here_too():
     """The two lists do not drift until the short lane goes: for each pattern
     of `QUICKFIX_SENSITIVE`, paths it stops, in a name and in a folder."""
     for pattern in _quickfix_sensitive():
@@ -189,7 +189,7 @@ def test_what_the_short_lane_stops_is_sensitive_here_too(steps, built_in):
         stopped = [p for p in paths if fnmatch.fnmatch("/" + p, pattern)]
         assert stopped, pattern
         for path in stopped:
-            rows = by_step(owed(steps, "TASK", [path], built_in))
+            rows = by_step(owed("TASK", [path], built_in()))
             assert "sensitive" in rows["threat"]["rule"], (pattern, path)
 
 
@@ -199,51 +199,51 @@ def test_what_the_short_lane_stops_is_sensitive_here_too(steps, built_in):
     ("FEAT", ["change", "spec", "verify"]), ("BUG", ["cause", "bug-test"]),
     ("DOC", []), ("TASK", []),
 ])
-def test_what_each_type_owes(steps, built_in, type_, wanted):
-    assert names(owed(steps, type_, [], built_in)) == in_order("commit", "pr", *wanted)
-    rows = owed(steps, type_, ["src/app.py"], built_in)
+def test_what_each_type_owes(type_, wanted):
+    assert names(owed(type_, [], built_in())) == in_order("commit", "pr", *wanted)
+    rows = owed(type_, ["src/app.py"], built_in())
     assert names(rows) == in_order("commit", "pr", "test-first", "sast", *wanted)
     for step in wanted:
         if step != "verify":
             assert type_ in by_step(rows)[step]["rule"] and by_step(rows)[step]["path"] is None
 
 
-def test_one_file_that_is_not_documentation_brings_the_type_back(steps, built_in):
-    assert "cause" in names(owed(steps, "BUG", ["README.md", "src/app.py"], built_in))
+def test_one_file_that_is_not_documentation_brings_the_type_back():
+    assert "cause" in names(owed("BUG", ["README.md", "src/app.py"], built_in()))
 
 
-def test_verify_is_owed_exactly_when_spec_is(steps, built_in):
+def test_verify_is_owed_exactly_when_spec_is():
     paths = ["README.md", "src/app.py", "AGENTS.md", "proto/a.proto", "src/auth.py"]
     for type_, path, added in itertools.product(TYPES, paths, [[]] + [[s] for s in ORDER]):
-        got = names(owed(steps, type_, [path], built_in, added))
+        got = names(owed(type_, [path], built_in(), added))
         assert ("spec" in got) == ("verify" in got), (type_, path, added)
-    rows = by_step(owed(steps, "TASK", ["AGENTS.md"], built_in))
+    rows = by_step(owed("TASK", ["AGENTS.md"], built_in()))
     assert rows["verify"]["path"] == "AGENTS.md"
 
 
-def test_owe_adds_its_step_and_verify_brings_spec(steps, built_in):
-    assert names(owed(steps, "DOC", ["README.md"], built_in, ["threat"])) == ["threat"] + ALWAYS
+def test_owe_adds_its_step_and_verify_brings_spec():
+    assert names(owed("DOC", ["README.md"], built_in(), ["threat"])) == ["threat"] + ALWAYS
     for one in ("spec", "verify"):
-        rows = owed(steps, "DOC", ["README.md"], built_in, [one])
+        rows = owed("DOC", ["README.md"], built_in(), [one])
         assert names(rows) == ["spec", "verify"] + ALWAYS
         assert "--owe" in by_step(rows)[one]["rule"]
 
 
-def test_a_file_more_or_a_step_more_never_takes_one_away(steps, built_in):
+def test_a_file_more_or_a_step_more_never_takes_one_away():
     paths = ["README.md", "src/app.py", "AGENTS.md", "proto/a.proto", "src/auth.py"]
     for type_, one, two in itertools.product(TYPES, paths, paths):
-        before = set(names(owed(steps, type_, [one], built_in)))
-        assert before <= set(names(owed(steps, type_, [one, two], built_in)))
-        assert before <= set(names(owed(steps, type_, [two, one], built_in)))
+        before = set(names(owed(type_, [one], built_in())))
+        assert before <= set(names(owed(type_, [one, two], built_in())))
+        assert before <= set(names(owed(type_, [two, one], built_in())))
         for step in ORDER:
-            assert before | {step} <= set(names(owed(steps, type_, [one], built_in, [step])))
+            assert before | {step} <= set(names(owed(type_, [one], built_in(), [step])))
 
 
-def test_a_type_or_a_step_nobody_knows_is_refused(steps, built_in):
+def test_a_type_or_a_step_nobody_knows_is_refused():
     with pytest.raises(ValueError, match="CHORE"):
-        owed(steps, "CHORE", [], built_in)
+        owed("CHORE", [], built_in())
     with pytest.raises(ValueError, match="nap"):
-        owed(steps, "TASK", [], built_in, ["nap"])
+        owed("TASK", [], built_in(), ["nap"])
 
 
 # ── The command ──────────────────────────────────────────────────────────────
@@ -288,15 +288,15 @@ def test_the_command_refuses_what_it_does_not_know(repo, args):
     assert got.returncode == 2 and "usage: daw steps" in got.stderr and got.stdout == ""
 
 
-def test_built_in_rules_nobody_can_read_are_never_an_empty_answer(steps, repo, monkeypatch,
-                                                                  capsys):
+def test_built_in_rules_nobody_can_read_are_never_an_empty_answer(repo, monkeypatch, capsys):
+    module = steps()
     import daw
     broken = repo / "rules.json"
     for text in (None, "{", "[]", '{"code": ["**/*.py"]}',
-                 json.dumps(dict.fromkeys(steps.KINDS, []))):
+                 json.dumps(dict.fromkeys(module.KINDS, []))):
         if text is not None:
             broken.write_text(text)
-        monkeypatch.setattr(steps, "RULES", str(broken))
+        monkeypatch.setattr(module, "RULES", str(broken))
         assert daw.main(["steps", "--type", "TASK", "--repo", str(repo)]) == 2, text
         out, err = capsys.readouterr()
         assert out == "" and "rules.json" in err, text

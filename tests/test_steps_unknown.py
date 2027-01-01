@@ -27,17 +27,16 @@ EVERY = {type_: [s for s in ORDER if type_ == "BUG" or s not in ("cause", "bug-t
          for type_ in TYPES}
 
 
-@pytest.fixture(scope="module")
 def steps():
+    """The module, asked for inside a test: without it the test fails an assertion."""
     assert os.path.isfile(MODULE), "daw/scripts/daw_steps.py is not there"
     assert os.path.isfile(RULES), "daw/rules/path-rules.json is not there"
     import daw_steps
     return daw_steps
 
 
-@pytest.fixture(scope="module")
-def rules(steps):
-    return steps.rules_of(None)
+def rules():
+    return steps().rules_of(None)
 
 
 @pytest.fixture()
@@ -50,12 +49,12 @@ def repo(tmp_path, monkeypatch):
     return r
 
 
-def owes_everything(steps, rows, type_, path, why):
+def owes_everything(rows, type_, path, why):
     """Every step of `type_`, each row with the path and the reason."""
     assert [r["step"] for r in rows] == EVERY[type_]
     for row in rows:
         assert row["path"] == path
-        assert "`%s`" % steps.shown(path) in row["rule"] and why in row["rule"], row
+        assert "`%s`" % steps().shown(path) in row["rule"] and why in row["rule"], row
 
 
 def test_the_rule_and_its_data_are_there():
@@ -65,9 +64,9 @@ def test_the_rule_and_its_data_are_there():
 
 @pytest.mark.parametrize("type_", TYPES)
 @pytest.mark.parametrize("path", ["infra/main.tf", "package.json", "Dockerfile", "docs/logo.png"])
-def test_c5_a_path_no_rule_knows_owes_every_step(steps, rules, type_, path):
-    rows = steps.owed(type_, [path], rules, {}, [])
-    owes_everything(steps, rows, type_, path, "no rule knows it")
+def test_c5_a_path_no_rule_knows_owes_every_step(type_, path):
+    rows = steps().owed(type_, [path], rules(), {}, [])
+    owes_everything(rows, type_, path, "no rule knows it")
 
 
 @pytest.mark.parametrize("type_", TYPES)
@@ -84,43 +83,44 @@ def test_c5_a_path_no_rule_knows_owes_every_step(steps, rules, type_, path):
     ("./docs/a.md", "as git writes it"), ("docs//a.md", "as git writes it"),
     ("docs/./a.md", "as git writes it"), ("docs\\a.md", "as git writes it"),
 ])
-def test_a_path_that_cannot_be_judged_owes_every_step(steps, rules, type_, path, why):
-    owes_everything(steps, steps.owed(type_, [path], rules, {}, []), type_, path, why)
+def test_a_path_that_cannot_be_judged_owes_every_step(type_, path, why):
+    owes_everything(steps().owed(type_, [path], rules(), {}, []), type_, path, why)
 
 
-def test_a_name_with_dots_a_tilde_or_a_space_is_a_path_like_any_other(steps, rules):
+def test_a_name_with_dots_a_tilde_or_a_space_is_a_path_like_any_other():
     for path in ("docs/a..b.md", "docs/...md", "docs/~a.md", "~a.md", ".github/a guide.md",
                  "docs/gu\u00eda.md"):
-        assert [r["step"] for r in steps.owed("BUG", [path], rules, {}, [])] == ["commit", "pr"]
+        assert [r["step"] for r in steps().owed("BUG", [path], rules(), {}, [])] == ["commit", "pr"]
 
 
-def test_one_path_nobody_can_judge_is_enough(steps, rules):
-    rows = steps.owed("FEAT", ["README.md", "src/app.py", "main.tf"], rules, {}, [])
-    owes_everything(steps, rows, "FEAT", "main.tf", "no rule knows it")
-    rows = steps.owed("FEAT", ["main.tf"], rules, {}, ["cause"])
+def test_one_path_nobody_can_judge_is_enough():
+    rows = steps().owed("FEAT", ["README.md", "src/app.py", "main.tf"], rules(), {}, [])
+    owes_everything(rows, "FEAT", "main.tf", "no rule knows it")
+    rows = steps().owed("FEAT", ["main.tf"], rules(), {}, ["cause"])
     assert [r["step"] for r in rows] == ["cause"] + EVERY["FEAT"]
 
 
-def test_a_fact_that_says_unreadable_is_a_reason_too(steps, rules):
-    rows = steps.owed("BUG", ["README.md"], rules, {"unreadable": {"README.md": "it is a link"}},
-                      [])
-    owes_everything(steps, rows, "BUG", "README.md", "it is a link")
+def test_a_fact_that_says_unreadable_is_a_reason_too():
+    facts = {"unreadable": {"README.md": "it is a link"}}
+    rows = steps().owed("BUG", ["README.md"], rules(), facts, [])
+    owes_everything(rows, "BUG", "README.md", "it is a link")
 
 
-def test_the_steps_are_in_their_order_whatever_asks_for_them(steps, rules):
-    assert list(steps.STEPS) == ORDER
+def test_the_steps_are_in_their_order_whatever_asks_for_them():
+    assert list(steps().STEPS) == ORDER
     for path in ("main.tf", "README.md", "src/auth.py"):
-        rows = steps.owed("BUG", [path], rules, {}, list(reversed(ORDER)))
+        rows = steps().owed("BUG", [path], rules(), {}, list(reversed(ORDER)))
         assert [r["step"] for r in rows] == ORDER
     assert all(set(r) == {"step", "rule", "path"} for r in rows)
 
 
-def test_owed_is_pure(steps, rules, monkeypatch):
+def test_owed_is_pure(monkeypatch):
     """It opens nothing, asks the system nothing, and leaves what it was given
     as it was."""
     files, facts, added = ["src/app.py", "main.tf", "src/app.py"], {"unreadable": {}}, ["cause"]
-    before = repr((files, rules, facts, added))
-    wanted = steps.owed("BUG", files, rules, facts, added)
+    module, given = steps(), rules()
+    before = repr((files, given, facts, added))
+    wanted = module.owed("BUG", files, given, facts, added)
 
     def never(*_args, **_kwargs):
         raise AssertionError("`owed` asked the system")
@@ -130,13 +130,13 @@ def test_owed_is_pure(steps, rules, monkeypatch):
         for name in ("lstat", "stat", "listdir", "getcwd", "popen", "system"):
             patched.setattr(os, name, never)
         patched.setattr(subprocess, "Popen", never)
-        assert steps.owed("BUG", files, rules, facts, added) == wanted
-    assert repr((files, rules, facts, added)) == before
+        assert module.owed("BUG", files, given, facts, added) == wanted
+    assert repr((files, given, facts, added)) == before
 
 
 # ── What the disk says ───────────────────────────────────────────────────────
 
-def test_what_the_disk_says_of_a_path(steps, repo):
+def test_what_the_disk_says_of_a_path(repo):
     (repo / "docs").mkdir()
     (repo / "docs" / "guide.md").write_text("x")
     (repo / "secret.py").write_text("x")
@@ -149,16 +149,16 @@ def test_what_the_disk_says_of_a_path(steps, repo):
     wrong = {"docs/link.md": "link", "docs/gone.md": "link", "manual/guide.md": "link",
              "folder.md": "a folder", "docs/pipe.md": "not a regular file",
              "docs/guide.md/x.md": "unreadable", "docs/" + "a" * 300 + ".md": "unreadable"}
-    said = steps.facts_of(str(repo), None, fine + list(wrong) + ["../a.md", "a\0b"])["unreadable"]
+    said = steps().facts_of(str(repo), None, fine + list(wrong) + ["../a.md", "a\0b"])["unreadable"]
     assert set(said) == set(wrong)
     for path, why in wrong.items():
         assert why in said[path], path
 
 
-def test_a_repository_reached_through_a_link_is_no_reason(steps, repo, tmp_path):
+def test_a_repository_reached_through_a_link_is_no_reason(repo, tmp_path):
     (repo / "README.md").write_text("x")
     (tmp_path / "way").symlink_to(repo)
-    assert steps.facts_of(str(tmp_path / "way"), None, ["README.md"])["unreadable"] == {}
+    assert steps().facts_of(str(tmp_path / "way"), None, ["README.md"])["unreadable"] == {}
 
 
 def command(repo, *args):

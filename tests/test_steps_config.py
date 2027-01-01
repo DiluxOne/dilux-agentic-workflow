@@ -25,8 +25,8 @@ ORG = "/ws/.daw/config.yml"
 KINDS = ("sensitive", "interface", "instructions", "code", "documentation")
 
 
-@pytest.fixture(scope="module")
 def steps():
+    """The module, asked for inside a test: without it the test fails an assertion."""
     assert os.path.isfile(MODULE), "daw/scripts/daw_steps.py is not there"
     import daw_steps
     return daw_steps
@@ -43,6 +43,10 @@ def repo(tmp_path, monkeypatch):
 
 
 def write(repo, text):
+    """The repository's config; `steps` has to be a setting, or the test fails
+    here, on an assertion."""
+    with open(SCHEMA, encoding="utf-8") as fh:
+        assert "steps" in json.load(fh)["properties"], "`steps` is not a setting"
     path = repo / ".daw" / "config.yml"
     path.parent.mkdir(exist_ok=True)
     path.write_text(text)
@@ -120,10 +124,11 @@ def test_a_config_with_no_steps_resolves_as_before(repo):
 
 # ── What the rules take from the config ──────────────────────────────────────
 
-def of(steps, repo, type_, files):
+def of(repo, type_, files):
     data = daw_config.load(str(repo))
-    return steps.owed(type_, files, steps.rules_of(data), steps.facts_of(str(repo), data, files),
-                      [])
+    module = steps()
+    return module.owed(type_, files, module.rules_of(data),
+                       module.facts_of(str(repo), data, files), [])
 
 
 @pytest.mark.parametrize("kind, wanted", [
@@ -133,9 +138,9 @@ def of(steps, repo, type_, files):
     ("code", ["test-first", "sast", "commit", "pr"]),
     ("documentation", ["commit", "pr"]),
 ])
-def test_an_added_rule_says_what_a_path_is(steps, repo, kind, wanted):
+def test_an_added_rule_says_what_a_path_is(repo, kind, wanted):
     write(repo, paths(kind, "infra/*.tf"))
-    rows = of(steps, repo, "TASK", ["infra/main.tf"])
+    rows = of(repo, "TASK", ["infra/main.tf"])
     assert names(rows) == wanted
     for row in rows:
         if row["path"] and row["step"] != "verify":
@@ -146,21 +151,21 @@ def test_an_added_rule_says_what_a_path_is(steps, repo, kind, wanted):
     ("", "empty"), ("/src/**", "absolute"), ("~/src/**", "absolute"), ("src/../x/**", "`..`"),
     ("./src/**", "as git writes it"), ("src/pay/", "a folder"),
 ])
-def test_a_glob_that_can_never_match_is_refused(steps, repo, glob, why):
+def test_a_glob_that_can_never_match_is_refused(repo, glob, why):
     write(repo, paths("sensitive", "src/id/**", glob))
-    with pytest.raises(steps.Unreadable) as said:
-        steps.rules_of(daw_config.load(str(repo)))
+    with pytest.raises(steps().Unreadable) as said:
+        steps().rules_of(daw_config.load(str(repo)))
     assert "`steps.paths.sensitive`" in str(said.value) and why in str(said.value)
     got = command(repo, "--type", "TASK", "--file", "README.md")
     assert got.returncode == 2 and got.stdout == "" and "steps.paths.sensitive" in got.stderr
 
 
-def test_a_built_in_glob_that_can_never_match_is_refused(steps, repo, monkeypatch):
+def test_a_built_in_glob_that_can_never_match_is_refused(repo, monkeypatch):
     rules = repo / "rules.json"
     rules.write_text(json.dumps(dict.fromkeys(KINDS, ["/x"])))
-    monkeypatch.setattr(steps, "RULES", str(rules))
-    with pytest.raises(steps.Unreadable, match=r"rules\.json"):
-        steps.rules_of(None)
+    monkeypatch.setattr(steps(), "RULES", str(rules))
+    with pytest.raises(steps().Unreadable, match=r"rules\.json"):
+        steps().rules_of(None)
 
 
 # ── `steps.bug-files` ────────────────────────────────────────────────────────
@@ -168,34 +173,34 @@ def test_a_built_in_glob_that_can_never_match_is_refused(steps, repo, monkeypatc
 FOUR = ["a.py", "b.py", "c.py", "d.py"]
 
 
-def test_a_bug_over_the_limit_owes_the_spec(steps, repo):
+def test_a_bug_over_the_limit_owes_the_spec(repo):
     """3 when nobody sets it: the fourth file is one too many."""
-    assert "spec" not in names(of(steps, repo, "BUG", FOUR[:3]))
-    rows = {row["step"]: row for row in of(steps, repo, "BUG", FOUR)}
+    assert "spec" not in names(of(repo, "BUG", FOUR[:3]))
+    rows = {row["step"]: row for row in of(repo, "BUG", FOUR)}
     assert "`steps.bug-files` (3)" in rows["spec"]["rule"] and "verify" in rows
     for type_ in ("DOC", "TASK"):
-        assert "spec" not in names(of(steps, repo, type_, FOUR))
+        assert "spec" not in names(of(repo, type_, FOUR))
     # The same with no facts at all: the default is `owed`'s own.
-    rules = steps.rules_of(None)
-    assert "spec" in names(steps.owed("BUG", FOUR, rules, {}, []))
-    assert "spec" not in names(steps.owed("BUG", FOUR[:3] + ["a.py"], rules, {}, []))
+    rules = steps().rules_of(None)
+    assert "spec" in names(steps().owed("BUG", FOUR, rules, {}, []))
+    assert "spec" not in names(steps().owed("BUG", FOUR[:3] + ["a.py"], rules, {}, []))
 
 
-def test_the_limit_is_the_one_the_config_sets(steps, repo):
+def test_the_limit_is_the_one_the_config_sets(repo):
     write(repo, limit(1))
-    assert "spec" not in names(of(steps, repo, "BUG", FOUR[:1]))
-    assert "spec" in names(of(steps, repo, "BUG", FOUR[:2]))
+    assert "spec" not in names(of(repo, "BUG", FOUR[:1]))
+    assert "spec" in names(of(repo, "BUG", FOUR[:2]))
     write(repo, limit(0))
-    assert "spec" in names(of(steps, repo, "BUG", FOUR[:1]))
+    assert "spec" in names(of(repo, "BUG", FOUR[:1]))
 
 
-def test_tests_and_documentation_do_not_count(steps, repo):
+def test_tests_and_documentation_do_not_count(repo):
     write(repo, "version: 2\ntests:\n  local:\n    paths: [\"checks/**\"]\n"
                 "  levels:\n    e2e:\n      paths: [\"browser/**\"]\n")
     free = ["README.md", "docs/a.md", "tests/a.py", "src/test_b.py", "src/a.test.js",
             "checks/a.py", "browser/a.ts"]
-    assert "spec" not in names(of(steps, repo, "BUG", FOUR[:3] + free))
-    assert "spec" in names(of(steps, repo, "BUG", FOUR + free))
+    assert "spec" not in names(of(repo, "BUG", FOUR[:3] + free))
+    assert "spec" in names(of(repo, "BUG", FOUR + free))
 
 
 # ── The command ──────────────────────────────────────────────────────────────
