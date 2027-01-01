@@ -1,0 +1,86 @@
+{
+  "format_version": "1.1",
+  "_version_note": "Version 2 of the graph: the path of a ticket opened with a type (FEAT, BUG, DOC, TASK), whose state says `graph: \"2\"`. Version 1 is transition-graph.json, the path of every ticket opened with a tier, and it is never edited: a ticket keeps the version it was opened under until it closes (`graph_for` in validate-transition.py).",
+  "common": {
+    "IDLE->CLASSIFY": {
+      "gates": []
+    }
+  },
+  "_note": "no_walkaway: phases you cannot abandon or pause out of. At CLOSEOUT nothing is left to decide, only steps to finish — so the closeout's gates cannot be dodged by relabelling the exit.",
+  "no_walkaway": [
+    "CLOSEOUT"
+  ],
+  "tiers": {
+    "FEAT": {
+      "CLASSIFY->DEFINE": {
+        "gates": []
+      },
+      "DEFINE->PLAN": {
+        "gates": [
+          "define"
+        ]
+      },
+      "PLAN->CODE": {
+        "gates": [
+          "spec",
+          "threat"
+        ]
+      },
+      "CODE->VERIFY": {
+        "gates": [
+          "tests",
+          "sast"
+        ]
+      },
+      "VERIFY->CLOSEOUT": {
+        "gates": [
+          "verify"
+        ]
+      },
+      "CLOSEOUT->IDLE": {
+        "gates": [
+          "commit",
+          "pr"
+        ]
+      },
+      "PLAN->DEFINE": {
+        "gates": [],
+        "clears": [
+          "define"
+        ]
+      },
+      "VERIFY->CODE": {
+        "gates": [],
+        "clears": [
+          "tests",
+          "sast"
+        ]
+      },
+      "CODE->PLAN": {
+        "gates": [],
+        "clears": [
+          "spec",
+          "threat"
+        ]
+      },
+      "CLOSEOUT->VERIFY": {
+        "gates": [],
+        "clears": [
+          "verify",
+          "commit",
+          "pr"
+        ]
+      }
+    },
+    "BUG": {
+      "extends": "FEAT"
+    },
+    "DOC": {
+      "extends": "FEAT"
+    },
+    "TASK": {
+      "extends": "FEAT"
+    }
+  },
+  "_backward_note": "Backward edges carry `clears`: the gates the forward edge granted, which going back takes away. The validator REFUSES a backward transition whose new state still holds them — clearing them in the helper alone would leave a hand-written state able to step back, keep the gates and step forward without re-earning anything, which is how a rewritten artifact used to be laundered through the corrective loop."
+}

@@ -63,8 +63,10 @@ WORKSPACE_REMOTE = "daw-workspace"
 ATTEMPTS = 5
 TIMEOUT = 60
 
-# The ID's prefix for each tier. FREE takes no ID.
-PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DISC"}
+# The ID's prefix for each tier and each type (#259). FREE takes no ID. Two that
+# share a prefix share its counter, so no ID is given twice.
+PREFIX = {"FEATURE": "FEAT", "FIX": "FIX", "QUICK-FIX": "FIX", "DISCOVERY": "DISC",
+          "FEAT": "FEAT", "BUG": "FIX", "DOC": "DOC", "TASK": "TASK"}
 # DISCOVERY keeps its prefix, so its records still read and its IDs are never
 # given out again; no new ticket is born in it (#160).
 RETIRED = {"DISCOVERY": "DISCOVERY is no longer a tier for a new ticket: to think about "
@@ -79,7 +81,7 @@ TABLE_HEAD = "| Repo | Depends on | Status |"
 TABLE_HEAD_PARKED = "| Repo | Depends on | Status | Parked |"
 _PARKED = re.compile(r"^parked: ([a-z][a-z-]{0,39})$")
 
-_ID = re.compile(r"^(FEAT|FIX|DISC)-([0-9]+)$")
+_ID = re.compile(r"^(FEAT|FIX|DISC|DOC|TASK)-([0-9]+)$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # A slug segment: what forge.py accepts of an owner or repository name, so a
 # part the record takes is one `merged_pr_for` can ask about.
@@ -206,7 +208,7 @@ def load_notes(root, ticket, ref=None):
 def _check_id(ticket, tier, where):
     m = _ID.match(ticket or "")
     if not m or int(m.group(2)) == 0:
-        raise Invalid("%s: `%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+        raise Invalid("%s: `%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)"
                       % (where, ticket))
     if tier in PREFIX and PREFIX[tier] != m.group(1):
         raise Invalid("%s: `%s` is a %s ID, and the tier is %s (its prefix is %s)"
@@ -780,7 +782,8 @@ def new(root, tier, title, issue=None, out=None, err=None, notes=None, autonomy=
     if tier in RETIRED:
         raise Failed(RETIRED[tier])
     if tier not in PREFIX:
-        raise Failed("the tier %r is not FEATURE, FIX or QUICK-FIX" % (tier,))
+        raise Failed("%r is not a type a ticket is opened with: FEAT, BUG, DOC or TASK, or one of "
+                     "the tiers FEATURE, FIX and QUICK-FIX" % (tier,))
     why = title_problem(title)
     if why:
         raise Failed(why)
@@ -982,7 +985,7 @@ def main_notes(root, ticket, out=None, err=None):
     out = out or sys.stdout
     err = err or sys.stderr
     if not _ID.match(ticket or ""):
-        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)"
+        print("daw notes: `%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)"
               % (ticket,), file=err)
         return 2
     root = os.path.abspath(root)
@@ -1024,7 +1027,7 @@ def _rewrite(root, ticket, change, message):
     root = os.path.abspath(root)
     m = _ID.match(ticket or "")
     if not m or int(m.group(2)) == 0:
-        raise Failed("`%s` is not a ticket ID (FEAT-, FIX- or DISC- and a number)" % (ticket,))
+        raise Failed("`%s` is not a ticket ID (FEAT-, FIX-, DOC-, TASK- or DISC- and a number)" % (ticket,))
     remote, ref = registry(root)
     _author(root)                          # a missing git identity fails before anything
     path = "%s/%s.md" % (FOLDER, ticket)

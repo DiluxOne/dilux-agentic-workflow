@@ -487,6 +487,12 @@ def _check_idle_invariant(new_state):
             "openspec/specs/ true for a ticket, and it ends with the ticket: the next one records "
             "its own when it leaves CLASSIFY."
         )
+    if new_state.get("graph") is not None:
+        raise Block(
+            f"at IDLE `graph` must be null (it is {new_state.get('graph')!r}). It is the version of "
+            "the transition graph a ticket walks, and it ends with the ticket: the next one records "
+            "its own when it leaves CLASSIFY."
+        )
     if new_state.get("config") is not None:
         raise Block(
             "at IDLE `config` must be null. It names the config a ticket recorded when it left "
@@ -638,8 +644,29 @@ WHAT_VALUES = ("openspec",)
 
 
 SPECS_VALUES = ("daw",)
-# The tiers that leave CLASSIFY with it: what they do reaches the product.
+# The tiers that leave CLASSIFY with it: what they do reaches the product. A
+# type leaves with it when the tier whose rules judge it does (`specs_owed`).
 SPECS_TIERS = ("FEATURE", "FIX", "QUICK-FIX")
+
+
+def rules_tier(tier):
+    """The tier whose rules judge `tier`: `daw_receipt.rules_tier`, the one answer."""
+    return _daw_module("daw_receipt").rules_tier(tier)
+
+
+def specs_owed(tier):
+    """Does a ticket of `tier` leave CLASSIFY with `specs: "daw"`?"""
+    return rules_tier(tier) in SPECS_TIERS
+
+
+# The versions of the transition graph a state may name (#259). None, or no key
+# at all, is version 1: every ticket opened with a tier.
+GRAPH_VALUES = ("2",)
+
+
+def graph_of_type(tier):
+    """The version a ticket of `tier` walks: "2" for the types, None for a tier."""
+    return "2" if tier in _daw_module("daw_receipt").RULES_TIER else None
 
 
 def _pause_behind(history, upto, entry):
@@ -670,6 +697,13 @@ def reentry_specs(history, upto, entry):
     null when the run it rests on was classified before #207."""
     specs = _pause_behind(history, upto, entry).get("specs")
     return specs if specs in SPECS_VALUES else None
+
+
+def reentry_graph(history, upto, entry):
+    """The `graph` a resume or a split child re-enters with, as `reentry_what`:
+    the version its pause was walked under, null for version 1."""
+    graph = _pause_behind(history, upto, entry).get("graph")
+    return graph if graph in GRAPH_VALUES else None
 
 
 def _check_what(old_state, new_state, appended, history_before):
@@ -761,6 +795,56 @@ def _check_specs(old_state, new_state, appended, history_before):
         "out of CLASSIFY and holds until the ticket ends: with \"daw\", the edge into CLOSEOUT "
         "applies the ticket's change to openspec/specs/ and archives it."
     )
+
+
+def _check_graph(old_state, new_state, appended, history_before):
+    """`graph`, the version of the transition graph, holds from CLASSIFY to IDLE.
+
+    It decides which edges exist and what each one asks for, so changing it
+    mid-ticket is walking another path. It is guarded as `specs` is: null to
+    "2" only on an edge out of CLASSIFY (or back from a pause, to the value the
+    pause carried), and back to null only at IDLE. Past CLASSIFY it also agrees
+    with `tier`: a type has "2" and an old tier has none, so neither can be
+    read under the other's graph. Absent reads as null, which is version 1:
+    every state written before the field existed loads as it did.
+    """
+    raw_new, old_graph = new_state.get("graph"), old_state.get("graph")
+    if raw_new is not None and raw_new not in GRAPH_VALUES:
+        raise Block(
+            f"`graph` must be null or \"2\", got {raw_new!r}. It is the version of the transition "
+            "graph the ticket walks, and the helper writes it; nothing else is a value."
+        )
+    if new_state.get("phase", IDLE) == IDLE:
+        return                       # at IDLE `_check_idle_invariant` demands null
+    edges = [e for e in appended if isinstance(e, dict)]
+    history = list(history_before) + edges
+    back_in = False
+    for idx, e in enumerate(edges):
+        if e.get("from") == IDLE and (_is_resume(e) or _is_split_open(e)):
+            expected = reentry_graph(history, len(history_before) + idx, e)
+            if raw_new != expected:
+                raise Block(
+                    f"`graph` is {raw_new!r} on the way back in, and the pause this rests on "
+                    f"carried {expected!r}. A ticket keeps the version of the graph it was opened "
+                    "under."
+                )
+            back_in = True
+    leaving = any(e.get("from") == CLASSIFY and e.get("to") not in (IDLE, CLASSIFY) for e in edges)
+    if old_graph != raw_new and not back_in and not (old_graph is None and leaving):
+        raise Block(
+            f"`graph` changed {old_graph!r}→{raw_new!r} outside CLASSIFY. It is the version of the "
+            "transition graph the ticket was opened under, recorded on the edge out of CLASSIFY, "
+            "and it holds until the ticket ends."
+        )
+    tier = new_state.get("tier")
+    if new_state.get("phase") == CLASSIFY or not isinstance(tier, str):
+        return
+    if raw_new != graph_of_type(tier):
+        raise Block(
+            f"`graph` is {raw_new!r} and the tier is {tier!r}, which walks version "
+            f"{graph_of_type(tier) or '1 (null)'} of the transition graph. Take the edge out of "
+            "CLASSIFY with `transition.py`, which writes the two together."
+        )
 
 
 # FREE is the only tier the user has to ASK for, and the rule saying so was
@@ -1007,7 +1091,7 @@ def what_missing(root, old_state, new_state):
 
 def specs_missing(root, old_state, new_state, state_path):
     """A FEATURE, a FIX and a QUICK-FIX leave CLASSIFY with `specs: "daw"`
-    (#207, #211).
+    (#207, #211), and so does every type (#259).
 
     As `what_missing`: `_check_specs` refuses it dropped or changed later, and
     a state that left CLASSIFY without it would read for good as a ticket
@@ -1016,7 +1100,7 @@ def specs_missing(root, old_state, new_state, state_path):
     old_h, new_h = (old_state.get("history") or []), (new_state.get("history") or [])
     fresh = new_h[len(old_h):]
     if (len(fresh) != 1 or not _leaves_classify(fresh[0])
-            or new_state.get("tier") not in SPECS_TIERS):
+            or not specs_owed(new_state.get("tier"))):
         return None
     if (new_state.get("specs") == "daw" or not new_state.get("ticket")
             or daw_state.kind_of(state_path)[0] == "legacy"):
@@ -1457,6 +1541,7 @@ def validate(old_state, new_state, graph, tool_name=None, max_appended=1,
     _check_autonomy(old_state, new_state, appended)
     _check_what(old_state, new_state, appended, old_h)
     _check_specs(old_state, new_state, appended, old_h)
+    _check_graph(old_state, new_state, appended, old_h)
     _check_ticket_continuity(old_state, new_state)
     _check_entry_ticket(old_state, new_state, appended)
     _check_idle_invariant(new_state)
@@ -2680,12 +2765,14 @@ def _prd_receipt_missing(root, state):
     # A new FIX or QUICK-FIX (`specs: "daw"`, #211) says in that document what
     # it does to what is described. A FIX that alters it has a change too, which
     # its RCA's receipt seals; a QUICK-FIX has none, and no change opens its gate.
-    new_fix = state.get("specs") == "daw"
-    if (state.get("tier") or "") == "FIX":
+    # A type is asked for the document of the tier whose rules judge it (#259):
+    # a BUG for its RCA, a FEAT, a DOC and a TASK for their change.
+    new_fix, rules = state.get("specs") == "daw", rules_tier(state.get("tier") or "")
+    if rules == "FIX":
         return _receipt_missing(root, state, "define", *_artifact_row("define", "specs"),
                                 "root cause analysis",
                                 sealer=_fix_sealer(state.get("ticket")) if new_fix else None)
-    if new_fix and state.get("tier") == "QUICK-FIX":
+    if new_fix and rules == "QUICK-FIX":
         receipt, subdir, _stems, script = _artifact_row("define", "prd")
         return _receipt_missing(root, state, "define", receipt, subdir, ("fix",), script,
                                 "fix-brief")
@@ -2706,16 +2793,17 @@ def _prd_receipt_missing(root, state):
     if what not in (None, "openspec"):
         return ("the define gate cannot tell which method ticket %s was classified under: its "
                 "`what` is %r, and the helper writes only \"openspec\"." % (ticket, state.get("what")))
-    new_ticket = what == "openspec" and (state.get("tier") or "FEATURE") == "FEATURE"
+    new_ticket = what == "openspec" and (rules or "FEATURE") == "FEATURE"
     if new_ticket and ticket and _define_change(root, ticket) is None:
         prd = os.path.join(root, "docs", "daw", "prd", "prd-%s.md" % ticket)
         return ("the define gate is being claimed for ticket %s, classified with `what: openspec`, "
                 "and it has no OpenSpec change. Its what is the change "
                 "`openspec/changes/%s-<name>/`, written as `daw-create-prd` says%s; then run "
-                "`python3 .daw/scripts/validate_prd.py openspec/changes/%s-<name> --tier FEATURE`."
+                "`python3 .daw/scripts/validate_prd.py openspec/changes/%s-<name> --tier %s`."
                 % (ticket, ticket.lower(),
                    " (the PRD at docs/daw/prd/prd-%s.md is the legacy format and opens nothing "
-                   "for this ticket)" % ticket if os.path.isfile(prd) else "", ticket.lower()))
+                   "for this ticket)" % ticket if os.path.isfile(prd) else "", ticket.lower(),
+                   state.get("tier") or "FEATURE"))
     if ticket and (new_ticket or not any(
             os.path.isfile(os.path.join(root, "docs", "daw", "prd", "%s-%s.md" % (stem, ticket)))
             for stem in ("prd", "fix"))):
@@ -4251,9 +4339,9 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
     # replay. A READ of the state is harmless and is not reconstructed.
     if state_real in targets and writing:
         old_text, old_state = _read_state_or_refuse(state_path)
-        graph = _load_graph(graph_path)
         new_text = _reconstruct_new_text(tool_name, tool_input, old_text)
         new_state = _parse_new_state(new_text)
+        graph = graph_of_edge(graph_path, old_state, new_state)
         validate(old_state, new_state, graph, tool_name=tool_name, max_appended=1,
                  state_path=state_path)
         # The claim is legal. Is it backed?
@@ -5283,7 +5371,7 @@ def decide_post(state_path, graph_path):
     if disk_state.get("phase", IDLE) == IDLE and not (disk_state.get("history") or []):
         return None
 
-    graph = _load_graph(graph_path)
+    graph = graph_for(graph_path, {"graph": run_graph(disk_state)})
     replayed = replay_run(state_path, graph, disk_state)
     if replayed is None:
         return None
@@ -5421,6 +5509,55 @@ def _load_graph(path):
                 file=sys.stderr)
             sys.exit(2)
     return graph
+
+
+_GRAPH_VERSION = re.compile(r"[1-9][0-9]*", re.ASCII)
+
+
+def graph_for(graph_path, state):
+    """The transition graph the ticket of `state` walks (#259), loaded.
+
+    `state.graph` absent or null is version 1, the file `graph_path` names;
+    a number N is `transition-graph-N.json` beside it. A version whose file is
+    not there raises `Block` naming the file: another graph would judge the
+    ticket by a path it was not opened under, so none is ever used in its
+    place. Hook, `transition.py`, `daw verify` and `daw report` all ask here."""
+    version = state.get("graph")
+    if version is None:
+        return _load_graph(graph_path)
+    if not (isinstance(version, str) and _GRAPH_VERSION.fullmatch(version)):
+        raise Block(
+            f"`graph` is {version!r}, which names no version of the transition graph: null is "
+            f"{os.path.basename(graph_path)}, and a number N is transition-graph-N.json beside it."
+        )
+    name = "transition-graph-%s.json" % version
+    path = os.path.join(os.path.dirname(graph_path), name)
+    if not os.path.isfile(path):
+        raise Block(
+            f"this ticket walks version {version} of the transition graph (`graph` is "
+            f"{version!r}), and {name} is not beside {os.path.basename(graph_path)}. No other "
+            "graph takes its place. Upgrading `.daw/` in halves leaves the scripts without it: "
+            "re-run install.sh so the rules and the scripts come from the same version."
+        )
+    return _load_graph(path)
+
+
+def graph_of_edge(graph_path, old_state, new_state):
+    """`graph_for` the write `old_state` -> `new_state`: the version the new
+    state names, or the old one's, because reaching IDLE resets it."""
+    version = new_state.get("graph")
+    return graph_for(graph_path,
+                     {"graph": old_state.get("graph") if version is None else version})
+
+
+def run_graph(state):
+    """The version of the run `state` ends in: its header's, or, once it closed
+    and the header was reset, the one its entries were stamped with."""
+    if state.get("graph") is not None:
+        return state["graph"]
+    history = state.get("history") or []
+    run = [e for e in history[_last_idle_reset_index(history):] if isinstance(e, dict)]
+    return next((e.get("graph") for e in reversed(run) if e.get("graph") is not None), None)
 
 
 def _run_pre(args):

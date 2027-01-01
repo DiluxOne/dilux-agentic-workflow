@@ -180,7 +180,7 @@ first ticket.
 ```
 .daw/                      THE METHOD — identical for every tool
 ├── orchestrator.md          the state machine and the phase router
-├── rules/                   per-phase instructions + transition-graph.json
+├── rules/                   per-phase instructions + the two transition graphs
 ├── scripts/                 the transition validator and the shared hook gate
 └── ci/                      the `daw verify` pull request check, for GitHub and Azure DevOps
 
@@ -285,6 +285,11 @@ apply` writes the change again over what the other tickets left: both stay when 
 requirements, and when they touch the same one it stops and shows both versions. `openspec/` must not
 be in `.gitignore`. A ticket under way when DAW was updated (its state has no `specs`) works as before:
 it owes no line, and you archive its change with `openspec archive` after the merge.
+
+A ticket keeps the path it was opened under. One opened with a tier goes on and closes as it would
+have before the update, and `daw verify` still passes the ones already closed. A ticket opened with a type
+(`--type FEAT`, `BUG`, `DOC` or `TASK`) walks `.daw/rules/transition-graph-2.json`: update `.daw/` whole,
+because its scripts without that file refuse the ticket and name it.
 
 Skipping it keeps today's flow: a project that sets nothing runs on the schema's defaults. The file
 is written at IDLE only, so the settings do not change under a ticket that is running.

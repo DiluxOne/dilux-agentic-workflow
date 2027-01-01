@@ -643,16 +643,17 @@ def _main_change(args, root, change):
         print(f"validate_prd: whose change {change} is cannot be told: {why}", file=sys.stderr)
         return 3
     state = _state_of(root, ticket, fail)
-    if state and state.get("tier") in daw_specs.FIXES:
+    if state and daw_specs.is_fix(state.get("tier")):
         # One receipt and one approval: the define gate reads the fix's document.
         doc = daw_specs.approved_document(ticket, state["tier"])
         print("validate_prd: %s is of ticket %s, a %s, and DEFINE approves its %s. Run "
               "`python3 .daw/scripts/validate_prd.py %s --tier %s`: %s"
               % (change, ticket, state["tier"], doc, doc, state["tier"],
-                 "it judges the change too, and its receipt seals both" if state["tier"] == "FIX"
+                 "it judges the change too, and its receipt seals both"
+                 if daw_receipt.rules_tier(state["tier"]) == "FIX"
                  else "a QUICK-FIX has no change"), file=sys.stderr)
         return 3
-    _judge_change(parsed, args.tier, fail, ok, warn, rows)
+    _judge_change(parsed, daw_receipt.rules_tier(args.tier), fail, ok, warn, rows)
     if state:
         try:
             said = daw_change.unchanged_reason(parsed["proposal"]) is not None
@@ -718,6 +719,7 @@ def main():
                          "write, writing nothing (no receipt, no journal line, no report): "
                          "what `daw verify` runs")
     args = ap.parse_args()
+    rules = daw_receipt.rules_tier(args.tier)       # the receipt keeps the real type
     daw_receipt.CHECK = args.check
     # The change DEFINE writes for a FEATURE: judged by the same rules, with
     # the same ids, on the elements that now carry them.
@@ -753,7 +755,7 @@ def main():
     # by its name wherever it is: its receipt names no folder.
     root, ticket = _ticket_of_document(args.prd)
     state = _state_of(root, ticket, fail)
-    fix = bool(state) and state.get("tier") in daw_specs.FIXES and os.path.basename(
+    fix = bool(state) and daw_specs.is_fix(state.get("tier")) and os.path.basename(
         args.prd) == os.path.basename(daw_specs.approved_document(ticket, state["tier"]))
     change, sealed = None, text
 
@@ -929,7 +931,7 @@ def main():
             print(daw_receipt.receipt_line(args.prd, "prd", text, args.tier))
         sys.exit(2 if fails else 0)
 
-    if args.tier == "QUICK-FIX":
+    if rules == "QUICK-FIX":
         low = text.lower()
         missing = [s for s in FIX_BRIEF_SECTIONS if s not in low]
         # …and each of them has to SAY something. The four labels were the whole
@@ -968,7 +970,7 @@ def main():
                    if not _section_body(text, names)]
         unwritten = [pretty for pretty, names in SECTIONS
                      if pretty not in missing and _unfilled(_section_body(text, names))]
-        if args.tier != "FEATURE" and "Out of Scope" in missing:
+        if rules != "FEATURE" and "Out of Scope" in missing:
             missing.remove("Out of Scope")
         if missing:
             fail("F-PRD-08", f"missing structural section(s): {', '.join(missing)}")
@@ -1045,7 +1047,7 @@ def main():
             ok("F-PRD-03", "every NFR carries a quantitative value")
 
         # F-PRD-04: Out of Scope non-empty (FEATURE).
-        if args.tier == "FEATURE":
+        if rules == "FEATURE":
             oos = _section_body(text, ("out of scope", "fuera de alcance"))
             if re.search(r"^[ \t]*[-*]\s+\S", oos, re.MULTILINE):
                 ok("F-PRD-04", "Out of Scope has explicit items")
@@ -1061,7 +1063,7 @@ def main():
 
         # F-PRD-09: every AC in one of the five EARS shapes.
         non_ears = [i for i, t in acs if not EARS.search(t)]
-        if args.tier == "DISCOVERY":
+        if rules == "DISCOVERY":
             ok("F-PRD-09", "not applied (DISCOVERY)")
         elif non_ears:
             fail("F-PRD-09", "AC matching no EARS pattern: " + "; ".join(
@@ -1092,7 +1094,7 @@ def main():
         # A warning, not a failure: deciding to keep a ticket whole is the
         # user's to make, and `define.instructions.md` says so. What is not
         # theirs to lose is the number.
-        if args.tier == "FEATURE" and len(acs) > 7:
+        if rules == "FEATURE" and len(acs) > 7:
             warn("W-PRD-06", f"{len(acs)} acceptance criteria, over the 5–7 that Scope Control "
                              "names as the point to reassess. Legitimate if it was decided; a "
                              "sub-ticket of a split arriving here means the split did not make "

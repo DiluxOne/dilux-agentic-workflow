@@ -245,16 +245,15 @@ def _read_history(repo, ticket=None):
     return [e for e in hist if isinstance(e, dict)]
 
 
-def _backward_edges(tier):
-    """The edges that carry `clears` for `tier`: the corrective loops."""
+def _backward_edges(tier, version=None):
+    """The edges that carry `clears` for `tier`, in the version of the graph its
+    ticket walks (#259): the corrective loops."""
     try:
-        with open(_GRAPH, encoding="utf-8") as fh:
-            graph = json.load(fh)
         spec = importlib.util.spec_from_file_location(
             "daw_vt_report", os.path.join(_HERE, "validate-transition.py"))
         vt = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(vt)
-        edges = vt._effective_edges(graph, tier)
+        edges = vt._effective_edges(vt.graph_for(_GRAPH, {"graph": version}), tier)
     except Exception:                                         # noqa: BLE001
         return set()
     return {k for k, v in edges.items() if isinstance(v, dict) and v.get("clears")}
@@ -389,7 +388,8 @@ def build(repo, ticket):
         else:
             sub["total"] += dur
 
-    back = _backward_edges(tier)
+    back = _backward_edges(tier, next((t.get("graph") for t in reversed(transitions)
+                                       if t.get("graph")), None))
     backward = 0
     for t in transitions:
         if t.get("from") != t.get("to") and "%s->%s" % (t.get("from"), t.get("to")) in back:
@@ -798,9 +798,10 @@ def main(argv=None):
     check.add_argument("--json", action="store_true", help="print the checks as JSON")
     check.add_argument("--today", default=None, help=argparse.SUPPRESS)
     new = sub.add_parser("new", help="allocate a ticket's ID and push its record")
-    new.add_argument("--tier", required=True,
-                     help="FEATURE, FIX or QUICK-FIX (FREE takes no ID; to think about "
-                          "something rather than change it, /daw-explore)")
+    new.add_argument("--type", "--tier", dest="tier", required=True,
+                     help="FEAT, BUG, DOC or TASK, or one of the tiers FEATURE, FIX and QUICK-FIX "
+                          "(FREE takes no ID; to think about something rather than change it, "
+                          "/daw-explore); --tier is the same flag")
     new.add_argument("--title", required=True, help="the ticket's one-line name")
     new.add_argument("--issue", default=None,
                      help="the number of an issue already opened: its record is written "
