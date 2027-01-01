@@ -383,7 +383,8 @@ def test_c3_the_persons_reason_is_in_the_prd_and_opens_plan_once_validated(shop)
     assert validated(shop).returncode == 0
     before = registry_tip(shop)
     r = daw(shop, "split", TICKET, "--keep", WHY)
-    assert r.returncode == 0 and "validate_prd.py %s --tier FEATURE" % CHANGE in r.stdout, r.stderr
+    assert r.returncode == 0, r.stderr
+    assert "validate_prd.py %s --tier FEATURE` again before PLAN" % CHANGE in r.stdout, r.stdout
     with open(os.path.join(str(shop), PROPOSAL), encoding="utf-8") as fh:
         text = fh.read()
     assert text == proposal(modules="- Modules: catalog, orders\n- Kept whole: " + WHY)

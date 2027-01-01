@@ -10051,8 +10051,10 @@ MUTATIONS = [
           '')),
     ("#156: keep: nobody is told to validate the change again",
      edit("daw/scripts/daw_split.py",
-          ' again before PLAN: its receipt sealed the text before.',
-          ' once more.')),
+          'Run `python3 .daw/scripts/validate_prd.py %s "\n'
+          '                      "--tier %s` again before PLAN: its receipt sealed the text before.',
+          'It is %s, "\n'
+          '                      "a %s.')),
     ("#156: box: the limits passed are not shown",
      edit("daw/scripts/daw_split.py",
           '           "Limits passed: %s" % passed]\n',
