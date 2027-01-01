@@ -244,7 +244,7 @@ def _runs(root, ticket, text, levels):
                 if t["block"] == number and t["test"] not in (at.get(level) or {}).get("tests", []):
                     lacking.setdefault(level, []).append(_shown(t["test"]))
             if lacking:
-                out.append(("fail", "Block %d has no %s run a DAW run witnessed of %s. %s" % (
+                out.append(("fail", "Block %d has no witnessed %s run of %s. %s" % (
                     number, kind, "; of ".join("%s at the level `%s`" % (_few(names), level)
                                                for level, names in lacking.items()),
                     remedy % ("`python3 .daw/scripts/daw.py test %s %d`" % (kind, number)))))
