@@ -1658,7 +1658,9 @@ RETIRED_TIERS = {"DISCOVERY": "/daw-explore", "FEATURE": "FEAT", "FIX": "BUG",
 def _check_retired_tier(appended, skip_edges=0, tier=None):
     """Refuse a new entry into a retired tier, naming what replaced it, before
     any other rule can answer with a reason that sends the reader elsewhere.
-    `tier` is the new state's, for an edge whose entry names none."""
+    `tier` is the new state's, for an edge whose entry names none. Only the
+    journal (`skip_edges`) tells a ticket opened before from a state written by
+    hand to walk the short path, so without it an old edge is refused too."""
     for idx, entry in enumerate(appended):
         if idx < skip_edges or not isinstance(entry, dict):
             continue
@@ -1671,7 +1673,8 @@ def _check_retired_tier(appended, skip_edges=0, tier=None):
                 f"{opens} is no longer a tier a new ticket is opened with: leave CLASSIFY with "
                 f"`--type {RETIRED_TIERS[opens]}`{small if opens == 'QUICK-FIX' else ''}. What it "
                 "owes follows from the files it names (`daw steps`). A ticket already open as "
-                f"{opens} goes on and closes by its own rules."
+                f"{opens} goes on and closes by its own rules, and its journal records this "
+                "edge: if the journal was lost, a person restores it from a backup."
             )
         if dst not in RETIRED_TIERS or src == dst:
             continue

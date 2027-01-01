@@ -157,6 +157,44 @@ def test_c7_once_the_legacy_ticket_is_closed_a_new_ticket_starts_in_the_classify
     assert state(repo)["phase"] == "IDLE"          # the legacy file is left as it closed
 
 
+def post_hook(repo, gate=GATE):
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "true"}})
+    return subprocess.run([sys.executable, gate, "--mode", "post", "--graph", GRAPH,
+                           "--repo", str(repo)], input=event, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("kept", [0, 1])       # lost whole, or cut before the edge
+def test_261_an_old_ticket_is_told_from_a_new_one_by_its_journal(repo, kept):
+    """A state with an old tier and no journal of its edge is what somebody writes
+    by hand to walk the short path, so it is refused. Its owner may also have lost
+    the journal: the refusal says to restore it, and the ticket then goes on."""
+    legacy_ticket_in_define(repo)
+    # The hook of before the update is what wrote the edge in the journal.
+    before = os.path.join(legacy_tiers.legacy_method(repo.parent), "scripts", "hook-gate.py")
+    for gate in (before, GATE):
+        r = post_hook(repo, gate)
+        assert r.returncode == 0, r.stderr
+    journal = repo / ".daw-journal.jsonl"
+    whole = journal.read_text(encoding="utf-8")
+    edges = [ln for ln in whole.splitlines(True) if "to" in json.loads(ln)]
+    assert [json.loads(ln)["to"] for ln in edges] == ["CLASSIFY", "DEFINE"], whole
+    journal.unlink()
+    if kept:
+        journal.write_text(edges[0], encoding="utf-8")
+    r = post_hook(repo)
+    assert r.returncode == 2 and "QUICK-FIX is no longer a tier" in r.stderr, r.stderr
+    assert "if the journal was lost, a person restores it" in r.stderr, r.stderr
+    journal.write_text(whole, encoding="utf-8")
+    r = post_hook(repo)
+    assert r.returncode == 0, r.stderr
+    doc(repo, "docs/daw/prd/fix-%s.md" % TICKET, "# Fix\n\nThe typo.\n")
+    receipt(repo, "docs/daw/prd/fix-%s.md" % TICKET, "prd")
+    for args in (("--claim", "define"), ("--to", "CODE", "--action", "brief approved")):
+        r = transition(repo, *args, "--write")
+        assert r.returncode == 0, r.stderr
+    assert state(repo)["phase"] == "CODE"
+
+
 def written_receipt(repo, rel, prefix, tier="QUICK-FIX"):
     """A receipt written by the validators' own writer, `daw_receipt.write`."""
     sys.path.insert(0, SCRIPTS)

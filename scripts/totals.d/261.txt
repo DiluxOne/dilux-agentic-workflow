@@ -1,3 +1,3 @@
 # #261: a new ticket is opened with a type. The fsm unit asks each of the four types for its edge out of CLASSIFY, beside FREE, and the three tiers of before for their refusal. One fault for each tier that opens a ticket again, each name an issue's type has on the forge, each answer of the forge that is taken for "no type", the box and the texts that tell somebody what to open, and each gate that is for no step (tests/test_steps_run.py, tests/test_daw_new.py, tests/test_validate_transition.py).
 checks fsm +4
-mutations +61
+mutations +62

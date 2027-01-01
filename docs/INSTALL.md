@@ -288,7 +288,7 @@ it owes no line, and you archive its change with `openspec archive` after the me
 
 **A new ticket is opened with a type, `FEAT`, `BUG`, `DOC` or `TASK`, and nothing else.** `FEATURE`, `FIX`
 and `QUICK-FIX` are refused, naming the type that replaces each: a script that calls
-`daw new` with one of them has to pass the type instead (`--type FEAT` where it said FEATURE). Nothing changes for a ticket that is already open.
+`daw new` with one of them has to pass the type instead (`--type FEAT` where it said FEATURE). Nothing changes for a ticket that is already open: its journal is what says it was open before. If that journal was lost, restore it from a backup, or the hook refuses the ticket as a new one.
 
 A ticket keeps the path it was opened under. One opened with a tier goes on and closes as it would
 have before the update, and `daw verify` still passes the ones already closed. A ticket opened with a type

@@ -10434,6 +10434,11 @@ MUTATIONS = [
      edit("daw/scripts/validate-transition.py",
           "        if idx < skip_edges or not isinstance(entry, dict):\n            continue\n        dst, src = entry.get(\"to\"), entry.get(\"from\")\n        opens",
           "        if not isinstance(entry, dict):\n            continue\n        dst, src = entry.get(\"to\"), entry.get(\"from\")\n        opens")),
+    ("#261 retired: a ticket whose journal was lost is not told to restore it",
+     edit("daw/scripts/validate-transition.py",
+          ", and its journal records this \"\n"
+          "                \"edge: if the journal was lost, a person restores it from a backup.\"",
+          ".\"")),
     ("#261 retired: a small change is not told of TASK and DOC",
      edit("daw/scripts/validate-transition.py",
           "{small if opens == 'QUICK-FIX' else ''}",

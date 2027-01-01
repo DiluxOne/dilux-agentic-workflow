@@ -8,6 +8,7 @@
 #261 retired: the edge out of CLASSIFY is not looked at	check	fsm	tier $TIER: CLASSIFY->$DEST opens a ticket with no type, or its refusal does not name $INSTEAD
 #261 retired: an entry that names no tier is passed	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FEATURE-FEAT]
 #261 retired: an edge the journal has is judged again	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[FEATURE-FEAT]
+#261 retired: a ticket whose journal was lost is not told to restore it	test	tests/test_state_legacy.py::test_261_an_old_ticket_is_told_from_a_new_one_by_its_journal[0]
 #261 retired: a small change is not told of TASK and DOC	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[QUICK-FIX-BUG]
 #261 retired: the helper offers a tier that opens nothing	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
 #261 retired: the refusal of a tier sends the reader to the graph	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
