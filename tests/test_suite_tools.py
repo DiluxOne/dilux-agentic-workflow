@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -169,3 +170,32 @@ def test_c2_only_the_one_that_is_missing_is_installed(tree, missing):
     assert out.returncode == 0, out.stdout + out.stderr
     package = {asks: p for _i, p, _v, asks in tools()}[missing]
     assert len(asked(log)) == 1 and package in asked(log)[0], log
+
+
+# ── C3: on a person's machine nothing is installed, and the suite says what is missing ─
+
+@pytest.mark.parametrize("unset", [{}, {"CI": ""}], ids=["not set", "empty"])
+def test_c3_with_no_ci_nothing_is_installed(tree, unset):
+    script()
+    out, log = run(tree, **unset)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert SCRIPT not in out.stdout, out.stdout
+    assert asked(log) == [] and checks(log), log
+
+
+def test_c3_the_suite_says_which_one_is_missing(tmp_path):
+    # The real suite, one unit at a time: no `claude` on the PATH, and a
+    # python3 that sees no package but its own.
+    write(tmp_path / "python3", '#!/bin/sh\nexec "%s" -S "$@"\n' % sys.executable, 0o755)
+    path = [d for d in os.environ["PATH"].split(os.pathsep)
+            if d and not os.path.exists(os.path.join(d, "claude"))]
+    drop = ("PYTHONPATH", "DAW_STOP_ON_FIRST_FAILURE")
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env["PATH"] = os.pathsep.join([str(tmp_path)] + path)
+    for unit, missing in (("preflight", ("claude is missing", "pyyaml is missing")),
+                          ("tests-1", ("pytest is not installed",))):
+        out = subprocess.run([shutil.which("bash"), "scripts/verify_install.sh", "--unit", unit],
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        assert out.returncode == 1, out.stdout + out.stderr
+        for words in missing:
+            assert words in out.stdout, out.stdout + out.stderr
