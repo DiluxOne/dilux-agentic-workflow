@@ -509,6 +509,9 @@ refusing to ship.
   writes `.daw-work/impact-scan-{ticket}.md`, and `impact_scan.py --validate` its receipt, which the
   PLAN → CODE edge asks for. After PLAN, every edge forward out of CODE or VERIFY checks the facts again
   when the branch took the default branch, and names a fact that no longer holds.
+- **Test levels (#251):** each test of a spec or fix-plan says its level after its name,
+  `` `<file>::<name>` (unit) ``, `(integration)` or `(e2e)`. Where the project sets `tests.levels`,
+  F-SPEC-27 refuses a spec that changes a file asking for a level and names no test of it.
 - **Exit:** spec/fix-plan on disk + `/daw-validate-spec` PASSED + `/daw-threat-modeling` run + the
   impact scan validated (a new spec) + user confirms → `phase`→`CODE`, `gates.spec`=true,
   `gates.threat`=true.

@@ -510,15 +510,16 @@ CHECK = False
 
 
 def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None,
-            facts=None, tests=None, depends=None):
+            facts=None, tests=None, depends=None, levels=None):
     """The receipt `write` would write, as `(name, body)`, writing nothing.
 
     `body` is every line but `at:`, the moment, which only a write has: the
     filename the receipt names, then `tier:`, `asof:` and `openspec:` when
     given, `facts:` (#152: how many facts and assumptions a Spec states, or
     `none`), `tests:` (#210: how many scenarios of the change name their
-    test) and `depends:` (#118: how many blocks of a Spec declare what they
-    depend on) when given. `write` writes exactly this, so a receipt and its
+    test), `depends:` (#118: how many blocks of a Spec declare what they
+    depend on) and `levels:` (#251: how many tests of a Spec say their level)
+    when given. `write` writes exactly this, so a receipt and its
     recomputation cannot disagree on anything but the moment."""
     name = "%s-validated-%s" % (prefix, digest_of(text))
     filename = os.path.basename(os.path.abspath(artifact_path))
@@ -535,6 +536,8 @@ def compute(artifact_path, prefix, text, tier=None, asof=None, openspec=None, ro
         body += "tests: %s\n" % tests
     if depends is not None:
         body += "depends: %s\n" % depends
+    if levels is not None:
+        body += "levels: %s\n" % levels
     return name, body
 
 
@@ -554,14 +557,15 @@ def receipt_line(*args, **kwargs):
     """The line a validator prints for its receipt: `Receipt: <path>`, after
     writing it; under `CHECK`, `Receipt (check): <path>` and one machine line,
     `Receipt-check: {"name", "file", "tier", "asof", "openspec", "facts",
-    "tests", "depends"}`, the receipt it would have written, which `daw verify`
+    "tests", "depends", "levels"}`, the receipt it would have written, which `daw verify`
     reads."""
     path = shown(*args, **kwargs)
     if not CHECK:
         return "Receipt: " + path
     name, body = compute(*args, **kwargs)
     fields = {"name": name, "file": body.splitlines()[0], "tier": None, "asof": None,
-              "openspec": None, "facts": None, "tests": None, "depends": None}
+              "openspec": None, "facts": None, "tests": None, "depends": None,
+              "levels": None}
     for line in body.splitlines()[1:]:
         key, _, value = line.partition(": ")
         fields[key] = value
@@ -569,7 +573,7 @@ def receipt_line(*args, **kwargs):
 
 
 def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root=None,
-          facts=None, tests=None, depends=None):
+          facts=None, tests=None, depends=None, levels=None):
     """Write the receipt for `artifact_path` and record having written it.
 
     Returns the receipt's name, so the caller can print it.
@@ -594,7 +598,7 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     """
     root = root or repo_root(artifact_path)
     name, body = compute(artifact_path, prefix, text, tier, asof, openspec, root, facts, tests,
-                         depends)
+                         depends, levels)
     # Where: the ticket's folder on a ticket's branch, so the receipt is
     # committed with the ticket and a clone reads it (#103); `.daw-sessions/`
     # for a legacy ticket and outside a ticket, as before.
@@ -628,6 +632,8 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
             record["tests"] = str(tests)
         if depends is not None:
             record["depends"] = str(depends)
+        if levels is not None:
+            record["levels"] = str(levels)
         record["at"] = at
         line = _journal_line(record)
         os.makedirs(os.path.dirname(journal), exist_ok=True)
@@ -656,13 +662,15 @@ def write(artifact_path, prefix, text, tier=None, asof=None, openspec=None, root
     return name
 
 
-# ── A Spec approved before a rule existed (#152, #210) ───────────────────────
+# ── A Spec approved before a rule existed (#152, #210, #118, #251) ───────────
 #
 # Since #152 the `spec` receipt carries `facts: <n>|none`, and since #210 the
-# one of a FEATURE with `specs: "daw"` carries `tests: <n>`. A ticket whose
-# receipts hold a `spec` receipt and none with the line was approved before
-# that update: its Spec is held to the rules it was approved under, and the
-# gates of that line do not apply to it. A ticket with no `spec` receipt is new.
+# one of a FEATURE with `specs: "daw"` carries `tests: <n>`; `depends: <n>` is
+# #118's, and `levels: <n>` #251's, only where the project declares its test
+# levels. A ticket whose receipts hold a `spec` receipt and none with the line
+# was approved before that update: its Spec is held to the rules it was approved
+# under, and the gates of that line do not apply to it. A ticket with no `spec`
+# receipt is new.
 
 SPEC_RECEIPT = "spec-validated-"
 
@@ -679,9 +687,15 @@ def approved_before_depends(root, filename):
     return approved_before("depends:", root, filename=filename)
 
 
+def approved_before_levels(root, filename):
+    """Before #251, or before the project declared its `tests.levels`."""
+    return approved_before("levels:", root, filename=filename)
+
+
 def approved_before(line, root, ticket=None, filename=None, folder=None):
     """True when the receipts folder of this checkout holds a `spec` receipt
-    for this Spec and none of them carries a `line` (`facts:`, `tests:`, `depends:`).
+    for this Spec and none of them carries a `line` (`facts:`, `tests:`, `depends:`,
+    `levels:`).
 
     `filename` (`spec-<ticket>.md` or `fix-<ticket>.md`) narrows a shared
     folder (`.daw-sessions/`) to this Spec's receipts; with only `ticket`,

@@ -52,7 +52,13 @@ what the implementation is judged against.
    line copied from the proposal (`F-SPEC-OS-02`). Every FR, NFR and AC of the change is covered, by
    its ID.
 6. Every block carries: files to create/modify, logic, required tests, completion criterion. List
-   the test files under **Files** too.
+   the test files under **Files** too. **Each test says its level** in parentheses, right after its
+   name in backticks: `` `<file>::<name>` (unit) ``, or `(integration)`, or `(e2e)`, exactly one. When
+   `.daw/config.yml` sets `tests.levels`, F-SPEC-27 refuses a test with no level or with two, one whose
+   file is not under its level's `paths`, and a listed file that matches a level's `asks` when no test
+   of the spec is of that level. A level with `asks` and no `paths` is not set up yet: it warns with
+   the ticket that sets it up, and refuses when it has `blocks: true`. Never mark a test with a level it
+   is not of to pass.
 7. **Name each scenario's test in the change** (`F-SPEC-OS-03`), when the state has `specs: "daw"`:
    one line right after the last bullet of every `#### Scenario:` under ADDED or MODIFIED, with a
    Required test of the spec, and no other edit, not even a blank line:
@@ -84,8 +90,8 @@ spec answers to `docs/daw/prd/prd-{ticket}.md`, from the PRD variant in `.daw/LE
 alters what is described), the fix-plan names it under its title, `**OpenSpec change:**
 openspec/changes/<name>`, and writes only the how (`F-SPEC-OS-01/02`). Name each scenario's test in the
 change as in step 7 above (`F-SPEC-OS-03`), and the same test in the fix-plan's `## Tests`, whole, since
-it has no block to say the file: `` - [ ] `tests/test_export.py::test_header` — regression test ``. Edit
-nothing else of the change, nor of the RCA. A FIX whose RCA says `unchanged` names no change.
+it has no block to say the file: `` - [ ] `tests/test_export.py::test_header` (unit) — regression
+test ``. Edit nothing else of the change, nor of the RCA. A FIX whose RCA says `unchanged` names no change.
 
 The **Rollback plan** is mandatory for FIX (F-SPEC-15), and the fix-plan references the RCA that
 DEFINE produced (`docs/daw/specs/rca-{ticket}.md`) — the reference is a convention of the tier, not
@@ -203,10 +209,11 @@ list the same file declare an order between them (F-SPEC-19).]
   arrives can arrive wrong.]
 
 **Required tests**
-- [ ] [test name] — validates AC-xx
-- [ ] [sad path test] — invalid input
-- [ ] [a test that enters through the real entry point] — entry point *(when the block adds a piece)*
-- [ ] [the test that settles an unverified assumption] — ASSUME-01
+[One bullet per test: `<file>::<name>`, then its level, `(unit)`, `(integration)` or `(e2e)`.]
+- [ ] `path/to/file.test.ts::[test name]` (unit) — validates AC-xx
+- [ ] `path/to/file.test.ts::[sad path test]` (unit) — invalid input
+- [ ] `path/to/file.test.ts::[a test that enters through the real entry point]` (integration) — entry point *(when the block adds a piece)*
+- [ ] `path/to/file.test.ts::[the test that settles an unverified assumption]` (unit) — ASSUME-01
 
 **Completion criterion**
 [Verifiable, e.g. "tests X and Y pass and the endpoint returns 201 with the created id".]
@@ -305,9 +312,9 @@ Implements FR-01: the anonymous form posts a ticket and receives its id.
 - email malformado — 422; nothing persisted.
 
 **Required tests**
-- [ ] test_alta_devuelve_id — validates AC-01, entry point: posts through the running app
-- [ ] test_titulo_faltante_400 — the missing field is refused (sad path)
-- [ ] test_email_invalido_422 — the malformed email is refused (sad path)
+- [ ] `tests/test_public.py::test_alta_devuelve_id` (unit) — validates AC-01, entry point: posts through the running app
+- [ ] `tests/test_public.py::test_titulo_faltante_400` (unit) — the missing field is refused (sad path)
+- [ ] `tests/test_public.py::test_email_invalido_422` (unit) — the malformed email is refused (sad path)
 
 **Completion criterion**
 The three tests pass and `POST /tickets` returns 201 with the created id.
@@ -338,8 +345,8 @@ Implements FR-02: the listing reads the tickets Block 1 persists.
 - estado desconocido — 422; the list is not computed.
 
 **Required tests**
-- [ ] test_listado_por_estado — validates AC-02, entry point: lists through the running app
-- [ ] test_estado_invalido_422 — the unknown state is refused (sad path)
+- [ ] `tests/test_listing.py::test_listado_por_estado` (unit) — validates AC-02, entry point: lists through the running app
+- [ ] `tests/test_listing.py::test_estado_invalido_422` (unit) — the unknown state is refused (sad path)
 
 **Completion criterion**
 Both tests pass and the listing filters by estado.
@@ -404,8 +411,11 @@ the receipt is written. One line, `None — <why>`, when it rests on none.]
 - [error condition] — [the code, the message, and what the caller does about it]
 
 ## Tests
-- [ ] **Regression test** — reproduces the original bug: fails BEFORE the fix, passes AFTER.
-- [ ] [one test per error condition above, naming it — F-SPEC-16 counts them]
+[Each test whole, `<file>::<name>`, since no block says its file, then its level.]
+- [ ] `path/to/file.test.ts::[test name]` (unit) — **Regression test**: reproduces the original bug:
+      fails BEFORE the fix, passes AFTER.
+- [ ] `path/to/file.test.ts::[test name]` (unit) — [one test per error condition above, naming it —
+      F-SPEC-16 counts them]
 
 ## Regression risk
 [Low/Medium/High + what could break.]
@@ -416,8 +426,8 @@ the receipt is written. One line, `None — <why>`, when it rests on none.]
 ```
 
 > The `FR-`/`NFR-`/`AC-` identifiers and these section names are what `daw-validate-spec` matches on
-> (rules F-SPEC-01 to F-SPEC-26; F-SPEC-17 to 19 are the order between blocks, F-SPEC-20 to 26 the
-> facts and the new pieces). Write the *content* in the user's language, but keep the
+> (rules F-SPEC-01 to F-SPEC-27; F-SPEC-17 to 19 are the order between blocks, F-SPEC-20 to 26 the
+> facts and the new pieces, F-SPEC-27 the level of each test). Write the *content* in the user's language, but keep the
 > identifiers and the structure as written here.
 
 ### The fix-plan, in the shape the validator reads
@@ -463,10 +473,12 @@ None — the example's code is not in this repository; in a real fix-plan, the l
 - The file is not valid UTF-8 — the same error, with the byte offset; the fallback is the same.
 
 ## Tests
-- [ ] **Regression test** — a config with a BOM keeps its trailing newline: fails BEFORE the fix,
-      passes AFTER.
-- [ ] An unreadable file surfaces the `ConfigUnreadable` error, and the defaults are used.
-- [ ] A file with an invalid UTF-8 byte reports the offset and falls back the same way.
+- [ ] `src/config/loader.test.ts::keeps the trailing newline` (unit) — **Regression test**: a config
+      with a BOM keeps its trailing newline: fails BEFORE the fix, passes AFTER.
+- [ ] `src/config/loader.test.ts::falls back when unreadable` (unit) — an unreadable file surfaces the
+      `ConfigUnreadable` error, and the defaults are used.
+- [ ] `src/config/loader.test.ts::reports the invalid byte` (unit) — a file with an invalid UTF-8 byte
+      reports the offset and falls back the same way.
 
 ## Regression risk
 Low — the only caller is the config writer, and its output is asserted byte for byte.

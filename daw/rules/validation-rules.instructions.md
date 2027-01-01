@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.30.0
+version: 1.31.0
 ---
 
 # Validation Rules — Central Catalog
@@ -204,6 +204,7 @@ completeness principle (every design decision must be documented).
 | F-SPEC-19 | One file in two blocks that may run at once | FEATURE: two blocks where neither depends on the other, directly or through others, list no path in common (`./a.py` and `a.py` are one path). Otherwise → FAIL naming both blocks and the file. It holds whatever `parallel.blocks` is, and prints a `·` row while the order is not sound (F-SPEC-11, 17 or 18 failed). | Two implementers writing one file at once lose one of the two versions, or meet in a merge nobody planned. |
 | F-SPEC-LOOP | Corrective loop at its ceiling | The spec header's `Loops since last human decision` reached `limits.gate-attempts` (3 by default). Same rule and same reason as `F-PRD-LOOP`. | Same. |
 | F-SPEC-16 | Documented error with no test | **Every error a block documents under F-SPEC-10 must appear in that block's test list (F-SPEC-06).** Count them: fewer tests naming an error condition than errors documented → FAIL, naming which ones are unaccounted for. | This is the same standard F-VER-04 already applies — every input path needs a sad-path test — moved to the phase where it can still be met. F-SPEC-10 makes the errors *written down*; without this rule nothing makes them *tested*, so a spec passes PLAN with a full error section and a happy-path-only test list. VERIFY then catches it two phases later, when the code exists and the test can no longer be written first: a test added to cover an error path that already works documents the status quo, which is exactly what Rule #-1 in `testing.instructions.md` says proves nothing. The gap is not in CODE. It is here. |
+| F-SPEC-27 | A test's level | Only when `tests.levels` is set (`docs/INSTALL.md`); with none declared it prints one `·` row. **The mark:** every test of a **Required tests** list, or of a fix-plan's `## Tests`, says exactly one level in parentheses right after its name in backticks, `` `<file>::<name>` (unit) ``, `(integration)` or `(e2e)`. None, or more than one → FAIL naming the block and the test. **The place:** a test whose level has `paths` is in a file under them (one that names no file, in a file its block's **Files** lists; in a fix-plan it names it whole). Otherwise → FAIL. **The level a file asks for:** a file of **Files**, or the path a fix-plan's numbered step names first, that matches a level's `asks` needs a test of that level anywhere in the Spec. None → FAIL naming the file and the level. A test file asks for nothing. **A level not set up yet** (`asks` and no `paths`): the same file is a ⚠️ under this ID, with the level's `ticket`, and the Spec can pass; with `blocks: true` it is a FAIL. A setting that cannot be read → FAIL. It does not apply to a Spec approved before (its ticket's `spec` receipts carry no `levels:` line), whose receipt stays as it was. | F-SPEC-06 asks for a test and not for which kind, so a change to a page passed with unit tests alone, and what only a browser shows was seen after the merge. |
 
 ### 2.4 Spec ↔ PRD consistency
 
@@ -439,8 +440,9 @@ a document; whether it is a true document remains the reader's judgement, and ev
 With `tests.local.command` set in `.daw/config.yml`, DAW runs the tests itself, as an argument list
 with no shell and `tests.local.timeout-minutes` as its limit. A **test file** is one that matches
 `tests.local.paths` or the `paths` of a level of `tests.levels` (`unit`, `integration`, `e2e`); any
-other is production. A run for each level is not proven yet (F-VER-09 in §5 says so): every run here is
-`tests.local.command`'s. What F-VER-10 holds is that no test of a test file is lost. The runs:
+other is production. F-SPEC-27 (§2.3) judges the level of each test a Spec names, and F-VER-10 holds
+that no test of a test file is lost. A run for each level is not proven yet (F-VER-09 in §5 says so):
+every run here is `tests.local.command`'s. The runs:
 
 - **`daw test red <N>`**, before Block N's code: every test the block's **Required tests** names
   (the bullet's first token in backticks, e.g. `` `tests/test_x.py::test_y` ``) must exist (its
@@ -528,13 +530,13 @@ orders instead — a document no gate reads, competing with the spec for authori
 | Area | FAIL rules | WARNING rules | Total |
 |---|---|---|---|
 | PRD | 14 | 7 | 21 |
-| Spec / Fix-Plan | 26 | 3 | 29 |
+| Spec / Fix-Plan | 27 | 3 | 30 |
 | Threat Model | 7 | 2 | 9 |
 | SAST | 19 | 1 | 20 |
 | Test Run Report | 8 | 1 | 9 |
 | Module Verify | 10 | 3 | 13 |
 | ADR | 5 | 2 | 7 |
-| **Total** | **89** | **19** | **108** |
+| **Total** | **90** | **19** | **109** |
 
 ---
 

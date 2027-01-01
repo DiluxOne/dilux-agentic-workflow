@@ -142,9 +142,10 @@ adds or changes to a floor (90% by default) and the total to the merge base's, a
 of files that changed since. Without it, coverage is the model's report, and the verdict says it
 was not measured. `tests.levels` declares the project's `unit`, `integration` and `e2e` tests, and
 an organization asks for a level that its repositories can not drop
-([`docs/INSTALL.md`](docs/INSTALL.md#test-levels-testslevels)); with it, VERIFY
-(F-VER-10) refuses by name a test that this change removes or skips, unless a criterion asks for it.
-A run of each level is not proven yet, and the verdict says so. `daw steps` says which steps a change
+([`docs/INSTALL.md`](docs/INSTALL.md#test-levels-testslevels)). Each test of a spec then says its level,
+and a spec that changes a file asking for a level and names no test of it is refused (F-SPEC-27).
+VERIFY (F-VER-10) refuses by name a test that this change removes or skips, unless a criterion asks for
+it. A run of each level is not proven yet, and the verdict says so. `daw steps` says which steps a change
 owes by its type and the files it touches
 ([`docs/INSTALL.md`](docs/INSTALL.md#the-steps-a-change-owes-daw-steps)); it only informs, and no gate reads it yet. The counts are still the model's report: the `tests` receipt says
 the account of the run is complete — the runner and the exact command named, the counts adding up, every failure

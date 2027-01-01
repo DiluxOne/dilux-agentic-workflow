@@ -347,6 +347,12 @@ own: `headless.py` starts the runs, `daw_models.py` says on what, `daw_park.py` 
 main loop alone writes the journal, the state, the ticket's branch and git's list of worktrees. What it
 does, seen from outside, is in [HEADLESS.md](HEADLESS.md#several-blocks-at-once-parallelblocks).
 
+`daw/scripts/daw_levels.py` is the one reader of a project's test levels (#250, #251): `settings` reads
+`tests.levels`, and `tests_of` reads the mark a test carries in a spec or a fix-plan, `(unit)`,
+`(integration)` or `(e2e)` right after its name. It judges nothing: F-SPEC-27, in `validate_spec.py`,
+does. Whoever needs a test's level takes it from there, and matches a path with
+`daw_tests.is_test_file`, the one glob matcher.
+
 ## Rules
 
 Per-phase instructions in `.daw/rules/`. The orchestrator loads them dynamically based on the
