@@ -475,35 +475,42 @@ def test_c8_every_rule_has_a_fault_and_the_line_that_names_the_test_that_catches
         assert [c.what for c in lines.get(label, ())] == [test], label
 
 
+# What the tests above read, and the two files they are in.
+READ = ("Makefile", ".github/workflows/verify.yml", "scripts/suite_tools.sh",
+        "scripts/verify_install.sh", "scripts/suite_shards.py", "scripts/suite_totals.py",
+        "scripts/totals.d", "scripts/catchers.py", "scripts/mutate.py",
+        "tests/test_suite_tools.py", "tests/test_suite_verdict.py")
+
+
 def copied(top):
-    """A copy of what the tests above read, and of the tests, to put a fault in."""
-    ignore = shutil.ignore_patterns("__pycache__")
-    shutil.copytree(os.path.join(ROOT, "scripts"), top / "scripts", ignore=ignore)
-    for rel in ("Makefile", ".github/workflows/verify.yml", "tests/test_suite_tools.py",
-                "tests/test_suite_verdict.py"):
-        (top / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(os.path.join(ROOT, rel), top / rel)
+    for rel in READ:
+        source, copy = os.path.join(ROOT, rel), top / rel
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree if os.path.isdir(source) else shutil.copyfile)(source, copy)
     return top
 
 
-def pytest_in(top, *tests):
+def test_c8_each_fault_turns_its_test_red_and_with_no_fault_it_passes(tmp_path):
+    # Each fault in a copy of its own, put there as scripts/mutate.py does, and
+    # the test its line names run in that copy; the same tests in one more copy,
+    # with no fault, to show that the red is the fault's. One run of pytest over
+    # all of them: a run for each would cost the suite a third of a minute.
+    faults, asked_of = dict(mutate().MUTATIONS), {}
+    for n, (label, test) in enumerate(sorted(CAUGHT_BY.items())):
+        top = copied(tmp_path / ("fault%d" % n))
+        assert faults[label](str(top)) is None, "the fault no longer applies: " + label
+        asked_of[label] = "%s/%s" % (top.name, test)
+    copied(tmp_path / "none")
+    green = ["none/" + test for test in sorted(set(CAUGHT_BY.values()))]
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
-                          cwd=str(top), env=env, capture_output=True, text=True, timeout=120)
-
-
-def test_c8_with_no_fault_the_tests_that_catch_them_pass(tmp_path):
-    out = pytest_in(copied(tmp_path / "tree"), *sorted(set(CAUGHT_BY.values())))
-    assert out.returncode == 0, out.stdout + out.stderr
-
-
-@pytest.mark.parametrize("label", sorted(CAUGHT_BY))
-def test_c8_the_fault_of_each_rule_turns_its_test_red(tmp_path, label):
-    # The fault as scripts/mutate.py applies it, in a copy, and the test its line
-    # names run there: 1 is pytest's exit code for a test that failed, and no
-    # other way of not passing counts.
-    top = copied(tmp_path / "tree")
-    assert dict(mutate().MUTATIONS)[label](str(top)) is None, "the fault no longer applies: " + label
-    out = pytest_in(top, CAUGHT_BY[label])
-    assert out.returncode == 1, "not caught by %s:\n%s" % (CAUGHT_BY[label], out.stdout + out.stderr)
-    assert "FAILED " + CAUGHT_BY[label] in out.stdout, out.stdout
+    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rA", "--tb=no",
+                          "--import-mode=importlib", "-p", "no:cacheprovider", "--rootdir",
+                          str(tmp_path), *asked_of.values(), *green],
+                         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=300)
+    said = {"PASSED": set(), "FAILED": set()}
+    for verdict, test in re.findall(r"^(PASSED|FAILED) ([^\s\[]+)", out.stdout, re.M):
+        said[verdict].add(test)
+    missed = [label for label, test in asked_of.items() if test not in said["FAILED"]]
+    assert not missed, "faults their test does not catch: %s\n%s" % (missed, out.stdout + out.stderr)
+    for test in green:
+        assert test in said["PASSED"] - said["FAILED"], out.stdout + out.stderr
