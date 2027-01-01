@@ -1185,18 +1185,19 @@ def _check_blockers(root, ticket):
     return not unattended
 
 
-def _from_its_parent(root, ticket, args, old_state):
-    """Fill `args` with the tier, the title and the autonomy of a part's parent
-    (#156), where neither the command line nor the state says one. A part that
-    cannot be read fills nothing: `_check_ticket_registered` says why."""
+def _from_its_parent(root, ticket, args, old_state, vt):
+    """Fill `args` with the tier (`vt.part_tier`), the title and the autonomy of a
+    part's parent (#156), where neither the command line nor the state says one. A
+    part that cannot be read fills nothing: `_check_ticket_registered` says why."""
     import daw_tickets
     try:
         found = daw_tickets.part_of(root, ticket)
     except (daw_tickets.Failed, daw_tickets.Invalid):
         return
+    its = dict(found[0], tier=vt.part_tier(found[0])) if found else {}
     for name in ("tier", "title", "autonomy") if found else ():
         if getattr(args, name) is None and old_state.get(name) is None:
-            setattr(args, name, found[0].get(name))
+            setattr(args, name, its.get(name))
 
 
 def _pre_pause_header(root, ticket):
@@ -1603,7 +1604,7 @@ def main():
                 print("daw-transition: whether %s has a ticket record is not known, so it does not "
                       "leave CLASSIFY and nothing was written: %s" % (_tid, _why), file=sys.stderr)
                 sys.exit(2)
-            _from_its_parent(_root, _tid, args, old_state)
+            _from_its_parent(_root, _tid, args, old_state, vt)
             _probe = dict(old_state, history=list(old_state.get("history") or []))
             _leaving = dict(_probe, ticket=_tid, tier=args.tier or old_state.get("tier"),
                             autonomy=args.autonomy or old_state.get("autonomy"),

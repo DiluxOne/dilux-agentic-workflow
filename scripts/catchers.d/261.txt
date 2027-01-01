@@ -11,6 +11,9 @@
 #261 retired: a small change is not told of TASK and DOC	test	tests/test_validate_transition.py::test_an_old_tier_opens_no_ticket_and_the_refusal_names_its_type[QUICK-FIX-BUG]
 #261 retired: the helper offers a tier that opens nothing	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
 #261 retired: the refusal of a tier sends the reader to the graph	test	tests/test_steps_run.py::test_the_helper_offers_only_what_opens_a_ticket
+#261 retired: a part keeps a tier of its parent that opens nothing	test	tests/test_split_parts.py::test_261_a_part_of_a_ticket_of_before_the_types_takes_the_type_that_replaces_its_tier[FEATURE-FEAT-FEAT-009]
+#261 retired: the helper gives a part the tier of its parent that opens nothing	test	tests/test_split_parts.py::test_261_a_part_of_a_ticket_of_before_the_types_takes_the_type_that_replaces_its_tier[FEATURE-FEAT-FEAT-009]
+#261 retired: a part is told the type is its parent's, which has an old tier	test	tests/test_split_parts.py::test_261_a_part_of_a_ticket_of_before_the_types_takes_the_type_that_replaces_its_tier[FEATURE-FEAT-FEAT-009]
 #261 explore: an old tier is refused with no type	test	tests/test_daw_explore.py::test_c1_a_broken_proposal_is_refused_and_creates_nothing
 #261 forge: `bug` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Bug-BUG-FIX-123]
 #261 forge: `feature` is no type	test	tests/test_daw_new.py::test_261_the_issues_type_is_the_tickets[Feature-FEAT-FEAT-123]

@@ -216,9 +216,10 @@ before it splits.
 
 `FEAT-009a` has no record of its own: its row of the parent's record is what every reader asks.
 
-- **It leaves CLASSIFY** while it is `pending` or `active`, with the tier, the title and the autonomy
-  of the parent's record. `transition.py` takes them from there, and another tier or autonomy is
-  refused.
+- **It leaves CLASSIFY** while it is `pending` or `active`, with the type, the title and the autonomy
+  of the parent's record. `transition.py` takes them from there, and another type or autonomy is
+  refused. A parent opened with a tier from before the types (#261) gives its parts the type that
+  replaces it: `FEAT` for FEATURE, `BUG` for FIX and QUICK-FIX.
 - **It waits** on what its parent waits on, and on each part of its `Depends on` until the forge names
   that part's own merge, whatever its row says. The merge of `a` never counts as `b`'s, also in one
   repository. A person is told and decides; a run stops ([below](#a-ticket-that-waits-on-another-154)).

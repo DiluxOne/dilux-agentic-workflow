@@ -1223,10 +1223,16 @@ def _check_ticket_registered(root, old_state, new_state, state_path=None):
     return None
 
 
+def part_tier(rec):
+    """The type a part of `rec` leaves CLASSIFY with: its parent's, or the type
+    that replaces a tier no new ticket is opened with (#261)."""
+    return RETIRED_TIERS.get(rec["tier"], rec["tier"])
+
+
 def _part_refused(ticket, found, new_state):
     """Why the part `ticket` does not leave CLASSIFY as `new_state` has it, or
-    None: it is over, or its tier or its autonomy is not its parent's. `found` is
-    `daw_tickets.part_of`'s answer."""
+    None: it is over, or its tier (`part_tier`) or its autonomy is not its
+    parent's. `found` is `daw_tickets.part_of`'s answer."""
     import daw_tickets
     rec, row = found
     head = "leaving CLASSIFY with %s: " % ticket
@@ -1234,12 +1240,14 @@ def _part_refused(ticket, found, new_state):
         return head + ("the part `%s` of %s is `%s`, so there is no work of it to start."
                        % (row["part"], rec["id"], row["status"]))
     mode = daw_state.autonomy_mode(new_state.get("autonomy"))
-    for what, its, here in (("tier", rec["tier"], new_state.get("tier")),
+    for what, its, here in (("tier", part_tier(rec), new_state.get("tier")),
                             ("autonomy", rec.get("autonomy") or mode, mode)):
         if its != here:
-            return head + ("its %s is %s, that of %s, which it is a part of, and not %s. Take this "
+            of = ("that" if what != "tier" or its == rec["tier"]
+                  else "which replaces the " + rec["tier"])
+            return head + ("its %s is %s, %s of %s, which it is a part of, and not %s. Take this "
                            "edge with `transition.py` and no `--%s`, which takes it from there."
-                           % (what, its, rec["id"], here, what))
+                           % (what, its, of, rec["id"], here, what))
     return None
 
 

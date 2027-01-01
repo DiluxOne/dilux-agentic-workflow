@@ -1281,6 +1281,26 @@ def test_c5_the_hook_holds_a_part_to_its_parents_record_too(shop):
     assert "breaks its schema" in gate(str(shop), *leaving("FEAT-009a"))
 
 
+@pytest.mark.parametrize("tier,kind,parent", [
+    ("FEATURE", "FEAT", "FEAT-009"), ("FIX", "BUG", "FIX-009"), ("QUICK-FIX", "BUG", "FIX-009")])
+def test_261_a_part_of_a_ticket_of_before_the_types_takes_the_type_that_replaces_its_tier(
+        shop, tmp_path, monkeypatch, tier, kind, parent):
+    """Its parent's tier opens no ticket any more, and a part leaves CLASSIFY as one."""
+    raw(shop, parent, SPLIT_RECORD.replace("FEAT-009", parent).replace(
+        "- Tier: FEAT", "- Tier: " + tier) + "\n")
+    forge(tmp_path, monkeypatch)
+    part, other = parent + "a", "BUG" if kind == "FEAT" else "FEAT"
+    gate = judge()._check_ticket_registered
+    assert gate(str(shop), *leaving(part, tier=kind)) is None
+    for wrong in (tier, other):
+        said = gate(str(shop), *leaving(part, tier=wrong))
+        assert said and "its tier is %s, which replaces the %s of %s," % (
+            kind, tier, parent) in said, said
+    r = classify(shop, part)
+    assert r.returncode == 0, r.stderr
+    assert state_of(shop, part)["tier"] == kind
+
+
 # The list, the park
 
 def test_c5_the_list_has_a_row_for_each_part_with_its_own_phase(shop, tmp_path, monkeypatch):
@@ -1578,10 +1598,11 @@ def test_c5_the_helper_and_the_hook_hold_the_parent(tmp_path, env):
     assert r.returncode == 2 and "FEAT-007a, FEAT-007b, FEAT-007c" in r.stderr, r.stderr
     old = park.state(clone)
     new = dict(old, phase="IDLE", tier=None, ticket=None, title=None, gates={}, what=None,
-               specs=None, config=None, owner=None, history=old["history"] + [
+               specs=None, config=None, owner=None, graph=None, steps=None, history=old["history"] + [
                    {"timestamp": "2099-01-01T00:00:00Z", "from": "DEFINE", "to": "IDLE",
                     "tier": "FEAT", "ticket": park.TICKET, "action": "abandon: not now",
-                    "what": "openspec", "specs": "daw"}])
+                    "what": "openspec", "specs": "daw", "graph": old["graph"],
+                    "steps": old["steps"]}])
     path = str(clone / park.STATE)
     # The hook refuses the write of a ticket's state first; what it asks of the edge
     # has to hold without that.

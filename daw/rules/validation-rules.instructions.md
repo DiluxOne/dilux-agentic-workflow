@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 1.34.0
+version: 1.35.0
 ---
 
 # Validation Rules — Central Catalog

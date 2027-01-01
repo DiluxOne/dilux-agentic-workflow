@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.26.0
+version: 2.27.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -381,9 +381,10 @@ repository or in several.
    `ticket_worktree.py open` line, two parts are ready in one repository: each takes its own checkout.
 2. `python3 .daw/scripts/daw.py notes <TICKET>a` prints the part: its row, its contracts and the text
    of its criteria. Show it with the box.
-3. Leave CLASSIFY with `--ticket <TICKET>a` and no `--type`, `--title` or `--autonomy`: they come from
-   the parent's record, and another tier or autonomy is refused. So is a part that is `done` or
-   `dropped`.
+3. Leave CLASSIFY with `--ticket <TICKET>a`, the box's `--file` and `--owe`, and no `--type`,
+   `--title` or `--autonomy`: they come from the parent's record, and another type or autonomy is
+   refused. A parent opened before the types gives the type that replaces its tier: FEAT for a
+   FEATURE, BUG for a FIX or a QUICK-FIX. A part that is `done` or `dropped` is refused too.
 4. Mark it under way: `python3 .daw/scripts/daw.py part <TICKET> a --status active`.
 
 A part waits on what its parent waits on and on **the own merge** of each part it depends on. You are
