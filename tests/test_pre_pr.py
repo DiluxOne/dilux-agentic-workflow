@@ -73,8 +73,8 @@ def triggers(name):
 
 
 def make_commands(npm="npm"):
-    """What `make pre-pr` runs, on a machine with npm or without it (#212)."""
-    out = subprocess.run(["make", "-n", "pre-pr", "NPM=" + npm], cwd=ROOT, capture_output=True,
+    """What `make pre-pr` runs in CI (#270), on a machine with npm or without it (#212)."""
+    out = subprocess.run(["make", "-n", "pre-pr", "CI=true", "NPM=" + npm], cwd=ROOT, capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return [s for line in out.stdout.splitlines() if (s := shape(line))]
@@ -208,7 +208,7 @@ def test_the_docs_say_where_the_mutations_run_and_their_limit():
 
 def test_the_first_failure_stops_it(tmp_path):
     # The Makefile over stand-ins of every script: each says it ran, and the
-    # first one fails.
+    # first check fails.
     for name in ("Makefile", "dx.mk"):
         shutil.copyfile(os.path.join(ROOT, name), tmp_path / name)
     log = tmp_path / "ran.log"
@@ -221,6 +221,7 @@ def test_the_first_failure_stops_it(tmp_path):
             path.write_text("open(%r, 'a').write(%r + '\\n')\n%s\n" % (str(log), script, fail))
         else:
             path.write_text("echo %s >> %s\n%s\n" % (script, log, fail))
-    out = subprocess.run(["make", "pre-pr"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["make", "pre-pr", "CI=true"], cwd=tmp_path, capture_output=True, text=True,
+                         timeout=60)
     assert out.returncode != 0
-    assert log.read_text().split() == ["scripts/lint_method.py"], log.read_text()
+    assert log.read_text().split() == ["scripts/suite_tools.sh", "scripts/lint_method.py"], log.read_text()

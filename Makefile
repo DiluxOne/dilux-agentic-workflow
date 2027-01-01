@@ -28,6 +28,16 @@ NPM ?= $(shell command -v npm)
 # runs whole, in one report, and the same cover reads it.
 SUITE_REPORT := $(or $(TMPDIR),/tmp)/daw-suite-report.txt
 
+# A CI runner may lack what the suite needs, so there it is installed before the
+# first check (#270), from the one list in scripts/suite_tools.sh. On a person's
+# machine nothing is: `CI` is not set, and the suite says what is missing.
+ifneq ($(strip $(CI)),)
+.PHONY: suite-tools
+pre-pr: suite-tools
+suite-tools:
+	bash scripts/suite_tools.sh
+endif
+
 .PHONY: verify mutations behavioral
 pre-pr: verify mutations behavioral
 
