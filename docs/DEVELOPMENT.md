@@ -437,8 +437,8 @@ chain (with a cycle guard) and a tier's own edges override what it inherits.
 
 ## The steps a change owes
 
-`daw steps` (#258) says which steps a change owes by its type and its paths. It only informs: the
-tiers above are still what a ticket walks.
+`daw steps` (#258) says which steps a change owes by its type and its paths, and a ticket opened with
+a type passes the gates of the steps it does not owe (#260). The tiers above are untouched.
 
 - **The rule** is `owed(type, files, rules, facts, added)` in `daw/scripts/daw_steps.py`, and it is
   pure: no clock, file, network or model. What a type owes is its table `OF_TYPE`, what a kind of
@@ -448,6 +448,15 @@ tiers above are still what a ticket walks.
   built-in ones, because a document for people is sensitive only by an added rule.
 - **What the disk and the settings say** reaches it as `facts` (`facts_of`): a link or a folder, the
   limit of a BUG's files, the globs of the tests.
+- **A ticket's** are `of_ticket(root, state)`: it gathers the files of the box, of the RCA's `## Files`
+  (`named_by`, its one reader) and of the Spec (`validate_spec._changed_files`), and the rules of the
+  config the ticket recorded. A doubt owes every step. Nothing stores the answer: the state's `steps`
+  holds only what the box named, and is guarded as `graph` is (`_check_steps`).
+- **A gate belongs to steps** by the table `OF_GATE`, and `passed` writes what an edge passes. The two
+  halves are in `validate-transition.py`: `_check_passed`, inside `validate()`, says where `passed`
+  may be and its shape; `passed_refusal`, which both hooks and `transition.py` ask before the
+  evidence, computes it again. `daw verify` asks `standing_refusal` and `standing_unearned` of the
+  edges the ticket stands on. An edge that asked for more than is owed now is not refused.
 - **A new rule** comes with its test in `tests/test_steps_paths.py` and its fault in
   `scripts/mutate.py`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test
   holds the built-in rules to at least what the short lane stops.

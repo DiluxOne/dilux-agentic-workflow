@@ -48,6 +48,7 @@ import daw_change  # noqa: E402 — the one parser, and the one answer to "where
 import daw_coverage  # noqa: E402 — the one merge base with the default branch
 import daw_receipt  # noqa: E402 — what a change's seal covers, and the one clock
 import daw_state  # noqa: E402 — where the ticket's folder is
+import daw_steps  # noqa: E402 — what a ticket owes by the files it names
 import daw_tests  # noqa: E402 — a JSON receipt witnessed by its sha256
 import daw_worker  # noqa: E402 — what of a worker is never printed
 
@@ -185,6 +186,28 @@ def described(root, ticket, tier, text=None):
                                "; when it alters it, write its OpenSpec change `openspec/changes/"
                                "%s-<name>/` in DEFINE" % ticket.lower() if tier == "FIX" else ""))
     return reason, change
+
+
+def owes_no_change(root, ticket, state):
+    """Why a ticket opened with a type leaves what is described as it is (#260):
+    it has no change, and by the files it names it owes neither one nor a
+    cause, so no document of its own says why. None for any other ticket."""
+    if daw_steps.carried(state).get("graph") is None or _change_named(root, ticket) is not None:
+        return None
+    passed = daw_steps.passed(state["tier"], ["define"], daw_steps.of_ticket(root, state))
+    return passed[0]["reason"] if passed else None
+
+
+def may_leave(root, ticket, state):
+    """May the ticket leave what is described as it is, when it has no change?"""
+    return is_fix(state.get("tier")) or owes_no_change(root, ticket, state) is not None
+
+
+def _left_as_is(root, ticket, state):
+    """`(why the ticket leaves the descriptions as they are, None)`, or `(None,
+    its change)`, for one that may leave them: `described` for a fix."""
+    reason = owes_no_change(root, ticket, state)
+    return (reason, None) if reason else described(root, ticket, state["tier"])
 
 
 def unchanged_said(root, ticket):
@@ -655,8 +678,10 @@ def approval_line(root, ticket, state):
     """The record the edge DEFINE -> PLAN leaves in the ticket's journal: the
     change approved, and each requirement it touches as HEAD describes it. The
     digests are what is compared later: a rebase or a clone can lose the commit.
-    None for a ticket the step is not for, and for a fix with no change."""
-    if not applies(state) or (is_fix(state.get("tier")) and _change_named(root, ticket) is None):
+    None for a ticket the step is not for, for a fix with no change, and for a
+    type that owes none and has none."""
+    if not applies(state) or (_change_named(root, ticket) is None
+                              and may_leave(root, ticket, state)):
         return None
     commit = _commit_at(root, "HEAD", "read HEAD, the commit the change is approved against")
     name, change = _parsed(root, ticket)
@@ -998,13 +1023,15 @@ def receipt_problem(root, ticket):
 def _unchanged_problem(root, ticket, body):
     """Why the ticket may not have this receipt of no change, or None."""
     state = ticket_state(root, ticket)
-    if not applies(state) or not is_fix(state.get("tier")):
-        return ("it says ticket %s has no change, and only a FIX or a QUICK-FIX leaves the "
-                "descriptions as they are" % ticket)
+    if not applies(state) or not may_leave(root, ticket, state):
+        return ("it says ticket %s has no change, and only a FIX or a QUICK-FIX, or a type that "
+                "owes none by the files it names, leaves the descriptions as they are" % ticket)
     if body["archived"] or body["change_sha256"] or body["specs"]:
         return "it says nothing changed, and names what did"
-    if body["unchanged"] != described(root, ticket, state["tier"])[0]:
-        return "its reason is not the one %s gives" % approved_document(ticket, state["tier"])
+    if body["unchanged"] != _left_as_is(root, ticket, state)[0]:
+        return "its reason is not the one %s gives" % (
+            "the files the ticket names" if owes_no_change(root, ticket, state)
+            else approved_document(ticket, state["tier"]))
     return None
 
 
@@ -1144,7 +1171,7 @@ def _write_receipt(root, ticket, body):
 
 
 def _keep(root, ticket, base, reason):
-    """The step of a fix that leaves the descriptions as they are: its receipt,
+    """The step of a ticket that leaves the descriptions as they are: its receipt,
     which says why, and nothing else. Returns the undo."""
     journal = _bytes(daw_state.ticket_journal_path(root, ticket))
     if os.path.lexists(_receipt_path(root, ticket)):       # a cut run's, as in `run_step`
@@ -1162,7 +1189,7 @@ def _keep(root, ticket, base, reason):
 
 
 def run_step(root, ticket, state):
-    """Apply the ticket's change, archive it and write its receipt; for a fix
+    """Apply the ticket's change, archive it and write its receipt; for a ticket
     that leaves the descriptions as they are, the receipt alone. Returns the
     undo: a callable that puts everything back.
 
@@ -1178,8 +1205,8 @@ def run_step(root, ticket, state):
     if base is None:
         raise SpecsUnknown("the descriptions are read where the branch left the default one, and "
                            "there is %s" % against)
-    if is_fix(state.get("tier")):
-        reason, change = described(root, ticket, state["tier"])
+    if may_leave(root, ticket, state):
+        reason, change = _left_as_is(root, ticket, state)
         _not_by_hand(root, ticket, base, against,
                      _parsed(root, ticket)[1]["capabilities"] if change else [])
         if change is None:
@@ -1488,7 +1515,7 @@ def apply_again(root):
             done["said"].append("ticket %s has no change yet, so there is nothing of it to write"
                                 % ticket)
             return done
-        if is_fix(state.get("tier")):
+        if may_leave(root, ticket, state):
             done["said"].append("ticket %s has no change: it leaves the descriptions as they are, "
                                 "so there is nothing of it to write" % ticket)
             return done

@@ -330,7 +330,7 @@
       }
     },
     "steps": {
-      "description": "What the steps of a change are worked out from (#258): `daw steps` (daw/scripts/daw_steps.py), which only informs. No key has a default, so a config that sets none is the same as before.",
+      "description": "What the steps of a change are worked out from (#258): `daw steps` (daw/scripts/daw_steps.py), and the gates a ticket opened with a type passes (#260). No key has a default, so a config that sets none is the same as before.",
       "type": "object",
       "additionalProperties": false,
       "x-daw-levels": ["organization", "repository"],

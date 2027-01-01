@@ -301,19 +301,21 @@ def _resumed_from(old_state, field):
     return None
 
 
-def _keep_graph(state, version):
-    """Write `graph`, with no key for a ticket of version 1 that has none."""
-    if version is not None or "graph" in state:
-        state["graph"] = version
+def _keep(state, field, value):
+    """Write `graph` or `steps`, with no key for a ticket that never had it: one
+    of version 1, and, for `steps`, a type's opened before #260."""
+    if value is not None or field in state:
+        state[field] = value
 
 
 def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
                      autonomy=None, edge_clears=(), ticket=None, title=None, tracker=None,
-                     in_folder=True):
+                     in_folder=True, files=(), owe=()):
     """The complete state for the next step. Read-only over old_state (deep copy).
 
-    `in_folder` is False for a ticket in the legacy state file, which has no
-    folder for the receipt `specs` asks for."""
+    `files` and `owe` are what the box names on the edge out of CLASSIFY, kept
+    in `steps` (#260). `in_folder` is False for a ticket in the legacy state
+    file, which has no folder for the receipt `specs` asks for."""
     new_state = json.loads(json.dumps(old_state))  # deep copy
     from_phase = old_state.get("phase", "IDLE")
 
@@ -329,10 +331,11 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         for key in ("ticket", "title", "tracker", "block", "discovery", "autonomy", "what"):
             new_state[key] = None
         new_state["specs"] = None        # as `what` does, for the same reason
-        # The version of the graph too (#259); an old ticket's file never had
-        # the key, and gains nothing.
-        if "graph" in new_state:
-            new_state["graph"] = None
+        # The version of the graph (#259) and the steps (#260) too; an old
+        # ticket's file never had the keys, and gains nothing.
+        for key in ("graph", "steps"):
+            if key in new_state:
+                new_state[key] = None
         # The recorded config ends with the ticket too (#100).
         new_state["config"] = None
         # …and so does its owner (#104): a pause and the closeout release it.
@@ -365,7 +368,12 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
                 new_state["specs"] = "daw"
             # And the version of the graph the ticket walks until it closes
             # (#259): only a type has one; an old tier is version 1, no key.
-            _keep_graph(new_state, vt.graph_of_type(new_state.get("tier")))
+            _keep(new_state, "graph", vt.graph_of_type(new_state.get("tier")))
+            # Beside it, what the box named, each once: the files and the steps
+            # somebody added (#260). Empty lists are an answer too.
+            if new_state.get("graph") is not None:
+                new_state["steps"] = {"files": list(dict.fromkeys(files)),
+                                      "added": list(dict.fromkeys(owe))}
         # A stored name before #161 that already means the mode asked for is
         # kept: naming the same mode again changes nothing, and the hook
         # compares the stored text.
@@ -499,7 +507,8 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
         vt = _load_validator()
         new_state["what"] = vt.reentry_what(history, len(history), entry)
         new_state["specs"] = vt.reentry_specs(history, len(history), entry)
-        _keep_graph(new_state, vt.reentry_graph(history, len(history), entry))
+        _keep(new_state, "graph", vt.reentry_graph(history, len(history), entry))
+        _keep(new_state, "steps", vt.reentry_steps(history, len(history), entry))
     # …and the method version is stamped on the edge, for the reason the tier
     # is: the pause that resets the header must still say which path it left.
     run_what = new_state.get("what") or old_state.get("what")
@@ -511,6 +520,9 @@ def build_next_state(old_state, to_phase, action, gates, tier, clear_gates=(),
     run_graph = new_state.get("graph") or old_state.get("graph")
     if run_graph:
         entry["graph"] = run_graph
+    run_steps = new_state.get("steps") or old_state.get("steps")
+    if run_steps:
+        entry["steps"] = run_steps
     history.append(entry)
     new_state["history"] = history
     return new_state
@@ -627,6 +639,16 @@ def _unchanged(state, root):
         return None
 
 
+def _gates_owed(vt, state, root):
+    """The gates the ticket owes by its files (#260), or None for every one: a
+    ticket of version 1, and a state no repository is given for."""
+    if root is None or state.get("graph") is None:
+        return None
+    import daw_steps
+    owed = {row["step"] for row in vt._owes(root, state)}
+    return {gate for gate, steps in daw_steps.OF_GATE.items() if owed & set(steps)}
+
+
 def _status_box(state, vt, graph, root=None):
     """Where the run stands, printed by the tool that just moved it.
 
@@ -648,12 +670,14 @@ def _status_box(state, vt, graph, root=None):
     nxt = []
     try:
         edges = vt._effective_edges(graph, state.get("tier"))
+        owed = _gates_owed(vt, state, root)
         for key in sorted(edges):
             cfg = edges.get(key)
             frm, to = key.split("->", 1)
             if frm != phase:
                 continue
-            need = (cfg or {}).get("gates") if isinstance(cfg, dict) else None
+            need = [g for g in (cfg or {}).get("gates") or []
+                    if owed is None or g in owed] if isinstance(cfg, dict) else None
             back = isinstance(cfg, dict) and cfg.get("clears")
             label = to + (" (needs %s)" % ", ".join(need) if need else "") \
                        + (" (back)" if back else "")
@@ -1214,6 +1238,14 @@ def main():
                     help="Type of the work (FEAT, BUG, DOC or TASK), or one of the tiers before "
                          "them (enum). The only metadata the FSM needs to route the graph. "
                          "`--tier` is the same flag.")
+    ap.add_argument("--file", dest="files", action="append", default=[], metavar="PATH",
+                    help="A file the ticket will change, from the repository's root (repeatable). "
+                         "Only on the edge out of CLASSIFY, with a type: what the ticket owes is "
+                         "computed from it (`daw steps <ID>`).")
+    ap.add_argument("--owe", action="append", default=[], metavar="STEP",
+                    help="A step the ticket owes besides the ones its type and its files ask for, "
+                         "by the name `daw steps` prints (repeatable). On the same edge. Nothing "
+                         "takes a step away.")
     ap.add_argument("--ticket", default=None,
                     help="The ticket this run belongs to. Set it on the edge that classifies the "
                          "request; a gate cannot be claimed without one, because the ticket is "
@@ -1389,6 +1421,22 @@ def main():
               file=sys.stderr)
         sys.exit(2)
 
+    if args.files or args.owe:
+        _type = args.tier or old_state.get("tier")
+        if (_phase != "CLASSIFY" or args.to in (None, "IDLE", "CLASSIFY")
+                or vt.graph_of_type(_type) is None):
+            print("daw-transition: --file and --owe go on the edge out of CLASSIFY, with --type "
+                  "FEAT, BUG, DOC or TASK: they are what the box names, and they hold until the "
+                  "ticket closes. The cause and the Spec name the files that come up later.",
+                  file=sys.stderr)
+            sys.exit(2)
+        import daw_steps
+        try:
+            daw_steps.known(_type, args.owe)
+        except ValueError as exc:
+            print("daw-transition: --owe: %s" % exc, file=sys.stderr)
+            sys.exit(2)
+
     if args.claim:
         if args.to or args.action:
             print("daw-transition: --claim marks gates in the CURRENT phase and takes no edge, so "
@@ -1432,6 +1480,8 @@ def main():
             event["tier"] = old_state["tier"]
         if old_state.get("graph"):
             event["graph"] = old_state["graph"]
+        if old_state.get("steps"):
+            event["steps"] = old_state["steps"]
         if old_state.get("ticket"):
             event["ticket"] = old_state["ticket"]
         hist.append(event)
@@ -1575,7 +1625,8 @@ def main():
     new_state = build_next_state(old_state, args.to, args.action, args.gate, args.tier,
                                  args.clear_gates, autonomy=args.autonomy, edge_clears=_clears,
                                  ticket=args.ticket, title=args.title,
-                                 tracker=args.tracker, in_folder=_kind != "legacy")
+                                 tracker=args.tracker, in_folder=_kind != "legacy",
+                                 files=args.files, owe=args.owe)
     # Only now is the version known on the two edges that bring one: the next
     # state has the type's, or its pause's. On any other it is the same graph.
     graph = _graph_or_exit(vt, vt.graph_of_edge, args.graph, old_state, new_state)
@@ -1654,7 +1705,23 @@ def main():
     # about nothing exactly where the evidence matters most, and a ticket closed
     # over uncommitted work with exit 0. The hook's `decide_pre` learned this
     # first; the helper the method actually tells the model to run had not.
-    _owed = sorted(set(list(args.gate or []) + list(_cfg.get("gates") or [])))
+    #
+    # Of the gates the edge has, the ticket's own (#260): the ones it does not
+    # owe are written in the entry, in `passed`, by the function the hook asks
+    # again. It names the ticket's files, so it waits for the config above.
+    _root, _entry = daw_state.root_of(args.state), _appended[-1]
+    try:
+        _passed = vt.passed_on(_root, new_state, graph, _entry)
+        if _passed:
+            _entry["passed"] = _passed
+        reason = vt.passed_refusal(_root, new_state, graph, _appended)
+    except vt.Block as exc:
+        reason = str(exc)
+    if reason:
+        print("daw-transition: " + reason, file=sys.stderr)
+        sys.exit(2)
+    _asked = [g for g in _cfg.get("gates") or [] if g not in vt._passing(_entry)]
+    _owed = sorted(set(list(args.gate or []) + _asked))
     reason = vt.gate_evidence_missing(
         daw_state.root_of(args.state),
         {**new_state, "ticket": new_state.get("ticket") or old_state.get("ticket")},
@@ -1737,7 +1804,7 @@ def main():
             # only conclusion left to the reader is that the tool is broken. The
             # gates are the answer where the graph asks for them, and the graph
             # is where that is written.
-            owed = list(_cfg.get("gates") or [])
+            owed = _asked
             if action_kind in ("pause", "abandon"):
                 # A pause and an abandon reach IDLE without an edge, and every
                 # way they are refused — `no_walkaway`, a pause with nothing
@@ -1785,6 +1852,10 @@ def main():
         print(f"daw-transition: illegal transition, nothing emitted: {joined}", file=sys.stderr)
         sys.exit(2)
 
+    if (old_state.get("phase") == "CLASSIFY" and new_state.get("tier") in ("DOC", "TASK")
+            and not args.files):
+        print("daw-transition: no --file names what this %s changes, so it will owe every step "
+              "unless a Spec names the files later." % new_state["tier"], file=sys.stderr)
     _emit(args, new_state, seen=old_text, vt=vt, graph=graph, old_state=old_state)
 
 

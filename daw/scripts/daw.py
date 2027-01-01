@@ -30,6 +30,7 @@
     python3 .daw/scripts/daw.py specs apply [--repo .]
     python3 .daw/scripts/daw.py steps --type FEAT|BUG|DOC|TASK [--file <path>]…
                                       [--owe <step>]… [--repo .]
+    python3 .daw/scripts/daw.py steps <TICKET> [--repo .]
 
 `specs apply` (#208) writes the descriptions of `openspec/specs/` that the
 branch's ticket touches again, over what is there after the branch took the
@@ -40,9 +41,11 @@ already so · 2 = refused, with the reason on stderr and nothing written.
 `steps` prints the steps a change owes (#258), one row each: the step, the rule
 that asks for it and, when a path does, that path. `--file` is a path from the
 repository's root, and `--owe` adds a step; no flag takes one away. With no
-`--file`, what a file could still ask for is shown as decided later. It only
-informs. The rules are `daw_steps.py`'s, and docs/INSTALL.md has the table.
-Exit: 0 = printed · 2 = the config or the built-in rules cannot be read.
+`--file`, what a file could still ask for is shown as decided later. Of a
+ticket opened with a type it prints what that ticket owes (#260), by the files
+its box, its cause and its Spec name and the config it recorded. The rules are
+`daw_steps.py`'s, and docs/INSTALL.md has the table. Exit: 0 = printed · 2 =
+the ticket, the config or the built-in rules cannot be read.
 
 `explore` holds the rules of `/daw-explore` (#160), `daw_explore.py`'s: it
 keeps the proposed tickets in `.daw-work/explore/` (gitignored) and creates
@@ -931,8 +934,11 @@ def main(argv=None):
     again = specsp.add_subparsers(dest="action", required=True).add_parser(
         "apply", help="write the ticket's descriptions again, over what the default branch has")
     again.add_argument("--repo", default=".", help="the repository (default: .)")
-    owes = sub.add_parser("steps", help="the steps a change owes, by its type and its paths (#258)")
-    owes.add_argument("--type", required=True, metavar="TYPE",
+    owes = sub.add_parser("steps", help="the steps a ticket owes, or a change, by its type and its "
+                                        "paths (#258, #260)")
+    owes.add_argument("ticket", nargs="?", default=None, metavar="ID",
+                      help="a ticket, whose state says its type, its files and its steps")
+    owes.add_argument("--type", default=None, metavar="TYPE",
                       help="FEAT, BUG, DOC or TASK")
     owes.add_argument("--file", action="append", default=[], metavar="PATH",
                       help="a file the change touches, from the repository's root; once per file")
@@ -952,8 +958,12 @@ def main(argv=None):
     if args.cmd == "steps":
         sys.path.insert(0, _HERE)
         import daw_steps  # same directory
+        if args.ticket is None and args.type is None:
+            owes.error("say a ticket's ID, or a change's --type")
+        if args.ticket is not None and (args.type is not None or args.file or args.owe):
+            owes.error("an ID goes alone: the ticket's state says its type, its files and its steps")
         try:
-            daw_steps.known(args.type, args.owe)
+            daw_steps.known(args.type or daw_steps.TYPES[0], args.owe)
         except ValueError as why:
             owes.error(str(why))
         return daw_steps.main(args)

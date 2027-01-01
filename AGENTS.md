@@ -72,7 +72,8 @@ step-by-step flow with its commands is in
    change for the whole organisation is one issue in DiluxOne/.github,
    never one per repository.
 9. **Meet the organisation's rules** before the review asks for them:
-   [test first](https://github.com/DiluxOne/.github/blob/main/rules/test-first.md)
+   [test first](https://github.com/DiluxOne/.github/blob/main/rules/test-first.md),
+   [a behaviour and its description change together](https://github.com/DiluxOne/.github/blob/main/rules/behaviour-description.md)
    and [no credentials in the front end](https://github.com/DiluxOne/.github/blob/main/rules/front-no-credentials.md).
    The model they belong to (types of work, gates, what merges on its own)
    is [DiluxOne/.github, `docs/model.md`](https://github.com/DiluxOne/.github/blob/main/docs/model.md).

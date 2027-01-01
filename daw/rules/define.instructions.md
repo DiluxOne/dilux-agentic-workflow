@@ -307,8 +307,12 @@ again if it still holds, or tell the user it goes.
    Never both, never neither, and never an edit of `openspec/specs/` by hand: the edge into CLOSEOUT
    refuses it.
 
+   **On a BUG, name the files the fix changes**, in a `## Files` section of the RCA: one line per file,
+   `- <path>` from the repository's root, and nothing else in it. What the ticket owes is computed
+   from them (`python3 .daw/scripts/daw.py steps {ticket}`), and a cause that names none owes every step.
+
 6. Save the root cause analysis as `docs/daw/specs/rca-{ticket}.md`, and run `daw-validate-prd` on it
-   (`python3 .daw/scripts/validate_prd.py docs/daw/specs/rca-{ticket}.md --tier FIX`). With a change, run
+   (`python3 .daw/scripts/validate_prd.py docs/daw/specs/rca-{ticket}.md --tier FIX`, and `--tier BUG` for a BUG). With a change, run
    it on the RCA all the same: it judges the change too, and one receipt seals both, so an edit to
    either drops the `define` gate.
 

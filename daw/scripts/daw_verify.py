@@ -22,7 +22,8 @@ asked when it was written, with the same code:
   every receipt is witnessed by the journal and not spent.
 - `V3-journal`: the journal's transitions are the state's history, the run
   replays through `validate()` as post mode replays it, and `history.md` is
-  the journal's.
+  the journal's. Of a ticket opened with a type, no edge it stands on passed a
+  gate it owes by the files it names (`daw_steps`, #260).
 - `V4-config`: the recorded config is the one the state recorded, and the
   workspace commit it names exists at the forge with that organization file.
 - `V5-legacy`: a ticket whose state is outside its folder is not verifiable
@@ -448,7 +449,12 @@ def _check_journal(run, root, ticket, state, state_path):
                     % (rel_journal, _arrow(rec)))
         return
     try:
-        vt.replay_run(state_path, vt.graph_for(GRAPH, {"graph": vt.run_graph(state)}), state)
+        graph = vt.graph_for(GRAPH, {"graph": vt.run_graph(state)})
+        vt.replay_run(state_path, graph, state)
+        # What each edge passed, computed again from the committed documents, and
+        # that every gate it asked for was earned (#260).
+        why = (vt.journal_differs(state_path, state) or vt.standing_refusal(root, state, graph)
+               or vt.standing_unearned(state, graph))
     except vt.Block as why:
         run.add("V3-journal", FAIL, daw_state.display(state_path),
                 "the run does not replay: %s" % why)
@@ -456,6 +462,9 @@ def _check_journal(run, root, ticket, state, state_path):
     except Exception as exc:                             # noqa: BLE001
         run.add("V3-journal", NO_VERDICT, daw_state.display(state_path),
                 "the replay could not reach a verdict (%s: %s)" % (type(exc).__name__, exc))
+        return
+    if why:
+        run.add("V3-journal", FAIL, daw_state.display(state_path), why)
         return
     differs = vt.history_disagrees(state_path)
     if differs:

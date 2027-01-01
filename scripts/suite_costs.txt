@@ -127,6 +127,9 @@ test tests/test_state_literal.py 0.00
 test tests/test_state_location.py 0.20
 test tests/test_state_signing.py 0.02
 test tests/test_state_writer_docs.py 0.00
+test tests/test_steps.py 0.08
+test tests/test_steps_bug.py 0.04
+test tests/test_steps_gates.py 0.60
 test tests/test_suite_parts.py 0.16
 test tests/test_suite_split.py 0.12
 test tests/test_ticket_blockers.py 0.34

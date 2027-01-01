@@ -1,0 +1,80 @@
+# What catches each fault #260 adds.
+#260 files: the ones of the box are not read	test	tests/test_steps.py::test_c1_the_box_the_cause_and_the_spec_are_added_together
+#260 files: the cause of a BUG is not read	test	tests/test_steps.py::test_c1_the_box_the_cause_and_the_spec_are_added_together
+#260 files: a cause is read for every type	test	tests/test_steps.py::test_c1_the_box_the_cause_and_the_spec_are_added_together
+#260 files: the Spec is not read	test	tests/test_steps.py::test_c1_once_the_spec_names_its_files_the_table_says_what_it_owes
+#260 doubt: a ticket with no `steps` owes what its type owes	test	tests/test_steps.py::test_a_ticket_with_no_steps_owes_every_step
+#260 doubt: `steps` of another shape is used	test	tests/test_steps.py::test_a_ticket_with_no_steps_owes_every_step
+#260 doubt: no file named by now owes what the type owes	test	tests/test_steps.py::test_a_ticket_whose_files_should_be_named_by_now_owes_every_step
+#260 doubt: a FEAT in DEFINE owes every step	test	tests/test_steps.py::test_c1_a_feat_owes_what_its_type_owes_until_its_spec_names_the_files
+#260 doubt: a Spec that names no file is passed over	test	tests/test_steps.py::test_a_spec_that_names_no_file_or_cannot_be_read_owes_every_step
+#260 doubt: a document nobody can read is not there	test	tests/test_steps.py::test_a_spec_that_names_no_file_or_cannot_be_read_owes_every_step
+#260 doubt: a step added by name is lost when every step is owed	test	tests/test_steps.py::test_what_was_added_by_name_is_still_owed_with_every_step
+#260 config: the rules are the live ones	test	tests/test_steps.py::test_the_config_is_the_one_the_ticket_recorded_and_not_the_live_one
+#260 config: of a closed ticket it is whatever its folder holds	test	tests/test_steps.py::test_a_paused_and_a_closed_ticket_are_read_from_their_last_entry
+#260 carried: a closed or paused ticket is read from its reset header	test	tests/test_steps.py::test_a_paused_and_a_closed_ticket_are_read_from_their_last_entry
+#260 cause: a line that is no path is skipped	test	tests/test_steps_bug.py::test_a_cause_that_does_not_say_its_files_owes_every_step
+#260 cause: one that names no file is no doubt	test	tests/test_steps_bug.py::test_a_cause_that_does_not_say_its_files_owes_every_step
+#260 gates: `define` is not for the cause	test	tests/test_steps.py::test_a_gate_is_owed_when_one_of_its_steps_is
+#260 gates: `tests` is not for the test of a bug	test	tests/test_steps.py::test_a_gate_is_owed_when_one_of_its_steps_is
+#260 gates: one nobody knows is passed	test	tests/test_steps.py::test_a_gate_is_owed_when_one_of_its_steps_is
+#260 command: a ticket of version 1 is answered for	test	tests/test_steps.py::test_the_command_refuses_a_ticket_it_cannot_answer_for
+#260 command: what is still to be named is not said	test	tests/test_steps.py::test_the_command_prints_what_a_ticket_owes
+#260 command: an ID takes a question of its own	test	tests/test_steps.py::test_an_id_goes_with_no_question_of_its_own
+#260 steps: nothing guards it	test	tests/test_steps_gates.py::test_it_is_refused_changed_mid_ticket
+#260 steps: any shape is one	test	tests/test_steps_gates.py::test_another_shape_is_refused
+#260 steps: it changes outside CLASSIFY	test	tests/test_steps_gates.py::test_it_is_refused_changed_mid_ticket
+#260 steps: a ticket comes back from a pause with others	test	tests/test_steps_gates.py::test_a_resume_and_a_split_child_take_the_steps_of_the_pause
+#260 steps: a ticket of version 1 has it	test	tests/test_steps_gates.py::test_it_belongs_to_version_2_and_to_a_ticket
+#260 steps: an entry of the run carries others	test	tests/test_steps_gates.py::test_it_is_refused_changed_mid_ticket
+#260 steps: IDLE keeps it	test	tests/test_steps_gates.py::test_it_belongs_to_version_2_and_to_a_ticket
+#260 steps: a type leaves CLASSIFY with none	test	tests/test_steps_gates.py::test_c8_an_owed_gate_refuses_as_today
+#260 steps: the entry of an edge is not stamped with it	test	tests/test_steps_gates.py::test_c8_an_owed_gate_refuses_as_today
+#260 steps: the entry of a claim is not stamped with it	test	tests/test_steps_gates.py::test_c3_plan_to_code_asks_a_bug_for_the_threat_model_its_cause_owes
+#260 steps: it is not reset at IDLE	test	tests/test_steps_gates.py::test_the_box_is_written_kept_reset_and_given_back
+#260 steps: a resume and a split child do not take it back	test	tests/test_steps_gates.py::test_the_box_is_written_kept_reset_and_given_back
+#260 box: `--file` goes on any edge	test	tests/test_steps_gates.py::test_the_box_goes_on_the_edge_out_of_classify_with_a_type
+#260 box: `--owe` takes a step nobody knows	test	tests/test_steps_gates.py::test_the_box_goes_on_the_edge_out_of_classify_with_a_type
+#260 box: a TASK with no file is not told what it will owe	test	tests/test_steps_gates.py::test_a_type_whose_files_only_the_box_names_is_told_when_it_names_none
+#260 passed: `validate()` does not look at it	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: any entry may carry it	test	tests/test_steps_gates.py::test_only_a_forward_edge_of_version_2_passes_a_gate
+#260 passed: any shape is one	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: an edge passes the gates of another	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: a pause at CLOSEOUT is the edge that closes	test	tests/test_steps_gates.py::test_only_a_forward_edge_of_version_2_passes_a_gate
+#260 passed: the edge still asks for what it passed	test	tests/test_steps_gates.py::test_c8_an_owed_gate_refuses_as_today
+#260 passed: the write hook takes what is written	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: the post hook takes what is written	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: the post hook does not compare it with the journal	test	tests/test_steps_gates.py::test_post_mode_refuses_an_entry_edited_after_it_landed
+#260 passed: the write hook asks for the evidence of a gate that was passed	test	tests/test_steps_gates.py::test_what_the_files_say_is_taken
+#260 passed: the post hook asks for the evidence of a gate that was passed	test	tests/test_steps_gates.py::test_what_the_files_say_is_taken
+#260 passed: it is computed again and not compared	test	tests/test_steps_gates.py::test_what_an_edge_passes_is_refused_when_it_is_not_what_the_files_say
+#260 passed: a reason of its own is DAW's	test	tests/test_steps_gates.py::test_daw_verify_computes_what_was_passed_again
+#260 passed: an earlier edge is never asked about again	test	tests/test_steps_gates.py::test_a_spec_that_brings_back_a_step_sends_the_ticket_back_to_its_phase
+#260 passed: the helper does not write it	test	tests/test_steps_gates.py::test_c8_an_owed_gate_refuses_as_today
+#260 passed: the helper does not ask about the earlier edges	test	tests/test_steps_gates.py::test_a_spec_that_brings_back_a_step_sends_the_ticket_back_to_its_phase
+#260 passed: history.md does not say it	test	tests/test_steps_gates.py::test_c8_a_phase_that_owes_nothing_is_passed_and_the_history_says_so
+#260 passed: the status box lists the gates nobody owes	test	tests/test_steps_gates.py::test_c8_the_status_box_lists_only_the_gates_owed
+#260 standing: an edge the ticket went back over stands	test	tests/test_steps_gates.py::test_a_spec_that_brings_back_a_step_sends_the_ticket_back_to_its_phase
+#260 standing: the edges of a split parent are its child's	test	tests/test_steps_gates.py::test_the_edges_of_a_split_parent_are_not_its_childs
+#260 standing: the edges of an abandoned run stand	test	tests/test_steps_gates.py::test_the_edges_of_a_split_parent_are_not_its_childs
+#260 standing: an edge whose gate nobody earned is taken	test	tests/test_steps_gates.py::test_daw_verify_computes_what_was_passed_again
+#260 journal: other `steps` than it recorded are taken	test	tests/test_steps_gates.py::test_daw_verify_refuses_what_the_journal_records_differently
+#260 verify: the journal is not compared on what decides the gates	test	tests/test_steps_gates.py::test_daw_verify_refuses_what_the_journal_records_differently
+#260 verify: what was passed is not computed again	test	tests/test_steps_gates.py::test_daw_verify_computes_what_was_passed_again
+#260 verify: a gate neither passed nor earned is taken	test	tests/test_steps_gates.py::test_daw_verify_computes_what_was_passed_again
+#260 openspec: a type that owes a change leaves the descriptions with none	test	tests/test_steps_gates.py::test_a_type_that_owes_a_change_has_no_way_past_it
+#260 openspec: a change that is there is not applied when it is not owed	test	tests/test_steps_gates.py::test_a_type_that_owes_a_change_has_no_way_past_it
+#260 openspec: a type that owes no change may not go on without one	test	tests/test_steps_gates.py::test_c8_an_owed_gate_refuses_as_today
+#260 blocks: a ticket that owes no Spec is asked for one	test	tests/test_steps_gates.py::test_the_blocks_of_a_ticket_that_owes_no_spec_are_none
+#260 blocks: a ticket that owes a Spec goes on without one	test	tests/test_steps_gates.py::test_the_blocks_of_a_ticket_that_owes_no_spec_are_none
+#260 threat: a BUG with no Spec is not checked against its cause	test	tests/test_steps_bug.py::test_the_model_of_a_bug_with_no_spec_is_checked_against_its_cause
+#260 threat: an old FIX falls back to its cause	test	tests/test_steps_bug.py::test_only_a_bug_falls_back_to_its_cause
+#260 threat: a model that names no file of the cause passes	test	tests/test_steps_bug.py::test_the_model_of_a_bug_with_no_spec_is_checked_against_its_cause
+#260 threat: the cause stands in for a Spec that is there	test	tests/test_steps_bug.py::test_with_a_spec_it_is_checked_against_the_spec_unless_it_names_the_cause
+#260 schema: the state takes any `steps`	test	tests/test_steps_gates.py::test_the_schema_knows_steps_and_passed
+# Older faults whose anchors #260 moved, and what catches each.
+verify passes a run that does not replay	test	tests/test_daw_verify.py::test_c10_a_state_that_does_not_replay_fails_v3
+#211: a FEATURE may have a receipt of no change	test	tests/test_specs_fix.py::test_a_receipt_of_no_change_that_is_not_the_steps_is_refused[a-feature]
+#211: a receipt gives a reason the approved document does not	test	tests/test_specs_fix.py::test_a_receipt_of_no_change_that_is_not_the_steps_is_refused[reason]
+#211: the approval of a fix with no change asks for one	test	tests/test_graph_version.py::test_c7_a_ticket_opened_before_the_update_keeps_its_path_and_verifies[FIX-opened]
+#211: daw specs apply asks a fix with no change for one	test	tests/test_specs_merge.py::test_a_fix_with_no_change_is_told_it_leaves_the_descriptions_as_they_are[FIX]
