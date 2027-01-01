@@ -144,6 +144,7 @@ what it is doing and the current phase, it stops and reports.
     tracker.instructions.md           Convention: tracker integration
     branches.instructions.md          Convention: branching and naming
     transition-graph.json             Legal transitions + required gates
+    path-rules.json                   The kinds of a path, which `daw steps` reads
   scripts/
     transition.py                     Builds the next state (the sanctioned write)
     validate-transition.py            The FSM: what a transition may do, and the source guard
@@ -158,6 +159,7 @@ what it is doing and the current phase, it stops and reports.
     check_facts.py                    Checks a text's facts about the code against HEAD
     daw_facts.py                      Checks a Spec's facts again once the branch takes main
     impact_scan.py                    Validates the impact scanner's result before PLAN ends
+    daw_steps.py                      The steps a change owes (`daw steps`); it only informs
 
 .claude/                     ← THE WIRING (one of these per tool)
   settings.json                     Which hooks run and when

@@ -607,6 +607,66 @@ whatever `blocks` says, and no level's `command` is run: with levels set, the ve
 of each one is not proven yet. `daw test` runs every test with `tests.local.command`, so do not name in a block a test that
 needs another runner.
 
+## The steps a change owes: `daw steps`
+
+```bash
+python3 .daw/scripts/daw.py steps --type BUG --file src/auth.py --file docs/guide.md
+python3 .daw/scripts/daw.py steps --type FEAT --owe threat
+```
+
+It prints each step the change owes, with the rule that asks for it and, when a path does, that path
+in brackets. `--type` is `FEAT`, `BUG`, `DOC` or `TASK`; `--file` is a path from the repository's
+root, once per file; `--owe` adds a step, and no flag takes one away. **It only informs**: no ticket,
+gate or tier reads it yet, so a ticket walks the path of its tier as before. Exit 0 = printed, 2 =
+the settings or the built-in rules cannot be read, or an argument is wrong (the reason on stderr).
+
+The steps, in their order: `cause`, `change`, `spec`, `threat`, `test-first`, `bug-test`, `sast`,
+`verify`, `commit`, `pr`. What asks for each:
+
+| What | Owes |
+|---|---|
+| every change | `commit`, `pr` |
+| a `FEAT` | `change`, `spec` |
+| a `BUG` | `cause`, `bug-test`; and `spec` when it names more files than `steps.bug-files` |
+| a `DOC` or a `TASK` | nothing more by itself |
+| a path of kind `documentation` | nothing more |
+| a path of kind `code` | `test-first`, `sast` |
+| a path of kind `instructions` (what an agent obeys: `SKILL.md`, `AGENTS.md`, `.claude/`…) | `spec`, `test-first`, `sast` |
+| a path of kind `interface` (what others depend on: `*.proto`, `openapi*`, `cli/`…) | `change`, `spec`, `test-first`, `sast` |
+| a path of kind `sensitive` (`*auth*`, `api/`, `migrations/`, `.github/workflows/`…) | `change`, `spec`, `threat`, `test-first`, `sast` |
+| a path nobody can judge | every step (`cause` and `bug-test` only in a `BUG`) |
+
+`verify` is owed exactly when `spec` is. A change whose every file is documentation owes only
+`commit` and `pr`, whatever its type. With no `--file`, the steps a file could still ask for are
+listed as "decided when the Spec or the cause names the files".
+
+A path takes every kind it matches and the strictest counts. A document for people, such as
+`docs/auth.md`, is sensitive only by a rule you add. A path nobody can judge is one that no rule
+knows, that is absolute, that holds `..`, that is not written as git writes it (`./a`, `a//b`,
+`a\b`), or that is unreadable: a folder, a link, a control character. A file that does not exist yet
+is fine.
+
+The built-in rules are in [`daw/rules/path-rules.json`](../daw/rules/path-rules.json). They know no
+`package.json`, `Dockerfile` or `*.tf`, so each of those owes every step until you say what it is:
+
+```yaml
+version: 2
+steps:
+  paths:                              # globs, added to the built-in ones
+    sensitive: ["src/billing/**"]
+    code: ["infra/**/*.tf"]
+    documentation: ["docs/**/*.png"]  # only where nothing stricter matches
+  bug-files: 3                        # 3 when unset; tests and documentation do not count
+```
+
+`paths` takes `sensitive`, `interface`, `instructions`, `code` and `documentation`. A glob goes from
+the repository's root and ignores case: `**` is any number of folders, `*` and `?` stay inside one,
+and there is no `[ab]`, `{a,b}` or `!`. One that can never match (empty, absolute, with `..`) is
+refused. Both keys are set at the `organization` and `repository` levels: a repository may add globs
+and never take one out (`superset`), and may only lower `bug-files` (`lower`). Outside a ticket the
+command reads the files on this disk, so in a member of a family it does not see the workspace's
+rules; inside one it reads the settings the ticket recorded.
+
 ## A required pull request check: `daw verify`
 
 A ticket's proof is committed in `daw/tickets/<ID>/`, so CI can check it. `daw verify` recomputes
