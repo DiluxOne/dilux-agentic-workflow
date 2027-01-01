@@ -36,6 +36,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -267,7 +268,7 @@ def walk_record(root, ticket, rec, note=None):
 def _where(row, siblings, apart):
     """How to stand where a part is worked: its repository's clone, or, when
     another part is ready in that repository too, a checkout of its own."""
-    clone = os.path.join(siblings, row["slug"].rsplit("/", 1)[-1])
+    clone = shlex.quote(os.path.join(siblings, row["slug"].rsplit("/", 1)[-1]))
     if not apart:
         return "cd %s" % clone
     return "cd %s && python3 .daw/scripts/ticket_worktree.py open --ticket %s" % (

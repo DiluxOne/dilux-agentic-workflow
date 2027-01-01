@@ -1643,6 +1643,8 @@ RULES_156 = {
         "test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads",
     "#156: contract: a part that is over is not told apart":
         "test_c6_a_contract_is_corrected_in_the_one_row_every_part_reads",
+    "#156: drop: a contract's name runs in the command that is copied":
+        "test_c6_a_contracts_name_cannot_run_in_the_command_it_is_named_in",
     "#156: config: the ceiling with no config is another":
         "test_156_the_ceiling_of_a_part_is_seven_or_what_the_organization_says",
 }

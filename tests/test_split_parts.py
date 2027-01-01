@@ -1722,7 +1722,7 @@ def test_c6_a_part_that_owns_what_an_open_part_uses_is_not_dropped(shop, tmp_pat
     gone = [x for n in range(1, 5) for x in ("--drop", "AC-%02d=no use" % n)]
     before = registry_tip(shop)
     refused(shop, drop(shop, "a", *gone), "owns the contract `catalog api`", "b, c",
-            'daw contract FEAT-009 "catalog api" --owner <part> --reason "<why>"')
+            "daw contract FEAT-009 'catalog api' --owner <part> --reason \"<why>\"")
     assert registry_tip(shop) == before
     r = daw(shop, "contract", TICKET, "catalog api", "--owner", "b", "--reason", "`a` is going")
     assert r.returncode == 0, r.stderr
@@ -1735,6 +1735,13 @@ def test_c6_a_part_that_owns_what_an_open_part_uses_is_not_dropped(shop, tmp_pat
     forge(tmp_path, monkeypatch)
     assert waits(shop, "FEAT-009b")["state"] == "clear"
     assert "NEXT: part `b`" in family_next(shop).stdout
+
+
+def test_c6_a_contracts_name_cannot_run_in_the_command_it_is_named_in(shop):
+    """Another clone pushed the record, and the command is there to be copied."""
+    record_by_part(shop, ("| catalog api |", "| $(touch x) |"))
+    gone = [x for n in range(1, 5) for x in ("--drop", "AC-%02d=no use" % n)]
+    refused(shop, drop(shop, "a", *gone), "daw contract FEAT-009 '$(touch x)' --owner")
 
 
 def test_c6_a_contract_nobody_open_uses_goes_with_its_owner_and_its_reasons(shop):

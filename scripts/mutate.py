@@ -9830,6 +9830,10 @@ MUTATIONS = [
           '"" if over in\n'
           "                                       daw_tickets.OPEN else",
           '"" if over else')),
+    ("#156: drop: a contract's name runs in the command that is copied",
+     edit("daw/scripts/daw_split.py",
+          'shlex.quote(contract["name"])',
+          '"%s" % contract["name"]')),
     ("#156: config: the ceiling with no config is another",
      edit("daw/config.schema.json",
           '          "minimum": 1,\n'

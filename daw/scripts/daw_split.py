@@ -33,6 +33,7 @@ Standard library only, like every script the hooks run.
 import json
 import os
 import re
+import shlex
 import sys
 from collections import OrderedDict
 
@@ -457,9 +458,9 @@ def _dropped_from(rec, letter, status, to, gone, reason, limit, who):
         users = [u for u in contract["used"] if u in able]
         if users:
             raise Failed("the part `%s` owns the contract `%s`, which open parts use (%s): give it "
-                         "another owner first, `daw contract %s \"%s\" --owner <part> --reason "
+                         "another owner first, `daw contract %s %s --owner <part> --reason "
                          "\"<why>\"`" % (letter, contract["name"], ", ".join(users), ticket,
-                                         contract["name"]))
+                                         shlex.quote(contract["name"])))
         lost.append(contract["name"])
 
     takers = [p for p in able if p in to.values()]
