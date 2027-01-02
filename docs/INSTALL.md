@@ -527,9 +527,9 @@ A family whose workspace and members live in one Azure DevOps project is read th
 
 Every call passes `--detect false`, so `az` never infers an organisation from the directory it runs
 in. As with the `pr` gate, this is *verified at the boundary* (against a fake `az`), *unverified in
-the wild*. The family catalog (`family_catalog.py` without `--sweep` or `--propose-map`), its `--org` bootstrap,
-`--stale` and the legacy multirepo index still talk to `gh` only, and refuse an Azure DevOps
-workspace. A family whose members live on different forges is not supported.
+the wild*. The family catalog (`family_catalog.py` without `--sweep` or `--propose-map`), its
+`--org` bootstrap, `--stale` and the legacy multirepo index still talk to `gh` only, and refuse an
+Azure DevOps workspace. A family whose members live on different forges is not supported.
 
 ## Running your tests: `tests.local`
 
