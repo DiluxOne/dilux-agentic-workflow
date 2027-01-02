@@ -307,8 +307,9 @@ def write_members(root, local, ws_slug, push=False):
 
     Returns how many members changed, or -1 when the map cannot be read or a
     clone is another repository's: every clone is looked at before the first
-    one is written. Only the section is touched; a clone with no AGENTS.md gets a minimal one whose
-    only content is the section — the rest of the file is that repo's to grow.
+    one is written. Only the section is touched; a clone with no AGENTS.md gets
+    a minimal one whose only content is the section — the rest of the file is
+    that repo's to grow.
     Each change is committed IN THAT CLONE under the user's git identity, and
     the push is printed rather than taken unless --push: an unpushed commit is
     visible and reversible, which is what an administrative bulk edit owes.

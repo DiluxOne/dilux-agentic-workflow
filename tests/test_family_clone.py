@@ -82,6 +82,15 @@ def refused(said, path, origin="https://github.com/acme/a-ws.git", slug="other/a
     return True
 
 
+def raised(error, step, *args):
+    """What `step` was refused with: asked with an assertion, as the rest."""
+    try:
+        got = step(*args)
+    except error as why:
+        return why
+    raise AssertionError("%s went on with %r" % (step.__name__, got))
+
+
 # ── C4: `daw new`, with a clone of another organisation's repository ─────────
 
 def forge_config(slug, text):
@@ -326,11 +335,9 @@ def test_the_registry_is_never_named_through_the_wrong_clone(tmp_path):
     import daw_tickets as dt
     wrong, repo = kit.clone(tmp_path, "acme/a-ws"), str(member(tmp_path))
     for ask_it in (dt.registry, dt.issue_home, dt.tracking_ref, dt.fetch):
-        with pytest.raises(dt.Failed) as why:
-            ask_it(repo)
-            pytest.fail("%s used the clone" % ask_it.__name__)
-        assert not isinstance(why.value, dt.NoClone), "a wrong clone read as no clone"
-        assert refused(str(why.value), wrong)
+        why = raised(dt.Failed, ask_it, repo)
+        assert not isinstance(why, dt.NoClone), "a wrong clone read as no clone"
+        assert refused(str(why), wrong)
 
 
 def test_with_no_clone_the_registry_says_so_as_before(tmp_path):
@@ -344,11 +351,11 @@ def test_the_config_is_never_read_from_the_wrong_clone(tmp_path, cli):
     import daw_workspace
     wrong = kit.clone(tmp_path, "acme/a-ws", {".daw/config.yml": CONFIG % "issue"})
     repo, before = str(member(tmp_path)), kit.git(wrong, "for-each-ref")
-    with pytest.raises(daw_workspace.Unreachable) as why:
-        daw_workspace.read_config(repo, {"provider": "github", "slug": "other/a-ws"})
-    assert refused(str(why.value), wrong)
-    assert any("remote set-url origin" in remedy for remedy in why.value.remedies)
-    assert not any("git fetch" in remedy for remedy in why.value.remedies)
+    why = raised(daw_workspace.Unreachable, daw_workspace.read_config, repo,
+                 {"provider": "github", "slug": "other/a-ws"})
+    assert refused(str(why), wrong)
+    assert any("remote set-url origin" in remedy for remedy in why.remedies)
+    assert not any("git fetch" in remedy for remedy in why.remedies)
     assert kit.git(wrong, "for-each-ref") == before
 
 

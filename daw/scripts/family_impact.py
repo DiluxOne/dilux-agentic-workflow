@@ -116,9 +116,9 @@ def _read_repo(slug, siblings, paths):
     clone that already exists second, fetched so it is not read stale. Never
     a clone: gather's job is to LOOK at the family, and a look that leaves a
     thousand working trees behind is a different job. A clone there that is
-    another repository's (`daw_family`) is not read: it is no copy of this one. `how` travels into the
-    report because "read from the forge" and "read from a clone on this disk"
-    are not the same claim.
+    another repository's (`daw_family`) is not read: it is no copy of this one.
+    `how` travels into the report because "read from the forge" and "read from
+    a clone on this disk" are not the same claim.
     """
     sha, files = _forge_read(slug, paths)
     if sha:
