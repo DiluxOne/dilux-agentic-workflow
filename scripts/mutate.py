@@ -4473,7 +4473,7 @@ MUTATIONS = [
     # at most (#181, #233). tests/test_shard_plan.py.
     ("the plan prices its Linux shards in macOS minutes",
      edit("scripts/mutate.py",
-          'MACOS_TO_LINUX = 2',
+          'MACOS_TO_LINUX = 4',
           'MACOS_TO_LINUX = 1', last=True)),
     ("the plan aims a shard at its whole limit, not two thirds of it",
      edit("scripts/mutate.py",
@@ -11020,6 +11020,10 @@ MUTATIONS = [
      edit("scripts/suite_shards.py",
           "COSTS_KEY = re.compile(r\"^suite-costs-([1-9][0-9]*)-[1-9][0-9]*\\Z\")\n",
           "COSTS_KEY = re.compile(r\"^suite-costs-([1-9][0-9]*)-[1-9][0-9]*\")\n")),
+    ("#275 list: the tree's list goes back to a seed nobody measured",
+     edit("scripts/suite_costs.txt",
+          "run https://github.com/",
+          "run seed:")),
     ("#275 same: a shard takes the newest costs when the recorded ones are gone",
      edit(".github/workflows/verify.yml",
           "          key: ${{ needs.plan.outputs.suite-costs-key }}\n",
@@ -11633,8 +11637,9 @@ SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)
 ANSWER_LIMIT_MINUTES = 40
 # The default `--jobs` on GitHub's runners: how many faults a shard injects at once.
 RUNNER_JOBS = 2
-# `suite_costs.txt` holds minutes of macOS, twice Linux's, and the shards run on Linux.
-MACOS_TO_LINUX = 2
+# `suite_costs.txt` holds minutes of macOS, and the shards run on Linux: the test files that
+# took 51.8 there took about 13.3 here (#275).
+MACOS_TO_LINUX = 4
 # What a fault costs beside its catchers: the copy of the tree and the fixtures
 # a unit builds before its first check.
 FAULT_MINUTES = 0.1

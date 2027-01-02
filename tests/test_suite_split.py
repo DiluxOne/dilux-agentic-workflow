@@ -480,12 +480,10 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     assert "macOS" in head, "the costs do not say they are for macOS"
     run = re.search(r"^run (\S+)$", head, re.M)
     assert run, "the costs do not say their run"
-    # The run is a real `verify` run's URL, or the file says openly that it is
-    # a seed not yet measured on macOS: no other word passes for a measurement.
-    real = re.fullmatch(r"https://github\.com/DiluxOne/dilux-agentic-workflow/actions/runs/\d+(/attempts/\d+)?",
-                        run.group(1))
-    seed = run.group(1).startswith("seed:") and "A seed" in head and "Linux" in head
-    assert real or seed, "run %r is neither a verify run's URL nor a declared seed" % run.group(1)
+    # The run is a real `verify` run's URL: no other word passes for a measurement,
+    # and the seed the file began as is not one (#275).
+    assert re.fullmatch(r"https://github\.com/DiluxOne/dilux-agentic-workflow/actions/runs/\d+(/attempts/\d+)?",
+                        run.group(1)), "run %r is not a verify run's URL" % run.group(1)
     jobs = workflow()["jobs"]
     gate = jobs["suite"]
     measure = [s for s in gate["steps"] if "suite_shards.py --measure" in str(s.get("run", ""))]

@@ -699,7 +699,7 @@ is the `fromJSON` of that output, and `--shard` reads its N and its `--faults` f
 
 **A fault costs what its catchers cost** (#233), read from `scripts/suite_costs.txt`: a check, its
 unit; a test, its file; one with no measured cost, the largest of its kind; a fault with no line, the
-whole suite, where a file with no measured cost counts as the mean of its kind (#275). Those are minutes of macOS, twice Linux's, where the shards run. A shard's estimate is
+whole suite, where a file with no measured cost counts as the mean of its kind (#275). Those are minutes of macOS, about four times Linux's, where the shards run (`MACOS_TO_LINUX`, measured). A shard's estimate is
 its setup, the baseline of each catcher it uses, once, and its faults two at a time; faults with the
 same catchers sit together, and those with no line get shards of their own, so only those pay the
 whole suite's baseline. The plan aims a shard at 30 minutes, and at 120 when that needs more than the
@@ -800,8 +800,8 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   came from. Each gate sees one system and one Python, so the file is written by
   `suite_shards.py --measure --run <url>` over the reports of both macOS gates of one run (the
   `suite-report-macos-*` artifacts), which keeps the slower of the two Pythons for each item.
-  Until a run is measured so, the file is a seed (a Linux whole run, each time doubled), and its
-  `run` line says `seed:`. `make verify` prints the same measurement of a local run. An item it has never measured takes the
+  Its `run` line is that run's address: the seed it began as, a Linux run with each time doubled,
+  would fail `tests/test_suite_parts.py` (#275). `make verify` prints the same measurement of a local run. An item it has never measured takes the
   largest measured cost of its kind (half a minute when there is none), and is named: no line is
   added for a new test file, whose cost `main` measures on its first green run.
 - **Every shard settles its own account**: each of its units ran the checks pinned to it, or the

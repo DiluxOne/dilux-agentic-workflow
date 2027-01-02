@@ -11,4 +11,4 @@ checks tests-8 -1 "the fast layer over the enforcement core passes, part 8/8": o
 checks tests +1
 # One fault for each rule of how the costs are kept, read and weighed with, of the parts, of the split
 # of tests/test_ask_guards.py and of what the mutations' plan takes from the list.
-mutations +36
+mutations +37

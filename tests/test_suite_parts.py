@@ -644,6 +644,28 @@ def test_275_the_figures_of_the_lost_run_are_planned_apart_and_under_ten_minutes
     assert max(ss.estimate(load) for load in ss.loads(table, n, weights)) <= 10
 
 
+def test_275_c5_the_trees_own_list_is_measured_and_plans_every_shard_under_ten_minutes():
+    """The committed `suite_costs.txt`, whatever a cache holds: written by `--measure` from a
+    `verify` run and no longer a seed, it plans the real tree with no shard over ten minutes,
+    the guesses for what it has not measured included, and the two heaviest files apart."""
+    ss = load_shards()
+    costs = ss.read_costs()
+    assert re.fullmatch(r"https://github\.com/DiluxOne/dilux-agentic-workflow/actions/runs/\d+",
+                        costs["run"] or ""), "the tree's list was not measured by a run: %s" % costs["run"]
+    out = shards_cli("--plan")
+    assert out.returncode == 0, out.stderr
+    assert "planned with scripts/suite_costs.txt (%s)" % costs["run"] in out.stderr, out.stderr
+    n = int(re.search(r"^suite-count=(\d+)$", out.stdout, re.M).group(1))
+    table = ss.units()
+    weights, items = ss.unit_weights(table), ss.part_items(table)
+    shards = ss.assign(table, n, weights)
+    minutes = {" ".join(s): ss.estimate(sum(weights[u] for u in s)) for s in shards}
+    assert not {s: m for s, m in minutes.items() if m > 10}, minutes
+    of = {f: i for i, s in enumerate(shards) for u in s if u.startswith("tests-") for f in items[u]}
+    assert sorted(of) == ss.test_files()
+    assert of["tests/test_ask_guards.py"] != of["tests/test_parallel_blocks.py"], shards
+
+
 # ── #275: how many parts tests/ runs in follows from what its files cost ────
 
 UNITS_275 = [("alpha", 40), ("tests", 1), ("guards-1", 1)]

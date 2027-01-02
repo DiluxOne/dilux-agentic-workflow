@@ -495,6 +495,7 @@ RULES_275 = {
     "list: a list with no cost is read as one",
     "list: the costs of another run pass for the key's",
     "list: a key of any end is an output of the plan",
+    "list: the tree's list goes back to a seed nobody measured",
     "same: a shard takes the newest costs when the recorded ones are gone",
     "same: the gate takes the newest costs when the recorded ones are gone",
     "same: a shard that cannot read the recorded costs runs another split",
