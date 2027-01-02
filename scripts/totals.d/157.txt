@@ -1,2 +1,4 @@
 # #157, P1 (#279): `daw whole` asks a split ticket's PRD of its parts together. The suite checks that every script compiles, one check each: daw/scripts/daw_whole.py is one more.
 checks source-integrity +1
+# One fault for each rule of `daw whole`, of the record's `## Whole` and `Closed`, and of `forge.merges_of` (tests/test_split_whole.py, tests/test_forge.py).
+mutations +80

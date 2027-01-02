@@ -1,0 +1,81 @@
+# What catches each fault #157 adds.
+#157: merges: one page is every merge	test	tests/test_forge.py::test_157_github_lists_every_merge_of_the_ticket_from_both_pages
+#157: merges: one with no commit is left out	test	tests/test_forge.py::test_157_github_a_failure_or_a_merge_with_no_commit_is_no_verdict
+#157: merges: a page gh could not give has none	test	tests/test_forge.py::test_157_github_a_failure_or_a_merge_with_no_commit_is_no_verdict
+#157: merges: of a wrong shape az answers, the rest is every merge	test	tests/test_forge.py::test_157_azure_a_failure_or_a_merge_with_no_commit_is_no_verdict
+#157: merges: a pull request that was closed is a merge	test	tests/test_forge.py::test_157_github_lists_every_merge_of_the_ticket_from_both_pages
+#157: test: a file nobody could read does not have it	test	tests/test_split_whole.py::test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing
+#157: verify: a contract's test nobody could read fails	test	tests/test_split_whole.py::test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing
+#157: record: one by repository may be closed	test	tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
+#157: record: one by repository may have results	test	tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
+#157: record: closed may be any word	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: what is not closed does not say so	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
+#157: record: closed is lost on the next write	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
+#157: record: the results are lost on the next write	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
+#157: record: a result's cell may drive the terminal	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may be of no criterion	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a criterion may have two results	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result's test may name none	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may be any word	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may be of no repository	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may be of no commit	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may rest on no merge	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a result may rest on the merge of no part	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: record: a merge that does not parse is passed over	test	tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
+#157: standing: a criterion with no result is no reason	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
+#157: standing: a criterion not met is no reason	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
+#157: standing: another repository answers for a part	test	tests/test_split_whole.py::test_c1_standing_says_what_is_missing_and_what_is_not_met
+#157: standing: a dropped part is still to answer	test	tests/test_split_whole.py::test_c1_a_dropped_part_is_asked_nothing_and_its_criteria_are_who_took_thems
+#157: result: a test outside the checkout is run	test	tests/test_split_whole.py::test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run
+#157: result: a test that is not there is run	test	tests/test_split_whole.py::test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run
+#157: result: a test skipped in its source is run	test	tests/test_split_whole.py::test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run
+#157: result: a test nobody could read is run	test	tests/test_split_whole.py::test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing
+#157: result: a command that does not parse is a failure	test	tests/test_split_whole.py::test_c7_a_command_that_cannot_start_is_no_verdict
+#157: result: a command that cannot start is a failure	test	tests/test_split_whole.py::test_c7_a_command_that_cannot_start_is_no_verdict
+#157: result: a test that did not end failed	test	tests/test_split_whole.py::test_c1_a_test_that_does_not_end_is_timed_out
+#157: result: a runner that found no test failed	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: an exit 0 hides that nothing ran	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: any exit is met	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
+#157: result: a skip of unittest is met	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: a go package with no test to run ran one	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: a skip of go is met	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: a summary in colour is not read	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: jest and vitest that found none ran one	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: what jest counts in all ran	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: what pytest left out ran	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: result: a summary with one that passed is a skip	test	tests/test_split_whole.py::test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran
+#157: refused: a part's own ID is no ticket at all	test	tests/test_split_whole.py::test_c1_what_has_no_parts_here_is_refused
+#157: refused: a record that is not by part is looked at	test	tests/test_split_whole.py::test_c1_what_has_no_parts_here_is_refused
+#157: refused: a ticket with a part open is looked at	test	tests/test_split_whole.py::test_c1_an_open_part_is_refused_with_the_commands_that_end_it
+#157: refused: a repository's name has to be written alike	test	tests/test_split_whole.py::test_c1_the_repository_is_compared_without_case
+#157: refused: a checkout that is not the tip is looked at	test	tests/test_split_whole.py::test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused
+#157: refused: a checkout with edits is looked at	test	tests/test_split_whole.py::test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused
+#157: refused: a file the person's git hides is no edit	test	tests/test_split_whole.py::test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused
+#157: refused: a part with no merge is looked at	test	tests/test_split_whole.py::test_c1_a_part_with_no_merge_is_refused
+#157: refused: a part merged into another branch is looked at	test	tests/test_split_whole.py::test_c1_a_part_merged_only_into_another_branch_is_refused
+#157: no verdict: a forge silent on the tip is a refusal	test	tests/test_split_whole.py::test_c7_a_forge_that_cannot_be_asked_is_no_verdict
+#157: no verdict: a forge silent on a merge is no merge	test	tests/test_split_whole.py::test_c7_a_forge_that_cannot_be_asked_is_no_verdict
+#157: no verdict: a shallow clone says that a part did not merge	test	tests/test_split_whole.py::test_c7_a_shallow_clone_does_not_say_that_a_part_did_not_merge
+#157: no verdict: a change nobody can read names no test	test	tests/test_split_whole.py::test_c7_a_change_nobody_can_read_is_no_verdict
+#157: no verdict: with no test command every test is met	test	tests/test_split_whole.py::test_c7_with_no_test_command_there_is_no_verdict
+#157: no verdict: of two tests of a criterion the first is its own	test	tests/test_split_whole.py::test_c7_a_criterion_that_names_two_tests_or_one_no_cell_holds_is_no_verdict
+#157: no verdict: a test no cell can hold is run first	test	tests/test_split_whole.py::test_c7_a_criterion_that_names_two_tests_or_one_no_cell_holds_is_no_verdict
+#157: no verdict: a Spec nobody can read marks no level	test	tests/test_split_whole.py::test_c7_a_spec_nobody_can_read_says_no_level
+#157: no verdict: a person git does not know waits for the tests	test	tests/test_split_whole.py::test_c7_no_identity_to_write_as_stops_it_before_a_test_runs
+#157: level: every test runs with the command of none	test	tests/test_split_whole.py::test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks
+#157: level: a test its Spec names alone has none	test	tests/test_split_whole.py::test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks
+#157: level: a fix-plan marks none	test	tests/test_split_whole.py::test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks
+#157: run: a criterion that names no test is met	test	tests/test_split_whole.py::test_c1_a_criterion_with_no_test_line_is_missing_and_never_passed_over
+#157: run: a test two criteria share runs twice	test	tests/test_split_whole.py::test_c1_each_test_runs_once_and_alone_and_two_criteria_share_it
+#157: write: a checkout that moved is written of	test	tests/test_split_whole.py::test_c1_a_checkout_that_moved_while_the_tests_ran_proves_nothing
+#157: write: rows that changed are written over	test	tests/test_split_whole.py::test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over
+#157: write: what a part waits on may change under it	test	tests/test_split_whole.py::test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over
+#157: write: one another run closed is written over	test	tests/test_split_whole.py::test_c1_a_record_closed_meanwhile_is_left_as_it_is
+#157: write: it closes with a part in another repository	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
+#157: write: it closes with a criterion not met	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
+#157: write: the results of another repository are lost	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
+#157: write: the result of a criterion nobody has is kept	test	tests/test_split_whole.py::test_c1_the_rows_of_criteria_no_part_has_go
+#157: write: the criteria another part took have two results	test	tests/test_split_whole.py::test_c1_the_rows_of_criteria_no_part_has_go
+#157: write: a closed one is looked at again	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
+#157: said: what a test prints drives the terminal	test	tests/test_split_whole.py::test_c1_what_a_test_prints_cannot_drive_the_terminal
+#157: said: a criterion not met exits 0	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open

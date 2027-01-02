@@ -353,9 +353,10 @@ def _shape(rec):
 
 def _write(root, rec, rows, mine, numbers):
     """Put `rows` in the record, in place of those of this repository's parts
-    `mine`, and close it when they are all there is and all met. The record
+    `mine`, and close it when they are all it has and nothing stands. The record
     written. Refused when it is no longer the one that was looked at."""
-    alone = len(mine) == len(_alive(rec)) and all(row["result"] == MET for row in rows)
+    # With a part elsewhere, a row of it is another run's answer, not this one's.
+    alone = len(mine) == len(_alive(rec))
     here = {p["repo"].lower() for p in mine}
     answered = {_number(row["criterion"]) for row in rows}
     asked = {_number(name) for p in _alive(rec) for name in p["criteria"]}

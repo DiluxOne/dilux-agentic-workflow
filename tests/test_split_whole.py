@@ -247,7 +247,8 @@ def test_c1_a_dropped_part_is_asked_nothing_and_its_criteria_are_who_took_thems(
 
 def test_c1_the_rows_of_criteria_no_part_has_go(shop):
     raw(shop.root, TICKET, parts_record(
-        *DONE, more=WHOLE + row("AC-03", "x.py::old", "met", "1" * 40)
+        *DONE, more=WHOLE + row("AC-01", "x.py::old", "met", "1" * 40)
+        + row("AC-03", "x.py::theirs", "met", "1" * 40, slug=THERE)
         + row("AC-07", "x.py::gone", "met", "1" * 40, slug=THERE)))
     assert shop.whole().returncode == 0
     assert "x.py::" not in shop.text() and shop.text().count(shop.head) == 3
@@ -614,6 +615,7 @@ FAULTS = {
     "a commit in capitals": ("1" * 40, "A" * 40, "commit"),
     "no repository": ("| met | acme/shop |", "| met | shop |", "slug"),
     "a test that names none": (A, "tests/test_catalog.py", "path::name"),
+    "a test that drives the terminal": (A, A + "\x1b[2J", "control character"),
     "merges of no part": ("a#40, a#43", "z#40", "`z`"),
     "merges with no number": ("a#40, a#43", "a#", "Merges"),
     "merges of nothing": ("a#40, a#43, b#41", "-", "Merges"),
@@ -806,10 +808,18 @@ def test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing(shop):
     shop.mp.setattr(daw_tests, "open", unreadable, raising=False)
     with pytest.raises(whole.NoVerdict, match="could not be read"):
         whole.result_of(str(shop.root), {"command": "true"}, B)
+    # Nor does `daw verify` say of a contract's test that it is not there.
+    verify = module("daw_verify")
+    assert verify._test_there(str(shop.root), B) == (
+        verify.NO_VERDICT, "could not be read (PermissionError)")
 
 
 def test_c7_no_identity_to_write_as_stops_it_before_a_test_runs(shop):
+    shop.commit({"runner.py": RUNNER,
+                 ".daw/config.yml": CONFIG % json.dumps("%s runner.py" % sys.executable)})
+    shop.forge()
     with open(os.environ["GIT_CONFIG_GLOBAL"], "w", encoding="utf-8") as fh:
         fh.write("[user]\n\tuseConfigOnly = true\n")
     write(shop.root, {".daw-work/ran": ""})
     shop.refused("no identity")
+    assert ran(shop) == []
