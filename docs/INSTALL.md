@@ -617,7 +617,7 @@ under the `paths` of the level each one says, and one that changes after the gre
 `/daw-init` proposes a level for each folder it finds: `tests/<level>/` or `test/<level>/`, and
 `e2e/` for `e2e`, with the command it proposes for `tests.local`, or `npx playwright test` for
 `e2e` when there is a `playwright.config.*`. It proposes no `asks` and no `none`, which are yours
-to say, and writes the rest when you confirm (`daw_init.py --levels yes`, with `--tests yes` in the
+to say (until you write the `asks` of `e2e`, no changed screen is asked for its test, below), and writes the rest when you confirm (`daw_init.py --levels yes`, with `--tests yes` in the
 same run to write both).
 
 **What a spec owes once a level is declared** (F-SPEC-27). Each test of a spec's **Required tests**,
@@ -641,6 +641,23 @@ a warning with the file, the level and its `ticket`, and goes on; with `blocks: 
 until the level has its `paths`. That holds for every ticket, the one that sets the level up too, so
 that one should change no file that asks for it. A ticket keeps the levels recorded when it left
 CLASSIFY, and a spec approved before the project declared any is not asked for the mark.
+
+**A changed screen owes an e2e test before VERIFY closes.** DAW does not guess what a screen is: it is
+a file the `asks` of `e2e` matches and that is no test file. Where `e2e` has both its `asks` and its
+`paths`, the edge VERIFY → CLOSEOUT is refused, naming the screens, when the ticket really changed one
+(it differs from the merge base with the default branch, a removed or renamed one too) and no e2e test
+goes with it. It asks every ticket opened with a type, with a spec or without one. What counts, under
+the `paths` of `e2e`, is a test that is there and is not skipped:
+
+- in a file the ticket added or edited. In a language DAW does not read (the list is below), the file
+  being there is enough;
+- or marked `(e2e)` in the spec or in the fix-plan: a test that was there already and covers the
+  screen. The mark of a test nobody wrote does not count.
+
+DAW looks the test up and does not run it here, nor can it say that it exercises that screen: that is
+for who reviews. `daw verify` asks the same of the commits alone (`V9-screen`). A level with no
+`asks`, or with no `paths` yet, asks for nothing here. The levels are the ones the ticket recorded when it left
+CLASSIFY.
 
 **No test is lost without a criterion that asks for it.** With `tests.levels` set, VERIFY
 (F-VER-10) compares the test files with the merge base with the default branch and refuses, by

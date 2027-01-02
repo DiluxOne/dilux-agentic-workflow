@@ -47,6 +47,9 @@ asked when it was written, with the same code:
   owns is in the checkout and not skipped, and so is the test of each one it
   uses whose owner is in this repository and is merged, or has to be before it.
   The test is looked up, never run: the repository's own CI runs it.
+- `V9-screen`: of a ticket opened with a type, a screen its commits change (a
+  file `tests.levels.e2e.asks` matches) has an e2e test, where that level is set
+  up (#286, `daw_levels.screen_missing`).
 
 It only reads the ticket: nothing in the working tree is written, the only
 write is V6's `git fetch` of the registry branch into its tracking ref (refs
@@ -658,6 +661,28 @@ def _test_there(root, test):
     return {daw_tests.THERE: PASS, daw_tests.UNREAD: NO_VERDICT}.get(what, FAIL), why
 
 
+# ── V9: a changed screen has its e2e test (#286) ────────────────────────────
+
+def _check_screen(run, root, ticket, state):
+    """`daw_levels.screen_missing`, the answer the edge out of VERIFY gives, of
+    the commits alone and in any phase. A ticket of version 1 gets no row."""
+    try:
+        import daw_levels
+        vt = _vt()
+        if vt.graph_of_type(vt._run_tier(state)) != "2":
+            return
+        why = daw_levels.screen_missing(root, state, commits=True)
+    except Exception as exc:                             # noqa: BLE001
+        run.add("V9-screen", NO_VERDICT, ticket, "whether a changed screen has its e2e test is not "
+                "known (%s)" % ask.told(exc))
+        return
+    if why:
+        run.add("V9-screen", FAIL, ticket, why)
+    else:
+        run.add("V9-screen", PASS, ticket, "no screen its commits change lacks an e2e test, as "
+                "`tests.levels.e2e` asks for one")
+
+
 def verify(root, branch, as_json=False, today=None):
     root = os.path.abspath(root)
     today = today or datetime.date.today()
@@ -744,6 +769,7 @@ def verify(root, branch, as_json=False, today=None):
     _check_config(run, root, ticket, state)
     _check_family(run, root, ticket, registry)
     _check_contracts(run, root, ticket)
+    _check_screen(run, root, ticket, state)
     return run.finish(ticket)
 
 

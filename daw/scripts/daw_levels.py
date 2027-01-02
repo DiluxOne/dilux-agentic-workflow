@@ -27,6 +27,10 @@ at its level: `daw_tests` runs each test there and writes them. F-VER-10, with
 levels declared, refuses a test that was there at the merge base and is removed
 or newly skipped now, by name, unless a criterion of the ticket asks for it.
 
+`screen_missing` is what closing VERIFY asks, and `daw verify` of the commits
+alone (#286): a changed screen, a file the `asks` of `e2e` matches, with no test
+of that level.
+
 It only reads: it runs no level's command and writes nothing.
 """
 import os
@@ -446,3 +450,119 @@ def _shown(*parts):
 def _few(names):
     more = len(names) - NAMED
     return "`%s`%s" % ("`, `".join(names[:NAMED]), " and %d more" % more if more > 0 else "")
+
+
+# ── Closing VERIFY: a changed screen and its e2e test (#286) ─────────────────
+
+SCREENS = "e2e"         # the level whose `asks` says which files are screens
+
+
+def screen_missing(root, state, commits=False):
+    """Why the ticket of `state` changed a screen and has no e2e test for it, on
+    one line; None when it has one, changed no screen, or its project has not
+    set the level up, both its `asks` and its `paths`. With `commits`, of what
+    HEAD holds and not of the disk. The levels are the ones the ticket recorded.
+
+    Raises `ask.CouldNotAsk` when git does not say what changed."""
+    import daw_steps  # it imports this module at its top
+    import daw_tests
+    root, ticket = os.path.abspath(root), daw_steps.carried(state).get("ticket")
+    try:
+        data = daw_steps._recorded(root, ticket, state)
+    except ValueError as why:
+        return "whether a changed screen owes an e2e test is not known: %s" % daw_steps.shown(
+            str(why))
+    levels = levels_of(data) or {}
+    asks, paths = ((levels.get(SCREENS) or {}).get(key) for key in ("asks", "paths"))
+    if not asks or not paths:
+        return None
+    tests = [glob for level in levels.values() for glob in level["paths"]] + list(
+        (data["tests"].get("local") or {}).get("paths") or [])
+    changed = list(daw_steps.changed(root, commits))
+    screens = [rel for rel in changed if daw_tests.is_test_file(rel, asks)
+               and not daw_tests.is_test_file(rel, tests)]
+    if not screens:
+        return None
+    left = []               # the changed files of the level, and why each is no test
+    for rel in changed:
+        if daw_tests.is_test_file(rel, paths):
+            why = _no_test(root, rel, commits)
+            if why is None:
+                return None
+            left.append("`%s` %s" % (_shown(rel), why))
+    if any(_no_test(root, rel, commits, test) is None
+           for rel, test in _marked(root, ticket, paths, commits)):
+        return None
+    return ("%s changed, which `tests.levels.e2e.asks` (%s) asks an e2e test for, and no test of "
+            "the level `e2e` goes with it: under `tests.levels.e2e.paths` (%s), none that is there "
+            "and not skipped was added or edited, or is marked `(e2e)` in the Spec%s. Go back to "
+            "CODE and add or edit one, or go back to PLAN and mark `(e2e)`, in the Spec, one that "
+            "is there" % (
+                _few([_shown(rel) for rel in screens]), _few([_shown(glob) for glob in asks]),
+                _few([_shown(glob) for glob in paths]),
+                " (%s%s)" % ("; ".join(left[:NAMED]), "; and %d more" % (len(left) - NAMED)
+                             if len(left) > NAMED else "") if left else ""))
+
+
+def _no_test(root, rel, commits, test=None):
+    """Why `rel` holds no test that runs, or not the one a document names `test`;
+    None when it does. In a language nobody here reads, the file being there is
+    enough, and for `test`, that it holds its name."""
+    import daw_tests
+    text = _text_of(root, rel, commits)
+    if text is None:
+        return "is not there, or is no regular file"
+    try:
+        found = daw_test_names.tests_of(rel, text)
+    except daw_test_names.Unreadable as why:
+        return "cannot be read: %s" % why
+    if found is None:
+        return None if test is None or daw_tests.names_test(text, test) else "does not name it"
+    last = (test or "").rsplit("::", 1)[-1]
+    if any(not skipped and (test is None or name in (last, last.split("[", 1)[0]))
+           for name, skipped in found):
+        return None
+    return "has no test that is not skipped"
+
+
+def _marked(root, ticket, paths, commits):
+    """`[(file, test)]` of the tests the ticket's Spec or fix-plan marks `(e2e)`,
+    under `paths`: in its own file or, when it names none, in each its block lists."""
+    import daw_steps
+    import daw_tests
+    out = []
+    for where in daw_steps.SPECS:
+        text = _text_of(root, where % ticket, commits) or ""
+        listed = {}
+        for block in daw_tests.blocks(text):
+            listed.setdefault(block["number"], []).extend(block["files"])
+        out += [(block_graph.normal(file), t["test"]) for t in tests_of(text)
+                if t["levels"] == [SCREENS]
+                for file in ([t["file"]] if t["file"] else listed.get(t["block"], ()))]
+    return [(file, test) for file, test in out if daw_tests.is_test_file(file, paths)]
+
+
+def _text_of(root, rel, commits):
+    """The text of the regular file `rel`, on the disk or, with `commits`, in
+    HEAD. None when there is none there: a link is never followed."""
+    import daw_steps
+    if daw_steps.unjudged(rel):
+        return None
+    if commits:
+        data = _at_head(root, rel)
+    elif daw_steps._unreadable(root, rel):
+        return None
+    else:
+        try:
+            with open(os.path.join(root, *rel.split("/")), "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return None
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def _at_head(root, rel):
+    """The bytes of `rel` in HEAD, None when no regular file is there."""
+    if not ask.git(root, "ls-tree", "HEAD", "--", "./" + rel).line.startswith("100"):
+        return None
+    return ask.file_at(root, "HEAD", "./" + rel, raw=True)
