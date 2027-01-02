@@ -8170,7 +8170,7 @@ MUTATIONS = [
           '                or any(k[1] in (touched if k[0] == "test" else ())', last=True)),
     ("#233: the code every unit of the suite shares is no unit's",
      edit("scripts/mutate.py",
-          '    moved = set(units_now) if None in moved else moved\n',
+          '    moved = set(units_now) | _pinned_units() if None in moved else moved\n',
           '', last=True)),
     ("#233: a fault the change adds or alters is not selected",
      edit("scripts/mutate.py",
@@ -11943,7 +11943,8 @@ def select(base, lines):
     units_then = catchers.unit_texts(_git("show", base + ":scripts/verify_install.sh") or "")
     # The code outside every unit is every unit's.
     moved = {u for u in units_now if units_now[u] != units_then.get(u)}
-    moved = set(units_now) if None in moved else moved
+    # A part of tests/ is one of them with no boundary of its own to read (#275).
+    moved = set(units_now) | _pinned_units() if None in moved else moved
     folder = "scripts/%s/" % catchers.DIR_NAME
     listing = (_git("ls-tree", "-z", "--name-only", base, folder) or "").split("\0")
     written_then = _written_lines(_git("show", "%s:%s" % (base, p)) or "" for p in listing if p)
