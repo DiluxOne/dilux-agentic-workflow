@@ -37,6 +37,10 @@ root second.)
 - Enumeration: the workspace owner's repos via the **user's own `gh`** (no
   credential is ever stored by DAW), or `--repos a,b,c` explicit, or
   `--local <dir>` to read sibling clones offline.
+- With `--local`, a clone whose `origin` is not the repository its name stands for
+  (`<owner>/<name>`) ends the command with exit 2, naming both and the `git remote
+  set-url` that fixes it. Nothing is written in any clone, nor in the catalog.
+  Never run that command yourself: whose clone it is, is the user's to say.
 
 ## The mechanical sweep — the half a script owns
 

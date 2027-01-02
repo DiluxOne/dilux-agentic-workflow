@@ -30,7 +30,9 @@ A repo with no `## Repo family` section never needs this: single-repo flow, unto
    every member at their default branch from the forge — cloning nothing**: the map
    (`daw-family.md`) and every member's seams, freshness by construction, each repo recorded at
    the SHA it was read and with HOW it was read (`forge`, or a sibling clone that already
-   existed and was fetched — the offline fallback). The facts land in
+   existed and was fetched — the offline fallback). A clone whose `origin` is another
+   repository's is not read: the workspace's ends the step, a member's is reported as
+   unreachable, with the `git remote set-url` that fixes it for the user to run. The facts land in
    `.daw-work/impact-data-<TICKET>.json`. **When the workspace carries a derived store**
    (`docs/daw/store/renglones.md`), each member arrives with its renglón and the commit that
    row was written at — a row behind the repo is reported, not hidden, and never blocks: the

@@ -537,6 +537,31 @@ version refuses a record that has the field, so a team updates before it uses `d
   repository too, through that clone: issue numbers are per repository, and a member's issue #5
   and its sibling's #5 would both be `FEAT-5`.
 
+### A clone is used only when it is the declared repository
+
+A family is declared by slug (`owner/repo`, `org/project/repo`), and its clones are looked for by
+name, `../<repo>`. So before DAW fetches, reads, commits or pushes in one, it asks whose it is
+(`daw_family.py`): the clone's `origin`, as it is written or as git resolves it (`insteadOf`), has to
+be the declared repository, over HTTPS or SSH and in any case. When it is another organisation's
+repository of the same name, the command is refused, naming the clone, its `origin` and the
+repository declared, and how to go on:
+
+```bash
+git -C ../a-ws remote set-url origin https://github.com/other/a-ws.git
+```
+
+or, when that folder really is another repository, move it away and clone the declared one there.
+DAW never changes an `origin` itself.
+
+- **Who asks it:** the registry (`daw new`, `daw part`, `daw split`, `daw block`, the edge out of
+  CLASSIFY, the hooks; `daw verify` has no verdict), the config when the forge does not answer, and
+  `family_impact.py`, `family_catalog.py --local`, `daw list` and `family_next.py`.
+- **Also refused:** a clone whose `origin` is a fork, the name from before a rename or a transfer, or
+  a local path; one with no `origin`; and a plain folder, which has no repository of its own.
+- **On a host DAW does not know** (GitHub Enterprise, an SSH alias, a proxy) the end of the path is
+  compared and the host is not: a slug names no host.
+- **No folder at all** is no clone, and each command says so as it always did.
+
 ## `daw list`
 
 ```bash
@@ -568,14 +593,16 @@ still lists the local worktrees of one repository; `daw list` is the view across
   listing gives the same reason.
 - **A part's repository** is the current repository when the part names it, else the clone next
   to it, `<parent>/<name>`: never a clone made for the list. A name that is not one path segment
-  is refused.
+  is refused. A part written `owner/repo` is read only in
+  [a clone of that repository](#a-clone-is-used-only-when-it-is-the-declared-repository); a bare name,
+  as `daw new` writes it, says no owner, and the clone of that name is read.
 - **The branch:** none at origin keeps the part's status with no phase and no owner (not started,
   or merged); more than one naming the ID is unknown, naming them all, and none is picked.
 - **The owner** is `who` with the time its lease runs out: origin's last heartbeat (or `taken_at`
   when there is none) plus `tickets.lease-minutes` plus `tickets.clock-tolerance-minutes`, the
   same limit `daw take --orphan` uses. Past it, by this machine's clock, the column says
   `orphaned`. A heartbeat that cannot be read makes the owner `unknown`, never `orphaned`.
-- **Unknown rows:** a part whose clone is missing, whose origin cannot be reached or whose state
+- **Unknown rows:** a part whose clone is missing or is another repository's, whose origin cannot be reached or whose state
   cannot be read, and a record that breaks the schema, are rows marked `unknown` with the reason:
   never left out, never shown with a phase. A part whose heartbeat alone cannot be read keeps its
   phase, and only its owner is `unknown`, with the reason.

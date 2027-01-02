@@ -153,6 +153,12 @@ of `daw split`, `keep` and the gate `scope_undecided` in `validate-transition.py
 `Modules` and `Kept whole` lines of a proposal, and `kept_by_person` holds the second to its journal
 record.
 
+Whose repository the clone beside this one is, is `daw/scripts/daw_family.py`'s to say, and nobody
+else's (#293): a script that reads one asks `clone_of(root, slug)`, or `checked(path, slug)` when it is
+told where its clones are, before its first fetch, read or push, and turns `Refused` into its own
+refusal. Comparing a URL with a slug is `forge.names`. A test that needs such a clone makes it with
+`tests/family_kit.py`, whose `origin` is written as GitHub's and reached with no network.
+
 Whether a ticket waits on another is `daw/scripts/daw_blockers.py`'s to say, and nobody else's (#154):
 `transition.py`, `daw run` and `daw list` call `blocked` and add no rule. The record's field is read
 and written in `daw_tickets.py`, the forge is asked in `forge.py`, and what counts as a forward edge

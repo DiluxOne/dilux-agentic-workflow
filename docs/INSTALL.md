@@ -376,7 +376,8 @@ CLASSIFY is refused as tampered.
 It fails closed. When neither the forge nor a sibling clone answers, the ticket does not leave
 CLASSIFY, and the refusal says how to fix it: log in (`gh auth login` or `az login`), run
 `git fetch` in the sibling clone, or clone the workspace next to this repository. An older copy is
-never used. A repository's file that relaxes a rule the workspace set is refused at the same
+never used, nor the clone of another repository of the same name: see
+[a clone is used only when it is the declared repository](TICKET-RECORDS.md#a-clone-is-used-only-when-it-is-the-declared-repository). A repository's file that relaxes a rule the workspace set is refused at the same
 moment, naming the key, both files and both values.
 
 ### Where tickets are born: `tickets.id-source`
