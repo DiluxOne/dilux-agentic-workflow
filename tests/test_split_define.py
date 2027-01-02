@@ -181,6 +181,7 @@ def test_c3_the_box_of_a_split_says_which_limits_are_passed(shop, count, modules
     defined(shop, count, modules="- Modules: " + modules)
     before = registry_tip(shop)
     plan = {"why": "two ships", "contracts": [],
+            "flow": {"part": "b", "test": "tests/test_shop.py::test_buy"},
             "parts": [part("a", ac(*range(1, 3))), part("b", ac(*range(3, count + 1)), ["a"],
                                                         reason="they are one screen")]}
     r = split(shop, plan, "--check")

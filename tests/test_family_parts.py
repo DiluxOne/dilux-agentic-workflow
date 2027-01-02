@@ -99,7 +99,8 @@ def plan(repo, *parts):
                            for n in range(1, len(parts) + 1)))
     path = repo / ".daw-work" / "plan.json"
     path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"why": "two repositories", "contracts": [], "parts": [
+    path.write_text(json.dumps({"why": "two repositories", "contracts": [], "flow": {
+        "part": "abc"[len(parts) - 1], "test": "tests/test_shop.py::test_buy"}, "parts": [
         {"part": "abc"[n], "repo": slug, "criteria": ["AC-%02d" % (n + 1)], "depends": list(deps),
          "uses": [], "ships": "its part"} for n, (slug, deps) in enumerate(parts)]}))
     return str(path)
@@ -167,11 +168,11 @@ def test_c1_a_split_is_written_once_and_never_rewritten(tmp_path, env):
 
 
 @pytest.mark.parametrize("parts,said", [
-    ([("api", ""), ("owner/web", "")], "owner/repo"),
-    ([("owner/api", ""), ("owner/web", "z")], "`z`"),
-    ([("-x/api", ""), ("owner/web", "")], "-x"),
-    ([("owner/a..b", ""), ("owner/web", "")], "a..b"),
-    ([("o/p/r/s", ""), ("owner/web", "")], "o/p/r/s"),
+    ([("api", ""), ("owner/web", "a")], "owner/repo"),
+    ([("owner/api", ""), ("owner/web", "az")], "`z`"),
+    ([("-x/api", ""), ("owner/web", "a")], "-x"),
+    ([("owner/a..b", ""), ("owner/web", "a")], "a..b"),
+    ([("o/p/r/s", ""), ("owner/web", "a")], "o/p/r/s"),
 ])
 def test_c1_a_split_of_rows_that_are_not_slugs_writes_nothing(tmp_path, env, parts, said):
     repo, origin = make_repo(tmp_path)
@@ -184,7 +185,7 @@ def test_c1_a_split_of_rows_that_are_not_slugs_writes_nothing(tmp_path, env, par
 
 def test_c1_a_ticket_with_no_record_is_refused(tmp_path, env):
     repo, origin = make_repo(tmp_path)
-    plan(repo, ("owner/api", ""), ("owner/web", ""))
+    plan(repo, ("owner/api", ""), ("owner/web", "a"))
     prd = repo / "docs" / "daw" / "prd"
     (prd / ("prd-%s.md" % TICKET)).rename(prd / "prd-FEAT-010.md")
     r = daw(repo, "split", "FEAT-010", "--from", ".daw-work/plan.json")

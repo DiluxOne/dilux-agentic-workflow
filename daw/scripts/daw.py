@@ -81,14 +81,17 @@ regular file of this checkout, UTF-8) is written as `daw/tickets/notes/<ID>.md` 
 own commit; `notes <TICKET>` fetches the registry and prints them (exit 1 when
 the ticket has none), so DEFINE starts from them on any clone (#160). `notes
 <TICKET><part>` (`FEAT-009a`) prints a part of a split ticket: its row, the
-contracts it owns or uses and the text of its criteria (#156).
+contracts it owns or uses, the test of the whole flow when it carries it, and the
+text of its criteria (#156).
 
 `split` writes a ticket's parts into its record, each with its criteria, its
 repository and its own ticket, and copies the PRD beside it, in one commit
 (#156). `--from` names the plan, a JSON file of this checkout; `--check` runs
-the same checks, prints the split and writes nothing. The plan and its rules
-are `daw_split.py`'s. It is refused when the record is already split. Exit: 0 =
-written, or it could be · 2 = refused (the fault on stderr), nothing pushed.
+the same checks, prints the split and writes nothing. The plan names the test of
+the whole flow and the last part, which carries it; only a DOC ticket may have none
+(#157). The plan and its rules are `daw_split.py`'s. It is refused when the record is
+already split. Exit: 0 = written, or it could be · 2 = refused (the fault on stderr),
+nothing pushed.
 `--keep "<why>"` is a person's answer that a ticket over `split.criteria` or
 `split.modules` stays whole: it writes the reason in the proposal's Impact and a
 record in the ticket's journal, in DEFINE and never in a run, and pushes nothing.
@@ -112,15 +115,16 @@ on stderr).
 
 `whole` looks at a split ticket's PRD with its parts together (#157): at the tip
 of the default branch, with every part merged, it runs the test of each criterion
-of this repository's parts and writes the result in the record, with `Closed`
-once every criterion of the ticket has one that is met, whatever repository it is
-of. The criteria that are not met go to one more part, which opens; after two such
-parts none opens, and the ticket is parked with `gate-limit`. `--close` runs no
-test, from any checkout: it asks the forge what merged and closes from the results
-recorded, or is refused naming what is missing and where. The rules are
-`daw_whole.py`'s. Exit: 0 = every criterion here is met, or it is closed · 1 = one
-is not, and it is recorded · 2 = refused or no verdict (the reason on stderr), and
-nothing is written.
+of this repository's parts, and that of the whole flow when one of them carries it,
+and writes the result in the record, with `Closed` once every criterion of the ticket
+and the whole flow have one that is met, whatever repository it is of. The criteria
+that are not met go to one more part, which opens, or those of the part that carries
+the whole flow when it alone is not met; after two such parts none opens, and the
+ticket is parked with `gate-limit`. `--close` runs no test, from any checkout: it asks
+the forge what merged and closes from the results recorded, or is refused naming what
+is missing and where. The rules are `daw_whole.py`'s. Exit: 0 = everything asked here
+is met, or it is closed · 1 = something is not, and it is recorded · 2 = refused or no
+verdict (the reason on stderr), and nothing is written.
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the

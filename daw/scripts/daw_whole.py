@@ -5,10 +5,12 @@ VERIFY checks a part against its own criteria, on its own branch. Once every
 part is merged, `daw whole <ID>` runs the test of each criterion of this
 repository's parts on the default branch, and writes what came of it in the
 record: a row of `## Whole` for each and, when every criterion of the ticket has
-one that is `met`, this repository's or another's, `Closed`. The criteria that are
-not met go to one more part (`reopen`), at most twice in a ticket's life; after that
-the record says `Stopped` and the ticket is parked, which waits for a person.
-`--close` runs no test: it asks the forge what merged and closes from the rows
+one that is `met`, this repository's or another's, `Closed`. Beside them it runs the
+test of the whole flow (`Flow`), the one that no part's own criteria ask for, in the
+repository of the part that carries it, and its row, `flow`, is held to the same. The
+criteria that are not met go to one more part (`reopen`), at most twice in a ticket's
+life; after that the record says `Stopped` and the ticket is parked, which waits for a
+person. `--close` runs no test: it asks the forge what merged and closes from the rows
 already there, or says what keeps the ticket open. Until `Closed`, `unchecked` is
 what the gate, the walk and `daw run` say of it.
 
@@ -21,7 +23,7 @@ never reads as met nor as failed.
   default branch, with nothing edited, and the merge of each part in it.
 - **Which test.** The `- **TEST** <file>::<name>` line of the criterion's
   scenario in the OpenSpec change of its part, open or archived. A criterion
-  with none is `not met: missing`, never passed over.
+  with none is `not met: missing`, never passed over. The flow's is the record's.
 - **How it runs.** Each test once and alone (`result_of`), with `tests.local` or
   the command of the level its part's Spec marks it with.
 - **What keeps the parent open** is `standing`'s to say, and nobody else's.
@@ -50,7 +52,7 @@ import daw_receipt  # noqa: E402
 import daw_tests  # noqa: E402
 import daw_tickets  # noqa: E402
 import forge  # noqa: E402
-from daw_tickets import MET, NOT_MET, NO_TEST, Failed, Invalid  # noqa: E402
+from daw_tickets import FLOW, MET, NOT_MET, NO_TEST, Failed, Invalid  # noqa: E402
 
 
 class NoVerdict(Failed):
@@ -60,12 +62,27 @@ class NoVerdict(Failed):
 # ── What keeps the parent open ───────────────────────────────────────────────
 
 def _number(criterion):
-    return int(criterion.split("-")[1])
+    """What a row is sorted and looked up by: the number of its criterion. The flow has
+    none, and comes after them all."""
+    return float("inf") if criterion == FLOW else int(criterion.split("-")[1])
 
 
 def _alive(rec):
     """The parts that were not dropped."""
     return [p for p in rec["parts"] if not daw_tickets.is_dropped(p)]
+
+
+def _carrier(rec):
+    """The part that carries the test of the whole flow, or None in a record with none."""
+    flow = rec.get("flow")
+    return next(p for p in rec["parts"] if p["part"] == flow["part"]) if flow else None
+
+
+def _asked_of(rec):
+    """`[(what, the repository that answers it)]`: each criterion of a part that was not
+    dropped, and the whole flow."""
+    out = [(name, part["repo"]) for part in _alive(rec) for name in part["criteria"]]
+    return out + ([(FLOW, _carrier(rec)["repo"])] if rec.get("flow") else [])
 
 
 def standing(rec, merges):
@@ -74,7 +91,8 @@ def standing(rec, merges):
     `{part letter: [the number of each of its merges]}`. Pure. Whoever calls it
     prints `text` as it is, whatever the kind:
 
-    - `missing`: a criterion with no result from the repository of its part;
+    - `missing`: a criterion, or the whole flow (`what` is `flow` then), with no result
+      from the repository of its part;
     - `old`: one whose result was there before a merge of `merges`, whichever part
       it is of. Said before `not-met`: it is no answer about the code of today;
     - `not-met`: a criterion whose result says so;
@@ -85,24 +103,23 @@ def standing(rec, merges):
     """
     rows = {(_number(r["criterion"]), r["repo"].lower()): r for r in rec.get("whole") or []}
     out = []
-    for part in _alive(rec):
-        for name in part["criteria"]:
-            row = rows.get((_number(name), part["repo"].lower()))
-            later = row and ["%s#%d" % (letter, number) for letter in sorted(merges)
-                             for number in merges[letter]
-                             if number not in row["merges"].get(letter, ())]
-            if row is None:
-                kind, text = "missing", ("%s has no result from %s yet: run `daw whole %s` there"
-                                         % (name, part["repo"], rec["id"]))
-            elif later:
-                kind, text = "old", ("%s was checked in %s before %s merged: run `daw whole %s` there "
-                                     "again" % (name, part["repo"], ", ".join(later), rec["id"]))
-            elif row["result"] != MET:
-                kind, text = "not-met", "%s is not met in %s: %s (%s)" % (
-                    name, part["repo"], row["result"][len(NOT_MET):], row["test"])
-            else:
-                continue
-            out.append({"kind": kind, "what": name, "repo": part["repo"], "text": text})
+    for name, repo in _asked_of(rec):
+        row = rows.get((_number(name), repo.lower()))
+        later = row and ["%s#%d" % (letter, number) for letter in sorted(merges)
+                         for number in merges[letter]
+                         if number not in row["merges"].get(letter, ())]
+        if row is None:
+            kind, text = "missing", ("%s has no result from %s yet: run `daw whole %s` there"
+                                     % (name, repo, rec["id"]))
+        elif later:
+            kind, text = "old", ("%s was checked in %s before %s merged: run `daw whole %s` there "
+                                 "again" % (name, repo, ", ".join(later), rec["id"]))
+        elif row["result"] != MET:
+            kind, text = "not-met", "%s is not met in %s: %s (%s)" % (
+                name, repo, row["result"][len(NOT_MET):], row["test"])
+        else:
+            continue
+        out.append({"kind": kind, "what": name, "repo": repo, "text": text})
     if out and rec.get("stopped"):
         out.append({"kind": "stopped", "what": rec["id"], "repo": None,
                     "text": "%s is stopped: %s" % (rec["id"], rec["stopped"])})
@@ -133,13 +150,17 @@ def unchecked(rec, merges=None, unmerged=()):
 def reopen(rec, failed, commit):
     """`(the record, the letter of its new part or None)`: the criteria of `failed`,
     `{criterion: why}`, leave the parts that have them for one new part, `active`, in
-    their repository and waiting on nobody, with the reason `daw notes` prints. None,
-    with no part and `stopped` saying why, when the check opened two already or no
-    letter is left. Pure: `rec` stays as it is."""
+    their repository and waiting on nobody, with the reason `daw notes` prints. When the
+    flow failed alone, they are those of the part that carries it. The new part is the
+    last to merge now, so it carries the flow from then on, unless its test is in another
+    repository. None, with no part and `stopped` saying why, when the check opened two
+    already or no letter is left. Pure: `rec` stays as it is."""
     last, was = max(p["part"] for p in rec["parts"]), rec.get("opened") or []
-    names = sorted(failed, key=_number)
+    flow, carrier = rec.get("flow"), _carrier(rec)
+    names = sorted(set(failed) - {FLOW} or carrier["criteria"], key=_number)
     why = "not met with the parts together at %s: %s" % (
-        commit[:12], "; ".join("%s %s" % (name, failed[name]) for name in names))
+        commit[:12], "; ".join("%s %s" % (name, failed[name])
+                               for name in sorted(failed, key=_number)))
     if len(was) >= daw_tickets.OPENED_MAX:
         return dict(rec, stopped="the check opened %d parts already (%s), and no more: %s"
                     % (len(was), ", ".join(was), why)), None
@@ -147,12 +168,15 @@ def reopen(rec, failed, commit):
         return dict(rec, stopped="no letter is left after `z`: %s" % why), None
     letter = chr(ord(last) + 1)
     repo = next(p["repo"] for p in rec["parts"] if set(p["criteria"]) & set(names))
-    parts = [dict(p, criteria=[c for c in p["criteria"] if c not in failed])
+    parts = [dict(p, criteria=[c for c in p["criteria"] if c not in names])
              for p in rec["parts"]]
     parts.append({"part": letter, "repo": repo, "ticket": rec["id"] + letter, "criteria": names,
                   "depends": [], "status": "active"})
-    return dict(rec, parts=parts, opened=was + [letter], reasons=(rec.get("reasons") or []) + [
-        {"about": letter, "reason": why, "by": "daw whole"}]), letter
+    new = dict(rec, parts=parts, opened=was + [letter], reasons=(rec.get("reasons") or []) + [
+        {"about": letter, "reason": why, "by": "daw whole"}])
+    if flow and carrier["repo"].lower() == repo.lower():
+        new["flow"] = dict(flow, part=letter)
+    return new, letter
 
 
 # ── What came of one test ────────────────────────────────────────────────────
@@ -403,9 +427,9 @@ def _level_of(root, part, test):
     return None
 
 
-def _planned(root, parts):
+def _planned(root, parts, flow):
     """`[(the criterion, its test or None, the settings it runs with)]` of `parts`,
-    in the order of the criteria."""
+    in the order of the criteria, and last that of `flow` when one of them carries it."""
     try:
         local, levels = daw_tests.settings(root), daw_levels.settings(root)
     except daw_config.Invalid as why:
@@ -414,6 +438,13 @@ def _planned(root, parts):
         raise NoVerdict("`tests.local.command` is not set in %s, so DAW has no command to run a "
                         "test with. Run /daw-init to propose one, or set it by hand"
                         % daw_config.CONFIG)
+
+    def how(test, *marks):
+        """The settings of the level the first of the parts `marks` to mark `test` says."""
+        found = (_level_of(root, part, test) for part in marks) if test and levels else ()
+        level = next(filter(None, found), None)
+        return daw_tests._settings_at(local, levels.get(level) or {}) if level else local
+
     out = []
     for part in parts:
         named = _tests_named(root, part)
@@ -426,17 +457,20 @@ def _planned(root, parts):
             if test and daw_tickets.cell_problem(test):
                 raise NoVerdict("the test of %s, `%s`, cannot be written in the record: it %s"
                                 % (criterion, test, daw_tickets.cell_problem(test)))
-            level = _level_of(root, part, test) if test and levels else None
-            how = daw_tests._settings_at(local, levels.get(level) or {}) if level else local
-            out.append((criterion, test, how))
+            out.append((criterion, test, how(test, part)))
+    if flow and flow["part"] in [part["part"] for part in parts]:
+        # Who took the flow over may not mark its test again: then who marked it last says.
+        out.append((FLOW, flow["test"], how(flow["test"], *sorted(
+            parts, key=lambda p: (p["part"] == flow["part"], p["part"]), reverse=True))))
     return sorted(out, key=lambda planned: _number(planned[0]))
 
 
 # ── `daw whole <ID>` ─────────────────────────────────────────────────────────
 
 def _shape(rec):
-    """What of the rows the answer rests on."""
-    return [(p["part"], p["repo"], p["criteria"], p["depends"], p["status"]) for p in rec["parts"]]
+    """What of the rows the answer rests on, and the flow."""
+    return rec.get("flow"), [(p["part"], p["repo"], p["criteria"], p["depends"], p["status"])
+                             for p in rec["parts"]]
 
 
 def _still(now, rec, meanwhile):
@@ -458,9 +492,10 @@ def _write(root, rec, rows, mine, numbers, commit):
     Refused when it is no longer the one that was looked at."""
     here = {p["repo"].lower() for p in mine}
     answered = {_number(row["criterion"]) for row in rows}
-    asked = {_number(name) for p in _alive(rec) for name in p["criteria"]}
+    asked = {_number(name) for name, _ in _asked_of(rec)}
     failed = {row["criterion"]: "%s (%s)" % (row["result"][len(NOT_MET):], row["test"])
               for row in rows if row["result"] != MET}
+    criteria = [row["criterion"] for row in rows if row["criterion"] != FLOW]
     opened = []
 
     def change(now):
@@ -479,7 +514,8 @@ def _write(root, rec, rows, mine, numbers, commit):
         return new
 
     written = daw_tickets._rewrite(root, rec["id"], change, "daw: %s whole: %d of %d criteria met"
-                                   % (rec["id"], len(rows) - len(failed), len(rows)))
+                                   % (rec["id"], len([c for c in criteria if c not in failed]),
+                                      len(criteria)))
     return written, opened[0] if opened else None
 
 
@@ -542,7 +578,7 @@ def whole(root, ticket):
     numbers = numbers_of(merges)
 
     results, ran = {}, []
-    for criterion, test, how in _planned(root, mine):
+    for criterion, test, how in _planned(root, mine, rec.get("flow")):
         key = (test, how["command"], how.get("select"))
         if test is None:
             result, tail = NOT_MET + "missing", "its scenario names no test"
@@ -569,9 +605,10 @@ def _shown(text):
 
 
 def main_whole(root, ticket, out=None, err=None, close=False):
-    """`daw whole`: exit 0 when every criterion of this repository is met, 1 when one
-    is not, both recorded, or 2 with the reason and nothing written. With `close`,
-    `daw whole --close`: 0 when the ticket is closed, or 2."""
+    """`daw whole`: exit 0 when every criterion of this repository is met, and the whole
+    flow where it is carried here, 1 when one is not, both recorded, or 2 with the reason
+    and nothing written. With `close`, `daw whole --close`: 0 when the ticket is closed, or
+    2."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
         got = (close_recorded if close else whole)(root, ticket)
@@ -605,9 +642,11 @@ def main_whole(root, ticket, out=None, err=None, close=False):
     out.write("".join("- %s\n" % what["text"] for what in got["standing"]))
     if got["opened"]:
         part = rec["parts"][-1]
-        out.write("daw whole: the part `%s`, %s, is open and takes %s. `daw notes %s` says why, and "
-                  "`family_next.py %s` what is next.\n"
-                  % (part["part"], part["ticket"], ", ".join(part["criteria"]), part["ticket"],
+        flow = (rec.get("flow") or {}).get("part") == part["part"]
+        out.write("daw whole: the part `%s`, %s, is open and takes %s%s. `daw notes %s` says why, "
+                  "and `family_next.py %s` what is next.\n"
+                  % (part["part"], part["ticket"], ", ".join(part["criteria"]),
+                     ", and carries the test of the whole flow" if flow else "", part["ticket"],
                      ticket))
     if got["parked"]:
         said, why = got["parked"]

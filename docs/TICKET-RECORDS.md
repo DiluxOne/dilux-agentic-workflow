@@ -190,16 +190,23 @@ and names the limits passed (`W-PRD-06`):
     "ships": "the page that lists it"}],
  "contracts": [
    {"name": "catalog api", "shape": "GET /catalog -> [{id, name}]", "owner": "a",
-    "test": "tests/test_catalog.py::test_shape"}]}
+    "test": "tests/test_catalog.py::test_shape"}],
+ "flow": {"part": "b", "test": "tests/test_shop.py::test_buy"}}
 ```
 
 Every key but `reason` is required, `contracts`, `depends` and `uses` as an empty list when there is
-nothing to say. The file is inside the checkout, at most 64 KiB, and one the
+nothing to say, and `flow` except in a `DOC-` ticket. The file is inside the checkout, at most 64 KiB, and one the
 repository publishes or one of `.daw-work/`: what it says goes to a branch every clone reads. No text
 holds a `|`, a newline or a control character, because each one becomes a cell of the record.
 
+**`flow` is the test of the whole flow**: it walks what every part ships, which the criteria of no part
+ask for, because parts whose own tests pass may still not fit together. The last part carries it, the one
+that waits, directly or through others, on every other, so nothing merges after it. `daw whole` runs it
+with the parts [together](#when-the-parts-are-together).
+
 **`daw split` refuses**, naming the fault and pushing nothing: a criterion of the PRD in no
-part or in two, or one the PRD does not have; fewer than two parts, or letters that are not `a`, `b`,
+part or in two, or one the PRD does not have; no `flow`, or one carried by a part that does not wait on
+every other, which it names; fewer than two parts, or letters that are not `a`, `b`,
 `c`… in order; a dependency on no other part, or a cycle; the use of something no contract offers, or a
 contract whose owner is not a part; a repository that is not a slug; and a part with more criteria than
 `split.criteria` ([INSTALL.md](INSTALL.md#how-big-a-ticket-may-be-splitcriteria-and-splitmodules)) with no
@@ -211,6 +218,7 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
 ```markdown
 - Criteria: 3
 - Split: approved: the API ships before its page
+- Flow: b: tests/test_shop.py::test_buy
 
 | Part | Repo | Ticket | Criteria | Depends on | Status |
 |------|------|--------|----------|------------|--------|
@@ -233,6 +241,9 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
 - **`Criteria`** is how many the PRD has: those of the parts, and any `## Reasons` names as dropped, add
   up to it. **`Split`** says how it was approved and why it was made: `headless` in a run, `autopilot`
   when the ticket is in that mode, else `approved`. It is a record, never a gate.
+- **`Flow`** is the part that carries the test of the whole flow, and that test. The part is there, was not
+  dropped and takes a criterion, and a record that says otherwise is refused. One split before this has no
+  such line, and is checked and closed by its criteria alone.
 - **`Status`** and **`Parked`** are those of every record. The first part that waits on no other is born
   `active`. `## Contracts`, `## Reasons` and `## Whole` are there only with something in them, in that
   order. `## Whole` and the lines `Opened by the check`, `Stopped` and `Closed` are `daw whole`'s,
@@ -240,7 +251,8 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
 - **The PRD is copied** to `daw/tickets/prd/FEAT-009.md` in the same commit: the change's `proposal.md`
   and its `spec.md` files, each under a comment with its path, or the PRD's one file as it is. It is as
   visible as the records. `daw notes FEAT-009a` reads it in any clone and prints the part's row, the
-  contracts it owns or uses, the reasons about it and the text of its criteria.
+  contracts it owns or uses, the reasons about it, the test of the whole flow when it carries it, and the
+  text of its criteria.
 - **`daw part <ID> <letter> --status <s>`** changes that one row: `pending`, `active`, or `done`, which
   needs a merged pull request of its repository whose branch names `FEAT-009a`. `dropped: <why>` needs
   more, [below](#to-drop-a-part).
@@ -287,7 +299,7 @@ python3 .daw/scripts/daw.py whole FEAT-009 --close
 
 VERIFY checks a part against its own criteria, on its own branch. Once every part is merged, `daw whole`
 asks the PRD of all of them together: on the default branch, it runs the test of each criterion of this
-repository's parts, once and alone, and writes what came of it in the record.
+repository's parts, once and alone, and that of the whole flow, and writes what came of it in the record.
 
 ```markdown
 - Closed: 2027-01-02T10:20:30Z
@@ -297,18 +309,25 @@ repository's parts, once and alone, and writes what came of it in the record.
 | Criterion | Test | Result | Repo | Commit | Merges |
 |-----------|------|--------|------|--------|--------|
 | AC-01 | tests/test_catalog.py::test_list | met | owner/shop | 5f0c…40 characters | a#41, b#42 |
-| AC-02 | tests/test_catalog.py::test_empty | not met: failed | owner/shop | 5f0c…40 characters | a#41, b#42 |
+| AC-02 | tests/test_catalog.py::test_empty | met | owner/shop | 5f0c…40 characters | a#41, b#42 |
+| AC-03 | tests/test_page.py::test_list | met | owner/shop | 5f0c…40 characters | a#41, b#42 |
+| flow | tests/test_shop.py::test_buy | met | owner/shop | 5f0c…40 characters | a#41, b#42 |
 ```
 
 - **The test** is the `- **TEST** <file>::<name>` line of the criterion's scenario, in the OpenSpec change of
   its part, open or archived. It runs with `tests.local`, or with the command of the level the part's Spec
   marks it with.
+- **The whole flow** is the row `flow`, with the test the line `Flow` names, in the repository of the part
+  that carries it. It is held to all a criterion is: with each criterion met and the flow not met, missing or
+  old, the ticket stays open. Its level is the one its part's Spec marks it with, or else that of the last
+  part of this repository that marks it.
 - **The result** is `met`, or `not met:` and why: `missing` (no such test, a file outside the checkout, or no
   TEST line, and then the test is `-`), `skipped`, `failed`, `timed out` or `nothing ran`. The exit code says
   it; an exit 0 is asked too whether a test ran, by the summary of pytest, unittest, go, jest or vitest.
   What a failing test printed is shown in the terminal, and never written in the record.
 - **`Commit`** is the one that was looked at, and **`Merges`** every merge of every part, in any repository.
-- **`Closed`** is written once every criterion of the ticket has a result that is met and is not old. A
+- **`Closed`** is written once every criterion of the ticket, and its flow, have a result that is met and is
+  not old. A
   closed record runs nothing again.
 - **With parts in other repositories** it writes the rows of its own, keeps theirs and says what is
   missing: run it in each, and the last one closes the ticket.
@@ -329,7 +348,7 @@ set the command. A ticket split before this needs its check too, in each of its 
 
 | Exit | What it means |
 |---|---|
-| 0 | Every criterion of this repository is met. It says whether the ticket closed, or what is missing. With `--close`: it is closed |
+| 0 | Every criterion of this repository is met, and the flow when it is carried here. It says whether the ticket closed, or what is missing. With `--close`: it is closed |
 | 1 | One is not met, and it is recorded. It says which part opened, or that it stopped. Never with `--close` |
 | 2 | Refused, or no verdict. Nothing is written, not even the criteria that were met |
 
@@ -343,8 +362,8 @@ parts were all dropped, and the same change of the record meanwhile. Each refusa
 start, a change, a Spec or a test file that cannot be read, a shallow clone without the merge, or a forge
 that does not answer. That never reads as met, nor as failed.
 
-A DAW from before this refuses a record with `Opened by the check`, `Stopped`, `Closed` or `## Whole`,
-naming the line, so a team updates before it runs `daw whole`.
+A DAW from before this refuses a record with `Flow`, `Opened by the check`, `Stopped`, `Closed` or
+`## Whole`, naming the line, so a team updates before it splits a ticket or runs `daw whole`.
 
 #### What is not met
 
@@ -371,6 +390,10 @@ other, under the next letter, in this repository, `active` and waiting on nobody
   until it is over.
 - Each criterion is still in one part, so a part that is `done` may be left with none. That is so only in a
   record with `Opened by the check`.
+- **When the flow alone is not met**, the part takes the criteria of the one that carries it. With a criterion
+  not met beside it, only that criterion moves, and the reason names both.
+- The new part is the last to merge, so it carries the flow from then on. A flow carried in another repository
+  stays there: its test is not in this one.
 
 **Two parts at most**, in the ticket's whole life: one that is dropped counts too, and so do those from
 before an unpark. When a third would be needed, or no letter is left after `z`, no part opens:
@@ -398,6 +421,10 @@ python3 .daw/scripts/daw.py part FEAT-009 c --status "dropped: no time" \
 - It is refused while the part owns a contract an open part uses. A contract no open part uses leaves
   the record with its reasons.
 - A part that waited on the dropped one waits now on the parts that took its criteria, or on nobody.
+- **The part that carries the test of the whole flow hands it on**, and the command says to whom: to the last
+  open part, the one no other open part waits on, and of several the last letter. With none open, to a part
+  that is done and takes a criterion, in the same repository first. With no such part, the line `Flow` and
+  its result go. An open part that carries it waits, after any drop, on every other open part.
 
 ### To correct a contract
 

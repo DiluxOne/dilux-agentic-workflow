@@ -30,9 +30,17 @@ The plan:
     {"why": "11 criteria, over the 7 of a ticket",
      "parts": [{"part": "a", "repo": "owner/api", "criteria": ["AC-01"],
                 "depends": [], "uses": [], "ships": "what a person can do with it",
-                "reason": "only when it is over split.criteria"}],
+                "reason": "only when it is over split.criteria"},
+               {"part": "b", "repo": "owner/web", "criteria": ["AC-02"],
+                "depends": ["a"], "uses": ["catalog api"], "ships": "the page that lists it"}],
      "contracts": [{"name": "catalog api", "shape": "GET /catalog -> [...]",
-                    "owner": "a", "test": "tests/test_catalog.py::test_shape"}]}
+                    "owner": "a", "test": "tests/test_catalog.py::test_shape"}],
+     "flow": {"part": "b", "test": "tests/test_shop.py::test_buy"}}
+
+`flow` is the test that walks what every part ships, which no part's own criteria
+ask for (#157), and the last part, which carries it: the one that waits, directly or
+through others, on every other. `daw whole` runs it with the parts together. A DOC
+ticket may have none. When its part is dropped, another takes it over.
 
 Standard library only, like every script the hooks run.
 """
@@ -61,6 +69,7 @@ MAX_PLAN = 64 * 1024
 MAX_PRD = 512 * 1024
 # The keys of the plan and the type of each: one is a text, [one] a list of them.
 _PLAN = {"why": str, "parts": list, "contracts": list}
+_FLOW = {"part": str, "test": str}
 _PART = {"part": str, "repo": str, "criteria": [str], "depends": [str], "uses": [str],
          "ships": str}
 _CONTRACT = {"name": str, "shape": str, "owner": str, "test": str}
@@ -89,9 +98,9 @@ def _text(value, at):
     return value.strip()
 
 
-def _object(data, keys, at, optional=()):
+def _object(data, keys, at, **optional):
     """`data` with exactly `keys` (and, where it has them, `optional`), each of
-    its type, its texts ready for the record."""
+    its type, its texts ready for the record. An object in it is as it came."""
     if not isinstance(data, dict):
         raise Failed("%s is not an object" % at)
     for key in data:
@@ -102,9 +111,11 @@ def _object(data, keys, at, optional=()):
     for key in list(keys) + [k for k in optional if k in data]:
         if key not in data:
             raise Failed("%s has no `%s`" % (at, key))
-        kind, value, where = keys.get(key, str), data[key], "`%s` of %s" % (key, at)
+        kind, value, where = dict(optional, **keys)[key], data[key], "`%s` of %s" % (key, at)
         if kind is str:
             out[key] = _text(value, where)
+        elif kind is dict:
+            out[key] = value
         elif not isinstance(value, list):
             raise Failed("%s is not a list" % where)
         else:
@@ -128,8 +139,10 @@ def read_plan(path_root, path):
         data = json.loads(text, object_pairs_hook=_once)
     except (ValueError, RecursionError) as why:
         raise Failed("--from: %s is not JSON (%s)" % (path, why))
-    plan = _object(data, _PLAN, "the plan")
-    plan["parts"] = [_object(p, _PART, "part %d of the plan" % n, optional=("reason",))
+    plan = _object(data, _PLAN, "the plan", flow=dict)
+    if "flow" in plan:
+        plan["flow"] = _object(plan["flow"], _FLOW, "`flow` of the plan")
+    plan["parts"] = [_object(p, _PART, "part %d of the plan" % n, reason=str)
                      for n, p in enumerate(plan["parts"], 1)]
     plan["contracts"] = [_object(c, _CONTRACT, "contract %d of the plan" % n)
                          for n, c in enumerate(plan["contracts"], 1)]
@@ -248,11 +261,29 @@ def _criteria_of_prd(lines):
 
 # ── What is wrong with a plan ────────────────────────────────────────────────
 
-def faults(plan, criteria, limit):
+def waited_on(parts, letter):
+    """The letters of `parts` that `letter` waits on, directly or through others."""
+    depends, found, left = {p["part"]: p["depends"] for p in parts}, set(), [letter]
+    while left:
+        new = set(depends.get(left.pop(), ())) - found
+        found |= new
+        left += new
+    return found
+
+
+def last_of(parts, among):
+    """The last of the parts `among`, which are letters: the one no other of them
+    waits on, and of several, the last letter. None of none."""
+    waited = {name for other in among for name in waited_on(parts, other)}
+    return max((name for name in among if name not in waited), default=None)
+
+
+def faults(plan, criteria, limit, owes_flow=True):
     """Every fault of the plan that only the plan and the PRD can show, as
     sentences; empty when there is none. What a record by part promises by
     itself (one part for each criterion, no cycle, owners that are parts) is
-    `daw_tickets`' to check, on the rows this plan makes."""
+    `daw_tickets`' to check, on the rows this plan makes. `owes_flow` is whether
+    the plan has to name the test of the whole flow."""
     parts, out = plan["parts"], []
     letters, order = [p["part"] for p in parts], list(LETTERS[:len(parts)])
     if len(parts) < 2:
@@ -282,6 +313,17 @@ def faults(plan, criteria, limit):
             out.append("the part `%s` takes %d criteria, over the %d of `split.criteria`: split "
                        "it, or write in its `reason` why no smaller part ships"
                        % (p["part"], len(p["criteria"]), limit))
+    flow = plan.get("flow")
+    if owes_flow and not flow:
+        out.append("the plan has no `flow`: name the test that walks what every part ships and the "
+                   "last part, which carries it, `\"flow\": {\"part\": \"<letter>\", \"test\": "
+                   "\"<path::name>\"}`")
+    if flow and flow["part"] in letters:
+        before = [n for n in letters if n not in waited_on(parts, flow["part"]) | {flow["part"]}]
+        if before:
+            out.append("the part `%s` carries the test of the whole flow and does not wait on %s: "
+                       "the last part carries it, the one that waits on every other, directly or "
+                       "through others" % (flow["part"], ", ".join("`%s`" % n for n in before)))
     return out
 
 
@@ -499,7 +541,8 @@ def split(root, ticket, plan_path, check=False):
     _may_split(ticket)
     plan = read_plan(root, plan_path)
     copy, criteria = prd_copy(root, ticket)
-    wrong = faults(plan, criteria, ceiling(root))
+    # What a DOC ticket changes may have no test, and neither does its whole.
+    wrong = faults(plan, criteria, ceiling(root), owes_flow=not ticket.startswith("DOC-"))
     if wrong:
         raise Failed("; ".join(wrong))
     parts = rows_of(ticket, plan)
@@ -509,6 +552,8 @@ def split(root, ticket, plan_path, check=False):
     reasons = [{"about": p["part"], "reason": p["reason"], "by": who}
                for p in plan["parts"] if "reason" in p]
     made = {"parts": parts, "criteria": len(criteria), "contracts": contracts, "reasons": reasons}
+    if "flow" in plan:
+        made["flow"] = plan["flow"]
     # Asked here too, so that a fault names the plan and no line of a record
     # that is not written yet.
     daw_tickets._check_parts(parts, range(1, len(parts) + 1), "the plan", ticket=ticket)
@@ -560,6 +605,8 @@ def box(rec, plan, passed):
         out += ["- %s (owner %s, used by %s)" % (c["name"], c["owner"],
                                                  ", ".join(c["used"]) or "none"),
                 "  shape: %s" % c["shape"], "  test: %s" % c["test"]]
+    if rec.get("flow"):
+        out += ["", "The whole flow: %(test)s, carried by %(part)s" % rec["flow"]]
     if rec["reasons"]:
         out += ["", "Reasons:"]
     out += ["- %s: %s (%s)" % (r["about"], r["reason"], r["by"]) for r in rec["reasons"]]
@@ -630,7 +677,8 @@ def _destinations(give, away):
 
 def _dropped_from(rec, letter, status, to, gone, reason, limit, who):
     """The record by part `rec` with the part `letter` dropped, each of its
-    criteria where `to` or `gone` says, or `Failed` naming what is missing."""
+    criteria where `to` or `gone` says, or `Failed` naming what is missing. The
+    test of the whole flow goes to another part (`_handed_on`)."""
     ticket, rows = rec["id"], {p["part"]: p for p in rec["parts"]}
     row = rows.get(letter)
     if row is None:
@@ -691,8 +739,34 @@ def _dropped_from(rec, letter, status, to, gone, reason, limit, who):
     reasons = [r for r in rec.get("reasons") or [] if r["about"] in rows or r["about"] not in lost]
     reasons += [{"about": p["part"], "reason": reason, "by": who} for p in over]
     reasons += [{"about": name, "reason": why, "by": who} for name, why in gone.items()]
-    return dict(rec, parts=parts, reasons=reasons, contracts=[
-        c for c in rec.get("contracts") or [] if c["name"] not in lost])
+    return _handed_on(dict(rec, parts=parts, reasons=reasons, contracts=[
+        c for c in rec.get("contracts") or [] if c["name"] not in lost]), letter)
+
+
+def _handed_on(rec, letter):
+    """`rec`, whose part `letter` was just dropped, with the test of the whole flow in
+    the last part that may carry it: of those open, or else of the done ones that take a
+    criterion, in the repository of `letter` first. With none the flow goes, and what came
+    of it too. An open part that carries it waits on every other that is open."""
+    if not rec.get("flow"):
+        return rec
+    parts, flow = [dict(p) for p in rec["parts"]], dict(rec["flow"])
+    rows, able = {p["part"]: p for p in parts}, [p["part"] for p in daw_tickets.open_parts(rec)]
+    if flow["part"] == letter:
+        done = [p["part"] for p in parts if p["criteria"] and p["part"] not in able]
+        near = [n for n in done if rows[n]["repo"].lower() == rows[letter]["repo"].lower()]
+        flow["part"] = last_of(parts, able) or max(near or done, default=None)
+    if flow["part"] is None:
+        rec = dict(rec, whole=[r for r in rec.get("whole") or []
+                               if r["criterion"] != daw_tickets.FLOW])
+        del rec["flow"]
+        return rec
+    if flow["part"] in able:
+        # Only through what is open: nobody waits any more on what a part that is over waited on.
+        still = [p for p in parts if p["part"] in able]
+        row, before = rows[flow["part"]], waited_on(still, flow["part"]) | {flow["part"]}
+        row["depends"] = [n for n in rows if n in row["depends"] or n in able and n not in before]
+    return dict(rec, parts=parts, flow=flow)
 
 
 def drop(root, ticket, letter, status, give, away, reason):
@@ -730,6 +804,12 @@ def _drop_said(before, rec, letter):
         if part["depends"] != was[part["part"]]["depends"]:
             out.append("the part `%s` waits on %s now"
                        % (part["part"], ", ".join(part["depends"]) or "no other part"))
+    flow, had = rec.get("flow"), before.get("flow")
+    if had and not flow:
+        out.append("the test of the whole flow, %s, goes with it: no part is left to carry it"
+                   % had["test"])
+    elif had and had["part"] != flow["part"]:
+        out.append("the part `%(part)s` carries the test of the whole flow now, %(test)s" % flow)
     kept = [c["name"] for c in rec.get("contracts") or []]
     return out + ["the contract `%s` goes with it: no open part uses it" % c["name"]
                   for c in before.get("contracts") or [] if c["name"] not in kept]
@@ -855,6 +935,11 @@ def part_notes(root, ticket, ref):
     why = [r for r in rec.get("reasons") or [] if r["about"] == row["part"]]
     if why:
         lines += ["", "## Reasons", ""] + daw_tickets.reasons_table(why)
+    flow = rec.get("flow")
+    if flow and flow["part"] == row["part"]:
+        lines += ["", "## Flow", "", "%s carries the test of the whole flow, `%s`: it walks what "
+                  "every part ships, and `daw whole %s` runs it once they are merged."
+                  % (ticket, flow["test"], rec["id"])]
     lines += ["", "## Criteria"]
     for name in row["criteria"]:
         # Another clone pushed it: nothing in it may drive this terminal.

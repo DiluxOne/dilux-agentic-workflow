@@ -73,7 +73,7 @@
 #157: write: one another run closed is written over	test	tests/test_split_whole.py::test_c1_a_record_closed_meanwhile_is_left_as_it_is
 #157: write: the last repository to check leaves it open	test	tests/test_split_whole.py::test_c5_the_last_repository_checked_closes_it
 #157: write: it closes with a criterion not met	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
-#157: write: the results of another repository are lost	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
+#157: write: the results of another repository are lost	test	tests/test_split_whole.py::test_c5_the_last_repository_checked_closes_it
 #157: write: the result of a criterion nobody has is kept	test	tests/test_split_whole.py::test_c1_the_rows_of_criteria_no_part_has_go
 #157: write: the criteria another part took have two results	test	tests/test_split_whole.py::test_c1_the_rows_of_criteria_no_part_has_go
 #157: write: a closed one is looked at again	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each

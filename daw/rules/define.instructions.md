@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.28.0
+version: 2.29.0
 ---
 
 # Phase 1: DEFINE (Requirements Definition)
@@ -395,14 +395,21 @@ and decides nothing.
 validated first. Then write the plan, `.daw-work/plan.json`: why it is split (the limits it passes, or
 the repositories it spans); two parts or more, with letters from `a`, each with its repository as a slug
 (`owner/repo` on GitHub, `org/project/repo` on Azure DevOps), its criteria, the letters it waits on, the
-contracts it uses and what it ships alone; and the contracts, what the parts share, each with its owner
-and the test that holds it. `.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
+contracts it uses and what it ships alone; the contracts, what the parts share, each with its owner
+and the test that holds it; and `flow`, **the test of the whole flow** and the last part, which carries it.
+`.daw/scripts/daw_split.py` opens with an example of the plan. Check it, show
 what the check prints in the PRD's approval box, and on approval write it:
 
 ```bash
 python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json --check
 python3 .daw/scripts/daw.py split <TICKET> --from .daw-work/plan.json
 ```
+
+**The test of the whole flow** walks what every part ships, as the person who asked for the ticket uses it:
+parts whose own tests pass may still not fit together, and no criterion of a part shows it. The part that
+carries it waits, directly or through others, on every other, so make one the last when none is. Only a DOC
+ticket may have none. Its part writes that test (`daw notes` names it there), and when the part is dropped
+the record says who carries it next.
 
 Every criterion is in exactly one part, under its own number, and a part over `split.criteria` (7
 by default) needs its `reason`. A fault is refused by its name and nothing is written; fix the plan,
@@ -426,7 +433,8 @@ written and passing: `daw verify` looks for it (`V8-contracts`).
 abandon and a run of it are refused. Once every part is done or dropped it is **merged, not checked
 yet**, and still takes its pause alone: `/daw-family-status` says what is missing. Run
 `python3 .daw/scripts/daw.py whole <TICKET>` on the default branch of each repository it names, which
-runs the test of each criterion with the parts together; the last one closes it, and `--close` closes it
+runs the test of each criterion with the parts together, and that of the whole flow; the last one closes
+it, and `--close` closes it
 from what is already recorded, with no test run. What is not met opens one more part, twice at most, and
 then the ticket is parked: show it, never work around it. Once closed it is resumed and abandoned
 (`abandon: its parts are over`), and it never reaches PLAN or CODE.

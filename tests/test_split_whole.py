@@ -588,6 +588,29 @@ def test_c1_standing_says_what_is_missing_and_what_is_not_met():
     assert whole.standing(rec, merges) == []
 
 
+def test_282_standing_asks_the_flow_of_the_repository_of_the_part_that_carries_it():
+    dt, whole = module("daw_tickets"), module()
+    rec = dt.parse(parts_record(*ACROSS, said=FLOW_LINE % "c"), "r.md")
+    merges = {"a": [40], "b": [41], "c": [40]}
+
+    def row_of(what, result="met", repo=HERE, had=merges):
+        return {"criterion": what, "test": A, "result": result, "repo": repo, "commit": "1" * 40,
+                "merges": had}
+
+    def left(*flow):
+        rec["whole"] = [row_of("AC-0%d" % n) for n in (1, 2, 3)] + [
+            row_of("AC-04", repo=THERE)] + list(flow)
+        return [(s["kind"], s["what"], s["repo"]) for s in whole.standing(rec, merges)]
+    assert left() == [("missing", "flow", THERE)]
+    assert left(row_of("flow")) == [("missing", "flow", THERE)]
+    assert left(row_of("flow", "not met: failed", THERE)) == [("not-met", "flow", THERE)]
+    assert left(row_of("flow", had={"a": [40]}, repo=THERE)) == [("old", "flow", THERE)]
+    assert left(row_of("flow", repo=THERE)) == []
+    # Said after every criterion, and before why it is stopped.
+    rec.update(whole=[], stopped="it failed")
+    assert [s["what"] for s in whole.standing(rec, merges)][-2:] == ["flow", TICKET]
+
+
 # ── The record: `## Whole` and `Closed` ──────────────────────────────────────
 
 REASONS = ("\n## Reasons\n\n| About | Reason | By |\n|-------|--------|----|\n"
@@ -615,10 +638,59 @@ def test_c1_the_record_reads_and_writes_the_same_text():
     assert dt.render(rec, "r.md") == parts_record(*DONE)
 
 
+FLOW_LINE = "- Flow: %s: tests/test_flow.py::test_buy\n"
+FLOW_ROW = row("flow", "tests/test_flow.py::test_buy", "met", "1" * 40)
+WITH_FLOW = parts_record(*DONE, said=FLOW_LINE % "b", more=WHOLE + row(
+    "AC-01", A, "met", "1" * 40) + FLOW_ROW)
+FLOW_FAULTS = {
+    "carried by no part": ("Flow: b:", "Flow: z:", "`z` is not a part"),
+    "with no part": ("Flow: b: ", "Flow: ", "is not a part"),
+    "an empty line": (FLOW_LINE[:-1] % "b", "- Flow: ", "`` is not a part"),
+    "with no test": ("Flow: b: tests/test_flow.py::test_buy", "Flow: b", "the test of `Flow` is empty"),
+    "a test that names none": ("Flow: b: tests/test_flow.py::test_buy", "Flow: b: tests/test_flow.py",
+                               "the test of `Flow`, `tests/test_flow.py`, is not `path::name`"),
+    "a test that is a cell more": ("Flow: b: tests/", "Flow: b: a | tests/",
+                                   "the test of `Flow` has a `|`"),
+    "a test that drives the terminal": ("Flow: b: tests/", "Flow: b: \x1b[2Jtests/",
+                                        "control character"),
+    "a part that was dropped": ("| AC-03 | a | done |", "| - | a | dropped: no |", "which was dropped"),
+    "a part with no criterion": ("| AC-03 | a | done |", "| - | a | done |", "takes no criterion"),
+    "two lines": (FLOW_LINE % "b", FLOW_LINE % "b" + FLOW_LINE % "a", "`Flow` is written twice"),
+    "two results": (FLOW_ROW, FLOW_ROW + FLOW_ROW, "`flow` has two rows"),
+    "a result and no line": (FLOW_LINE % "b", "", "the record has no `Flow`"),
+}
+
+
+@pytest.mark.parametrize("name", FLOW_FAULTS)
+def test_282_a_flow_that_breaks_a_rule_is_refused(name):
+    dt = module("daw_tickets")
+    rec = dt.parse(WITH_FLOW, "r.md")
+    assert rec["flow"] == {"part": "b", "test": "tests/test_flow.py::test_buy"}
+    assert rec["whole"][1]["criterion"] == "flow" and dt.render(rec, "r.md") == WITH_FLOW
+    old, new, said = FLOW_FAULTS[name]
+    assert old in WITH_FLOW
+    text = WITH_FLOW.replace(old, new, 1)
+    if "| - | a |" in new:                       # what it took is another's, as the count says
+        text = text.replace("| AC-01, AC-02 |", "| AC-01, AC-02, AC-03 |").replace(
+            FLOW_LINE % "b", FLOW_LINE % "b" + "- Opened by the check: b\n")
+    with pytest.raises(dt.Invalid) as why:
+        dt.parse(text, "r.md")
+    assert said in str(why.value) and "r.md" in str(why.value), why.value
+
+
+@pytest.mark.parametrize("flow", [{"part": "b", "test": "x.py::y\n## Reasons"},
+                                  {"part": "z", "test": "x.py::y"}])
+def test_282_nothing_writes_a_flow_that_breaks_a_rule(flow):
+    dt = module("daw_tickets")
+    with pytest.raises(dt.Invalid, match="`Flow`"):
+        dt.render(dict(dt.parse(WITH_FLOW), flow=flow), "r.md")
+
+
 W1 = row("AC-01", A, "met", "1" * 40, "a#40, a#43, b#41")
 FAULTS = {
     "a criterion twice": (W1, W1 + W1.replace("AC-01", "AC-1"), "AC-1"),
-    "no criterion": ("| AC-01 | " + A, "| flow | " + A, "flow"),
+    "no criterion": ("| AC-01 | " + A, "| AC-x | " + A, "`AC-x` is not a criterion"),
+    "a flow with no line": ("| AC-01 | " + A, "| flow | " + A, "flow"),
     "another result": ("| met |", "| maybe |", "maybe"),
     "a result with no why": ("| met |", "| not met |", "not met"),
     "a short commit": ("1" * 40, "1" * 39, "commit"),
@@ -656,6 +728,8 @@ def test_c1_only_a_record_by_part_has_them():
         dt.parse(plain % "- Closed: 2026-12-30T10:20:30Z\n")
     with pytest.raises(dt.Invalid, match="only a record by part has `Opened by the check`"):
         dt.parse(plain % "- Opened by the check: c\n")
+    with pytest.raises(dt.Invalid, match="only a record by part has `Flow`"):
+        dt.parse(plain % (FLOW_LINE % "a"))
     with pytest.raises(dt.Invalid, match="only a record by part has `Stopped`"):
         dt.parse(plain % "- Stopped: it failed\n")
     with pytest.raises(dt.Invalid, match="only a record by part has `## Whole`"):
@@ -669,8 +743,9 @@ def test_c1_every_other_writer_keeps_them(shop):
                  "|----------|-------|-------|------|---------|\n"
                  "| api | GET / | b | tests/test_api.py::test_api | - |\n")
     rows = (DONE[0], DONE[1][:4] + ("active",), ("c", HERE, "AC-04", "-", "pending"))
-    whole = WHOLE + row("AC-01", A, "met", "1" * 40) + row("AC-04", B, "met", "1" * 40)
-    lines = "- Opened by the check: c\n- Stopped: it failed\n- Closed: 2026-12-30T10:20:30Z\n"
+    whole = WHOLE + row("AC-01", A, "met", "1" * 40) + row("AC-04", B, "met", "1" * 40) + row(
+        "flow", B, "met", "1" * 40)
+    lines = FLOW_LINE % "b" + "- Opened by the check: c\n- Stopped: it failed\n- Closed: 2026-12-30T10:20:30Z\n"
     raw(shop.root, TICKET, parts_record(*rows, more=contracts + whole, said=lines))
 
     def daw(*args):
@@ -1113,6 +1188,27 @@ def test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody():
     assert new["reasons"] == [{"about": "e", "by": "daw whole", "reason":
                                "not met with the parts together at 111111111111: AC-02 missing (-); "
                                "AC-10 failed (x.py::y)"}]
+
+
+def test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow():
+    why = {"AC-01": "failed (x.py::y)", "flow": "timed out (f.py::g)"}
+    rows = (DONE[0], ("b", HERE, "AC-03, AC-04", "a", "done"), ("c", THERE, "AC-05", "b", "done"))
+
+    def moved(carrier, *failed):
+        _, new, letter = reopened(rows, {what: why[what] for what in failed}, FLOW_LINE % carrier)
+        assert letter == "d"
+        part = new["parts"][-1]
+        return part["criteria"], part["repo"], new["flow"]["part"], new["reasons"][0]["reason"].partition(": ")[2]
+    # A criterion beside it: that one and no other moves, and the reason says both.
+    assert moved("b", "AC-01", "flow") == (
+        ["AC-01"], HERE, "d", "AC-01 failed (x.py::y); flow timed out (f.py::g)")
+    # The flow alone: what its part took.
+    assert moved("b", "flow") == (["AC-03", "AC-04"], HERE, "d", "flow timed out (f.py::g)")
+    # A new part is the last to merge, so it carries a flow that was met too.
+    assert moved("b", "AC-01") == (["AC-01"], HERE, "d", "AC-01 failed (x.py::y)")
+    # Its test is in the other repository, and it stays there.
+    assert moved("c", "AC-01") == (["AC-01"], HERE, "c", "AC-01 failed (x.py::y)")
+    assert moved("c", "flow") == (["AC-05"], THERE, "d", "flow timed out (f.py::g)")
 
 
 OPENED = parts_record(("a", HERE, "AC-01, AC-02, AC-03", "-", "done"), ("b", HERE, "-", "a", "done"),
