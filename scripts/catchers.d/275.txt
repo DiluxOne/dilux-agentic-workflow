@@ -1,0 +1,37 @@
+# What catches each fault #275 adds.
+#275 keep: a merge queue run keeps its costs	test	tests/test_costs_kept.py::test_c1_only_a_push_to_main_keeps_its_costs
+#275 keep: a run that is not green keeps its costs	test	tests/test_costs_kept.py::test_c1_a_run_that_is_not_green_keeps_nothing
+#275 keep: the key of a save does not carry its run	test	tests/test_costs_kept.py::test_c1_it_keeps_the_slower_python_of_each_item_under_the_runs_key_and_address
+#275 keep: one Python's reports overwrite the other's	test	tests/test_costs_kept.py::test_c1_it_keeps_the_slower_python_of_each_item_under_the_runs_key_and_address
+#275 keep: costs that do not read back are saved	test	tests/test_costs_kept.py::test_c1_what_does_not_read_back_is_not_saved
+#275 keep: the last Python of an item is kept and not the slower	test	tests/test_suite_parts.py::test_c6_measure_writes_the_costs_from_the_slower_report
+#275 plan: the kept costs are not looked for by their prefix	test	tests/test_costs_kept.py::test_c2_the_plan_restores_the_newest_save_by_the_prefix
+#275 plan: the kept costs are restored and nobody weighs with them	test	tests/test_costs_kept.py::test_c2_the_plan_weighs_with_the_kept_costs_and_names_their_run
+#275 plan: the log does not say which run the costs came from	test	tests/test_costs_kept.py::test_c2_the_plan_weighs_with_the_kept_costs_and_names_their_run
+#275 list: kept costs that cannot be read stop the plan	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: kept costs no plan comes out of stop every run	test	tests/test_costs_kept.py::test_c3_kept_costs_no_plan_comes_out_of_leave_it_to_the_trees_list
+#275 list: with nothing kept nobody is told	test	tests/test_costs_kept.py::test_c3_with_nothing_kept_the_plan_uses_the_trees_list_and_says_so
+#275 list: a cost given twice is taken	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: a cost over the job's limit is taken	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: a number with a sign is taken	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: a name that could be an option or a command is taken	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: a list with no cost is read as one	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: the costs of another run pass for the key's	test	tests/test_costs_kept.py::test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list
+#275 list: a key of any end is an output of the plan	test	tests/test_costs_kept.py::test_c3_a_key_of_another_form_is_never_an_output
+#275 same: a shard takes the newest costs when the recorded ones are gone	test	tests/test_costs_kept.py::test_c4_the_shards_and_the_gate_restore_the_recorded_key_and_never_the_newest
+#275 same: the gate takes the newest costs when the recorded ones are gone	test	tests/test_costs_kept.py::test_c4_the_shards_and_the_gate_restore_the_recorded_key_and_never_the_newest
+#275 same: a shard that cannot read the recorded costs runs another split	test	tests/test_costs_kept.py::test_c4_a_shard_or_a_gate_that_cannot_read_the_recorded_costs_stops_and_says_so
+#275 same: the gate adds up the shards by the tree's costs	test	tests/test_costs_kept.py::test_c4_every_test_file_runs_in_one_shard_of_a_run_and_the_gate_agrees
+#275 same: a shard asks for its slice without the plan's costs	test	tests/test_costs_kept.py::test_c4_every_test_file_runs_in_one_shard_of_a_run_and_the_gate_agrees
+#275 same: costs with no key are weighed with	test	tests/test_costs_kept.py::test_c4_costs_with_no_key_are_refused
+#275 shard: two heavy units share a shard past the target	test	tests/test_suite_parts.py::test_275_a_unit_between_the_target_and_ten_minutes_has_a_shard_of_its_own
+#275 shard: a unit past the target refuses the plan again	test	tests/test_suite_parts.py::test_275_a_unit_between_the_target_and_ten_minutes_has_a_shard_of_its_own
+#275 shard: a unit past ten minutes by measure is planned	test	tests/test_suite_parts.py::test_246_a_part_past_ten_minutes_by_measure_is_still_refused
+#275 shard: a unit past ten minutes by the kept costs refuses the plan	test	tests/test_costs_kept.py::test_a_file_past_ten_minutes_by_the_kept_costs_is_a_warning_and_has_its_shard
+#275 parts: tests/ runs in a number of parts somebody wrote	test	tests/test_suite_parts.py::test_275_c6_the_parts_grow_with_a_files_cost_and_nobody_edits_a_number
+#275 parts: a part past the target gets no part more	test	tests/test_suite_parts.py::test_275_c6_the_parts_grow_with_a_files_cost_and_nobody_edits_a_number
+#275 parts: the suite does not reach the last part of tests/	test	tests/test_costs_kept.py::test_c4_every_test_file_runs_in_one_shard_of_a_run_and_the_gate_agrees
+#275 split: a step of the guards is in no file	test	tests/test_ask_guards_split.py::test_275_c7_every_step_is_in_exactly_one_file
+#275 split: a function that protects is in no file's share	test	tests/test_ask_guards_split.py::test_275_c7_the_shares_are_every_function_that_protects_each_once
+#275 split: a file says nothing of a function whose question never failed	test	tests/test_ask_guards_split.py::test_275_c7_a_function_whose_question_nobody_failed_is_named
+#275 mutations: each file nobody measured costs the whole suite the largest	test	tests/test_shard_plan.py::test_275_a_file_nobody_measured_costs_the_whole_suite_the_mean_and_not_the_largest

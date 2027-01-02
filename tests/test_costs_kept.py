@@ -389,7 +389,9 @@ def whole_run(tmp_path, key):
 @pytest.mark.parametrize("key", ["", KEY])
 def test_c4_every_test_file_runs_in_one_shard_of_a_run_and_the_gate_agrees(tmp_path, key):
     small_tree(tmp_path)
-    keep(tmp_path, kept_text(b=2.9, e=2.9))
+    # The unit `gate` is the heaviest here and not in the tree's list, so the guard goes to
+    # another shard: a job that weighed with the other list would not agree.
+    keep(tmp_path, kept_text(b=2.9, e=2.9).replace("gate 0.50", "gate 3.40"))
     out, ran, gate = whole_run(tmp_path, key)
     assert out["suite-costs-key"] == key and int(out["suite-count"]) == (3 if key else 1)
     assert sorted(f for files in ran.values() for f in files) == TESTS, ran
@@ -469,3 +471,65 @@ def test_the_parts_of_a_run_are_as_many_as_its_kept_costs_ask(tmp_path):
     _out, ran, gate = whole_run(tmp_path, KEY)
     assert gate.returncode == 0, gate.stdout + gate.stderr
     assert len([files for files in ran.values() if files]) == 3, ran
+
+
+# ── C8: each rule has a fault, with the test that catches it ────────────────
+
+RULES_275 = {
+    "keep: a merge queue run keeps its costs",
+    "keep: a run that is not green keeps its costs",
+    "keep: the key of a save does not carry its run",
+    "keep: one Python's reports overwrite the other's",
+    "keep: costs that do not read back are saved",
+    "keep: the last Python of an item is kept and not the slower",
+    "plan: the kept costs are not looked for by their prefix",
+    "plan: the kept costs are restored and nobody weighs with them",
+    "plan: the log does not say which run the costs came from",
+    "list: kept costs that cannot be read stop the plan",
+    "list: kept costs no plan comes out of stop every run",
+    "list: with nothing kept nobody is told",
+    "list: a cost given twice is taken",
+    "list: a cost over the job's limit is taken",
+    "list: a number with a sign is taken",
+    "list: a name that could be an option or a command is taken",
+    "list: a list with no cost is read as one",
+    "list: the costs of another run pass for the key's",
+    "list: a key of any end is an output of the plan",
+    "same: a shard takes the newest costs when the recorded ones are gone",
+    "same: the gate takes the newest costs when the recorded ones are gone",
+    "same: a shard that cannot read the recorded costs runs another split",
+    "same: the gate adds up the shards by the tree's costs",
+    "same: a shard asks for its slice without the plan's costs",
+    "same: costs with no key are weighed with",
+    "shard: two heavy units share a shard past the target",
+    "shard: a unit past the target refuses the plan again",
+    "shard: a unit past ten minutes by measure is planned",
+    "shard: a unit past ten minutes by the kept costs refuses the plan",
+    "parts: tests/ runs in a number of parts somebody wrote",
+    "parts: a part past the target gets no part more",
+    "parts: the suite does not reach the last part of tests/",
+    "split: a step of the guards is in no file",
+    "split: a function that protects is in no file's share",
+    "split: a file says nothing of a function whose question never failed",
+    "mutations: each file nobody measured costs the whole suite the largest",
+}
+
+
+def test_c8_every_rule_has_a_fault_that_applies_and_the_test_that_catches_it():
+    import importlib.util
+
+    def script(name):
+        spec = importlib.util.spec_from_file_location("kept_" + name, os.path.join(
+            SCRIPTS, name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    mutate, catchers, shards = map(script, ("mutate", "catchers", "suite_shards"))
+    labels = [label for label, _ in mutate.MUTATIONS]
+    mine = {label[len("#275 "):] for label in labels if label.startswith("#275 ")}
+    assert mine == RULES_275, "only in one of the two lists: %s" % (mine ^ RULES_275)
+    with open(os.path.join(SCRIPTS, "verify_install.sh"), encoding="utf-8") as fh:
+        suite = fh.read()
+    # `read` refuses a line whose fault or whose test is not there.
+    lines = catchers.read(labels, suite, [u for u, _ in shards.units()])
+    assert not [rule for rule in RULES_275 if not lines.get("#275 " + rule)]

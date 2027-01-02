@@ -9,7 +9,7 @@ holds the arithmetic once, the way `mutate.py --plan-shards` holds it for the
 mutation list (#130):
 
   --plan            how many shards, as `$GITHUB_OUTPUT` lines
-                    (`suite-shards=[1,…,N]`, `suite-count=N`)
+                    (`suite-shards=[1,…,N]`, `suite-count=N`, `suite-costs-key=K`)
   --slice I/N       the units shard I of N runs, in the suite's order
   --cover REPORT…   every unit ran in exactly one shard, with its pinned count,
                     every test file and guard in exactly one part; a shard past
@@ -17,6 +17,7 @@ mutation list (#130):
 
 The two checks that outgrew a shard run in parts, units of their own (#173):
 
+  --parts                   P, how many parts `tests/` needs by what its files cost
   --tests I/P               the test files of part I of `tests/`
   --run-tests I/P           run them with pytest (`--record FILE`: what ran)
   --guards I/M -- ARGS…     run part I of the guards the suite hands on stdin
@@ -31,8 +32,12 @@ of floats differs between Python versions (3.12 sums with compensation, 3.11
 does not), and a tie the plan breaks one way on one Python and the other way on
 another runs a split the gate refuses.
 
-Always asked of the whole table, so a pull request runs in the shards main
-runs, and a shard's slice is the same on every machine.
+`--costs FILE --costs-key KEY` weighs with what a green run on `main` kept
+instead (#275). `--plan` reads it as data, and uses `suite_costs.txt` when it
+cannot; everything else a run asks reads the one its plan used, or stops.
+
+Always asked of the whole table, so a shard's slice is the same on every
+machine that weighs with the same costs.
 """
 import argparse
 import json

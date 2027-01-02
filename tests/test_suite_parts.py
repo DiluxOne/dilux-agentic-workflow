@@ -597,10 +597,15 @@ def shards_of(suite, script, out, *costs):
 
 @pytest.mark.parametrize("minutes", ["3.51", "7.50"])
 def test_275_a_unit_between_the_target_and_ten_minutes_has_a_shard_of_its_own(tmp_path, minutes):
-    costs = MEASURED_246.replace("alpha 0.2", "alpha " + minutes)
+    costs = MEASURED_246.replace("alpha 0.2", "alpha " + minutes).replace("beta 0.1", "beta 3.4")
     suite, script, out = plan_246(tmp_path, costs)
     assert out.returncode == 0, out.stderr
-    assert ["alpha"] in shards_of(suite, script, out)
+    shards = shards_of(suite, script, out)
+    assert ["alpha"] in shards, shards
+    # Alone is what lets one past the target: two units together still have to fit it.
+    ss = load_shards()
+    weights = ss.unit_weights(FIXTURE_UNITS, str(suite))
+    assert all(ss.fits(sum(weights[u] for u in s)) for s in shards if len(s) > 1), shards
     assert re.search(r"unit alpha is planned at \d+\.\d minutes with its preflight, over the "
                      r"6-minute target: it has a shard of its own", out.stderr), out.stderr
 
@@ -608,6 +613,25 @@ def test_275_a_unit_between_the_target_and_ten_minutes_has_a_shard_of_its_own(tm
 def test_275_ten_minutes_is_two_thirds_of_the_shard_jobs_limit():
     ss = load_shards()
     assert ss.ALONE_LIMIT_MINUTES == shard_job_limit() * ss.WARN_FRACTION == 10
+
+
+def test_275_the_figures_of_the_lost_run_are_planned_apart_and_under_ten_minutes():
+    """What #275 measured on macOS, in minutes: 51.8 for the files the list put at 26.6,
+    and these three. Planned by the list, the first two shared a shard that never ended."""
+    measured = {"tests/test_ask_guards.py": 6.01, "tests/test_parallel_blocks.py": 4.62,
+                "tests/test_specs_merge.py": 4.37}
+    ss = load_shards()
+    costs = ss.read_costs()
+    for name in costs["test"]:
+        costs["test"][name] = ss.milli(0.5)
+    costs["test"].update({name: ss.milli(minutes) for name, minutes in measured.items()})
+    table = ss.units(costs=costs)
+    weights, items = ss.unit_weights(table, costs=costs), ss.part_items(table, costs=costs)
+    n = ss.plan(table, weights, measured=ss.unit_weights(table, guesses=False, costs=costs))
+    of = {f: i for i, s in enumerate(ss.assign(table, n, weights))
+          for u in s if u.startswith("tests-") for f in items[u]}
+    assert len({of[name] for name in measured}) == 3, {name: of[name] for name in measured}
+    assert max(ss.estimate(load) for load in ss.loads(table, n, weights)) <= 10
 
 
 # ── #275: how many parts tests/ runs in follows from what its files cost ────
