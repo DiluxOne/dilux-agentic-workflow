@@ -198,6 +198,11 @@ def cost(kind, name):
         return float(re.search(r"^%s %s (\S+)$" % (kind, re.escape(name)), fh.read(), re.M).group(1))
 
 
+def on_linux(mod, minutes):
+    """Minutes of macOS as the thousandths of Linux the plan weighs, rounded up."""
+    return -(-round(minutes * 1000) // mod.MACOS_TO_LINUX)
+
+
 def largest_cost(kind):
     """The largest `suite_costs.txt` says of its kind, whichever it is today."""
     with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
@@ -207,10 +212,10 @@ def largest_cost(kind):
 def test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest():
     mod = mutate_module()
     costs = mod.Costs()
-    assert costs.of(("unit", "gate")) == round(cost("unit", "gate") * 500)
-    assert costs.of(("test", "tests/test_park.py")) == round(cost("test", "tests/test_park.py") * 500)
+    assert costs.of(("unit", "gate")) == on_linux(mod, cost("unit", "gate"))
+    assert costs.of(("test", "tests/test_park.py")) == on_linux(mod, cost("test", "tests/test_park.py"))
     for kind, name in (("test", "tests/test_new.py"), ("unit", "new-unit")):
-        assert costs.of((kind, name)) == round(largest_cost(kind) * 500) > 0, kind
+        assert costs.of((kind, name)) == on_linux(mod, largest_cost(kind)) > 0, kind
     # A part of tests/ costs its files, and the whole suite every unit.
     assert costs.whole > costs.of(("unit", "tests-1")) > costs.of(("test", "tests/test_forge.py")) > 0
 
@@ -229,7 +234,7 @@ def test_275_a_file_nobody_measured_costs_the_whole_suite_the_mean_and_not_the_l
     assert after.whole - before.whole == 4 * mean
     assert after.whole_baseline - before.whole_baseline == 8 * mean
     # Alone, as the catcher of a fault, it still takes the largest.
-    assert after.of(("test", new[0])) == round(largest_cost("test") * 500) > mean
+    assert after.of(("test", new[0])) == on_linux(mod, largest_cost("test")) > mean
 
 
 def test_a_shard_pays_the_baseline_of_each_catcher_once():

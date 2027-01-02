@@ -229,7 +229,6 @@ def in_suite_order(paths, extra=None):
     def where(uid):
         m = re.search(r"^if unit %s;" % re.escape(uid), text, re.M)
         return m.start() if m else len(text)
-    moved = False
     for k, path in enumerate(paths):
         lines = open(path, encoding="utf-8").read().splitlines()
         for j, line in enumerate(lines):
@@ -237,19 +236,30 @@ def in_suite_order(paths, extra=None):
             if key in ("units ran", "unit seconds"):
                 items = value.split()
                 ordered = sorted(items, key=lambda it: where(it.split("=")[0]))
-                moved |= ordered != items
                 if extra and k in extra and key == "units ran":
                     ordered.append(next(it for it in items if it.startswith(extra[k] + "=")))
                 lines[j] = "%s: %s" % (key, " ".join(ordered))
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-    return moved
 
 
 def test_c3_cover_passes_when_a_shard_ran_its_units_in_the_suites_order(tmp_path):
     ss = load_shards()
     paths = full_reports(tmp_path, ss)
-    assert in_suite_order(paths), "no shard's units run in another order than the plan's"
+    in_suite_order(paths)
+    # Whichever split the costs give today, one shard's units run in another order than the
+    # plan's: the ones of the first that has several, turned round.
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        ran = lines[1].split(": ")[1].split()
+        if lines[1].startswith("units ran: ") and len(ran) > 1:
+            lines[1] = "units ran: " + " ".join(reversed(ran))
+            break
+    else:
+        raise AssertionError("no shard runs more than one unit")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
     out = cover(paths)
     assert out.returncode == 0, out.stdout + out.stderr
 
