@@ -315,7 +315,7 @@ def good_row(**other):
 
 
 @pytest.mark.parametrize("evidence, said", [
-    ("{", "not JSON"), ("[" * 200000, "not JSON"), ([], "`families` and `memberships`"),
+    ("{", "not JSON"), pytest.param("[" * 200000, "not JSON", id="nested without end"), ([], "`families` and `memberships`"),
     ('{"families": {"f": ""}, "families": {"g": ""}, "memberships": []}', "written twice"),
     ({"families": {}, "memberships": [good_row()]}, "families"),
     ({"families": {"f": ""}, "memberships": []}, "at least one"),
