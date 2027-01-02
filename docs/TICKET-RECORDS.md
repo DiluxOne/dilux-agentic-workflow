@@ -234,7 +234,8 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
   up to it. **`Split`** says how it was approved and why it was made: `headless` in a run, `autopilot`
   when the ticket is in that mode, else `approved`. It is a record, never a gate.
 - **`Status`** and **`Parked`** are those of every record. The first part that waits on no other is born
-  `active`. `## Contracts` and `## Reasons` are there only with something in them, in that order.
+  `active`. `## Contracts`, `## Reasons` and `## Whole` are there only with something in them, in that
+  order. `## Whole` and the line `Closed` are `daw whole`'s, [below](#when-the-parts-are-together).
 - **The PRD is copied** to `daw/tickets/prd/FEAT-009.md` in the same commit: the change's `proposal.md`
   and its `spec.md` files, each under a comment with its path, or the PRD's one file as it is. It is as
   visible as the records. `daw notes FEAT-009a` reads it in any clone and prints the part's row, the
@@ -272,6 +273,57 @@ before it splits.
 **The parent has no code and stays open.** While a part is open, every move of its state but a pause is
 refused, by the helper and by the hook, and `daw run` does not start on it. Once none is, it may be
 resumed and abandoned, and never goes to PLAN or CODE.
+
+### When the parts are together
+
+```bash
+python3 .daw/scripts/daw.py whole FEAT-009
+```
+
+VERIFY checks a part against its own criteria, on its own branch. Once every part is merged, `daw whole`
+asks the PRD of all of them together: on the default branch, it runs the test of each criterion of this
+repository's parts, once and alone, and writes what came of it in the record.
+
+```markdown
+- Closed: 2027-01-02T10:20:30Z
+
+## Whole
+
+| Criterion | Test | Result | Repo | Commit | Merges |
+|-----------|------|--------|------|--------|--------|
+| AC-01 | tests/test_catalog.py::test_list | met | owner/shop | 5f0c…40 characters | a#41, b#42 |
+| AC-02 | tests/test_catalog.py::test_empty | not met: failed | owner/shop | 5f0c…40 characters | a#41, b#42 |
+```
+
+- **The test** is the `- **TEST** <file>::<name>` line of the criterion's scenario, in the OpenSpec change of
+  its part, open or archived. It runs with `tests.local`, or with the command of the level the part's Spec
+  marks it with.
+- **The result** is `met`, or `not met:` and why: `missing` (no such test, a file outside the checkout, or no
+  TEST line, and then the test is `-`), `skipped`, `failed`, `timed out` or `nothing ran`. The exit code says
+  it; an exit 0 is asked too whether a test ran, by the summary of pytest, unittest, go, jest or vitest.
+  What a failing test printed is shown in the terminal, and never written in the record.
+- **`Commit`** is the one that was looked at, and **`Merges`** every merge of every part, in any repository.
+- **`Closed`** is written when that one run answers every criterion met. A closed record runs nothing again.
+- **With parts in other repositories** it writes the rows of its own, keeps theirs, and does not close: run
+  it in each. Closing from the rows already recorded is not done yet.
+
+| Exit | What it means |
+|---|---|
+| 0 | Every criterion of this repository is met. It says whether the ticket closed, or what is missing |
+| 1 | One is not met, and it is recorded |
+| 2 | Refused, or no verdict. Nothing is written, not even the criteria that were met |
+
+**It refuses** a ticket with no record, not split by part, or with no part here; a part still `pending` or
+`active`; a part with no merge, or merged only into another branch; a checkout that is not at the tip the
+forge names for the default branch, or that has edits, files git does not know included; and a record whose
+parts changed while the tests ran. Each refusal says what to do.
+
+**It is no verdict** when something could not be asked: no `tests.local.command`, a command that cannot
+start, a change, a Spec or a test file that cannot be read, a shallow clone without the merge, or a forge
+that does not answer. That never reads as met, nor as failed.
+
+A DAW from before this refuses a record with `Closed` or `## Whole`, naming the line, so a team updates
+before it runs `daw whole`.
 
 ### To drop a part
 

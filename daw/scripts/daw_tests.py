@@ -63,6 +63,7 @@ import daw_config  # noqa: E402 — the one reader of the settings
 import daw_levels  # noqa: E402 — the one reader of the test levels
 import daw_receipt  # noqa: E402 — the one receipt writer
 import daw_state  # noqa: E402 — the one answer to "where"
+import daw_test_names  # noqa: E402 — which tests a file's text defines
 
 SPECS = os.path.join("docs", "daw", "specs")
 TAIL_BYTES = 4096
@@ -456,6 +457,43 @@ def holds_test(root, path, test):
     except OSError:
         return False
     return names_test(text, test)
+
+
+# What `looked_up` says of a test.
+THERE, OUTSIDE, MISSING, SKIPPED = "there", "outside", "missing", "skipped"
+UNREAD, UNPARSED = "unread", "unparsed"
+
+
+def looked_up(root, test):
+    """`(what, its sentence)`: is the test `path::name` in this checkout, and not
+    skipped in its source? THERE, or what it is instead: OUTSIDE the checkout (a
+    symlink too), MISSING, SKIPPED, in a file of a language `daw_test_names`
+    reads that does not parse (UNPARSED), or in one nobody could read (UNREAD).
+    Nothing is run. Asked of a contract's test (V8-contracts) and of a
+    criterion's (`daw whole`)."""
+    path, _, _ = test.partition("::")
+    top = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(top, path))
+    if os.path.commonpath([top, full]) != top:
+        return OUTSIDE, "is outside this checkout"
+    if not os.path.isfile(full):
+        return MISSING, "is not there"
+    try:
+        with open(full, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError as why:
+        return UNREAD, "could not be read (%s)" % type(why).__name__
+    if not names_test(text, test):
+        return MISSING, "is not there"
+    try:
+        tests = daw_test_names.tests_of(path, text)
+    except daw_test_names.Unreadable as why:
+        return UNPARSED, "cannot be parsed: %s" % why
+    name = test.rsplit("::", 1)[-1].split("[", 1)[0]
+    runs = [not skipped for found, skipped in tests or [] if found == name]
+    if runs and not any(runs):
+        return SKIPPED, "is skipped"
+    return THERE, "is there"
 
 
 def missing_tests(root, block, paths):
