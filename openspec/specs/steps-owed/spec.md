@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Which steps a ticket opened with a type owes by what its branch really changed, beside what its box, its cause and its Spec name, and who asks for them, and how one that comes up halfway is earned.
+Which steps a ticket opened with a type owes by what its branch really changed, beside what its box, its cause and its Spec name, and who asks for them, how one that comes up halfway is earned, and the e2e test a changed screen owes before VERIFY closes.
 
 ## Requirements
 
@@ -236,3 +236,70 @@ The journal SHALL hold one `step-added` line for each file that made a step owed
 - **WHEN** the write is refused in the worktree of one block of several
 - **THEN** nothing is recorded there
 - **TEST** tests/test_steps_added.py::test_a_blocks_own_run_is_refused_and_writes_no_record
+
+### Requirement: VERIFY does not close on a changed screen with no e2e test
+Where the config a ticket opened with a type recorded sets both `asks` and `paths` of `tests.levels.e2e`, `transition.py` and both hooks SHALL refuse the edge VERIFY → CLOSEOUT when the ticket changed a screen, a file `asks` matches that is no test file, and no e2e test goes with it: one under `paths` that is there and not skipped, in a file the ticket added or edited or marked `(e2e)` in its Spec or its fix-plan. The refusal SHALL name the screens, the globs of `asks` and of `paths`, and the ways out. `daw verify` SHALL ask the same of the commits alone, in any phase, as `V9-screen`.
+
+#### Scenario: The ticket closes VERIFY with no e2e test
+- **WHEN** a ticket in VERIFY that changed a screen takes the edge to CLOSEOUT with `transition.py`
+- **THEN** it is refused and nothing moves, `V9-screen` fails on a clone with the same sentence, and both pass once its Spec marks an e2e test that is there
+- **TEST** tests/test_steps_screen.py::test_c6_verify_closes_only_once_an_e2e_test_goes_with_the_screen
+
+#### Scenario: The edge that closes VERIFY is written by hand
+- **WHEN** the state is written with that edge in it, before or after the write lands
+- **THEN** each hook refuses it naming the screen, and neither does once an e2e test is added or edited, nor on the edges into VERIFY and back to CODE
+- **TEST** tests/test_steps_screen.py::test_c6_a_state_written_by_hand_is_refused_by_both_hooks
+
+#### Scenario: The ticket owes a step too
+- **WHEN** an edge passed a gate the ticket owes now
+- **THEN** the refusal is the step's, and the screen is asked about once it is earned
+- **TEST** tests/test_steps_screen.py::test_c6_a_step_the_ticket_owes_is_refused_before_it
+
+#### Scenario: A file is a screen or is not
+- **WHEN** a file `asks` matches is modified, new, removed or renamed
+- **THEN** it is a screen, and a test file of the project or of any level, a file `asks` does not match, and what a merge of the default branch brings are not
+- **TEST** tests/test_steps_screen.py::test_a_screen_is_a_changed_file_asks_matches_and_no_test
+- **TEST** tests/test_steps_screen.py::test_a_test_that_asks_matches_is_no_screen
+- **TEST** tests/test_steps_screen.py::test_what_the_default_branch_brings_is_no_screen_of_the_ticket
+
+#### Scenario: The ticket added or edited a file of the level
+- **WHEN** a file under `paths` is added or edited
+- **THEN** it counts when it defines a test that is not skipped, or when DAW does not read its language and it is there, and one that was removed, is a link, does not parse or holds no such test does not
+- **TEST** tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+- **TEST** tests/test_steps_screen.py::test_an_unread_file_that_was_removed_is_no_test
+
+#### Scenario: The Spec marks a test that was there already
+- **WHEN** the Spec or the fix-plan marks a test `(e2e)`
+- **THEN** it counts when it is there under `paths` and not skipped, looked for in the files of its block when it names none, and the mark of a test nobody wrote, of another level or outside `paths` does not
+- **TEST** tests/test_steps_screen.py::test_a_marked_test_counts_when_it_is_there_and_not_skipped
+- **TEST** tests/test_steps_screen.py::test_a_marked_test_with_no_file_is_looked_for_in_the_files_of_its_block
+
+#### Scenario: The level is not set up
+- **WHEN** the project declares no levels, no `e2e`, `none` for it, or one with no `asks` or no `paths`
+- **THEN** nothing is asked and git is not started
+- **TEST** tests/test_steps_screen.py::test_a_level_that_is_not_set_up_asks_for_nothing_and_starts_no_git
+
+#### Scenario: The config changed after the ticket was opened
+- **WHEN** the project's config no longer asks for the level, or the recorded one is not the one the state sealed
+- **THEN** the recorded levels are the ones asked, and a record that does not hold is a refusal
+- **TEST** tests/test_steps_screen.py::test_the_levels_are_the_ones_the_ticket_recorded
+
+#### Scenario: The ticket is closed
+- **WHEN** `daw verify` runs on a closed ticket whose commits changed a screen
+- **THEN** it is asked as an open one is
+- **TEST** tests/test_steps_screen.py::test_a_closed_ticket_is_asked_by_what_its_last_entry_left
+
+#### Scenario: A ticket of an older tier
+- **WHEN** a ticket of version 1 of the graph changed a screen
+- **THEN** its edge is not refused for it, and `daw verify` has no line of the rule
+- **TEST** tests/test_steps_screen.py::test_a_ticket_of_version_1_is_asked_nothing_new
+
+#### Scenario: Git does not say what changed
+- **WHEN** a question to git fails while the screens or the test are looked for
+- **THEN** it is never read as no changed screen, and `V9-screen` is no verdict
+- **TEST** tests/test_steps_screen.py::test_git_not_answering_is_no_unchanged_screen
+
+#### Scenario: The three parts in one ticket
+- **WHEN** a ticket has a write stopped, earns its step, merges the default branch, is refused for its screen and tests it
+- **THEN** it closes, and `daw verify` passes on a clone
+- **TEST** tests/test_steps_flow.py::test_a_write_is_stopped_its_step_earned_the_screen_tested_and_the_ticket_closes
