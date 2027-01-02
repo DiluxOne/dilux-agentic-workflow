@@ -513,6 +513,13 @@ a type passes the gates of the steps it does not owe (#260). The tiers above are
   renders `history.md`; `of_ticket` reads it back (`recorded`). `claim_refusal` and the exception in
   `_check_gate_owner` are the two halves of the late claim, as `passed` has two. What is earned is a
   claim event after the edge and the gate in the state (`_earned_since`).
+- **A changed screen with no e2e test** (#286) is `daw_levels.screen_missing(root, state, commits=False)`,
+  one line that says why, or None. What a screen is comes from `tests.levels.e2e.asks` alone: DAW has no
+  list of its own. `passed_refusal` asks it last, of the edge VERIFY → CLOSEOUT, so the three callers of
+  that function need nothing more, and `daw verify` asks it with `commits=True` (`V9-screen`). What really
+  changed is `changed`'s, what a file defines and skips is `daw_test_names`', and `_no_test` says why one
+  does not count. With the level not set up it answers before it starts git.
+- **The three parts together** are walked by `tests/test_steps_flow.py`, with the real scripts.
 - **A new rule** comes with its test in `tests/test_steps_paths.py` and its fault in
   `scripts/mutate.py`. One about what changed goes in `RULES` of `tests/test_steps_faults.py`, with
   its fault `#<issue> <rule>: <what breaks>`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test

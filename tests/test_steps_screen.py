@@ -143,6 +143,8 @@ def test_c6_verify_closes_only_once_an_e2e_test_goes_with_the_screen(walked, tmp
         assert said in r.stderr, r.stderr
     # The pull request is not ready either, whatever its phase.
     there = R.ci(repo, tmp_path, S.G.TYPES["DOC"][2])
+    # What a build leaves in the checkout is no test of it.
+    P.write(there, "e2e/left.feature", OUTLINE)
     (verdict, why), = v9(there)
     assert verdict == "FAIL" and why in r.stderr, why
     # A Spec that marks the test that is there is enough, for both.
@@ -181,13 +183,16 @@ def test_c6_a_state_written_by_hand_is_refused_by_both_hooks(web, receipts_given
         assert SAID not in why, why
 
 
-def test_c6_what_the_edge_passed_is_refused_before_it(web):
-    """A step the ticket owes comes first: going back for it may change the rest."""
-    old = in_verify(web)
+def test_c6_a_step_the_ticket_owes_is_refused_before_it(web):
+    """Going back for it may change the rest."""
+    old = in_verify(web, gates={"verify": True})
     edited(web)
     R.sensitive(web)
-    why = S.pre(web, old, closing(old))
-    assert "owes `" in why and SAID not in why, why
+    # This edge passed it, or an earlier one did.
+    for new, said in ((closing(old), "it passes `verify`"),
+                      (S.moved(old, "CLOSEOUT"), "DEFINE->PLAN was taken")):
+        why = S.pre(web, old, new)
+        assert said in why and SAID not in why, why
 
 
 # ── What a screen is ─────────────────────────────────────────────────────────
