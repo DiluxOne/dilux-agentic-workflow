@@ -73,6 +73,13 @@ FAILS=0
 CHECKS=0
 SKIPS=0
 
+# The names the verdict repeats right before its counts (#270): a log cut to its
+# end, which is what a pull request quotes, has to say which check it was. The
+# first line of each, with no mark of their own: `mutate.py` and `catchers.py`
+# read a `✗` as a check that went red.
+FAILED_NAMES=""
+SKIPPED_NAMES=""
+
 ok()   { CHECKS=$((CHECKS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
 # `DAW_STOP_ON_FIRST_FAILURE` stops the run at the first ✗, and it exists for one
 # caller: `scripts/mutate.py`, which asks a yes/no question — did the suite go
@@ -85,6 +92,7 @@ ok()   { CHECKS=$((CHECKS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
 # file refuses to read from the environment.
 bad()  {
   CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); printf '  \033[31m✗\033[0m %s\n' "$1"
+  FAILED_NAMES="$FAILED_NAMES  FAILED: "${1%%$'\n'*}$'\n'
   if [ -n "${DAW_STOP_ON_FIRST_FAILURE:-}" ]; then
     printf '\n\033[31mStopped at the first failure (DAW_STOP_ON_FIRST_FAILURE), in unit %s, after %d checks.\033[0m\n' "${CUR_UNIT:-none}" "$CHECKS"
     printf 'This run answers "did the suite go red", not "how many checks pass". Unset the\n'
@@ -92,7 +100,7 @@ bad()  {
     exit 1
   fi
 }
-skip() { CHECKS=$((CHECKS+1)); SKIPS=$((SKIPS+1)); printf "  \033[33m—\033[0m %s\n" "$1"; }   # counted, and counted SEPARATELY: a check that did not run is not a check that passed, and the verdict has to say so
+skip() { CHECKS=$((CHECKS+1)); SKIPS=$((SKIPS+1)); SKIPPED_NAMES="$SKIPPED_NAMES  did not run: "${1%%$'\n'*}$'\n'; printf "  \033[33m—\033[0m %s\n" "$1"; }   # counted, and counted SEPARATELY: a check that did not run is not a check that passed, and the verdict has to say so
 have() { [ -e "$1" ] && ok "${2:-$1}" || bad "${2:-$1} — MISSING"; }
 
 section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
@@ -6880,8 +6888,17 @@ for needle in LOADBEARING:
         assert "|| true" not in str(s.get("run", "")), f"{needle}'s failure is swallowed by || true"
 # The suite's own dependency, which used to be skipped in silence: two plugin
 # manifests had never been validated against the real schema in CI, because the
-# CLI that does it was not installed and a skip counted as a pass.
-assert any("@anthropic-ai/claude-code" in str(s.get("run", "")) for s in steps), \
+# CLI that does it was not installed and a skip counted as a pass. This workflow
+# installs it through the one list, `scripts/suite_tools.sh` (#270); another may
+# still name the package itself.
+def installs_cli(path, steps):
+    ways = ("scripts/suite_tools.sh",)
+    if os.path.basename(path) != "verify.yml":
+        ways += ("@anthropic-ai/claude-code",)
+    return any(way in str(s.get("run", "")) for s in steps for way in ways)
+
+
+assert installs_cli("verify.yml", steps), \
     "CI does not install the CLI the manifest checks need, so they skip — and a skip is not a pass"
 
 # The release workflow: the one that publishes. Nothing checked it existed, so
@@ -6969,7 +6986,7 @@ if "claude" in loop.group(1).split():
             jsteps = job.get("steps", []) or []
             if not any(n in str(s.get("run", "")) for s in jsteps for n in RUNS_SUITE):
                 continue
-            assert any("@anthropic-ai/claude-code" in str(s.get("run", "")) for s in jsteps), \
+            assert installs_cli(path, jsteps), \
                 ("%s: job `%s` runs the suite without installing the CLI its preflight requires — "
                  "the suite exits non-zero on a clean tree, and in a mutation job that reads as "
                  "every fault caught" % (os.path.basename(path), job_name))
@@ -14723,6 +14740,7 @@ settle_units
 
 # ── Verdict ───────────────────────────────────────────────────────────────────
 printf '\n\033[1m%s\033[0m\n' "──────────────────────────────────────────"
+printf '%s' "$SKIPPED_NAMES$FAILED_NAMES"
 if [ "$SKIPS" -gt 0 ]; then
   printf '\033[33m%d of %d checks did not run.\033[0m\n' "$SKIPS" "$CHECKS"
 fi

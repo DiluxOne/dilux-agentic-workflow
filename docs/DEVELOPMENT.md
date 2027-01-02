@@ -509,6 +509,9 @@ The rules it works by:
 
 - **A missing dependency is a failure, not a skip.** A skip prints as a green ✓
   and lowers the total, and nobody can eyeball a total they never memorised.
+  In CI, `make pre-pr` and `verify.yml` first install what is missing from the one list in
+  `scripts/suite_tools.sh`, whose fixed versions a person moves there; on your machine nothing is
+  installed, and the verdict names each check that failed or did not run right before its counts.
 - **The total is declared** (in `scripts/totals.d/`, see
   [Declaring a check or a mutation](#declaring-a-check-or-a-mutation)), and the
   last check settles the account. Several environment conditions can otherwise
