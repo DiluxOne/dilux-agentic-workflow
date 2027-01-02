@@ -1,0 +1,2 @@
+# #285: a step that comes up halfway is stopped at the write, recorded, and earned where the ticket stands. One fault for each way the write goes through or is stopped for nothing, for what the record says and when it is written, for which claim earns a gate, for what earned means, and for the line of history.md (tests/test_steps_added.py).
+mutations +44

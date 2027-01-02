@@ -9,8 +9,9 @@ rest of this module gathers what it is given: `rules_of`, the kinds of a path
 (`daw/rules/path-rules.json` and `steps.paths` of `.daw/config.yml`);
 `facts_of`, what only the disk and the config say; `changed`, the files that
 differ from the merge base; `of_ticket`, all of it for a ticket, from the files
-its box, its cause and its Spec name and, once it entered CODE, the changed ones;
-and `main`, `daw steps`.
+its box, its cause and its Spec name and, once it entered CODE, the changed ones
+and the ones its journal recorded (`recorded`); `of_path`, what one path alone
+owes, for the write hook (#285); and `main`, `daw steps`.
 
 A ticket of version 2 of the graph passes the gates of an edge it does not owe:
 `OF_GATE` says which steps a gate is for, and `passed` what its edge writes.
@@ -75,6 +76,7 @@ LATER = "decided when the Spec or the cause names the files"
 OF_GATE = {"define": ("cause", "change"), "spec": ("spec",), "threat": ("threat",),
            "tests": ("test-first", "bug-test"), "sast": ("sast",), "verify": ("verify",),
            "commit": ("commit",), "pr": ("pr",)}
+ADDED = "step-added"        # the record of a step that came up after its phase (#285)
 RCA = "docs/daw/specs/rca-%s.md"                      # a BUG's cause
 SPECS = ("docs/daw/specs/spec-%s.md", "docs/daw/specs/fix-%s.md")
 # What DAW writes by itself, which is no change of the ticket's: where its phases
@@ -394,10 +396,47 @@ def of_ticket(root, state, commits=False):
     it. A `ValueError` for a ticket with no type.
 
     Once it entered CODE, the files of `changed(root, commits)` are asked about
-    too, and they only add: a step the named ones owe keeps its rule, whether
-    they were touched or not. When git does not say which they are, every step
-    is owed, or, with `commits`, `ask.CouldNotAsk` goes up."""
+    too, and the ones of its `step-added` records (#285), whether they were
+    written or not. They only add: a step the named ones owe keeps its rule,
+    whether they were touched or not. When git does not say which they are,
+    every step is owed, or, with `commits`, `ask.CouldNotAsk` goes up."""
     return _answer(root, state, commits)[0]
+
+
+def of_path(root, state, path):
+    """What `owed` returns for `path` alone, by the type of the ticket of `state`
+    and the rules it recorded. Every step when the rules cannot be told."""
+    now = carried(state)
+    type_ = now.get("tier")
+    try:
+        data = _recorded(root, now.get("ticket"), state)
+        return owed(type_, [path], rules_of(data), facts_of(root, data, [path]), ())
+    except (_Untold, Unreadable, daw_config.Invalid) as why:
+        return _all(type_, (), "%s, so every step is owed" % shown(str(why)))
+
+
+def left_out(root, path):
+    """`(would `changed` leave `path` out?, why that is not known)`: DAW writes it
+    by itself, or git ignores it. Git not answering is no yes, and is said."""
+    if _daws_own(path):
+        return True, None
+    asked = ask.git(root, "check-ignore", "-z", "--stdin", no=(1,),
+                    data=os.fsencode(path) + b"\0")
+    return (asked.yes, None) if asked.asked else (False, asked.failure)
+
+
+def recorded(lines, ticket):
+    """The paths of the `step-added` records of `ticket` among `lines`, its
+    journal, since it last left CLASSIFY, in order."""
+    paths = []
+    for line in lines:
+        if not isinstance(line, dict) or line.get("ticket") not in (None, ticket):
+            continue
+        if line.get("from") == "CLASSIFY":
+            paths = []
+        elif line.get("record") == ADDED and isinstance(line.get("path"), str):
+            paths.append(line["path"])
+    return paths
 
 
 def carried(state):
@@ -448,7 +487,9 @@ def _answer(root, state, commits=False):
         return _all(type_, added, "%s, so every step is owed" % shown(str(why))), True
     if _entered_code(state):
         try:
-            more = [path for path in changed(root, commits) if path not in files]
+            more = [path for path in dict.fromkeys(
+                recorded(daw_tests._journal(root, ticket), ticket) + list(changed(root, commits)))
+                if path not in files]
         except ask.CouldNotAsk as why:
             if commits:
                 raise

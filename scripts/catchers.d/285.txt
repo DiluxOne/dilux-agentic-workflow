@@ -1,0 +1,45 @@
+# What catches each fault #285 adds.
+#285 stop: the write of a sensitive file goes through	test	tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
+#285 stop: a ticket whose edge asked for the model is stopped	test	tests/test_steps_added.py::test_what_the_stop_does_not_ask_about
+#285 stop: any step a path owes stops its write	test	tests/test_steps_added.py::test_what_the_stop_does_not_ask_about
+#285 stop: what DAW writes by itself is stopped	test	tests/test_steps_added.py::test_what_the_stop_does_not_ask_about
+#285 stop: what git ignores is stopped	test	tests/test_steps_added.py::test_what_the_stop_does_not_ask_about
+#285 stop: git not answering lets the write through	test	tests/test_ask_guards.py::test_c3_each_question_that_fails_refuses_the_step
+#285 stop: rules nobody can read owe nothing	test	tests/test_steps_added.py::test_rules_nobody_can_read_stop_the_write
+#285 stop: it does not say which other steps the path owes	test	tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
+#285 stop: a type with no cause is not told that the Spec comes first	test	tests/test_steps_added.py::test_a_type_with_no_cause_is_told_that_the_spec_comes_first
+#285 record: a refused write leaves none	test	tests/test_steps_added.py::test_c2_the_record_says_which_file_asked_for_it
+#285 record: a path has a line for each time it asks	test	tests/test_steps_added.py::test_a_path_has_one_line_however_often_it_asks
+#285 record: a file git does not hold yet is recorded	test	tests/test_steps_added.py::test_the_marker_and_the_edge_record_a_tracked_file_and_a_preview_nothing
+#285 record: a preview writes it	test	tests/test_steps_added.py::test_the_marker_and_the_edge_record_a_tracked_file_and_a_preview_nothing
+#285 record: the helper's marker writes none	test	tests/test_steps_added.py::test_the_marker_and_the_edge_record_a_tracked_file_and_a_preview_nothing
+#285 record: the helper's edge writes none	test	tests/test_steps_added.py::test_a_file_committed_after_its_step_was_earned_is_named_too
+#285 record: the write hook's edge writes none	test	tests/test_steps_added.py::test_both_hooks_record_the_file_at_the_marker_and_at_the_edge
+#285 record: the write hook's marker writes none	test	tests/test_steps_added.py::test_both_hooks_record_the_file_at_the_marker_and_at_the_edge
+#285 record: the post hook's edge writes none	test	tests/test_steps_added.py::test_both_hooks_record_the_file_at_the_marker_and_at_the_edge
+#285 record: the post hook's marker writes none	test	tests/test_steps_added.py::test_both_hooks_record_the_file_at_the_marker_and_at_the_edge
+#285 record: a block's own run writes it	test	tests/test_steps_added.py::test_a_blocks_own_run_is_refused_and_writes_no_record
+#285 record: what it names does not count in what the ticket owes	test	tests/test_steps_added.py::test_a_recorded_path_counts_though_the_file_is_not_there
+#285 record: what another ticket recorded counts	test	tests/test_steps_added.py::test_a_recorded_path_counts_though_the_file_is_not_there
+#285 record: a run the ticket was opened in again remembers the one before	test	tests/test_steps_added.py::test_a_recorded_path_counts_though_the_file_is_not_there
+#285 claim: a gate its edge passed cannot be claimed after its phase	test	tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
+#285 claim: a gate no edge passed is claimed in any phase	test	tests/test_steps_added.py::test_a_gate_is_claimed_late_only_from_code_on_and_if_an_edge_passed_it
+#285 claim: a phase before CODE claims what its edge passed	test	tests/test_steps_added.py::test_a_gate_is_claimed_late_only_from_code_on_and_if_an_edge_passed_it
+#285 claim: a gate the ticket does not owe now is earned	test	tests/test_steps_added.py::test_the_helper_claims_only_what_was_passed_and_is_owed
+#285 claim: a Spec nobody scanned is earned	test	tests/test_steps_added.py::test_the_helper_claims_only_what_was_passed_and_is_owed
+#285 claim: the helper does not ask	test	tests/test_steps_added.py::test_the_helper_claims_only_what_was_passed_and_is_owed
+#285 claim: the write hook does not ask	test	tests/test_steps_added.py::test_both_hooks_take_the_claim_from_code_on
+#285 claim: the post hook does not ask	test	tests/test_steps_added.py::test_both_hooks_take_the_claim_from_code_on
+#285 claim: the scan it read is not left in the evidence	test	tests/test_steps_added.py::test_c2_daw_verify_passes_it_on_a_clone
+#285 claim: what its change was approved against is not recorded	test	tests/test_steps_added.py::test_a_change_claimed_in_closeout_is_applied_by_the_edge_taken_again
+#285 claim: nobody is told that CLOSEOUT applied no change	test	tests/test_steps_added.py::test_a_change_claimed_in_closeout_is_applied_by_the_edge_taken_again
+#285 earned: a gate claimed after its edge is asked again	test	tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
+#285 earned: an event alone earns it	test	tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
+#285 earned: a gate alone earns it	test	tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
+#285 earned: a claim from before its edge earns it	test	tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
+#285 earned: a closed ticket is asked for the gates it reset	test	tests/test_steps_added.py::test_c2_daw_verify_passes_it_on_a_clone
+#285 earned: the refusal does not say that it can be claimed	test	tests/test_steps_added.py::test_c2_the_record_says_which_file_asked_for_it
+#285 earned: the refusal offers the claim where nothing takes it	test	tests/test_steps_added.py::test_the_claim_is_offered_only_where_it_is_taken
+#285 history: history.md does not say it	test	tests/test_steps_added.py::test_c2_the_record_says_which_file_asked_for_it
+#285 history: a path writes a line of its own	test	tests/test_steps_added.py::test_a_path_cannot_write_a_line_of_its_own
+#285 history: it is not rendered again with the record	test	tests/test_steps_added.py::test_the_marker_and_the_edge_record_a_tracked_file_and_a_preview_nothing

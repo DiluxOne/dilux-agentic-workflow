@@ -1570,9 +1570,12 @@ def _check_gate_owner(old_state, new_state, graph, appended):
     except Block:
         return                          # a graph that will not resolve is reported elsewhere
     phase = appended[0].get("from") if appended else new_state.get("phase", IDLE)
+    # …or in the phase the ticket stands in, for a gate its edge passed and that
+    # came to be owed after (#285). `claim_refusal` asks whether it is owed.
+    added = added_gates(new_state, graph, appended[0]) if appended else []
     for gate in claimed:
         allowed = owners.get(gate, set())
-        if phase in allowed:
+        if phase in allowed or gate in added:
             continue
         where = (", ".join(sorted(allowed)) if allowed else None)
         raise Block(
@@ -3549,19 +3552,24 @@ def passed_on(root, state, graph, entry):
     return _daw_module("daw_steps").passed(tier, gates, _owes(root, state)) if gates else []
 
 
+def _why_owed(gate, rows):
+    """The first of `rows`, what the ticket owes, that `gate` is for, or None."""
+    return next((r for r in rows if r["step"] in _daw_module("daw_steps").OF_GATE.get(gate, ())),
+                None)
+
+
 def _passes_owed(passes, want, rows):
     """Why the rows `passes` of an entry are not among `want`, the ones DAW would
     write for a ticket that owes `rows`; None when they are."""
-    steps = _daw_module("daw_steps")
     for row in passes:
         if row in want:
             continue
         gate = row["gate"]
-        why = next((r for r in rows if r["step"] in steps.OF_GATE.get(gate, ())), None)
+        why = _why_owed(gate, rows)
         if why is None:
             return "its reason for `%s` is not the one DAW writes" % gate
         return "it passes `%s`, and the ticket owes `%s` (%s)" % (
-            gate, why["step"], steps.because(why))
+            gate, why["step"], _daw_module("daw_steps").because(why))
     return None
 
 
@@ -3606,26 +3614,119 @@ def standing_edges(state, graph):
     return stands
 
 
+# The phases where a gate an earlier edge passed can still be claimed (#285).
+ADDED_IN = ("CODE", "VERIFY", "CLOSEOUT")
+
+
+def _passed_standing(state, graph, besides=()):
+    """`{gate: the entry of the edge that passed it}` of the edges the ticket
+    stands on, none of `besides`."""
+    return {gate: e for e in standing_edges(state, graph).values()
+            if not any(e is b for b in besides) for gate in _passing(e)}
+
+
+def claims_after(entry):
+    """The gates the history entry `entry` claims in a phase of `ADDED_IN`."""
+    if not isinstance(entry, dict) or entry.get("from") != entry.get("to") \
+            or entry.get("from") not in ADDED_IN:
+        return []
+    return _claim_names(entry) or []
+
+
+def added_gates(state, graph, entry):
+    """The gates of the claim event `entry` that an edge the ticket stands on
+    passed: a phase that does not own them may claim them (#285)."""
+    passed = _passed_standing(state, graph) if claims_after(entry) else ()
+    return [gate for gate in claims_after(entry) if gate in passed]
+
+
+def _earned_since(state, edge):
+    """The gates claimed after `edge`, an entry of the history of `state`. An
+    open ticket holds them too: an event alone, or a gate alone, earns none. At
+    IDLE the gates are reset, and the events say it."""
+    history = state.get("history") or []
+    at = next(i for i, e in enumerate(history) if e is edge)
+    named = {gate for e in history[at + 1:] for gate in claims_after(e)}
+    if state.get("phase", IDLE) == IDLE:
+        return named
+    gates = state.get("gates") or {}
+    return {gate for gate in named if gates.get(gate) is True}
+
+
+def _unearned(state, graph, besides=()):
+    """`_passed_standing` without the gates that were earned since."""
+    return {gate: e for gate, e in _passed_standing(state, graph, besides).items()
+            if gate not in _earned_since(state, e)}
+
+
+def _how_to_earn(state, gates):
+    """The commands that earn `gates`, which edges passed, where the ticket stands."""
+    ticket, said = state.get("ticket") or "<ID>", []
+    for gate in gates:
+        row = RECEIPT_ARTIFACTS[gate]
+        places = ["docs/daw/%s/%s-%s.md" % (folder, stem, ticket) for folder, stem in row["places"]]
+        if gate == "define":
+            places = places[-1:] if _run_tier(state) == "BUG" else [
+                "openspec/changes/%s-<name>" % ticket.lower()]
+        elif gate == "spec":
+            places = places[-1:] if _run_tier(state) == "BUG" else places[:1]
+        said.append("`python3 .daw/scripts/%s %s --tier %s`%s, then `python3 .daw/scripts/"
+                    "transition.py --claim %s --write`" % (
+                        row["script"], places[0], _run_tier(state),
+                        " and the impact scan (`impact_scan.py --validate`)" if gate == "spec"
+                        else "", gate))
+    return "; ".join(said)
+
+
+def claim_refusal(root, state, graph, landed):
+    """Why a claim among `landed`, the entries just added to reach `state`, may
+    not earn a gate an earlier edge passed (#285): the ticket does not owe it
+    now, or it is a Spec nobody scanned. None for any other claim. Its receipt
+    is `gate_evidence_missing`'s. Both hooks and `transition.py` ask it."""
+    for entry in landed:
+        gates = added_gates(state, graph, entry)
+        rows = _owes(root, state) if gates else ()
+        for gate in gates:
+            if _why_owed(gate, rows) is None:
+                return ("`%s` is not claimed in %s: an edge passed it, and the ticket does not owe "
+                        "it now. A gate is earned after its phase only when a file made its step "
+                        "owed (`daw steps <ID>`)." % (gate, entry["from"]))
+            why = gate == "spec" and _scan_missing(
+                root, state.get("ticket") or entry.get("ticket"),
+                "a Spec claimed in %s needs the impact scanner's result" % entry["from"],
+                "claim the gate")
+            if why:
+                return why
+    return None
+
+
 def standing_refusal(root, state, graph, besides=(), rows=None, commits=False):
     """Why an edge the ticket stands on, none of `besides`, passed a gate the
-    ticket owes now, naming the phase to go back to; None when none did. What
-    a Spec names, or what CODE changed (#284), may make a step owed after its
-    phase. The other way round is no fault: an edge that asked for more than is
-    owed now did more. With `commits`, what changed is read from the commits
-    alone, and `ask.CouldNotAsk` goes up when git does not say it."""
-    tier = _run_tier(state)
-    passes = {key: e for key, e in standing_edges(state, graph).items()
-              if _passing(e) and not any(e is b for b in besides)}
-    if not passes:
+    ticket owes now and nobody earned since, with the two ways to earn it: a
+    claim where the ticket stands (#285), and going back to its phase. None when
+    none did. What a Spec names, or what CODE changed (#284), may make a step
+    owed after its phase. The other way round is no fault: an edge that asked
+    for more than is owed now did more. With `commits`, what changed is read
+    from the commits alone, and `ask.CouldNotAsk` goes up when git does not say
+    it."""
+    tier, unearned = _run_tier(state), _unearned(state, graph, besides)
+    if not unearned:
         return None
     steps, rows = _daw_module("daw_steps"), _owes(root, state, commits) if rows is None else rows
-    for key, entry in passes.items():
-        why = _passes_owed(entry["passed"], steps.passed(
-            tier, _edge_gates(graph, tier, entry), rows), rows)
-        if why:
-            return ("%s was taken, and %s. Go back to %s, one phase at a time, and earn it there: "
-                    "`transition.py` takes the edge again with the gates the ticket owes now."
-                    % (key, why, key.split("->")[0]))
+    here = besides[0].get("from") if besides else state.get("phase", IDLE)
+    for key, entry in standing_edges(state, graph).items():
+        want = steps.passed(tier, _edge_gates(graph, tier, entry), rows)
+        for row in entry["passed"] if _passing(entry) else ():
+            if unearned.get(row["gate"]) is not entry:
+                continue
+            why = _passes_owed([row], want, rows)
+            if why:
+                claim = "" if here not in ADDED_IN or _why_owed(row["gate"], rows) is None else (
+                    "Earn it in %s, where the ticket stands: %s. Or, to do its phase again: "
+                    % (here, _how_to_earn(state, [row["gate"]])))
+                return ("%s was taken, and %s. %sGo back to %s, one phase at a time, and earn it "
+                        "there: `transition.py` takes the edge again with the gates the ticket "
+                        "owes now." % (key, why, claim, key.split("->")[0]))
     return None
 
 
@@ -3637,6 +3738,51 @@ def added_refusal(root, state, graph):
     before the next one, and not at the end of CODE."""
     why = standing_refusal(root, state, graph)
     return why and "the block marker does not move: " + why
+
+
+def sensitive_write_denied(target, root, state, state_path, graph_path):
+    """The refusal of a write to a file that owes a threat model nobody made
+    (#285), or None. `target` and `root` are realpath-resolved.
+
+    The edge PLAN->CODE passed `threat`, because no file the ticket named owed
+    it, and this one does: the code of a sensitive file is not written before
+    its threat model. It is earned where the ticket stands, so the branch and
+    what was done stay. No other step stops a write: the block marker and the
+    edges ask for them. The refused file is recorded, and its steps are owed
+    from then on (`record_added`).
+
+    Nothing is read while no `threat` was passed, and git is asked only when the
+    write would be stopped: what DAW writes by itself and what git ignores is
+    no change of the ticket's, as in `daw_steps.changed`."""
+    if not state.get("graph") or _outside_repo(target, root):
+        return None                     # a ticket of version 1, or none open
+    graph = graph_for(graph_path, state)
+    unearned = _unearned(state, graph)
+    if "threat" not in unearned:
+        return None
+    steps, rel = _daw_module("daw_steps"), os.path.relpath(target, root).replace(os.sep, "/")
+    rows = [dict(row, path=rel) for row in steps.of_path(root, state, rel)
+            if any(row["step"] in steps.OF_GATE.get(gate, ()) for gate in unearned)]
+    threat = _why_owed("threat", rows)
+    out, unknown = steps.left_out(root, rel) if threat else (True, None)
+    if out:
+        return None
+    record_added(state_path, state, graph, rows)
+    others = [row["step"] for row in rows if row["step"] != "threat"]
+    gates = ["threat"]
+    if _run_tier(state) != "BUG" and "spec" in others:
+        gates = ["spec", "threat"]      # its model is checked against its Spec
+    return ("`%s` owes a threat model (the step `threat`), and nobody made one: %s. The ticket "
+            "passed that step because no file it named asked for it.%s Nothing was written, and "
+            "the ticket keeps its phase, its branch and its work: earn it here, in %s, and write "
+            "the file again. %s.%s%s" % (
+                steps.shown(rel), threat["rule"],
+                "" if unknown is None else " Whether git ignores the file is not known: %s" % unknown,
+                state["phase"], _how_to_earn(state, gates),
+                "" if len(gates) == 1 else " The Spec comes first: the threat model of a %s is "
+                "checked against it." % _run_tier(state),
+                "" if not others else " It owes %s too, which the block marker and the next edge "
+                "ask for." % ", ".join("`%s`" % step for step in others)))
 
 
 def standing_unearned(state, graph):
@@ -3881,6 +4027,11 @@ def _split_needs_a_recorded_pause(state_path, entry, dst):
 
 
 def _journal_entries(state_path):
+    """`_transitions` of the ticket's journal."""
+    return _transitions(_journal_lines(state_path))
+
+
+def _transitions(lines):
     """The transitions the journal recorded, in order.
 
     A transition is an object naming where it came from and where it went. The
@@ -3896,7 +4047,7 @@ def _journal_entries(state_path):
     the state look SHORTER than the record and bricked the repo. One filter, so
     the two readings cannot disagree.
     """
-    entries, out = [e for e in _journal_lines(state_path)
+    entries, out = [e for e in lines
                     if isinstance(e, dict) and "from" in e and "to" in e], []
     for entry in entries:
         # Not just consecutive duplicates: the race interleaves them
@@ -4099,6 +4250,77 @@ def record_journal(state_path):
         write_history(state_path)
 
 
+def record_added(state_path, state, graph, rows=None):
+    """Write in the ticket's journal which file made which step owed after the
+    edge of its phase passed it (#285), one `step-added` line for each path, and
+    render `history.md` again. `daw_steps.of_ticket` counts the path from then
+    on, whether the file is there or not.
+
+    `rows` are the steps of a write just refused. With none, they are the steps
+    that `changed` files git tracks brought, earned since or not: what the move
+    of the block marker and a forward edge ask, each before its verdict. An
+    untracked file may never be the ticket's, so it waits until git has it.
+
+    Nothing for a step with no file, which a question git did not answer leaves,
+    nor in a block's own run, whose worktree never writes `daw/tickets/`."""
+    if daw_state.run_block() is not None or daw_state.kind_of(state_path)[0] == "classify":
+        return
+    steps, found = _daw_module("daw_steps"), {}
+    if rows is None:
+        rows = _brought(daw_state.root_of(state_path), state, graph)
+    for row in rows:
+        found.setdefault(row["path"], []).append(row)
+    now = steps.carried(state)
+    new = [{"record": steps.ADDED, "steps": [row["step"] for row in its], "path": path,
+            "rule": "; ".join(dict.fromkeys(row["rule"] for row in its)),
+            "phase": now.get("phase"), "ticket": now.get("ticket")}
+           for path, its in found.items()]
+    if not new:
+        return
+    try:
+        # Read and append under one lock, as `record_journal`: two hooks at once
+        # write one line.
+        with open(journal_path(state_path), "a+", encoding="utf-8") as fh:
+            _lock(fh)
+            fh.seek(0)
+            held = []
+            for line in fh:
+                try:
+                    held.append(json.loads(line))
+                except ValueError:
+                    continue
+            held = steps.recorded(held, now.get("ticket"))
+            for line in new:
+                if line["path"] not in held:
+                    fh.write(daw_worker.journal_line(_stamp(line)) + "\n")
+    except (OSError, TypeError, ValueError):
+        return
+    write_history(state_path)
+
+
+def record_edge(state_path, old_state, new_state, graph, appended):
+    """`record_added` for a forward edge among `appended`, from the phase it
+    leaves. A resume asks for no step, and is not one."""
+    if any(src != IDLE for src, _ in forward_edges(old_state, new_state, appended, graph)):
+        record_added(state_path, old_state, graph)
+
+
+def _brought(root, state, graph):
+    """The rows of `daw_steps.of_ticket` whose gate an edge passed, and whose
+    path is a changed file git tracks. None while git does not say which those
+    are: the verdict that follows says so."""
+    steps, passed = _daw_module("daw_steps"), _passed_standing(state, graph)
+    if not passed or not steps._entered_code(state):
+        return []
+    try:
+        rows = [row for row in _owes(root, state) if row["path"] is not None
+                and any(row["step"] in steps.OF_GATE.get(gate, ()) for gate in passed)]
+        tracked = steps.changed(root) if rows else {}
+    except (ask.CouldNotAsk, Block):
+        return []
+    return [row for row in rows if tracked.get(row["path"])]
+
+
 def _mirror_transitions(state_path, history):
     """One local line per transition of a ticket, in the root journal (#103).
 
@@ -4156,21 +4378,38 @@ def _passed_of(entry):
     return " · passed: " + "; ".join(said) if said else ""
 
 
+def _added_line(record):
+    """The line of a `step-added` record. What it holds came from a path, so it is
+    shown escaped: a file's name writes no line of its own."""
+    shown, steps = _daw_module("daw_steps").shown, record.get("steps")
+    return "- %s · step added in %s · %s · %s [%s]" % tuple(shown(str(one)) for one in (
+        record.get("at") or "?", record.get("phase"),
+        ", ".join(map(str, steps)) if isinstance(steps, list) else steps, record.get("rule"),
+        record.get("path")))
+
+
 def render_history(state_path):
     """`history.md` as the ticket's journal says it: one line per transition,
     `- <at> · <from> → <to> · <by> · <mode>`, and what the edge passed when it
-    passed a gate. None when the journal records no transition (nothing to
-    show, and nothing to compare)."""
+    passed a gate; and, in its place among them, one per step added after its
+    phase (#285), `- <at> · step added in <phase> · <steps> · <rule> [<path>]`.
+    None when the journal records no transition (nothing to show, and nothing
+    to compare)."""
     kind, ticket = daw_state.kind_of(state_path)
     if kind != "ticket":
         return None
-    entries = _journal_entries(state_path)
+    recorded = _journal_lines(state_path)
+    entries = _transitions(recorded)
     if not entries:
         return None
-    lines = ["- %s · %s → %s · %s · %s%s" % (e.get("timestamp") or e.get("at") or "?",
-                                              e.get("from"), e.get("to"),
-                                              e.get("by") or "unknown", _mode_of(e), _passed_of(e))
-             for e in entries]
+    lines = []
+    for e in recorded:
+        if any(e is entry for entry in entries):
+            lines.append("- %s · %s → %s · %s · %s%s" % (
+                e.get("timestamp") or e.get("at") or "?", e.get("from"), e.get("to"),
+                e.get("by") or "unknown", _mode_of(e), _passed_of(e)))
+        elif e.get("record") == _daw_module("daw_steps").ADDED:
+            lines.append(_added_line(e))
     return HISTORY_HEADER.format(ticket=ticket) + "\n".join(lines) + "\n"
 
 
@@ -4770,6 +5009,10 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
         reason = family_index_write_denied(target, root, tool_name, tool_input)
         if reason:
             return reason
+        # Last, so a write refused for another reason records no step.
+        reason = sensitive_write_denied(target, root, disk, state_path, graph_path)
+        if reason:
+            return reason
 
     # The state file keeps failing closed on an unknown verb: reconstructing it
     # is what decides, and `_reconstruct_new_text` refuses anything it cannot
@@ -4800,8 +5043,10 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
         owed = list(_gates_newly_claimed(old_state, new_state))
         _oh, _nh = (old_state.get("history") or []), (new_state.get("history") or [])
         if len(_nh) > len(_oh):
+            record_edge(state_path, old_state, new_state, graph, _nh[len(_oh):])
             # What the edge passed, computed again before anything rests on it.
             reason = passed_refusal(root, new_state, graph, _nh[len(_oh):])
+            reason = reason or claim_refusal(root, new_state, graph, _nh[len(_oh):])
             if reason:
                 return reason
             _edges = _effective_edges(graph,
@@ -4864,6 +5109,7 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             reason = block_review_missing(root, old_state.get("block"),
                                           new_state.get("block"))
             if not reason and new_state.get("block") != old_state.get("block"):
+                record_added(state_path, old_state, graph)
                 reason = added_refusal(root, new_state, graph)
             if reason:
                 return reason
@@ -5205,7 +5451,8 @@ def impact_scan_receipt_missing(root, old_state, new_state):
     evidence), of the Spec as it is sealed now, with the receipt
     `impact_scan.py --validate` writes for its current content. Follows
     `impact_receipt_missing`: a verdict file, a content-hashed receipt and an
-    edge. A ticket approved before #152 is not asked.
+    edge. A ticket approved before #152 is not asked. `claim_refusal` asks it
+    too, of a Spec claimed after that edge (#285).
     """
     old_h = old_state.get("history") or []
     new_h = new_state.get("history") or []
@@ -5214,7 +5461,15 @@ def impact_scan_receipt_missing(root, old_state, new_state):
     entry = new_h[-1] if isinstance(new_h[-1], dict) else {}
     if entry.get("from") != "PLAN" or entry.get("to") != "CODE":
         return None
-    ticket = new_state.get("ticket") or old_state.get("ticket") or entry.get("ticket")
+    return _scan_missing(
+        root, new_state.get("ticket") or old_state.get("ticket") or entry.get("ticket"),
+        "a new Spec leaves PLAN with the impact scanner's result", "take this edge")
+
+
+def _scan_missing(root, ticket, rule, then):
+    """Why the impact scan of the ticket's Spec is not there, validated and of the
+    Spec as it is sealed now; None when it is, or when it is not asked for.
+    `rule` says who asks, and `then` what to do again."""
     if not ticket:
         return None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -5234,10 +5489,10 @@ def impact_scan_receipt_missing(root, old_state, new_state):
     ask = ("Run the `daw-impact-scanner` agent on the Spec (the file, not the conversation): "
            "it writes `.daw-work/%s`. Validate it with `python3 .daw/scripts/impact_scan.py "
            "--validate .daw-work/%s --spec <the Spec>`, answer what it asks in the Spec "
-           "(`IMP-NN → …`, which means scanning again), then take this edge again."
-           % (name, name))
+           "(`IMP-NN → …`, which means scanning again), then %s again."
+           % (name, name, then))
     if not content.strip():
-        return "a new Spec leaves PLAN with the impact scanner's result, and none is on disk. " + ask
+        return "%s, and none is on disk. " % rule + ask
     why = impact_scan.header_problem(root, content, ticket)
     if why:
         return why + ". " + ask
@@ -5291,6 +5546,13 @@ def decisions_record_missing(root, old_state, new_state):
         "Write it, commit it with the closeout, and take this edge again." % ticket)
 
 
+def _claim_names(entry):
+    """The gates the action of a claim event names, or None when it is no claim."""
+    action = entry.get("action")
+    m = re.match(r"claim:\s*(.+)$", action.strip()) if isinstance(action, str) else None
+    return m and [g.strip() for g in m.group(1).split(",") if g.strip()]
+
+
 def _claim_event_ok(entry, key, blessed, state_path, new_state):
     """A `src == dst` history entry is a claim EVENT — the audit record of a
     gate (re-)earned in phase. It is held to the same standard as an edge:
@@ -5299,14 +5561,12 @@ def _claim_event_ok(entry, key, blessed, state_path, new_state):
     receipt on disk. Without the receipt demand, a hand-written history could
     append `claim: define` and launder a gate no validator ever saw; measured
     nowhere yet, refused before it can be."""
-    action = entry.get("action")
-    m = re.match(r"claim:\s*(.+)$", action.strip()) if isinstance(action, str) else None
-    if not m:
+    names = _claim_names(entry)
+    if names is None:
         raise Block(
             f"a transition must go somewhere: {key}. The one in-phase entry the history "
             "accepts is a claim event — `action: \"claim: <gate>[, <gate>…]\"` — which is "
             "what `.daw/scripts/transition.py --claim <gate>` writes.")
-    names = [g.strip() for g in m.group(1).split(",") if g.strip()]
     unknown = [g for g in names if g not in GATE_EVIDENCE]
     if not names or unknown:
         raise Block(
@@ -5869,9 +6129,14 @@ def decide_post(state_path, graph_path):
     known = len(_journal_entries(state_path))
     landed = [e for e in history[known:] if isinstance(e, dict)]
     edges = _effective_edges(graph, tier)
+    record_edge(state_path, dict(disk_state, history=history[:known], **(
+        {} if disk_state.get("phase", IDLE) == IDLE or not landed
+        else {"phase": landed[0].get("from")})), disk_state, graph, landed)
     reason = (journal_differs(state_path, disk_state)
-              or passed_refusal(daw_state.root_of(state_path), disk_state, graph, landed))
+              or passed_refusal(daw_state.root_of(state_path), disk_state, graph, landed)
+              or claim_refusal(daw_state.root_of(state_path), disk_state, graph, landed))
     if not reason and _block_moved(state_path, disk_state, landed):
+        record_added(state_path, disk_state, graph)
         reason = added_refusal(daw_state.root_of(state_path), disk_state, graph)
     if reason:
         raise Block(reason)

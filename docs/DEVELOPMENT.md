@@ -93,10 +93,11 @@ The ticket's proof lives in the same folder and rides along in DAW's commits (#1
 clone of the branch judges every gate on the files the first machine wrote: `receipts/` (one file
 per receipt, written by `daw_receipt.write` with an `at:` line), `journal.jsonl` (the ticket's
 records, append-only; the hooks refuse a journal that no longer starts with the copy committed at
-`HEAD`), `history.md` (rendered from the journal at every transition, one line per transition; the
+`HEAD`), `history.md` (rendered from the journal at every transition, one line per transition and one
+per step added halfway; the
 hooks refuse any difference), `evidence/` (the context check on the edge out of CLASSIFY, the impact
 verdict and its receipt on CLASSIFY → DEFINE, and `review-block-<N>.md` on the `--block` update that
-finishes block N, copied byte for byte from `.daw-work/` by the move whose gate reads them; the
+finishes block N, and the impact scan on PLAN → CODE or on the claim of a `spec` that edge passed, copied byte for byte from `.daw-work/` by the move whose gate reads them; the
 gates read the copy where `.daw-work/` has no draft, and a go-back proposal, whose gate reads only
 this session's proposal and seal, is not copied) and `config.json` (the config recorded on
 leaving CLASSIFY). `daw_state` resolves every one of those paths (`proof_location`,
@@ -504,6 +505,14 @@ a type passes the gates of the steps it does not owe (#260). The tiers above are
   edges the ticket stands on. An edge that asked for more than is owed now is not refused. The block
   marker asks `added_refusal`, in both hooks and in `transition.py --block`; the post hook only when the
   marker is not the last one the journal recorded, so no other tool call starts git for it.
+- **A step that comes up halfway** (#285) is stopped by `sensitive_write_denied`, the last question
+  `decide_pre` asks of a path: only for `threat`, only while an edge the ticket stands on passed it and
+  nobody earned it (`_unearned`), and with no git until the write is about to be stopped. It asks
+  `daw_steps.of_path`, what that path alone owes, and never `of_ticket`, which starts git several times.
+  `record_added` writes the `step-added` line of the journal, one for a path, before the verdict, and
+  renders `history.md`; `of_ticket` reads it back (`recorded`). `claim_refusal` and the exception in
+  `_check_gate_owner` are the two halves of the late claim, as `passed` has two. What is earned is a
+  claim event after the edge and the gate in the state (`_earned_since`).
 - **A new rule** comes with its test in `tests/test_steps_paths.py` and its fault in
   `scripts/mutate.py`. One about what changed goes in `RULES` of `tests/test_steps_faults.py`, with
   its fault `#<issue> <rule>: <what breaks>`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test

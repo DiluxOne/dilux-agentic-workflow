@@ -641,10 +641,12 @@ def _unchanged(state, root):
 
 def _added(vt, args, state, graph, block):
     """Why the marker may not move to `block`, for a step that what CODE changed
-    brought (#284), or None: the question both hooks ask."""
+    brought (#284), or None: the question both hooks ask. The file that brought
+    it is recorded first (#285): only `--write` asks."""
     if block == state.get("block"):
         return None
     try:
+        vt.record_added(args.state, state, graph)
         return vt.added_refusal(daw_state.root_of(args.state), state, graph)
     except vt.Block as why:
         return str(why)
@@ -741,11 +743,20 @@ def _specs_step(root, ticket, old_state, new_state):
         sys.exit(2)
 
 
-def _specs_approval(root, ticket, old_state, new_state):
+def _claimed_late(vt, graph, old_state, new_state):
+    """The gates this step claims after their phase, which an edge passed (#285):
+    what that edge does when it asks for one is done now."""
+    fresh = (new_state.get("history") or [])[len(old_state.get("history") or []):]
+    return {gate for entry in fresh for gate in vt.added_gates(new_state, graph, entry)}
+
+
+def _specs_approval(root, ticket, old_state, new_state, late=()):
     """The journal line that says what the ticket's change was approved against
-    (`daw_specs`, #208), on the edge that approves it; None on any other. Exits
-    2 with the reason, with nothing written, when it cannot be made."""
-    if (old_state.get("phase"), new_state.get("phase")) != ("DEFINE", "PLAN"):
+    (`daw_specs`, #208), on the edge that approves it, or on the claim of a
+    `define` that edge passed (`late`, #285); None on any other. Exits 2 with
+    the reason, with nothing written, when it cannot be made."""
+    if ((old_state.get("phase"), new_state.get("phase")) != ("DEFINE", "PLAN")
+            and "define" not in late):
         return None
     if new_state.get("specs") is None:
         return None
@@ -820,9 +831,10 @@ def _land(args, state, seen, vt, graph, old_state, held):
                 previous = fh.read()
         except OSError:
             previous = None
-        approval = None
+        approval, late = None, _claimed_late(vt, graph, old_state or {}, state) if vt else ()
         if daw_state.kind_of(dest)[0] == "ticket":
-            approval = _specs_approval(root, daw_state.kind_of(dest)[1], old_state or {}, state)
+            approval = _specs_approval(root, daw_state.kind_of(dest)[1], old_state or {}, state,
+                                       late)
             step = _specs_step(root, daw_state.kind_of(dest)[1], old_state or {}, state)
             if step is not None:
                 held += [step, lambda: _restore(dest, previous)]
@@ -849,7 +861,7 @@ def _land(args, state, seen, vt, graph, old_state, held):
         # the state when the commit is refused.
         undo = None
         if vt is not None and daw_state.kind_of(dest)[0] == "ticket":
-            undo = _record_proof(root, dest, vt, old_state or {}, state, approval)
+            undo = _record_proof(root, dest, vt, old_state or {}, state, approval, late)
             if held:
                 held.append(undo)
         if after is not None:
@@ -950,7 +962,7 @@ def _put_back(saved):
 # it, so a draft left in `.daw-work/` is not re-copied at every later step.
 # The go-back proposal is not copied: its gate is about this session's turn
 # (its seal lives in `.daw-sessions/`), and no gate would read the copy.
-def _evidence_for_edge(root, vt, old_state, new_state):
+def _evidence_for_edge(root, vt, old_state, new_state, late=()):
     old_h = old_state.get("history") or []
     new_h = new_state.get("history") or []
     fresh = [e for e in new_h[len(old_h):] if isinstance(e, dict)]
@@ -967,6 +979,8 @@ def _evidence_for_edge(root, vt, old_state, new_state):
             # The impact scanner's result (#152), which
             # `impact_scan_receipt_missing` reads on this edge.
             names.append("impact-scan-%s.md" % ticket)
+    if "spec" in late:
+        names.append("impact-scan-%s.md" % ticket)      # what `claim_refusal` read
     # Moving the block marker inside CODE spends the finished block's reviews
     # (`block_review_missing`): `--block N/M` is an in-phase update, with no
     # history entry, and the file is named by the block number alone.
@@ -985,13 +999,13 @@ def _digest_of_file(path):
         return "unreadable"
 
 
-def _record_proof(root, dest, vt, old_state, new_state, approval=None):
+def _record_proof(root, dest, vt, old_state, new_state, approval=None, late=()):
     """Journal the step (with its `approval` line, when it has one), render
     `history.md` and copy the edge's evidence into the ticket's folder. Returns
     the undo for a refused commit."""
     ticket = daw_state.kind_of(dest)[1]
     evidence = daw_state.evidence_dir(root, ticket)
-    names = _evidence_for_edge(root, vt, old_state, new_state)
+    names = _evidence_for_edge(root, vt, old_state, new_state, late)
     names_and_receipts = names + ["impact-validated-%s" % _digest_of_file(
         os.path.join(root, ".daw-work", n)) for n in names if n.startswith("impact-")]
     saved = _snapshot([daw_state.ticket_journal_path(root, ticket),
@@ -1242,7 +1256,9 @@ def main():
     ap.add_argument("--action", default=None, help="Description of the transition, for the history entry.")
     ap.add_argument("--claim", action="append", default=[],
                     help="Mark a gate true WITHOUT moving phase (repeatable). This is how a gate is "
-                         "earned: in the phase that owns it, before the edge that demands it. Without "
+                         "earned: in the phase that owns it, before the edge that demands it; or, in "
+                         "CODE, VERIFY or CLOSEOUT, one an earlier edge passed and the ticket owes "
+                         "now (`daw steps <ID>`). Without "
                          "it the helper could not close a ticket in ANY tier — CLOSEOUT->IDLE wants "
                          "`commit` and `pr`, reaching IDLE wipes the gates, so --gate on that edge was "
                          "silently discarded and the only way through was a hand-written Write."),
@@ -1504,8 +1520,12 @@ def main():
             event["ticket"] = old_state["ticket"]
         hist.append(event)
         claimed["history"] = hist
-        reason = vt.gate_evidence_missing(daw_state.root_of(args.state),
-                                          claimed, args.claim)
+        try:
+            reason = vt.claim_refusal(daw_state.root_of(args.state), claimed, graph, [event])
+        except vt.Block as exc:
+            reason = str(exc)
+        reason = reason or vt.gate_evidence_missing(daw_state.root_of(args.state),
+                                                    claimed, args.claim)
         if reason:
             print("daw-transition: " + reason, file=sys.stderr)
             sys.exit(2)
@@ -1515,6 +1535,10 @@ def main():
             print("daw-transition: %s" % exc, file=sys.stderr)
             sys.exit(2)
         _emit(args, claimed, seen=old_text, vt=vt, graph=graph, old_state=old_state)
+        if phase == "CLOSEOUT" and "define" in vt.added_gates(claimed, graph, event):
+            print("daw-transition: the edge into CLOSEOUT applies the ticket's OpenSpec change, and "
+                  "it was taken before this claim. Go back to VERIFY and take that edge again, or "
+                  "`daw verify` fails the change as not applied.", file=sys.stderr)
         return
 
     if block_given and not args.to:
@@ -1729,6 +1753,8 @@ def main():
     # again. It names the ticket's files, so it waits for the config above.
     _root, _entry = daw_state.root_of(args.state), _appended[-1]
     try:
+        if args.write:
+            vt.record_edge(args.state, old_state, new_state, graph, _appended)
         _passed = vt.passed_on(_root, new_state, graph, _entry)
         if _passed:
             _entry["passed"] = _passed
