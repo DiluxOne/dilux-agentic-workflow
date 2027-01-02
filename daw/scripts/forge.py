@@ -47,7 +47,7 @@ STATES = ("OPEN", "MERGED", "CLOSED")
 # substring: `evil.example/dev.azure.com/...` is not Azure DevOps.
 _HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", re.I)
 _SCP = re.compile(r"^(?:[^@/]+@)?([^/:]+):(?!//)(.*)$")
-_DRIVE = re.compile(r"^\s*[A-Za-z]:[\\/]")          # `C:/work/acme/ws`: a folder of Windows
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")              # `C:/work/acme/ws`: a folder of Windows
 
 # The environment every `gh` and `az` of the question under way runs in (#111):
 # None, the process's own, unless a public question was handed `env` (a
@@ -149,7 +149,8 @@ def names(url, slug):
     On a host this module knows, `parse_remote` says. On any other (GitHub
     Enterprise, an SSH alias, a proxy) the end of the path is compared, because
     a slug names no host. A local path names no repository."""
-    split = None if _DRIVE.match(url or "") else _split(url)
+    url = (url or "").strip()
+    split = None if _DRIVE.match(url) else _split(url)
     if not split or "/" not in slug:                # a bare name says nobody's repository
         return False
     host, parts = split
@@ -163,8 +164,8 @@ def names(url, slug):
 
 def _known_host(host):
     """Is `host` one `parse_remote` reads? A path it refuses there names nothing."""
-    return host in ("github.com", "dev.azure.com", "ssh.dev.azure.com",
-                    "vs-ssh.visualstudio.com") or host.endswith(".visualstudio.com")
+    return (host in ("github.com", "dev.azure.com", "ssh.dev.azure.com")
+            or host.endswith(".visualstudio.com"))
 
 
 def _azure_path(url):

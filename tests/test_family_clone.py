@@ -211,6 +211,7 @@ def test_an_azure_devops_repository_is_known_by_its_three_parts(tmp_path, origin
     "https://github.com/x/acme/ws.git",             # no repository of GitHub's
     "https://dev.azure.com/acme/ws",                # nor of Azure DevOps
     "https://x.visualstudio.com/acme/ws",
+    "git@ssh.dev.azure.com:acme/ws",
     "https://ghe.example.test/other/ws.git",
     "git@github-work:other/ws.git",
     "https://ghe.example.test/ws.git",              # it says nobody's
@@ -236,8 +237,8 @@ def test_insteadof_counts_in_both_directions(tmp_path):
     root, clone = beside(tmp_path / "a", url, "ws", ("url./srv/mirror.git.insteadOf", url))
     assert df.clone_of(root, "acme/ws") == clone
     # Written with a prefix of the person's own, which git turns into the repository.
-    gh = ("url.https://github.com/.insteadOf", "gh:")
-    root, clone = beside(tmp_path / "b", "gh:acme/ws.git", "ws", gh)
+    root, clone = beside(tmp_path / "b", "ours:ws.git", "ws",
+                         ("url.https://github.com/acme/.insteadOf", "ours:"))
     assert df.clone_of(root, "acme/ws") == clone
     # Neither of the two is it: both are named.
     root, clone = beside(tmp_path / "c", "gh:x/ws.git", "ws",

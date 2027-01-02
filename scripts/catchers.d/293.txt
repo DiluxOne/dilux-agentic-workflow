@@ -1,0 +1,37 @@
+# What catches each fault #293 adds.
+#293 reader: the registry is named through any clone of that name	test	tests/test_family_clone.py::test_c4_daw_new_refuses_the_clone_of_another_organisation
+#293 reader: a wrong clone of the workspace reads as no clone	test	tests/test_family_clone.py::test_the_registry_is_never_named_through_the_wrong_clone
+#293 reader: the config is read from any clone of that name	test	tests/test_family_clone.py::test_the_config_is_never_read_from_the_wrong_clone
+#293 reader: a wrong clone is no remedy of the config's refusal	test	tests/test_family_clone.py::test_the_config_is_never_read_from_the_wrong_clone
+#293 reader: the impact analysis reads any clone of that name	test	tests/test_family_clone.py::test_the_impact_analysis_names_a_wrong_member_and_reads_nothing_of_it
+#293 reader: the catalogue writes in any clone of that name	test	tests/test_family_clone.py::test_the_catalogue_writes_no_member_when_one_clone_is_wrong
+#293 reader: the catalogue is derived from any clone of that name	test	tests/test_family_clone.py::test_the_catalogue_derives_nothing_from_a_wrong_clone
+#293 reader: the catalogue refuses a plain folder	test	tests/test_family_clone.py::test_the_catalogue_reads_the_declared_clones_a_plain_folder_and_itself
+#293 reader: the catalogue asks the workspace whose clone it is itself	test	tests/test_family_clone.py::test_the_catalogue_reads_the_declared_clones_a_plain_folder_and_itself
+#293 reader: the catalogue names the first wrong clone it writes and goes on	test	tests/test_family_clone.py::test_the_catalogue_writes_no_member_when_one_clone_is_wrong
+#293 reader: daw list shows any clone of that name	test	tests/test_family_clone.py::test_daw_list_shows_the_part_unknown_with_the_whole_refusal
+#293 reader: daw list asks whose clone a bare name is	test	tests/test_family_clone.py::test_daw_list_shows_the_part_unknown_with_the_whole_refusal
+#293 reader: daw list cuts the refusal	test	tests/test_family_clone.py::test_daw_list_shows_the_part_unknown_with_the_whole_refusal
+#293 reader: family_next reads the index of any clone of that name	test	tests/test_family_clone.py::test_family_next_never_reads_the_index_of_the_wrong_clone
+#293 reader: family_next looks beside the workspace for the workspace	test	tests/test_family_clone.py::test_family_next_reads_the_declared_clone_and_the_workspaces_own
+#293 rule: any origin is the declared one	test	tests/test_family_clone.py::test_another_repository_is_refused_naming_both_and_the_fix
+#293 rule: what is written does not count	test	tests/test_family_clone.py::test_insteadof_counts_in_both_directions
+#293 rule: what git resolves does not count	test	tests/test_family_clone.py::test_insteadof_counts_in_both_directions
+#293 rule: the last url of an origin is the one read	test	tests/test_family_clone.py::test_only_the_first_url_of_an_origin_is_read
+#293 rule: a plain folder is the repository around it	test	tests/test_family_clone.py::test_a_plain_folder_is_no_clone_even_inside_the_repository_declared
+#293 rule: a folder in no repository is a clone with no origin	test	tests/test_family_clone.py::test_a_plain_folder_is_no_clone_even_inside_the_repository_declared
+#293 rule: a clone with no origin passes	test	tests/test_family_clone.py::test_a_clone_with_no_origin_is_refused_and_told_how_to_name_it
+#293 rule: a clone with no origin is told to change the one it has	test	tests/test_family_clone.py::test_a_clone_with_no_origin_is_refused_and_told_how_to_name_it
+#293 rule: the folder of the command it prints is not quoted	test	tests/test_family_clone.py::test_the_command_it_names_fixes_it_whatever_the_folder_is_called
+#293 rule: the refusal shows the credential of an origin	test	tests/test_family_clone.py::test_a_credential_in_the_origin_is_never_shown
+#293 rule: the refusal names only what is written	test	tests/test_family_clone.py::test_insteadof_counts_in_both_directions
+#293 rule: an Azure DevOps repository is told the URL of a GitHub one	test	tests/test_family_clone.py::test_an_azure_devops_repository_is_known_by_its_three_parts
+#293 url: another owner's repository of that name is it	test	tests/test_family_clone.py::test_another_repository_is_refused_naming_both_and_the_fix
+#293 url: another case is another repository	test	tests/test_family_clone.py::test_the_declared_repository_is_known_however_it_is_written
+#293 url: a path a known host refuses is compared by its end	test	tests/test_family_clone.py::test_another_repository_is_refused_naming_both_and_the_fix
+#293 url: the path of Azure DevOps' other hosts is compared by its end	test	tests/test_family_clone.py::test_another_repository_is_refused_naming_both_and_the_fix
+#293 url: a host DAW does not know names nothing	test	tests/test_family_clone.py::test_the_declared_repository_is_known_however_it_is_written
+#293 url: an Azure DevOps path on another host names nothing	test	tests/test_family_clone.py::test_an_azure_devops_repository_is_known_by_its_three_parts
+#293 url: a name is compared as the URL encodes it	test	tests/test_family_clone.py::test_an_azure_devops_repository_is_known_by_its_three_parts
+#293 url: a folder of Windows is a host of one letter	test	tests/test_family_clone.py::test_another_repository_is_refused_naming_both_and_the_fix
+#293 url: a bare name is anybody's repository	test	tests/test_family_clone.py::test_a_bare_name_declares_nobodys_repository

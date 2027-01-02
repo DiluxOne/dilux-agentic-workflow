@@ -1,0 +1,4 @@
+# #293: a clone is used only when it is the repository that was declared. The suite checks that every script compiles, one check each: daw/scripts/daw_family.py is one more.
+# One fault for each reader of a clone beside the repository that stops asking whose it is, and one for each rule of the comparison (tests/test_family_clone.py).
+checks source-integrity +1
+mutations +36
