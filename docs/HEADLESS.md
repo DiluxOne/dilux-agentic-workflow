@@ -84,6 +84,9 @@ asked to stop, or `refused` with the reason.
   parked for an approval, and any other approval is. The run then ends, says that the work is the parts'
   and names `family_next.py <ID>`. A run cannot keep a ticket whole, and the edge to PLAN is refused to a
   tool that did not split it. A part of a split ticket is not split again.
+- **A ticket split by part is not run**: its parts are. Once they are over it is "merged, not checked
+  yet", and `daw run` says what is missing and the `daw whole` command that checks or closes it
+  ([TICKET-RECORDS.md](TICKET-RECORDS.md#when-the-parts-are-together)).
 - **The model** is the one of the phase's role, when the organization gives the role a size and the
   person who runs it maps the size to a model for this tool
   ([INSTALL.md](INSTALL.md#a-model-for-each-role-models)): it is passed with the profile's

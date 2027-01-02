@@ -271,13 +271,17 @@ before it splits.
   closed. The parent's branch, paused for good, is not asked; its issue is, under `issue`.
 
 **The parent has no code and stays open.** While a part is open, every move of its state but a pause is
-refused, by the helper and by the hook, and `daw run` does not start on it. Once none is, it may be
-resumed and abandoned, and never goes to PLAN or CODE.
+refused, by the helper and by the hook, and `daw run` does not start on it. Once none is, it is "merged,
+not checked yet", and only its pause is taken still, until its parts are checked
+[together](#when-the-parts-are-together) and the record has `Closed`. Then it may be resumed and
+abandoned, and never goes to PLAN or CODE. One whose parts were all dropped has nothing to check, and
+ends with no `Closed`.
 
 ### When the parts are together
 
 ```bash
 python3 .daw/scripts/daw.py whole FEAT-009
+python3 .daw/scripts/daw.py whole FEAT-009 --close
 ```
 
 VERIFY checks a part against its own criteria, on its own branch. Once every part is merged, `daw whole`
@@ -303,20 +307,36 @@ repository's parts, once and alone, and writes what came of it in the record.
   it; an exit 0 is asked too whether a test ran, by the summary of pytest, unittest, go, jest or vitest.
   What a failing test printed is shown in the terminal, and never written in the record.
 - **`Commit`** is the one that was looked at, and **`Merges`** every merge of every part, in any repository.
-- **`Closed`** is written when that one run answers every criterion met. A closed record runs nothing again.
-- **With parts in other repositories** it writes the rows of its own, keeps theirs, and does not close: run
-  it in each. Closing from the rows already recorded is not done yet.
+- **`Closed`** is written once every criterion of the ticket has a result that is met and is not old. A
+  closed record runs nothing again.
+- **With parts in other repositories** it writes the rows of its own, keeps theirs and says what is
+  missing: run it in each, and the last one closes the ticket.
+- **A result is old** when a part, of any repository, has a merge its `Merges` lacks. It is no answer about
+  the code of today, met or not: it keeps the ticket open until `daw whole` runs there again.
+- **`--close`** runs no test, and looks at no checkout: any clone will do. It asks the forge again what
+  merged and closes from the results recorded, or is refused naming each criterion that is missing, old
+  or not met, and its repository.
+
+**Until it is closed** the ticket is "merged, not checked yet", and so say, with what is missing and the
+command: `family_next.py` (`/daw-family-status`), which asks the forge for later merges; and the gate and
+`daw run`, which are offline, so they say what this clone has of the record. A ticket another clone closed
+is fetched by `--close`, which says since when it is closed.
+
+**A ticket that cannot be checked stays open**, and may only be paused: a criterion with no test, or a
+repository with no `tests.local.command`. Give the criterion its test, in a pull request of its part, or
+set the command. A ticket split before this needs its check too, in each of its repositories.
 
 | Exit | What it means |
 |---|---|
-| 0 | Every criterion of this repository is met. It says whether the ticket closed, or what is missing |
-| 1 | One is not met, and it is recorded |
+| 0 | Every criterion of this repository is met. It says whether the ticket closed, or what is missing. With `--close`: it is closed |
+| 1 | One is not met, and it is recorded. Never with `--close` |
 | 2 | Refused, or no verdict. Nothing is written, not even the criteria that were met |
 
 **It refuses** a ticket with no record, not split by part, or with no part here; a part still `pending` or
 `active`; a part with no merge, or merged only into another branch; a checkout that is not at the tip the
 forge names for the default branch, or that has edits, files git does not know included; and a record whose
-parts changed while the tests ran. Each refusal says what to do.
+parts changed while the tests ran. `--close` refuses a part still open or with no merge, a ticket whose
+parts were all dropped, and the same change of the record meanwhile. Each refusal says what to do.
 
 **It is no verdict** when something could not be asked: no `tests.local.command`, a command that cannot
 start, a change, a Spec or a test file that cannot be read, a shallow clone without the merge, or a forge

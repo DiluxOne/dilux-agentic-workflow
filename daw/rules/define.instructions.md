@@ -423,8 +423,13 @@ added or repeated. FR and NFR are the part's own and count from 01. A contract i
 written and passing: `daw verify` looks for it (`V8-contracts`).
 
 **The parent has no code and stays open.** While a part is open only its pause is taken: a resume, an
-abandon and a run of it are refused. Once every part is done or dropped it is resumed and abandoned
-(`abandon: its parts are over`), and it never reaches PLAN or CODE.
+abandon and a run of it are refused. Once every part is done or dropped it is **merged, not checked
+yet**, and still takes its pause alone: `/daw-family-status` says what is missing. Run
+`python3 .daw/scripts/daw.py whole <TICKET>` on the default branch of each repository it names, which
+runs the test of each criterion with the parts together; the last one closes it, and `--close` closes it
+from what is already recorded, with no test run. A criterion not met stays open: show it, never work
+around it. Once closed it is resumed and abandoned (`abandon: its parts are over`), and it never reaches
+PLAN or CODE.
 
 **To give a part up**, `daw part <TICKET> <letter> --status "dropped: <why>"` needs a destination for
 each of its criteria: `--give AC-02=b`, another open part, or `--drop "AC-03=<reason>"`, which is the

@@ -125,7 +125,12 @@ it is asked again on the tip the write lands on. The parent's hold is `split_par
 A split ticket's PRD with its parts together (#157) is `daw/scripts/daw_whole.py`'s: what is looked at, in
 which order, and what each test answers (`result_of`). `standing` is the one answer to what keeps the parent
 open, and it is pure: whoever asks it prints each `text` as it is and judges no kind by its name, so a new
-kind needs no change in its callers. What could not be asked raises `NoVerdict`, and nothing is written
+kind needs no change in its callers. It compares a row with the merges it is given alone, so `old` is said
+only by who asked the forge (`asked`). `unchecked` is the one answer to whether a ticket is merged and not
+checked yet, and its words: `split_parent_reason`, `daw run` and `family_next.py` print it, and
+`family_next.decide` takes the yes or no of it as `closed`. `Closed` is written in two places, `_write` and
+`close_recorded`, each inside the change `_rewrite` applies, so `standing` is asked of the tip the write
+lands on. What could not be asked raises `NoVerdict`, and nothing is written
 then; silence is never read as met. `## Whole` and `Closed` are the record's, so `daw_tickets.py` reads,
 writes and checks them (`_check_whole`), and every other writer keeps them. `forge.merges_of` lists the
 merges, over the page reader it shares with `merged_pr_for`, and `daw_tests.looked_up` is the one look for a
