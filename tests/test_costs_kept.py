@@ -157,3 +157,89 @@ def test_c1_what_does_not_read_back_is_not_saved(tmp_path):
 def test_c1_the_folder_of_the_costs_is_not_committed():
     with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as fh:
         assert ".suite-costs/" in fh.read().splitlines()
+
+
+# ── C2: a plan weighs with the kept costs and names their run ───────────────
+
+TESTS = ["tests/test_%s.py" % c for c in "abcdef"]
+TREE_COSTS = "run seed:the-tree\nunit gate 0.50\n" + "".join("test %s 0.20\n" % t for t in TESTS)
+
+
+def kept_text(run=RUN, **minutes):
+    """Kept costs where each file took what MINUTES says, by its letter, or 0.20."""
+    return "# measured\nrun %s\nunit gate 0.50\nguard g 0.10\n" % run + "".join(
+        "test tests/test_%s.py %.2f\n" % (c, minutes.get(c, 0.2)) for c in "abcdef")
+
+
+def small_tree(tmp_path, costs=TREE_COSTS):
+    """A tree the real `suite_shards.py` plans: one unit, `tests/` in two parts, one guard."""
+    scripts = tmp_path / "scripts"
+    (scripts / "totals.d").mkdir(parents=True)
+    for name in ("suite_shards.py", "suite_totals.py"):
+        shutil.copy(os.path.join(SCRIPTS, name), scripts / name)
+    (scripts / "totals.d" / "base.txt").write_text(
+        "mutations 0\nchecks gate 1\nchecks tests-1 1\nchecks tests-2 1\nchecks guards-1 1\n")
+    (scripts / "verify_install.sh").write_text("# ── guard: g ──\n")
+    (scripts / "suite_costs.txt").write_text(costs)
+    for rel in TESTS:
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_text("def test_one():\n    pass\n")
+    return scripts / "suite_shards.py"
+
+
+def keep(tmp_path, text):
+    path = tmp_path / KEPT
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    return path
+
+
+def outputs(text):
+    return dict(line.split("=", 1) for line in text.splitlines())
+
+
+def plan_step(tmp_path, key):
+    """The plan job's own step, after a restore that matched KEY."""
+    step, = steps_running(jobs()["plan"], "suite_shards.py --plan")
+    out = tmp_path / "github-output"
+    out.write_text("")
+    done = run_step(step, tmp_path, {"steps.kept.outputs.cache-matched-key": key},
+                    GITHUB_OUTPUT=str(out))
+    return done, outputs(out.read_text())
+
+
+def test_c2_the_plan_restores_the_newest_save_by_the_prefix():
+    plan = jobs()["plan"]
+    restore, = steps_using(plan, "actions/cache/restore")
+    given = restore["with"]
+    assert given["path"] == KEPT and restore["id"] == "kept"
+    assert given["restore-keys"].split() == ["suite-costs-"]
+    # Its own key is one no run has saved yet, so what matches is the newest of main's.
+    save, = steps_using(jobs()["costs"], "actions/cache/save")
+    assert given["key"] == save["with"]["key"] and given["path"] == save["with"]["path"]
+    assert plan["steps"].index(restore) < plan["steps"].index(
+        steps_running(plan, "suite_shards.py --plan")[0])
+    assert plan["outputs"]["suite-costs-key"] == "${{ steps.plan.outputs.suite-costs-key }}"
+
+
+def test_c2_the_plan_weighs_with_the_kept_costs_and_names_their_run(tmp_path):
+    small_tree(tmp_path)
+    before, by_list = plan_step(tmp_path, "")
+    assert before.returncode == 0, before.stderr
+    # By the list everything fits one shard; by what was measured, each part needs its own.
+    keep(tmp_path, kept_text(a=2.9, b=2.9))
+    after, by_kept = plan_step(tmp_path, KEY)
+    assert after.returncode == 0, after.stderr
+    assert by_list["suite-count"] == "1" and by_kept["suite-count"] == "3", (by_list, by_kept)
+    assert RUN in after.stderr and KEY in after.stderr, after.stderr
+    assert "planned with scripts/suite_costs.txt" not in after.stderr, after.stderr
+    assert by_kept["suite-costs-key"] == KEY
+
+
+def test_c2_the_costs_are_arguments_and_no_variable_of_the_suites_own_runs():
+    """The suite's tests start this script again: what they ask must not weigh with the
+    run's costs because the run has some."""
+    with open(SHARDS, encoding="utf-8") as fh:
+        source = fh.read()
+    read = re.findall(r"environ(?:\.get\(|\[)\s*[\"'](\w+)", source)
+    assert set(read) <= {"PYTHONPATH", "WORK"}, read

@@ -501,8 +501,9 @@ def test_c5_an_unmeasured_unit_takes_the_estimate_and_is_named(tmp_path):
     assert out.returncode == 0, out.stderr
     assert "unit alpha has no measured cost" in out.stderr, out.stderr
     assert "unit beta" not in out.stderr
-    # stdout is $GITHUB_OUTPUT: the two lines and nothing else.
-    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    # stdout is $GITHUB_OUTPUT: the three lines and nothing else.
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count",
+                                                                "suite-costs-key"]
     ss = load_shards()
     w = ss.unit_weights(FIXTURE_UNITS, str(suite))
     assert w["alpha"] == 40 * ss.MILLI_PER_CHECK, w
@@ -544,7 +545,8 @@ def test_246_files_with_no_measured_cost_do_not_stop_the_plan_and_are_named(tmp_
     new = ["tests/test_new_%d.py" % i for i in range(3)]
     suite, script, out = plan_246(tmp_path, MEASURED_246, tests=FIXTURE_TESTS + new)
     assert out.returncode == 0, out.stderr
-    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count",
+                                                                "suite-costs-key"]
     for name in new:
         assert "test %s has no measured cost" % name in out.stderr, out.stderr
     # Seven files at 1.5 minutes: 6.0 in one part and 4.5 in the other, 2.5 of preflight on top.
