@@ -762,7 +762,9 @@ def _handed_on(rec, letter):
         del rec["flow"]
         return rec
     if flow["part"] in able:
-        row, before = rows[flow["part"]], waited_on(parts, flow["part"]) | {flow["part"]}
+        # Only through what is open: nobody waits any more on what a part that is over waited on.
+        still = [p for p in parts if p["part"] in able]
+        row, before = rows[flow["part"]], waited_on(still, flow["part"]) | {flow["part"]}
         row["depends"] = [n for n in rows if n in row["depends"] or n in able and n not in before]
     return dict(rec, parts=parts, flow=flow)
 

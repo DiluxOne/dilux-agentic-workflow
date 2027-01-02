@@ -438,6 +438,7 @@ def _planned(root, parts, flow):
         raise NoVerdict("`tests.local.command` is not set in %s, so DAW has no command to run a "
                         "test with. Run /daw-init to propose one, or set it by hand"
                         % daw_config.CONFIG)
+
     def how(test, *marks):
         """The settings of the level the first of the parts `marks` to mark `test` says."""
         found = (_level_of(root, part, test) for part in marks) if test and levels else ()
@@ -605,8 +606,9 @@ def _shown(text):
 
 def main_whole(root, ticket, out=None, err=None, close=False):
     """`daw whole`: exit 0 when every criterion of this repository is met, and the whole
-    flow where it is carried here, 1 when one is not, both recorded, or 2 with the reason and nothing written. With `close`,
-    `daw whole --close`: 0 when the ticket is closed, or 2."""
+    flow where it is carried here, 1 when one is not, both recorded, or 2 with the reason
+    and nothing written. With `close`, `daw whole --close`: 0 when the ticket is closed, or
+    2."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
         got = (close_recorded if close else whole)(root, ticket)

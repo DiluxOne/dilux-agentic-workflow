@@ -2162,6 +2162,8 @@ RULES_157 = {
         "test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it",
     "#157: flow: who carries it after a drop merges before another":
         "test_c3_the_part_that_carries_it_is_the_last_one_after_any_drop",
+    "#157: flow: what a part that is over waited on is waited on still":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
     "#157: flow: who carries it waits twice on what it waited on":
         "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
     "#157: flow: a drop does not say who carries it":

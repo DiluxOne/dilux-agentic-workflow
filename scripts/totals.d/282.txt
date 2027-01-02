@@ -1,2 +1,2 @@
 # #157, P4 (#282): the test of the whole flow. One fault for each rule of it, and one for each of the 5 rules of P1 to P3 that had none (tests/test_split_whole_flow.py, tests/test_split_whole.py).
-mutations +54
+mutations +55

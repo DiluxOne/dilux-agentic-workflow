@@ -264,10 +264,15 @@ NEXT = {
     "the one that waits, whatever its letter": (
         (("a", HERE, "AC-01", "b", "pending"), ("b", HERE, "AC-02", "-", "pending"),
          ("c", HERE, "AC-03", "a, b", "pending")), ["b"], "a", ["b"]),
+    "and it does not wait twice": (
+        (("a", HERE, "AC-01", "-", "pending"), ("b", HERE, "AC-02", "a", "pending"),
+         ("c", HERE, "AC-03", "d", "pending"), ("d", HERE, "AC-04", "b", "pending")),
+        ["a"], "d", ["b"]),
+    # Through one that is over, which merged before the one it waited on: `a` has to wait by itself.
     "through one that is over": (
         (("a", HERE, "AC-01", "b", "pending"), ("b", HERE, "AC-02", "d", "done"),
          ("c", HERE, "AC-03", "a", "pending"), ("d", HERE, "AC-04", "-", "active")),
-        ["d"], "a", ["b"]),
+        ["d"], "a", ["b", "d"]),
     # Of several the last letter, which waits on the others from then on.
     "of several the last letter": (
         (("a", HERE, "AC-01", "-", "active"), ("b", THERE, "AC-02", "-", "pending"),
@@ -411,8 +416,8 @@ SPEC = "# Spec\n\n## Block 1 — the shop\n\n**Required tests**:\n- `%s` (%s)\n"
 
 @pytest.mark.parametrize("marks, level", [
     ({"b": "e2e", "c": "integration"}, "e2e"),   # its own part says it first
-    ({"a": "integration"}, "integration"),                       # which took it over, and did not mark it again
-    ({"a": "integration", "c": "e2e"}, "e2e"),           # then who marked it last
+    ({"a": "integration"}, "integration"),       # it took the flow over, and did not mark it again
+    ({"a": "integration", "c": "e2e"}, "e2e"),   # then who marked it last
     ({}, "local")])
 def test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks(shop, marks, level):
     rows = ROWS + (("c", HERE, "AC-03", "-", "done"),)

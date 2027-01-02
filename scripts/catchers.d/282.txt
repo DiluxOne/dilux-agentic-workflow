@@ -31,6 +31,7 @@
 #157: flow: a done part left with no criterion takes it over	test	tests/test_split_whole_flow.py::test_c3_a_done_part_left_with_no_criterion_does_not_take_the_flow_over
 #157: flow: what came of it stays when it goes	test	tests/test_split_whole_flow.py::test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it
 #157: flow: who carries it after a drop merges before another	test	tests/test_split_whole_flow.py::test_c3_the_part_that_carries_it_is_the_last_one_after_any_drop
+#157: flow: what a part that is over waited on is waited on still	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
 #157: flow: who carries it waits twice on what it waited on	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
 #157: flow: a drop does not say who carries it	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
 #157: flow: a drop does not say that it goes	test	tests/test_split_whole_flow.py::test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it
