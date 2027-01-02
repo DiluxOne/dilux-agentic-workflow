@@ -386,26 +386,42 @@ def say(line):
     print("suite_shards.py: %s" % line, file=sys.stderr)
 
 
-def print_plan(table, suite, path=None, key=None):
-    """The plan, as `$GITHUB_OUTPUT` lines: with the costs kept under `key` and
-    restored at `path`, or with the tree's list. `suite-costs-key` is what the
-    shards and the gate of the run have to weigh with: empty for the list."""
-    if key:
-        costs = kept_costs(path, key)
-        say("planned with the costs kept by %s (%s)" % (costs["run"], key))
-    else:
-        key, costs = "", read_costs(suite)
-        say("planned with scripts/%s (%s)" % (COSTS_NAME, costs["run"] or "no run named"))
-    notes = []
-    weights = unit_weights(table, suite, notes, costs=costs)
+def planned(table, suite, costs):
+    """(how many shards, what to say of it) of the plan that weighs with `costs`."""
+    said = []
+    weights = unit_weights(table, suite, said, costs=costs)
     measured = unit_weights(table, suite, guesses=False, costs=costs)
     n = plan(table, weights, measured=measured)
-    for note in notes:
-        say(note)
     for uid in over_by_guess(table, weights, measured):
-        say("unit %s is planned at %.1f minutes with its preflight, over the %d-minute target, "
-            "only because of what has no measured cost" % (
-                uid, estimate(weights[uid]), SHARD_TARGET_MINUTES))
+        said.append("unit %s is planned at %.1f minutes with its preflight, over the %d-minute "
+                    "target, only because of what has no measured cost" % (
+                        uid, estimate(weights[uid]), SHARD_TARGET_MINUTES))
+    return n, said
+
+
+def print_plan(table, suite, path=None, key=None):
+    """The plan, as `$GITHUB_OUTPUT` lines: with the costs kept under `key` and
+    restored at `path`, or with the tree's list when there are none, they cannot
+    be read or no plan comes out of them (#275). Kept costs never fail a plan:
+    they come from outside the change, and every pull request would stop at
+    once. `suite-costs-key` is what the shards and the gate of the run have to
+    weigh with: empty for the tree's list."""
+    why, n = "", None
+    if key:
+        try:
+            costs = kept_costs(path, key)
+            n, said = planned(table, suite, costs)
+            say("planned with the costs kept by %s (%s)" % (costs["run"], key))
+        except (Unreadable, SystemExit) as err:
+            why = ": the kept ones are not used, %s" % err
+    elif key is not None:
+        why = ": no run on main has kept its costs"
+    if n is None:
+        key, costs = "", read_costs(suite)
+        say("planned with scripts/%s (%s)%s" % (COSTS_NAME, costs["run"] or "no run named", why))
+        n, said = planned(table, suite, costs)
+    for line in said:
+        say(line)
     print("suite-shards=%s" % json.dumps(list(range(1, n + 1)), separators=(",", ":")))
     print("suite-count=%d" % n)
     print("suite-costs-key=%s" % key)

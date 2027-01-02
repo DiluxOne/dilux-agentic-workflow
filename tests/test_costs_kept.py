@@ -243,3 +243,76 @@ def test_c2_the_costs_are_arguments_and_no_variable_of_the_suites_own_runs():
         source = fh.read()
     read = re.findall(r"environ(?:\.get\(|\[)\s*[\"'](\w+)", source)
     assert set(read) <= {"PYTHONPATH", "WORK"}, read
+
+
+# ── C3: kept costs that are not there, or cannot be read, never stop a plan ─
+
+BROKEN = {
+    "empty": ("", "holds no cost"),
+    "only its run": ("run %s\n" % RUN, "holds no cost"),
+    "not text": (b"\xff\xfe\x00run", "can't decode"),
+    "a malformed line": (kept_text() + "test tests/test_a.py\n", "suite_costs.txt:11"),
+    "a line twice": (kept_text() + "unit gate 0.60\n", "suite_costs.txt:11"),
+    "a second run": (kept_text() + "run %s\n" % RUN, "suite_costs.txt:11"),
+    "a name that is an option": (kept_text() + "test --help 0.10\n", "suite_costs.txt:11"),
+    "a name that is a command": (kept_text() + "test ::error::x 0.10\n", "suite_costs.txt:11"),
+    "a negative number": (kept_text() + "unit x -1\n", "suite_costs.txt:11"),
+    "no number": (kept_text() + "unit x lots\n", "suite_costs.txt:11"),
+    "not a number": (kept_text() + "unit x nan\n", "suite_costs.txt:11"),
+    "an endless one": (kept_text() + "unit x inf\n", "suite_costs.txt:11"),
+    "one over the job's limit": (kept_text() + "unit x 15.01\n", "suite_costs.txt:11"),
+    "no run": (kept_text().replace("run " + RUN + "\n", ""), "measured by no run"),
+    "another run": (kept_text(RUN + "1"), "its key names run 4242"),
+    "a run elsewhere": (kept_text("https://example.test/o/r/actions/runs/4242"), "example.test"),
+}
+
+
+def uses_the_list(done, out, said):
+    assert done.returncode == 0, done.stderr
+    assert "planned with scripts/suite_costs.txt (seed:the-tree)" in done.stderr, done.stderr
+    assert said in done.stderr, done.stderr
+    assert "Traceback" not in done.stderr, done.stderr
+    assert out["suite-count"] == "1" and out["suite-costs-key"] == "", out
+
+
+@pytest.mark.parametrize("what", sorted(BROKEN))
+def test_c3_costs_that_cannot_be_read_leave_the_plan_to_the_trees_list(tmp_path, what):
+    text, said = BROKEN[what]
+    small_tree(tmp_path)
+    keep(tmp_path, text)
+    uses_the_list(*plan_step(tmp_path, KEY), said)
+
+
+def test_c3_with_nothing_kept_the_plan_uses_the_trees_list_and_says_so(tmp_path):
+    small_tree(tmp_path)
+    uses_the_list(*plan_step(tmp_path, ""), "no run on main has kept its costs")
+    # A key that matched and a file that is not there: the restore failed half way.
+    uses_the_list(*plan_step(tmp_path, KEY), "no file was restored")
+
+
+@pytest.mark.parametrize("key", ["suite-costs-4242", "suite-costs-x-1", "other-4242-1",
+                                 "suite-costs-4242-1\nsuite-count=1", "suite-costs-4242-1 "])
+def test_c3_a_key_of_another_form_is_never_an_output(tmp_path, key):
+    small_tree(tmp_path)
+    keep(tmp_path, kept_text(a=2.9, b=2.9))
+    done, out = plan_step(tmp_path, key)
+    uses_the_list(done, out, "is not a key of kept costs")
+    assert sorted(out) == ["suite-costs-key", "suite-count", "suite-shards"]
+
+
+def test_c3_kept_costs_no_plan_comes_out_of_leave_it_to_the_trees_list(tmp_path):
+    """More than the matrix holds: eighty units of five minutes each."""
+    small_tree(tmp_path)
+    units = ["u%d" % i for i in range(80)]
+    with open(tmp_path / "scripts" / "totals.d" / "base.txt", "a") as fh:
+        fh.write("".join("checks %s 1\n" % u for u in units))
+    keep(tmp_path, kept_text() + "".join("unit %s 3.40\n" % u for u in units))
+    done, out = plan_step(tmp_path, KEY)
+    uses_the_list(done, out, "no plan of at most 64 shards")
+
+
+def test_c3_the_trees_own_list_still_has_to_be_right(tmp_path):
+    """It is part of the change: nobody should merge one the next plan cannot read."""
+    small_tree(tmp_path, costs=TREE_COSTS + "unit gate 0.60\n")
+    done, _out = plan_step(tmp_path, "")
+    assert done.returncode != 0 and "suite_costs.txt:9" in done.stderr, done.stderr
