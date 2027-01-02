@@ -2806,8 +2806,8 @@ MUTATIONS = [
      edit("scripts/suite_shards.py", '            notes.append("unit %s has no measured cost',
           '            (lambda *a: None)("unit %s has no measured cost')),
     ("the measured costs are ignored, and every unit weighs its checks again",
-     edit("scripts/suite_shards.py", "    if not os.path.isfile(path):\n        return costs\n",
-          "    if True:\n        return costs\n")),
+     edit("scripts/suite_shards.py", "    if not os.path.isfile(path):\n        return no_costs()\n",
+          "    if True:\n        return no_costs()\n")),
     ("the plan weighs in floats again, and 3.11 and 3.12 split the shards differently",
      edit("scripts/suite_shards.py", "                    costs[parts[0]][parts[1]] = milli(minutes)\n",
           "                    costs[parts[0]][parts[1]] = minutes\n")),
@@ -2982,7 +2982,7 @@ MUTATIONS = [
     # at two. A fault with no line is what pays one since #233.
     ("a fault with no line is priced as if something were known to catch it",
      edit("scripts/mutate.py",
-          '        self.whole = sum(self.of(("unit", u)) for u, _ in table)\n',
+          '        self.whole = sum(self.in_the_whole(u) for u, _ in table)\n',
           '        self.whole = self.of(("unit", "gate"))\n', last=True)),
     # …and 13 of its 116 shards still ran past their limit at a target of 88%
     # of it: an estimate with no margin under the timeout is cancelled by the
@@ -11508,8 +11508,8 @@ class Costs:
         self.notes, self.known = [], {}
         table = self.shards.units(self.shards.SUITE)
         self.parts = self.shards.part_items(table, self.shards.SUITE)
-        tests = sum(self.of(("test", f)) for f in self.shards.test_files(self.shards.SUITE))
-        self.whole = sum(self.of(("unit", u)) for u, _ in table)
+        tests = sum(self.in_a_sum("test", f) for f in self.shards.test_files(self.shards.SUITE))
+        self.whole = sum(self.in_the_whole(u) for u, _ in table)
         # `baseline()` runs the whole suite, then `tests/` again on its own.
         self.whole_baseline = self.whole + tests
         self.setup = self.shards.milli(self.shards.PREFLIGHT_MINUTES)
@@ -11527,6 +11527,23 @@ class Costs:
                 macos = self.shards.item_cost(kind, name, self.costs, self.notes)
                 self.known[key] = -(-macos // MACOS_TO_LINUX)
         return self.known[key]
+
+    def in_a_sum(self, kind, name):
+        """What an item costs as one of many: measured, or the mean of its kind.
+        The largest is right for one catcher alone, and added once per test file
+        nobody has measured it made the whole suite, which each fault with no
+        line pays for, too dear for the matrix (#275)."""
+        known = self.costs[kind].values()
+        if name in self.costs[kind] or not known:
+            return self.of((kind, name))
+        return -(-sum(known) // (len(known) * MACOS_TO_LINUX))
+
+    def in_the_whole(self, unit):
+        """What a unit costs in a run of the whole suite."""
+        if unit not in self.parts:
+            return self.in_a_sum("unit", unit)
+        inner = "guard" if unit.startswith("guards-") else "test"
+        return sum(self.in_a_sum(inner, item) for item in self.parts[unit])
 
 
 def _keys(asked):

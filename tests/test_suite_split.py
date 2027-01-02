@@ -555,9 +555,9 @@ def test_194_c2_the_queue_trigger_the_jobs_and_their_matrices_stay():
     on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` as true
     assert "merge_group" in on, "verify.yml no longer runs in the merge queue: %r" % on
     jobs = doc["jobs"]
-    assert sorted(jobs) == ["openspec", "plan", "prose", "shard", "suite"], sorted(jobs)
+    assert sorted(jobs) == ["costs", "openspec", "plan", "prose", "shard", "suite"], sorted(jobs)
     systems = {"os": ["ubuntu-latest", "macos-latest"], "python": ["3.11", "3.12"]}
-    for name in ("plan", "openspec"):
+    for name in ("plan", "openspec", "costs"):
         assert "strategy" not in jobs[name], jobs[name].get("strategy")
     for name in ("prose", "suite"):
         assert jobs[name]["strategy"]["matrix"] == systems, (name, jobs[name]["strategy"])

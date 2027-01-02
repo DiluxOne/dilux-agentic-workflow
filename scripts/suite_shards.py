@@ -88,6 +88,13 @@ COSTS_NAME = "suite_costs.txt"
 # A test path or a guard name reaches a `::warning::` line and pytest's argument
 # list: nothing that could carry a newline, `::` or an option.
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+# A number of minutes as `--measure` writes it: no sign, exponent, `inf` or `nan`.
+MINUTES = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+# The key a green `verify` on `main` saves its costs under in the GitHub Actions
+# cache, and the address of a run, which has to be the key's own (#275).
+COSTS_KEY = re.compile(r"^suite-costs-([1-9][0-9]*)-[1-9][0-9]*\Z")
+RUN_ADDRESS = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/"
+                         r"([1-9][0-9]*)\Z")
 PART_UNIT = re.compile(r"^(tests|guards)-([1-9][0-9]*)$")
 GUARD_MARK = re.compile(r"^# ── guard: (\S+) ──$", re.M)
 
@@ -127,34 +134,75 @@ def units(suite=SUITE):
 
 # ── Costs: measured minutes, and the estimate when there is none (#173) ──────
 
-def read_costs(suite=SUITE):
-    """{"run": url, "unit": {id: w}, "test": {path: w}, "guard": {name: w}}
-    from `suite_costs.txt` beside the suite, each weight `w` in thousandths of
-    a minute (an int); empty when there is no file."""
-    costs = {"run": None, "unit": {}, "test": {}, "guard": {}}
-    path = os.path.join(os.path.dirname(os.path.abspath(suite)), COSTS_NAME)
-    if not os.path.isfile(path):
-        return costs
+class Unreadable(Exception):
+    """A list of costs that cannot be weighed with, and why."""
+
+
+def no_costs():
+    return {"run": None, "unit": {}, "test": {}, "guard": {}}
+
+
+def parse_costs(path):
+    """The costs in the file `path`, in the form of `read_costs`. `Unreadable`,
+    naming the line, for one that is malformed or repeated, a name that is not
+    `SAFE_NAME`, or a number that is negative, not finite or over the job's
+    limit, which no item of a job that ended can have taken."""
+    costs = no_costs()
     with open(path, encoding="utf-8") as fh:
         for no, raw in enumerate(fh, 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
             parts = line.split()
-            if parts[0] == "run" and len(parts) == 2:
+            if parts[0] == "run" and len(parts) == 2 and costs["run"] is None:
                 costs["run"] = parts[1]
                 continue
             if parts[0] in ("unit", "test", "guard") and len(parts) == 3 \
-                    and SAFE_NAME.match(parts[1]):
-                try:
-                    minutes = float(parts[2])
-                except ValueError:
-                    minutes = -1
-                if minutes >= 0:
+                    and SAFE_NAME.match(parts[1]) and MINUTES.match(parts[2]) \
+                    and parts[1] not in costs[parts[0]]:
+                minutes = float(parts[2])
+                if minutes <= JOB_LIMIT_MINUTES:
                     costs[parts[0]][parts[1]] = milli(minutes)
                     continue
-            raise SystemExit("%s:%d: %r is not `run <url>`, or `unit|test|guard <name> <minutes>`"
-                             % (path, no, raw.rstrip("\n")))
+            raise Unreadable("%s:%d: %r is not `run <url>`, or `unit|test|guard <name> <minutes>`, "
+                             "each once and of at most %d minutes"
+                             % (path, no, raw.rstrip("\n")[:200], JOB_LIMIT_MINUTES))
+    return costs
+
+
+def read_costs(suite=SUITE):
+    """{"run": url, "unit": {id: w}, "test": {path: w}, "guard": {name: w}}
+    from `suite_costs.txt` beside the suite, each weight `w` in thousandths of
+    a minute (an int); empty when there is no file."""
+    path = os.path.join(os.path.dirname(os.path.abspath(suite)), COSTS_NAME)
+    if not os.path.isfile(path):
+        return no_costs()
+    try:
+        return parse_costs(path)
+    except Unreadable as err:
+        raise SystemExit(str(err))
+
+
+def kept_costs(path, key):
+    """The costs a green run on `main` kept under `key` (#275), from the file
+    the cache restored at `path`. They come from outside the tree, so they are
+    data: `Unreadable` unless the key has the form every save has, the file
+    reads back and its `run` line is the address of the run the key names."""
+    named = COSTS_KEY.match(key)
+    if not named:
+        raise Unreadable("%r is not a key of kept costs (suite-costs-<run id>-<attempt>)" % key[:200])
+    if not path or not os.path.isfile(path):
+        raise Unreadable("no file was restored at %s" % (path or "--costs"))
+    try:
+        costs = parse_costs(path)
+    except (OSError, UnicodeDecodeError) as err:
+        raise Unreadable("%s: %s" % (path, err))
+    if not costs["unit"] and not costs["test"] and not costs["guard"]:
+        raise Unreadable("%s holds no cost" % path)
+    run = RUN_ADDRESS.match(costs["run"] or "")
+    if not run or run.group(1) != named.group(1):
+        raise Unreadable("%s says it was measured by %s, and its key names run %s"
+                         % (path, costs["run"] or "no run", named.group(1)))
     return costs
 
 
@@ -608,7 +656,10 @@ def main(argv=None):
     what.add_argument("--tests", metavar="I/P", help="print the test files of part I of P")
     what.add_argument("--run-tests", metavar="I/P", help="run part I of P of tests/ with pytest")
     what.add_argument("--guards", metavar="I/M", help="run part I of M of the guards read on stdin")
+    what.add_argument("--read-costs", action="store_true", help="check that --costs reads back as the costs of --costs-key")
     what.add_argument("--measure", action="store_true", help="print suite_costs.txt from the macOS reports named after it")
+    ap.add_argument("--costs", metavar="FILE", help="the costs a run on main kept, as the cache restored them")
+    ap.add_argument("--costs-key", metavar="KEY", help="the key --costs was restored from; empty for none")
     ap.add_argument("reports", nargs="*", metavar="REPORT", help="with --measure: the reports")
     args = ap.parse_args(argv)
     if args.reports and not args.measure:
@@ -625,6 +676,14 @@ def main(argv=None):
         if not args.run or not args.reports:
             ap.error("--measure needs --run <url> and the reports")
         sys.stdout.write(measure(args.run, args.reports))
+        return 0
+    if args.read_costs:
+        try:
+            costs = kept_costs(args.costs, args.costs_key or "")
+        except Unreadable as err:
+            raise SystemExit("these costs are not kept: %s" % err)
+        print("%d costs measured by %s read back" % (
+            sum(len(costs[kind]) for kind in ("unit", "test", "guard")), costs["run"]))
         return 0
     table = units(args.suite)
     notes = []

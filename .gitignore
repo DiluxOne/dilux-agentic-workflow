@@ -22,3 +22,6 @@ __pycache__/
 # What `mutate.py --found` leaves where it is run: the lines belong in
 # `scripts/catchers.d/<issue>.txt`, never in a file beside the sources.
 found-*.txt
+
+# The costs a run of `verify.yml` on main kept, where the cache restores them (#275).
+.suite-costs/

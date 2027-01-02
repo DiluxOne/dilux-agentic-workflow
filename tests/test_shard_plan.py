@@ -215,6 +215,23 @@ def test_a_catcher_costs_its_unit_or_its_file_and_an_unmeasured_one_the_largest(
     assert costs.whole > costs.of(("unit", "tests-1")) > costs.of(("test", "tests/test_forge.py")) > 0
 
 
+def test_275_a_file_nobody_measured_costs_the_whole_suite_the_mean_and_not_the_largest(monkeypatch):
+    """`suite_costs.txt` is not edited by hand for a new test file, so there is always one
+    it does not know. Each used to add the largest cost of all to what the faults with no
+    line pay for, and four of them took the plan past the jobs of a matrix."""
+    mod = mutate_module()
+    before, shards = mod.Costs(), mod._sibling("suite_shards")
+    new, real = ["tests/test_new_%d.py" % i for i in range(4)], shards.test_files
+    monkeypatch.setattr(shards, "test_files", lambda suite=shards.SUITE: sorted(real(suite) + new))
+    monkeypatch.setattr(mod, "_sibling", lambda name: shards if name == "suite_shards" else None)
+    after, tests = mod.Costs(), before.costs["test"]
+    mean = -(-sum(tests.values()) // (len(tests) * mod.MACOS_TO_LINUX))
+    assert after.whole - before.whole == 4 * mean
+    assert after.whole_baseline - before.whole_baseline == 8 * mean
+    # Alone, as the catcher of a fault, it still takes the largest.
+    assert after.of(("test", new[0])) == round(largest_cost("test") * 500) > mean
+
+
 def test_a_shard_pays_the_baseline_of_each_catcher_once():
     mod = mutate_module()
     Catcher, costs = mod._sibling("catchers").Catcher, mod.Costs()
