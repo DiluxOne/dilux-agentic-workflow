@@ -520,10 +520,14 @@ A family whose workspace and members live in one Azure DevOps project is read th
   each repository's tree from its zip export at the head it records. An archive member whose path
   escapes the scratch directory fails the extraction, links are never unpacked, and an archive
   declaring more than 2 GiB is refused.
+- `family_catalog.py --propose-map` reads each cited file at its commit through the `items` endpoint,
+  and with `--write` asks the `repositories` endpoint whether the map's project is public, clones and
+  pushes with git's own login for `https://dev.azure.com`, and opens the pull request with
+  `az repos pr create`, with no auto-complete ([`docs/FAMILY-FORMAT.md`](FAMILY-FORMAT.md#proposing-the-file)).
 
 Every call passes `--detect false`, so `az` never infers an organisation from the directory it runs
 in. As with the `pr` gate, this is *verified at the boundary* (against a fake `az`), *unverified in
-the wild*. The family catalog (`family_catalog.py` without `--sweep`), its `--org` bootstrap,
+the wild*. The family catalog (`family_catalog.py` without `--sweep` or `--propose-map`), its `--org` bootstrap,
 `--stale` and the legacy multirepo index still talk to `gh` only, and refuse an Azure DevOps
 workspace. A family whose members live on different forges is not supported.
 

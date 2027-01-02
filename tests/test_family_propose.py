@@ -44,7 +44,7 @@ def served(repos, sha=SHA):
     """The routes of a `gh` that has `repos` ({slug: {path: text}}) at `sha`."""
     routes = {}
     for slug, files in repos.items():
-        routes["api repos/" + slug] = {"out": json.dumps({"full_name": slug, "private": True, "fork": False})}
+        routes["api repos/" + slug] = {"out": json.dumps({"private": True, "fork": False})}
         routes["api repos/%s/commits/%s --jq .sha" % (slug, sha)] = {"out": sha + "\n"}
         for path, text in files.items():
             routes["api repos/%s/contents/%s?ref=%s" % (slug, path, sha)] = {"out": json.dumps(
@@ -244,6 +244,7 @@ JS = "// orders.created, noted\nbus.on('orders.created', go) /* then\n orders.cr
     ("src/bus.js", JS, "// orders", "comment"),
     ("src/bus.js", JS, " orders.created */", "comment"),
     ("src/url.ts", 'get("https://x/orders.created")', "get", None),
+    ("src/re.js", "s.split(/\\'/) // it's orders.created\n", "split", "comment"),
     ("a.py", 'x = 1  # orders.created\n', "x =", "comment"),
     ("a.py", 'def f():\n    """On orders.created."""\n', "On", "comment"),
     ("a.py", 'run(\n    """\n    orders.created\n    """)\n', "orders", None),
@@ -288,6 +289,22 @@ def test_a_line_or_a_file_that_is_not_there_does_not_hold():
             "at": {"path": "a.js", "line": 3, "sha": SHA}, "provided_at": {"path": "b.js", "line": 1}}
     assert "no line 3" in needed("why_not")(row_, "x\nx", "x")
     assert "not there" in fc.why_not(row_, None, "x")
+
+
+def test_a_file_written_to_be_slow_is_read_in_no_time():
+    """The cited files are another repository's, and up to 64 KiB."""
+    import time
+    began = time.monotonic()
+    for path, unit in (("a.js", '\\"'), ("a.py", "\\'"), ("build.gradle", "a"), ("a.js", "\\`"),
+                       ("build.gradle", "'\\"), ("pom.xml", "<project "), ("pom.xml", "<!"),
+                       ("pyproject.toml", '"'), ("Cargo.toml", "a = {"), ("a.py", '"""\n')):
+        text = unit * (64 * 1024 // len(unit))
+        needed("_code")(path, text)
+        try:
+            fc._manifest(path, text)
+        except ValueError:
+            pass
+    assert time.monotonic() - began < 20, "a file of 64 KiB takes longer the more it is written to"
 
 
 # ── the evidence: a bad shape is exit 2 and names the row ────────────────────
@@ -603,7 +620,7 @@ def test_open_map_pr_reads_the_map_and_the_texts_before_it_asks(home, args, said
 def test_a_pushed_branch_with_no_pull_request_is_named(home, answer, said):
     home.github(**{"pr create": answer})
     why = refused(GH_MAP, MAP, "docs: the map", "Why")
-    assert said in why and pushed(home, MAP) in why, why
+    assert said in why and "branch %s is pushed" % pushed(home, MAP) in why, why
 
 
 def test_a_map_proposed_before_says_so_and_its_branch_is_left_alone(home):

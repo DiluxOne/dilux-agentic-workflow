@@ -1300,7 +1300,7 @@ def _pom(text):
 
 
 _GRADLE = re.compile(
-    r"(?P<block>[A-Za-z]\w*)\s*\{|(?P<open>\{)|(?P<close>\})"
+    r"\\.|\b(?P<block>[A-Za-z]\w*)\s*\{|(?P<open>\{)|(?P<close>\})"
     r"|\bgroup\s*:\s*(['\"])(?P<g>[^'\"\n]+)\4\s*,\s*name\s*:\s*(['\"])(?P<a>[^'\"\n]+)\6"
     r"|\b(?P<own>group|groupId|archivesBaseName|artifactId)\b\s*=?\s*(['\"])(?P<said>[^'\"\n]+)\9"
     r"|(['\"])(?P<text>(?:\\.|(?!\11)[^\\\n])*)\11")
@@ -1411,8 +1411,10 @@ _HASH = r"(?:(?<=\s)|(?<![\s\S]))#[^\n]*"
 
 
 def _marks(texts, *comments):
-    return re.compile("|".join(["(?P<keep>%s)" % "|".join(texts)] * bool(texts) + list(comments)),
-                      re.S)
+    # An escaped quote outside a string opens none (and a file of them would
+    # have every one looked at to its line's end).
+    return re.compile("|".join([r"(?P<keep>\\.|%s)" % "|".join(texts)] * bool(texts)
+                               + list(comments)), re.S)
 
 
 # What a string and a comment are, by the end of the file's name. A file of no

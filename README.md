@@ -224,8 +224,9 @@ a repository may only lower.
   been made yet, so it is *verified at the boundary, unverified in the wild*. The repo-family
   flow's reads work there too: the impact analysis (`family_impact.py`) reads every member at the
   head of its own default branch through `az`, and `family_catalog.py --sweep --org <org>/<project>`
-  lists the project and reads each tree from its zip export, *verified at the boundary, unverified
-  in the wild* as well. The family catalog, its bootstrap, `--stale` and the legacy multirepo
+  lists the project and reads each tree from its zip export, and `--propose-map` reads the lines a
+  family map cites and opens its pull request there, *verified at the boundary, unverified in the
+  wild* as well. The family catalog, its bootstrap, `--stale` and the legacy multirepo
   index stay GitHub-only. Setup: [`docs/INSTALL.md`](docs/INSTALL.md#pull-requests-on-azure-devops).
 
 ```bash

@@ -1565,3 +1565,178 @@ def test_c6_a_github_slug_that_is_no_repository_asks_nothing(tmp_path, monkeypat
     assert forge.head_at_default(slug, str(tmp_path), why=[]) is forge.NO_VERDICT
     assert forge.tree_at(slug, _SHA_B, str(tmp_path), why=[]) is forge.NO_VERDICT
     assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+# ── what a repository is, and the family map it holds (#294) ─────────────────
+#
+# The map names private repositories: an answer that does not say whether its
+# repository is public is NO_VERDICT, and never "private".
+
+_GONE = {"err": "gh: Not Found (HTTP 404)\n", "rc": 1}
+_AZ_FACTS = ("devops invoke --area git --resource repositories --route-parameters project=Shop "
+             "repositoryId=families --query-parameters includeParent=true "
+             "--org https://dev.azure.com/acme --detect false -o json")
+_AZ_MAP_AT = ("devops invoke --area git --resource items --route-parameters project=Shop "
+              "repositoryId=families --query-parameters path=/families.yml "
+              "versionDescriptor.version=%s versionDescriptor.versionType=%s "
+              "includeContent=true --org https://dev.azure.com/acme --detect false -o json")
+_MAP = "version: 1\nfamilies:\n  shop:\n    repos: [api, web]\n"
+
+
+def need_294():
+    for name in ("repo_facts", "map_file"):
+        assert hasattr(forge, name), "forge.%s is missing" % name
+
+
+def _gh_repo(**says):
+    return {"out": json.dumps(dict({"default_branch": "main", "fork": False}, **says))}
+
+
+@pytest.mark.parametrize("says, want", [
+    (dict(visibility="public", private=False), (True, False, None)),
+    (dict(visibility="private", private=True), (False, False, None)),
+    (dict(visibility="internal", private=True), (False, False, None)),
+    (dict(private=False), (True, False, None)), (dict(private=True), (False, False, None)),
+    (dict(private=True, fork=True, parent={"full_name": "up/api"}), (False, True, "up/api")),
+    (dict(private=True, fork=True), (False, True, None))])
+def test_repo_facts_on_github(tmp_path, monkeypatch, says, want):
+    need_294()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {"api repos/acme/api": _gh_repo(**says)})
+    fakes.add("az", {})
+    assert forge.repo_facts("acme/api", str(tmp_path)) == dict(zip(("public", "fork", "parent"), want))
+    assert fakes.calls("gh") == [["api", "repos/acme/api"]] and fakes.calls("az") == []
+
+
+@pytest.mark.parametrize("answer", [
+    _gh_repo(), _gh_repo(visibility="secret", private=True), _gh_repo(visibility=["public"]),
+    _gh_repo(visibility="public", private=True), _gh_repo(visibility="private", private=False),
+    _gh_repo(private=True, fork=None), _gh_repo(private=True, fork=True, parent={"full_name": "-x/a"}),
+    {"out": "[]"}, {"out": "no"}, {"err": "gh: boom (HTTP 500)\n", "rc": 1}, {"sleep": 3}])
+def test_repo_facts_a_github_that_does_not_say_is_no_verdict(tmp_path, monkeypatch, answer):
+    need_294()
+    FakeCLI(tmp_path, monkeypatch).add("gh", {"api repos/acme/api": answer})
+    monkeypatch.setattr(forge, "TIMEOUT", 1)
+    why = []
+    assert forge.repo_facts("acme/api", str(tmp_path), why=why) is forge.NO_VERDICT
+    assert len(why) == 1 and why[0], why
+
+
+def _az_repo(visibility="private", **says):
+    return {"out": json.dumps(dict({"name": "families", "project": {"name": "Shop",
+                                                                  "visibility": visibility}}, **says))}
+
+
+@pytest.mark.parametrize("answer, want", [
+    (_az_repo(), (False, False, None)), (_az_repo("public", isFork=False), (True, False, None)),
+    (_az_repo(isFork=True, parentRepository={"name": "up", "project": {"name": "My Base"}}),
+     (False, True, "acme/My Base/up")), (_az_repo(isFork=True), (False, True, None))])
+def test_repo_facts_on_azure(tmp_path, monkeypatch, answer, want):
+    need_294()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_FACTS: answer}).add("gh", {})
+    assert forge.repo_facts("acme/Shop/families", str(tmp_path)) == \
+        dict(zip(("public", "fork", "parent"), want))
+    assert [" ".join(c) for c in fakes.calls("az")] == [_AZ_FACTS] and fakes.calls("gh") == []
+
+
+@pytest.mark.parametrize("answer", [
+    _az_repo("organization"), _az_repo(None), {"out": '{"project": "Shop"}'}, {"out": "no"}, {"out": "[]"},
+    _az_repo(isFork="yes"), _az_repo(isFork=True, parentRepository={"name": "up"}),
+    {"err": "ERROR: TF400813: not authorized\n", "rc": 1}])
+def test_repo_facts_an_azure_that_does_not_say_is_no_verdict(tmp_path, monkeypatch, answer):
+    need_294()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_FACTS: answer})
+    why = []
+    assert forge.repo_facts("acme/Shop/families", str(tmp_path), why=why) is forge.NO_VERDICT
+    assert len(why) == 1 and why[0], why
+
+
+@pytest.mark.parametrize("slug, cli, err", [
+    ("acme/api", "gh", _GONE["err"]),
+    ("acme/Shop/families", "az", "ERROR: TF401019: The Git repository does not exist\n"),
+    ("acme/Shop/families", "az", "ERROR: TF200016: The following project does not exist: Shop\n")])
+def test_a_repository_that_is_not_there_is_none_and_no_map(tmp_path, monkeypatch, slug, cli, err):
+    need_294()
+    FakeCLI(tmp_path, monkeypatch).add(cli, {"api": {"err": err, "rc": 1},
+                                             "devops invoke": {"err": err, "rc": 1}})
+    why = []
+    assert forge.repo_facts(slug, str(tmp_path), why=why) is None and why == []
+    assert forge.map_file(slug, cwd=str(tmp_path), why=why) == \
+        {"status": "no-repo", "text": None, "sha": None, "public": None}
+
+
+def _gh_map(answer, sha="b" * 40, **more):
+    return dict({"api repos/acme/families": _gh_repo(private=True),
+                 "api repos/acme/families/commits/main --jq .sha": {"out": "b" * 40 + "\n"},
+                 "api repos/acme/families/commits/%s --jq .sha" % sha: {"out": sha + "\n"},
+                 "api repos/acme/families/contents/families.yml?ref=" + sha: answer}, **more)
+
+
+def _gh_text(text):
+    import base64
+    return {"out": json.dumps({"type": "file", "encoding": "base64",
+                               "content": base64.b64encode(text.encode()).decode()})}
+
+
+def test_map_file_reads_github_at_the_head_or_at_a_commit(tmp_path, monkeypatch):
+    need_294()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", _gh_map(_gh_text(_MAP)))
+    found = {"status": "found", "text": _MAP, "sha": "b" * 40, "public": False}
+    assert forge.map_file("acme/families", cwd=str(tmp_path)) == found
+    fakes.add("gh", _gh_map(_gh_text(_MAP), _SHA_A, **{
+        "api repos/acme/families": _gh_repo(private=False)}))
+    assert forge.map_file("acme/families", _SHA_A, str(tmp_path)) == \
+        dict(found, sha=_SHA_A, public=True)
+    fakes.add("gh", _gh_map(_GONE))
+    assert forge.map_file("acme/families", cwd=str(tmp_path)) == \
+        dict(found, status="no-file", text=None)
+
+
+def test_map_file_reads_azure_at_the_head_or_at_a_commit(tmp_path, monkeypatch):
+    need_294()
+    item = {"out": json.dumps({"content": _MAP, "commitId": _SHA_A})}
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {
+        _AZ_FACTS: _az_repo(), _AZ_MAP_AT % ("main", "branch"): item, _AZ_MAP_AT % (_SHA_A, "commit"): item,
+        "repos show": {"out": json.dumps({"defaultBranch": "refs/heads/main"})}})
+    found = {"status": "found", "text": _MAP, "sha": _SHA_A, "public": False}
+    assert forge.map_file("acme/Shop/families", cwd=str(tmp_path)) == found
+    assert forge.map_file("acme/Shop/families", _SHA_A, str(tmp_path)) == found
+    gone = {"err": "ERROR: TF401174: The item could not be found\n", "rc": 1}
+    fakes.add("az", {_AZ_FACTS: _az_repo(), _AZ_MAP_AT % (_SHA_A, "commit"): gone})
+    assert forge.map_file("acme/Shop/families", _SHA_A, str(tmp_path)) == \
+        dict(found, status="no-file", text=None)
+
+
+@pytest.mark.parametrize("answer, more, sha, said", [
+    (_gh_text("x" * (64 * 1024 + 1)), {}, None, "64 KiB"),
+    ({"err": "gh: boom (HTTP 500)\n", "rc": 1}, {}, None, "did not give"),
+    (_gh_text(_MAP), {"api repos/acme/families": _gh_repo()}, None, "whether it is public"),
+    (_gh_text(_MAP), {"api repos/acme/families/commits/%s --jq .sha" % _SHA_A: _GONE}, _SHA_A,
+     "no commit")])
+def test_map_file_that_nobody_gives_is_no_verdict_with_its_reason(tmp_path, monkeypatch, answer, more,
+                                                                  sha, said):
+    need_294()
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_map(answer, **more))
+    why = []
+    assert forge.map_file("acme/families", sha, str(tmp_path), why=why) is forge.NO_VERDICT
+    assert len(why) == 1 and said in why[0], why
+
+
+@pytest.mark.parametrize("slug, sha", [
+    ("acme", None), ("-x/api", None), ("a/b/c/d", None), ("acme/-p/ws", None), (None, None),
+    ("acme/families", "main"), ("acme/families", "a" * 40 + "\n")])
+def test_a_map_or_a_commit_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, sha):
+    need_294()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {})
+    why = []
+    assert forge.map_file(slug, sha, str(tmp_path), why=why) is forge.NO_VERDICT and why
+    assert fakes.calls("gh") == [] and fakes.calls("az") == []
+
+
+def test_the_two_questions_run_in_the_environment_they_are_given(tmp_path, monkeypatch):
+    need_294()
+    FakeCLI(tmp_path, monkeypatch).add("gh", _gh_map(_gh_text(_MAP)))
+    nowhere = dict(os.environ, PATH=str(tmp_path / "empty"))
+    why = []
+    for asked in (forge.repo_facts, forge.map_file):
+        assert asked("acme/families", cwd=str(tmp_path), env=nowhere, why=why) is forge.NO_VERDICT
+    assert len(why) == 2 and all("not installed" in one for one in why), why
