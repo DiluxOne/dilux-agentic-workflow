@@ -1,0 +1,43 @@
+# What catches each fault #294 adds.
+#294 facts: a GitHub that does not say whether it is public is private	test	tests/test_forge.py::test_repo_facts_a_github_that_does_not_say_is_no_verdict
+#294 facts: `visibility` and `private` that disagree are an answer	test	tests/test_forge.py::test_repo_facts_a_github_that_does_not_say_is_no_verdict
+#294 facts: an internal repository is public	test	tests/test_forge.py::test_repo_facts_on_github
+#294 facts: a GitHub that fails has no such repository	test	tests/test_forge.py::test_repo_facts_a_github_that_does_not_say_is_no_verdict
+#294 facts: an Azure DevOps visibility nobody knows is private	test	tests/test_forge.py::test_repo_facts_an_azure_that_does_not_say_is_no_verdict
+#294 facts: any refusal of Azure DevOps has no such repository	test	tests/test_forge.py::test_repo_facts_an_azure_that_does_not_say_is_no_verdict
+#294 map: a commit the forge does not have has no map	test	tests/test_forge.py::test_map_file_that_nobody_gives_is_no_verdict_with_its_reason
+#294 map: the commit it is asked at is left aside	test	tests/test_forge.py::test_map_file_reads_github_at_the_head_or_at_a_commit
+#294 row: any line of a manifest requires what it says	test	tests/test_family_propose.py::test_c8_two_similar_names_with_no_dependency_enter_no_family
+#294 row: a key of any object of a package.json is required	test	tests/test_family_propose.py::test_each_manifest_says_what_it_requires_and_what_it_is
+#294 row: one name in two ecosystems is one package	test	tests/test_family_propose.py::test_one_name_in_two_ecosystems_or_two_groups_is_two_packages
+#294 row: a package whose group nobody says is the same one	test	tests/test_family_propose.py::test_one_name_in_two_ecosystems_or_two_groups_is_two_packages
+#294 row: a repository's name is a use	test	tests/test_family_propose.py::test_c8_two_similar_names_with_no_dependency_enter_no_family
+#294 row: a part of a repository's name is a use	test	tests/test_family_propose.py::test_a_repositorys_name_or_a_part_of_it_is_no_use
+#294 row: the line of a document is a use	test	tests/test_family_propose.py::test_a_use_is_code_on_both_sides
+#294 row: a package two repositories list is a use	test	tests/test_family_propose.py::test_a_use_is_code_on_both_sides
+#294 row: a comment is a use	test	tests/test_family_propose.py::test_a_use_is_code_on_both_sides
+#294 row: a document inside Python code is a use	test	tests/test_family_propose.py::test_a_use_is_code_on_both_sides
+#294 row: a longer name that holds it is the name	test	tests/test_family_propose.py::test_a_use_is_code_on_both_sides
+#294 row: another's code kept in a repository is its own	test	tests/test_family_propose.py::test_a_dependency_holds_when_one_requires_what_the_other_says_it_is
+#294 evidence: a key nobody knows is taken	test	tests/test_family_propose.py::test_evidence_of_a_bad_shape_asks_nothing_and_names_what_is_wrong
+#294 evidence: a key written twice takes the last one	test	tests/test_family_propose.py::test_evidence_of_a_bad_shape_asks_nothing_and_names_what_is_wrong
+#294 evidence: a cited path is not looked at	test	tests/test_family_propose.py::test_evidence_of_a_bad_shape_asks_nothing_and_names_what_is_wrong
+#294 evidence: a file nobody gives leaves its row out	test	tests/test_family_propose.py::test_a_cited_file_nobody_gives_prints_no_map
+#294 evidence: a file is asked for at each row	test	tests/test_family_propose.py::test_the_map_is_read_back_whole_and_says_what_is_not_joined
+#294 text: what the reader refuses is printed	test	tests/test_family_propose.py::test_a_map_the_reader_refuses_is_not_printed
+#294 text: a family in two parts is not said	test	tests/test_family_propose.py::test_the_map_is_read_back_whole_and_says_what_is_not_joined
+#294 modes: a run that could not read says it refused	test	tests/test_family_propose.py::test_evidence_of_a_bad_shape_asks_nothing_and_names_what_is_wrong
+#294 modes: another mode beside it is dropped and nobody says so	test	tests/test_family_propose.py::test_it_goes_alone_and_write_needs_the_maps_repository
+#294 modes: --write with no repository for the map goes on	test	tests/test_family_propose.py::test_it_goes_alone_and_write_needs_the_maps_repository
+#294 write: a public repository takes the map	test	tests/test_family_propose.py::test_open_map_pr_refuses_before_it_clones_or_pushes
+#294 write: a repository nobody answers for takes the map	test	tests/test_family_propose.py::test_open_map_pr_refuses_before_it_clones_or_pushes
+#294 write: a repository that is not there is said to be public	test	tests/test_family_propose.py::test_open_map_pr_refuses_before_it_clones_or_pushes
+#294 write: the map that is there is not looked at	test	tests/test_family_propose.py::test_open_map_pr_refuses_before_it_clones_or_pushes
+#294 write: a map that came while it cloned is written over	test	tests/test_family_propose.py::test_a_map_that_came_while_it_cloned_is_not_written_over
+#294 write: text that is no map is pushed	test	tests/test_family_propose.py::test_open_map_pr_reads_the_map_and_the_texts_before_it_asks
+#294 write: the default branch is pushed	test	tests/test_family_propose.py::test_open_map_pr_pushes_one_branch_of_its_own_and_opens_it_on_github
+#294 write: the clone stays	test	tests/test_family_propose.py::test_open_map_pr_pushes_one_branch_of_its_own_and_opens_it_on_github
+#294 write: az reads the file a text names with `@`	test	tests/test_family_propose.py::test_open_map_pr_reads_the_map_and_the_texts_before_it_asks
+#294 write: Azure DevOps completes the pull request by itself	test	tests/test_family_propose.py::test_open_map_pr_opens_it_on_azure_devops_and_never_completes_it
+#294 write: a branch left with no pull request is not named	test	tests/test_family_propose.py::test_a_pushed_branch_with_no_pull_request_is_named
+#294 write: a text longer than the forge takes is sent whole	test	tests/test_family_propose.py::test_open_map_pr_opens_it_on_azure_devops_and_never_completes_it

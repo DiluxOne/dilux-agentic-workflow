@@ -800,6 +800,29 @@ def bootstrapped(world):
     return None if "abierto" in out.getvalue() else out.getvalue()
 
 
+def map_proposed(world):
+    """The family map goes up as a pull request, and its clone goes away."""
+    catalog = load("family_catalog")
+    folder = world / "bin"
+    folder.mkdir()
+    (folder / "gh").write_text(
+        '#!/bin/sh\ncase "$2" in\n clone) git clone -q "%s" "$4";;\n'
+        " create) echo https://github.com/acme/n/pull/3;;\nesac\n" % (world / "origin.git"))
+    (folder / "gh").chmod(0o755)
+    before = refs(world / "origin.git")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
+        mp.setattr(catalog.forge, "map_file", lambda slug, why: {
+            "status": "no-file", "text": None, "sha": "1" * 40, "public": False})
+        said = refusal(lambda: catalog.open_map_pr(
+            "acme/n", "version: 1\nfamilies:\n  f:\n    repos: [n]\n", "the map", "why"), SystemExit)
+    left = [ref.split()[0] for ref in refs(world / "origin.git") if ref not in before]
+    if said and left:                       # pushed, with no pull request: the refusal names it
+        assert left[0][len("refs/heads/"):] in said, said
+        git(world / "origin.git", "update-ref", "-d", left[0])
+    return said
+
+
 INDEX = ("| Repo | Ticket | Scope | Depends on | Status |\n|---|---|---|---|---|\n"
          "| acme/child | T-1a | a part | none | active |\n")
 
@@ -1093,6 +1116,7 @@ STEPS = [
     (GUARDS, "a worktree closed", in_define, merged, None),
     (SPECS, "the members' sections", family, members, ("nothing",)),
     (SPECS, "a family's first map", in_define, bootstrapped, ()),
+    (SPECS, "the family map, proposed", in_define, map_proposed, ()),
     (SPECS, "the index, published", in_define, index("publish", "--ticket", TICKET), ()),
     (SPECS, "the index, merged", indexed_here, index("merge", "--pr", "7", "--repo", "acme/ws"), ()),
     (SPECS, "a row of the index", indexed, index("update-row", "--ticket", "T-1", "--repo-row",
@@ -1154,7 +1178,7 @@ SHARES = {
         "daw_verify.py": "_registry",
         "daw_whole.py": "_at_the_tip _on_the_branch whole",
         "daw_workspace.py": "agents_text _own_slug holds_map _default_branch _from_clone",
-        "family_catalog.py": "write_members _standing bootstrap",
+        "family_catalog.py": "write_members _standing bootstrap _push_map _map_pull_request",
         "family_index_pr.py": "_ws_slug publish _leash merge _row_ticket update_row",
     },
 }

@@ -183,6 +183,61 @@ only the repos that need it. What closes the gap the three filters leave is the
 full re-sweep run cold now and then, plus the fact that every row carries the
 commit it was read at, so "this row is behind" is always answerable.
 
+## The family map, proposed from cited lines
+
+`families.yml` ([the format](https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/docs/FAMILY-FORMAT.md))
+says which repositories change together. Nothing in DAW reads it in a ticket
+yet: this prepares it.
+
+```bash
+python3 .daw/scripts/family_catalog.py --propose-map evidence.json    # prints families.yml
+python3 .daw/scripts/family_catalog.py --propose-map evidence.json --map-repo acme/.families --write
+```
+
+You write the evidence from the sweep's facts and from the files themselves,
+one membership for each pair of repositories where one needs the other:
+
+```json
+{
+  "families": {"shop": "Catalogue and checkout"},
+  "memberships": [
+    {"family": "shop", "repo": "acme/shop-web", "needs": "acme/orders", "kind": "dependency",
+     "name": "@acme/orders-sdk",
+     "at": "package.json:12@<40 hex>", "provided_at": "sdk/package.json:2@<40 hex>"},
+    {"family": "shop", "repo": "acme/shop-web", "needs": "acme/prices", "kind": "use",
+     "name": "/v1/prices",
+     "at": "src/prices.ts:40@<40 hex>", "provided_at": "src/routes.ts:8@<40 hex>"}
+  ]
+}
+```
+
+- `at` is the line of `repo` that needs the thing; `provided_at` the line of
+  `needs` that offers it. Each one is `path:line@commit`, the commit whole.
+- `name` is what joins them, written the same on both lines: the package, or
+  the route, event, hook or table.
+- `dependency`: `at` is the line of a manifest that requires the package, and
+  `provided_at` the line where the other's manifest says it is that package.
+- `use`: both lines are code. A document, a comment, a list of packages and a
+  repository's own name are no use.
+
+**Never write a row because two names look alike.** The script reads every line
+again at its commit and leaves out each row that does not hold, naming it with
+the reason. A file it cannot read is exit 2, with no map: a smaller family
+would look whole.
+
+**What it does NOT check: that two lines of code that use one name mean the same
+thing.** A library both import, or a common word, can look like a use. Read both
+lines before you write the row, and show the person the map and the rows left
+out before `--write`.
+
+`--write` opens a pull request that adds the file to `--map-repo`. Ask the
+person which repository that is, and run it only when they say so. It is refused
+when that repository is public or its visibility is not known, because the map
+names private repositories, when it is not there, and when it holds a
+`families.yml` already. It never merges.
+
+Exit 0 printed, 2 something could not be read, 3 refused or nothing held.
+
 ## What it never does
 
 - Never feeds a gate: the catalog is a report. Enforcement stays where it

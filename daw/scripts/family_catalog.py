@@ -81,9 +81,17 @@ them, for terminals where the user's SSH agent is live.
         # cited file, or a structural path make a row stale; anything else
         # leaves it true. It names which rows to re-sweep, and why each one.
 
-Exit: 0 = fresh / regenerated / swept / admitted / nothing stale · 2 = cannot
-run (no workspace section, no gh) · 3 = --check found it stale, --admit refused
-the store, or --stale found rows to re-read.
+    python3 family_catalog.py --propose-map EVIDENCE.json [--map-repo SLUG] [--write]
+        # the family MAP, families.yml, from cited lines (#294): each line the
+        # evidence cites is read again at its commit, and a membership stays
+        # only when a dependency or a use holds, never for a similar name.
+        # Prints the file and nothing else on stdout; --write opens a pull
+        # request that adds it to SLUG, refused when SLUG is public or missing.
+
+Exit: 0 = fresh / regenerated / swept / admitted / nothing stale / map printed ·
+2 = cannot run (no workspace section, no gh, a cited file nobody could read) · 3 =
+--check found it stale, --admit refused the store, --stale found rows to
+re-read, or --propose-map held nothing up or was refused.
 """
 import argparse
 import datetime
@@ -94,6 +102,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
+import families as family_file                                # noqa: E402
 import forge                                                  # noqa: E402
 
 BEGIN = "<!-- BEGIN DAW CATALOG -->"
@@ -1066,6 +1075,820 @@ def bootstrap(org, write=False):
     return 0
 
 
+# ── The family map, proposed from cited lines (#294) ─────────────────────────
+#
+# `families.yml` says which repositories change together, and the sweep's facts
+# only suggest it. The agent writes its evidence in a file: for each membership,
+# the line of one repository that needs something and the line of the other that
+# offers it, each at a commit. Nothing in that file is trusted. Both lines are
+# read again at the forge, and a row joins its two repositories only when what
+# they say joins them: one manifest requires the package the other one names as
+# its own, or both use one name in their code. Nothing here compares the names
+# of two repositories to join them: a name that looks alike is never a reason.
+#
+# What it does NOT check: that two lines of code that use one name mean the same
+# thing. That stays a reading, and the pull request cites both lines for it.
+
+EVIDENCE_KEYS = ("families", "memberships")
+ROW_KEYS = ("family", "repo", "needs", "kind", "name", "at", "provided_at")
+KINDS = ("dependency", "use")
+NAME_CHARS = 200
+_CITATION = re.compile(r"(?P<path>[^\s:@]+):(?P<line>[1-9][0-9]{0,8})@(?P<sha>[0-9a-f]{40})")
+
+
+class _NoAnswer(SystemExit):
+    """Something nobody answered, so there is no map: exit 2, never a refusal."""
+
+
+# ── what a line of a manifest says ──
+#
+# A reader takes a manifest's text and returns `(requires, names)`: each one
+# `{(line, name): which}`, where `which` tells two packages of one name apart (a
+# Maven group), or is None when the file does not say. Another ecosystem's
+# package of the same name is another package, so `_manifest` adds it.
+
+def _line_at(text):
+    """The function that gives the line, from 1, of a position of `text`."""
+    import bisect
+    breaks = [m.start() for m in re.finditer("\n", text)]
+    return lambda position: bisect.bisect_left(breaks, position) + 1
+
+
+_JSON_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[{}\[\],]')
+
+
+def _json_strings(text):
+    """`(line, keys, value)` of each key of a JSON text (`value` None) and of
+    each string that is a key's own value, `keys` being the way down to it."""
+    if not isinstance(json.loads(text), dict):
+        raise ValueError("not an object")
+    line, frames, out = _line_at(text), [], []
+    for m in _JSON_TOKEN.finditer(text):
+        token = m.group()
+        if token in "{[":
+            frames.append([token, None])
+        elif token in "}]":
+            frames.pop()
+        elif token == ",":
+            frames[-1][1] = None
+        elif frames[-1][0] == "{":
+            is_key = frames[-1][1] is None
+            if is_key:
+                frames[-1][1] = json.loads(token)
+            keys = tuple("[]" if kind == "[" else key for kind, key in frames)
+            out.append((line(m.start()), keys, None if is_key else json.loads(token)))
+    return out
+
+
+def _json_manifest(*sections):
+    def reader(text):
+        requires, names = {}, {}
+        for line, keys, value in _json_strings(text):
+            if len(keys) == 2 and keys[0] in sections and value is None:
+                requires[line, keys[1]] = "it"
+            elif keys == ("name",) and value is not None:
+                names[line, value] = "it"
+        return requires, names
+    return reader
+
+
+_TOML_COMMENT = re.compile(r"(\"(?:\\.|[^\"\\])*\"|'[^']*')|#.*")
+_TOML_PART = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s.\"']+)")
+_TOML_STRING = re.compile(r"\"((?:\\.|[^\"\\])*)\"|'([^']*)'")
+
+
+def _toml_parts(dotted):
+    return tuple(a or b or c for a, b, c in _TOML_PART.findall(dotted))
+
+
+def _toml_strings(value):
+    return [a or b for a, b in _TOML_STRING.findall(value)]
+
+
+def _toml_lines(text):
+    """`(line, table, key, value)` of each line of a TOML text, by the line: a
+    table's own has no key, and an array's next ones have its key. What is
+    inside a multi-line string, and every comment, is left out."""
+    table, key, depth, inside = (), None, 0, None
+    for n, raw in enumerate(text.split("\n"), 1):
+        if inside:
+            inside = None if inside in raw else inside
+            continue
+        for quotes in ('"""', "'''"):
+            if raw.count(quotes) % 2:
+                raw, inside = raw.split(quotes, 1)[0], quotes
+                break
+        line = _TOML_COMMENT.sub(lambda m: m.group(1) or "", raw).strip()
+        if not depth:
+            header = re.fullmatch(r"\[\[?([^\[\]]+)\]\]?", line)
+            if header:
+                table, key = _toml_parts(header.group(1)), None
+                yield n, table, None, ""
+                continue
+            name, equals, line = line.partition("=")
+            if not equals:
+                continue
+            key = _toml_parts(name)
+        bare = _TOML_STRING.sub("", line)
+        depth = max(0, depth + bare.count("[") - bare.count("]"))
+        yield n, table, key, line
+
+
+_REQUIREMENT = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:$|[\[<>=!~;@(,])")
+
+
+def _required(text):
+    """The package a PEP 508 requirement names, or None."""
+    m = _REQUIREMENT.match(text)
+    return m and m.group(1)
+
+
+def _pyproject(text):
+    requires, names = {}, {}
+    for n, table, key, value in _toml_lines(text):
+        if not key:
+            continue
+        where = table + key
+        if where in (("project", "name"), ("tool", "poetry", "name")):
+            names.update({(n, one): "it" for one in _toml_strings(value)})
+        elif where in (("project", "dependencies"), ("build-system", "requires")) \
+                or where[:2] == ("project", "optional-dependencies") \
+                or where[:1] == ("dependency-groups",):
+            # `{include-group = "..."}` names a group, not a package.
+            for one in _toml_strings(re.sub(r"\{[^}]*\}", "", value)):
+                requires[n, _required(one)] = "it"
+        elif table[:2] == ("tool", "poetry") and table[-1] in ("dependencies", "dev-dependencies"):
+            requires[n, key[0]] = "it"
+    return requires, names
+
+
+def _cargo(text):
+    requires, names, heading = {}, {}, None
+    sections = ("dependencies", "dev-dependencies", "build-dependencies")
+    for n, table, key, value in _toml_lines(text):
+        if key is None:
+            heading = (n, table[-1]) if table[-2:-1] and table[-2] in sections else None
+            if heading:                                  # [dependencies.<name>]
+                requires[heading] = "it"
+        elif table + key == ("package", "name"):
+            names.update({(n, one): "it" for one in _toml_strings(value)})
+        elif table[-1:] and table[-1] in sections or heading:
+            # `<the name here> = { package = "<the package>" }`.
+            other = _toml_strings(value)[:1] if key[-1] == "package" else \
+                _toml_strings("".join(re.findall(r"\bpackage\s*=\s*(\"[^\"]*\"|'[^']*')", value)))
+            if other:
+                requires.pop(heading, None)
+            if other or not heading:
+                requires[n, other[0] if other else key[0]] = "it"
+    return requires, names
+
+
+def _go_mod(text):
+    requires, names, block = {}, {}, None
+    for n, line in enumerate(text.split("\n"), 1):
+        words = line.split("//", 1)[0].replace('"', "").replace("`", "").split()
+        if not words:
+            continue
+        if words == [")"]:
+            block = None
+        elif block is None and words[1:] == ["("]:
+            block = words[0]
+        else:
+            verb, rest = (block, words) if block else (words[0], words[1:])
+            if rest and verb in ("require", "module"):
+                (requires if verb == "require" else names)[n, rest[0]] = "it"
+    return requires, names
+
+
+_XML = re.compile(r"<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<[?!][^<>]*>"
+                  r"|<(?P<end>/?)(?P<tag>[\w.:-]+)[^<>]*?(?P<alone>/?)>", re.S)
+
+
+def _pom(text):
+    line, requires, names = _line_at(text), {}, {}
+    stack, project = [["", {}, 0]], None                 # [tag, what it says, where it starts]
+    found = []
+    for m in _XML.finditer(text):
+        tag = m.group("tag")
+        if not tag or m.group("alone"):
+            continue
+        if not m.group("end"):
+            stack.append([tag, {}, m.end()])
+            continue
+        if stack[-1][0] != tag:
+            raise ValueError("its tags do not match")
+        _, says, start = stack.pop()
+        above = stack[-1][1]
+        if tag in ("artifactId", "groupId"):
+            said = text[start:m.start()]
+            above[tag] = said.strip()
+            above[tag + " line"] = line(start + len(said) - len(said.lstrip()))
+        elif tag == "parent" and stack[-1][0] == "project":
+            above["parent group"] = says.get("groupId")
+        if tag in ("dependency", "parent", "plugin") and "artifactId" in says:
+            found.append((says, "org.apache.maven.plugins" if tag == "plugin" else None))
+        elif tag == "project" and len(stack) == 1:
+            project = says
+    own = project and (project.get("groupId") or project.get("parent group"))
+    group = lambda said: own if said in ("${project.groupId}", "${pom.groupId}", "${groupId}") \
+        else None if "${" in (said or "") else said
+    for says, usual in found:
+        requires[says["artifactId line"], says["artifactId"]] = group(says.get("groupId") or usual)
+    if project and "artifactId" in project:
+        names[project["artifactId line"], project["artifactId"]] = group(own)
+    return requires, names
+
+
+_GRADLE = re.compile(
+    r"\\.|\b(?P<block>[A-Za-z]\w*)\s*\{|(?P<open>\{)|(?P<close>\})"
+    r"|\bgroup\s*:\s*(['\"])(?P<g>[^'\"\n]+)\4\s*,\s*name\s*:\s*(['\"])(?P<a>[^'\"\n]+)\6"
+    r"|\b(?P<own>group|groupId|archivesBaseName|artifactId)\b\s*=?\s*(['\"])(?P<said>[^'\"\n]+)\9"
+    r"|(['\"])(?P<text>(?:\\.|(?!\11)[^\\\n])*)\11")
+_COORDINATES = re.compile(r"([\w.-]+):([\w.-]+)(?::.*)?")
+
+
+def _gradle(text):
+    line, requires, names, blocks, group = _line_at(text), {}, {}, [], None
+    for m in _GRADLE.finditer(_code("build.gradle", text)):
+        said = _COORDINATES.fullmatch(m.group("text") or "")
+        if m.group("block") or m.group("open"):
+            blocks.append(m.group("block"))
+        elif m.group("close"):
+            del blocks[-1:]
+        elif m.group("own"):
+            if m.group("own").startswith("group"):
+                group = m.group("said")
+            else:
+                names[line(m.start("said")), m.group("said")] = None
+        elif "dependencies" in blocks and m.group("a"):
+            requires[line(m.start("a")), m.group("a")] = m.group("g")
+        elif "dependencies" in blocks and said:
+            requires[line(m.start()), said.group(2)] = said.group(1)
+    return requires, {key: group for key in names}
+
+
+def _requirements(text):
+    lines = enumerate(text.split("\n"), 1)
+    return {(n, _required(line.split(" #", 1)[0])): "it" for n, line in lines}, {}
+
+
+def _plugin_header(text, field):
+    """`(line, value)` of a field of a WordPress plugin's header, which is in
+    the first 8 KB of its file, as WordPress reads it; or None."""
+    m = re.search(r"^(?:[ \t]*<\?php)?[ \t/*#@]*%s:(.*)$" % re.escape(field), text[:8192],
+                  re.M | re.I)
+    return m and (text.count("\n", 0, m.start(1)) + 1,
+                  re.sub(r"\s*(?:\*/|\?>).*", "", m.group(1)).strip())
+
+
+def _wordpress(text):
+    requires = _plugin_header(text, "Requires Plugins")
+    names = _plugin_header(text, "Text Domain")
+    return ({(requires[0], one.strip()): "it" for one in requires[1].split(",")} if requires else {},
+            {names: "it"} if names else {})
+
+
+# One reader for each of MANIFESTS, and the ecosystem whose packages it names.
+_MANIFEST_READERS = {
+    "package.json": ("npm", _json_manifest("dependencies", "devDependencies", "peerDependencies",
+                                           "optionalDependencies")),
+    "composer.json": ("composer", _json_manifest("require", "require-dev")),
+    "pyproject.toml": ("pypi", _pyproject),
+    "Cargo.toml": ("cargo", _cargo),
+    "go.mod": ("go", _go_mod),
+    "pom.xml": ("maven", _pom),
+    "build.gradle": ("maven", _gradle),
+}
+_REQUIREMENTS = re.compile(r"requirements[\w.-]*\.txt")
+
+
+def _manifest(path, text):
+    """`(requires, names)` of a manifest, `{(line, name): (ecosystem, which)}`
+    each, or None when the table has no reader for `path`."""
+    base = path.rsplit("/", 1)[-1]
+    ecosystem, reader = _MANIFEST_READERS.get(base, (None, None))
+    if _REQUIREMENTS.fullmatch(base):
+        ecosystem, reader = "pypi", _requirements
+    elif base.endswith(".php") and _plugin_header(text, "Plugin Name"):
+        ecosystem, reader = "wordpress", _wordpress
+    if reader is None:
+        return None
+    return tuple({key: which and (ecosystem, which) for key, which in one.items()}
+                 for one in reader(text))
+
+
+# ── what a line of code says ──
+
+_DOCUMENTS = (".md", ".markdown", ".mdx", ".rst", ".adoc", ".asciidoc", ".txt")
+_DOCUMENT_NAMES = ("license", "licence", "copying", "notice", "readme", "changelog", "authors")
+# What says which packages a repository has. A package in it is a `dependency`,
+# and the same one in two repositories joins nobody.
+_LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum")
+# Code that a repository keeps and is another's: the folders the sweep skips too.
+_ANOTHERS = ("node_modules", "vendor", ".venv", "site-packages", "__pycache__")
+
+
+def _is_document(path):
+    base = path.rsplit("/", 1)[-1].lower()
+    return base.endswith(_DOCUMENTS) or base.split(".")[0] in _DOCUMENT_NAMES
+
+
+def _lists_packages(path):
+    base = path.rsplit("/", 1)[-1]
+    return base in _MANIFEST_READERS or base in _LOCKS or base.endswith(".lock")
+
+
+_DOUBLE = r"\"(?:\\.|[^\"\\\n])*\""
+_SINGLE = r"'(?:\\.|[^'\\\n])*'"
+_CHARACTER = r"'(?:\\[^'\n]+|\\'|[^'\\\n])'"            # where `'` opens one character alone
+_TICKS = r"`(?:\\.|[^`\\])*(?:`|\Z)"
+_TRIPLE = r"(?P<doc>[rRuUbBfF]{0,2}(?:\"\"\".*?(?:\"\"\"|\Z)|'{3}.*?(?:'{3}|\Z)))"
+_BLOCK = r"/\*.*?(?:\*/|\Z)"
+_SLASHES = r"//[^\n]*|" + _BLOCK
+_MARKUP = r"<!--.*?(?:-->|\Z)"
+_FIRST = r"(?:(?<=\n)|(?<![\s\S]))"                      # at the start of a line
+_HASH = r"(?:(?<=\s)|(?<![\s\S]))#[^\n]*"
+
+
+def _marks(texts, *comments):
+    # An escaped quote outside a string opens none (and a file of them would
+    # have every one looked at to its line's end).
+    return re.compile("|".join([r"(?P<keep>\\.|%s)" % "|".join(texts)] * bool(texts)
+                               + list(comments)), re.S)
+
+
+# What a string and a comment are, by the end of the file's name. A file of no
+# kind here has every comment there is, and no string: a use in one may be left
+# out, and said, where a comment taken for a use would not be.
+_LANGUAGES = (
+    ((".py", ".pyi"), _marks((_DOUBLE, _SINGLE), r"#[^\n]*")),
+    ((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json"),
+     _marks((_DOUBLE, _SINGLE, _TICKS), _SLASHES)),
+    ((".go",), _marks((_DOUBLE, _CHARACTER, _TICKS), _SLASHES)),
+    ((".java", ".kt", ".kts", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift", ".scala",
+      ".proto"), _marks((_DOUBLE, _CHARACTER), _SLASHES)),
+    ((".dart", ".groovy", ".gradle", ".css", ".scss", ".less"),
+     _marks((_DOUBLE, _SINGLE), _SLASHES)),
+    ((".php",), _marks((_DOUBLE, _SINGLE), _SLASHES, r"#(?!\[)[^\n]*", _MARKUP)),
+    ((".rb",), _marks((_DOUBLE, _SINGLE), _HASH, _FIRST + r"=begin\b.*?(?:\n=end\b|\Z)")),
+    # A `'` inside a word of a plain YAML text opens nothing.
+    ((".sh", ".bash", ".zsh", ".yml", ".yaml", ".toml", ".env", ".properties", "dockerfile",
+      "makefile"), _marks((_DOUBLE, r"(?<!\w)" + _SINGLE), _HASH)),
+    ((".sql",), _marks((_DOUBLE, _SINGLE), r"--[^\n]*", _BLOCK)),
+    (("",), _marks((), _MARKUP, r"(?<!:)//[^\n]*", _BLOCK, _HASH, r"--[^\n]*",
+                   _FIRST + r"[ \t]*[;%][^\n]*")))
+_PYTHON_TEXTS = re.compile(_TRIPLE + "|" + _LANGUAGES[0][1].pattern, re.S)
+
+
+def _code(path, text):
+    """`text` with its comments blanked, each line where it was. A string that
+    stands alone in Python is a document, so it is blanked too."""
+    def blanked(m):
+        kept = m.groupdict()
+        if kept.get("doc"):
+            before = text[:m.start()].rstrip(" \t")
+            alone = not before or before.endswith("\n")
+            # After one of these it is a value, written on a line of its own.
+            if not alone or before.rstrip().endswith(tuple("(,=[{+%\\")):
+                return m.group()
+        elif kept.get("keep"):
+            return m.group()
+        return re.sub(r"[^\n]", " ", m.group())
+    base = path.rsplit("/", 1)[-1].lower()
+    marks = next(found for ends, found in _LANGUAGES if base.endswith(ends))
+    return (_PYTHON_TEXTS if marks is _LANGUAGES[0][1] else marks).sub(blanked, text)
+
+
+def _has_word(line, name):
+    """Is `name` on the line, with no letter, digit, `_` or `-` beside it?"""
+    return bool(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), line))
+
+
+def _names_a_repository(name, slug):
+    """Is `name` the name of the repository, its address, or a part of its
+    name, whatever its case and punctuation? It is a likeness, never a use."""
+    plain = lambda text: re.sub(r"[\W_]", "", text.lower())
+    return plain(name) in plain(slug.rsplit("/", 1)[-1]) or plain(name) == plain(slug) \
+        or slug.lower() in name.lower()
+
+
+def why_not(row, needs_text, offers_text):
+    """Why a row of the evidence does not hold, or None when it does. The texts
+    are the two cited files at their commits, None for one that is not there."""
+    lines = []
+    for where, text in ((row["at"], needs_text), (row["provided_at"], offers_text)):
+        if text is None:
+            return "%s is not there at that commit" % where["path"]
+        if set(where["path"].split("/")[:-1]) & set(_ANOTHERS):
+            return "%s is a copy of another's code" % where["path"]
+        rows = text.split("\n")
+        if len(rows) < where["line"]:
+            return "%s has no line %d" % (where["path"], where["line"])
+        if not _has_word(rows[where["line"] - 1], row["name"]):
+            return "line %d of %s does not say that name" % (where["line"], where["path"])
+        lines.append((where["path"], where["line"], text))
+    return (_no_dependency if row["kind"] == "dependency" else _no_use)(row, *lines)
+
+
+def _no_dependency(row, needs, offers):
+    found = []
+    for (path, line, text), which, what in ((needs, 0, "requires it"),
+                                            (offers, 1, "says it is its own package")):
+        try:
+            manifest = _manifest(path, text)
+        except (ValueError, RecursionError):
+            return "%s cannot be read as the manifest it is" % path
+        if manifest is None:
+            return "%s is not a manifest this reads" % path
+        if (line, row["name"]) not in manifest[which]:
+            return "line %d of %s is not one that %s" % (line, path, what)
+        found.append(manifest[which][line, row["name"]])
+    if None in found:
+        return "one of the two manifests does not say the package's group"
+    if found[0] != found[1]:
+        return "they are two packages of one name"
+    return None
+
+
+def _no_use(row, needs, offers):
+    if any(_names_a_repository(row["name"], row[repo]) for repo in ("repo", "needs")):
+        return "that is a repository's name, or a part of it, and a likeness is not a use"
+    for path, line, text in (needs, offers):
+        if _is_document(path):
+            return "%s is a document" % path
+        if _lists_packages(path):
+            return "%s lists packages, and one of them is a `dependency`" % path
+        if not _has_word(_code(path, text).split("\n")[line - 1], row["name"]):
+            return "line %d of %s says it in a comment" % (line, path)
+    return None
+
+
+# ── the evidence, and the map it gives ──
+
+def _full_name(slug):
+    """Is it a repository's full name, one the forge and the map both take?"""
+    return isinstance(slug, str) and slug.isprintable() and forge._shape(slug) is not None \
+        and all(family_file.PART.match(part) for part in slug.split("/"))
+
+
+def _once(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key is written twice")
+    return out
+
+
+def _citation(cited):
+    """`{"path", "line", "sha", "said"}` of a `path:line@commit`, or None."""
+    m = _CITATION.fullmatch(cited) if isinstance(cited, str) else None
+    if not m or not forge._safe_path(m.group("path")):
+        return None
+    return {"path": m.group("path"), "line": int(m.group("line")), "sha": m.group("sha"),
+            "said": cited}
+
+
+def _row(raw, described):
+    """A membership of the evidence, its citations read; ValueError says what is
+    wrong with it."""
+    if not isinstance(raw, dict):
+        raise ValueError("it is not an object")
+    for what, keys in (("does not know the key", set(raw) - set(ROW_KEYS)),
+                       ("needs the key", set(ROW_KEYS) - set(raw))):
+        if keys:
+            raise ValueError("a membership %s %.40r (%s)" % (
+                what, sorted(keys)[0], ", ".join(ROW_KEYS)))
+    row = dict(raw)
+    if not isinstance(row["family"], str) or row["family"] not in described:
+        raise ValueError("its `family` is none of `families`")
+    for key in ("repo", "needs"):
+        if not _full_name(row[key]):
+            raise ValueError("its `%s` is not a repository in full: owner/repo, or "
+                             "org/project/repo" % key)
+    if row["repo"].lower() == row["needs"].lower():
+        raise ValueError("its `repo` and its `needs` are one repository")
+    if row["kind"] not in KINDS:
+        raise ValueError("its `kind` is `dependency` or `use`")
+    name = row["name"]
+    if not (isinstance(name, str) and name.strip() == name and name.isprintable()
+            and 0 < len(name) <= NAME_CHARS):
+        raise ValueError("its `name` is not a name of 1 to %d characters, on one line" % NAME_CHARS)
+    for key in ("at", "provided_at"):
+        row[key] = _citation(row[key])
+        if row[key] is None:
+            raise ValueError("its `%s` is not `path:line@commit`: a path of letters, digits, `.`, "
+                             "`_`, `-` and `/`, a line from 1, and the commit's 40 hex" % key)
+    return row
+
+
+def read_evidence(path):
+    """`(the description of each family, the memberships)` of an evidence file.
+    SystemExit says what is wrong with it, and in which row."""
+    def wrong(why):
+        return _NoAnswer("the evidence %s is not read: %s" % (path, why))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh, object_pairs_hook=_once)
+    except OSError as exc:
+        raise wrong(exc.strerror or exc)
+    except (ValueError, RecursionError) as exc:
+        raise wrong("it is not JSON (%s)" % (exc if str(exc) else type(exc).__name__))
+    if not isinstance(raw, dict) or set(raw) != set(EVIDENCE_KEYS):
+        raise wrong("it is an object with the keys `families` and `memberships`, and no other")
+    described, rows = raw["families"], []
+    if not isinstance(described, dict) or not described:
+        raise wrong("`families` is each family's name with its description")
+    for name, description in described.items():
+        if not (family_file.FAMILY.match(name) and name.isprintable()):
+            raise wrong("the family %.40r is not a name: a letter, then letters, digits, `_` or `-`"
+                        % name)
+        if not (isinstance(description, str) and description.isprintable()):
+            raise wrong("the description of `%s` is not one line of text" % name)
+    if not isinstance(raw["memberships"], list) or not raw["memberships"]:
+        raise wrong("`memberships` is a list of at least one")
+    for n, one in enumerate(raw["memberships"], 1):
+        try:
+            rows.append(_row(one, described))
+        except ValueError as exc:
+            raise wrong("membership %d: %s" % (n, exc))
+    return described, rows
+
+
+def _cited_text(slug, where, seen):
+    """The text of a cited file at its commit, None when it is not there, or
+    forge.NO_COMMIT. `seen` keeps each answer: a file is asked for once."""
+    key = (slug.lower(), where["path"], where["sha"])
+    if key not in seen:
+        got = forge.file_at_commit(slug, where["path"], where["sha"])
+        if got is forge.NO_VERDICT:
+            why = []                        # its reason, if the repository has one
+            if forge.repo_facts(slug, why=why) is None:
+                why = ["%s %s" % (slug, forge.NO_REPO)]
+            raise _NoAnswer("%s of %s could not be read, so there is no map: %s" % (
+                where["said"], slug, "; ".join(why) or "the forge did not answer, or the file is "
+                "over %d KiB or not UTF-8" % (forge.MAX_FILE_BYTES // 1024)))
+        if got is not forge.NO_COMMIT and got["text"] is not None:
+            got = got["text"].lstrip("﻿").replace("\r\n", "\n")
+        elif got is not forge.NO_COMMIT:
+            got = None
+        seen[key] = got
+    return seen[key]
+
+
+def judge_rows(rows):
+    """`(the rows that hold, [(row, why)] of the others)`, every cited file read
+    again at the forge."""
+    held, left, seen = [], [], {}
+    for row in rows:
+        texts = [_cited_text(row["repo"], row["at"], seen),
+                 _cited_text(row["needs"], row["provided_at"], seen)]
+        why = "the forge has no such commit in %s" % row["repo" if texts[0] is forge.NO_COMMIT
+                                                         else "needs"] \
+            if forge.NO_COMMIT in texts else why_not(row, *texts)
+        if why:
+            left.append((row, why))
+        else:
+            held.append(row)
+    return held, left
+
+
+def compose(described, held):
+    """`[{"name", "description", "repos"}]`, each family of the rows that hold
+    by its name, with the repositories they name and no other."""
+    out = []
+    for name in sorted(described):
+        repos = {}
+        for row in held:
+            if row["family"] == name:
+                for slug in (row["repo"], row["needs"]):
+                    repos.setdefault(slug.lower(), slug)
+        if repos:
+            out.append({"name": name, "description": described[name],
+                        "repos": [repos[key] for key in sorted(repos)]})
+    return out
+
+
+def _groups(held, name):
+    """The repositories of family `name`, in the sets its rows join."""
+    groups = []
+    for row in held:
+        if row["family"] == name:
+            joined = {row["repo"].lower(), row["needs"].lower()}
+            apart = [g for g in groups if not g & joined]
+            groups = apart + [joined.union(*(g for g in groups if g & joined))]
+    return groups
+
+
+def map_text(composed, holder):
+    """`families.yml` with the families `composed`. SystemExit when the one
+    reader of the file does not read back exactly them."""
+    out = ["version: 1", "families:"]
+    for family in composed:
+        out.append("  %s:" % family["name"])
+        if family["description"]:
+            # The subset has no escape: a text with one kind of quote takes the other.
+            quote = "'" if '"' in family["description"] else '"'
+            out.append("    description: %s%s%s" % (quote, family["description"], quote))
+        out.append("    repos:")
+        out += ["      - %s" % slug for slug in family["repos"]]
+    text = "\n".join(out) + "\n"
+    got, errors = family_file.read(text, holder=holder)
+    if errors:
+        raise SystemExit("the families cannot be written: %s"
+                         % "; ".join("%s (%s)" % (e["message"], e["code"]) for e in errors))
+    if [{key: f[key] for key in ("name", "description", "repos")} for f in got["families"]] \
+            != composed:
+        raise SystemExit("the families cannot be written: what `families.yml` would say is not "
+                         "what they are")
+    if len(text.encode("utf-8")) > family_file.MAX_BYTES:
+        raise SystemExit("the families cannot be written: the file is over %d KiB"
+                         % (family_file.MAX_BYTES // 1024))
+    return text
+
+
+MAP_TITLE = "docs: the family map, proposed from cited lines"
+
+
+def _map_body(held):
+    """The pull request's text: each membership with its two citations, and
+    never what a cited line says."""
+    return "\n".join(
+        ["This adds `families.yml`: which repositories change together. Each membership below was "
+         "read again at the two lines it cites, and holds. Two lines of code that use one name may "
+         "still mean two things: read them before you merge.", ""]
+        + ["- `%s`: `%s` needs `%s` (%s), at `%s`, offered at `%s`" % (
+            row["family"], row["repo"], row["needs"], row["kind"], row["at"]["said"],
+            row["provided_at"]["said"]) for row in held])
+
+
+def propose_map(path, map_repo=None, write=False):
+    """Print the `families.yml` the evidence at `path` holds up, and with
+    `write` open its pull request in `map_repo`. 0 printed, 2 when something
+    could not be read, 3 when nothing held or the map was refused."""
+    say = lambda line: print(line, file=sys.stderr)
+    try:
+        if map_repo is not None and not _full_name(map_repo):
+            raise _NoAnswer("--map-repo is not a repository in full: owner/repo, or "
+                            "org/project/repo")
+        described, rows = read_evidence(path)
+        held, left = judge_rows(rows)
+        for row, why in left:
+            say("  ✗ %s: %s needs %s does not hold (%s, %s): %s" % (
+                row["family"], row["repo"], row["needs"], row["at"]["said"],
+                row["provided_at"]["said"], why))
+        composed = compose(described, held)
+        for name in sorted(set(described) - {f["name"] for f in composed}):
+            say("  ⚠ %s: no membership of it holds, so it is not in the map" % name)
+        if not composed:
+            raise SystemExit("nothing holds, so there is no map to propose")
+        # Every repository is written in full, so any one of them stands for
+        # the shape of the repository that will hold the file.
+        text = map_text(composed, map_repo or composed[0]["repos"][0])
+        for family in composed:
+            groups = _groups(held, family["name"])
+            if len(groups) > 1:
+                say("  ⚠ %s: its repositories are not all joined to each other: %s" % (
+                    family["name"], " / ".join(", ".join(sorted(g)) for g in groups)))
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        say("family_catalog: %d membership(s) hold, %d do not. Two lines that use one name may mean "
+            "two things: read them." % (len(held), len(left)))
+        if write:
+            say("family_catalog: the map's pull request is open: %s"
+                % open_map_pr(map_repo, text, MAP_TITLE, _map_body(held)))
+    except SystemExit as why:
+        say("family_catalog: %s." % str(why).rstrip("."))
+        return 2 if isinstance(why, _NoAnswer) else 3
+    return 0
+
+
+# ── its pull request ──
+
+# What each forge takes as a pull request's text.
+_BODY_LIMIT = {2: 60000, 3: 4000}
+
+
+def open_map_pr(slug, text, title, body):
+    """Open the pull request that adds `families.yml`, with `text`, to
+    repository `slug`, and return its URL. It never merges.
+
+    SystemExit with the reason when `text` is no family map, when `slug` is
+    public, is not there or has a visibility nobody says (the map names private
+    repositories), and when it holds a `families.yml` already, this one or
+    another. Nothing is cloned or pushed before all of that is known."""
+    import shutil
+    import tempfile
+    wanted, errors = family_file.read(text, holder=slug)
+    if errors or len(text.encode("utf-8")) > family_file.MAX_BYTES:
+        raise SystemExit("this is not a family map for %s: %s" % (
+            slug, "; ".join("line %d: %s" % (e["line"], e["message"]) for e in errors or [])
+            or "it is over %d KiB" % (family_file.MAX_BYTES // 1024)))
+    for what, said in (("title", title), ("body", body)):
+        # `-` would read as an option, and az opens the file an `@` names.
+        if not (isinstance(said, str) and said.strip()) or said.startswith(("-", "@")) \
+                or what == "title" and not said.isprintable():
+            raise SystemExit("the pull request's %s cannot be handed to the forge's CLI" % what)
+    why = []
+    there = forge.map_file(slug, why=why)
+    if there is forge.NO_VERDICT:
+        raise _NoAnswer("whether %s is public, and what map it holds, is not known, so nothing is "
+                        "written there: %s. A new repository needs its first commit before a pull "
+                        "request can be opened in it" % (slug, "; ".join(why).rstrip(".")))
+    if there["status"] == "no-repo":
+        raise SystemExit("%s %s, so the map cannot go there: create it private, or ask for access"
+                         % (slug, forge.NO_REPO))
+    if there["public"] is not False:
+        raise SystemExit("%s is public, and the map names private repositories: nothing is written "
+                         "there" % slug)
+    if there["status"] != "no-file":
+        if family_file.read(there["text"], holder=slug)[0] == wanted:
+            raise SystemExit("%s holds this same families.yml already, at %s: there is nothing to "
+                             "propose" % (slug, there["sha"][:7]))
+        raise SystemExit("%s holds a different families.yml already, at %s: change that one in a "
+                         "pull request of your own" % (slug, there["sha"][:7]))
+    folder = None
+    try:
+        folder = tempfile.mkdtemp(prefix="daw-map-")     # this user's alone
+        clone = os.path.join(folder, "map")
+        branch = _push_map(slug, text, title, clone)
+        return _map_pull_request(slug, branch, title, body, clone)
+    except OSError as exc:
+        raise _NoAnswer("the map is not proposed in %s: its clone could not be written here (%s)"
+                        % (slug, exc.strerror or type(exc).__name__))
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _azure_url(slug):
+    from urllib.parse import quote
+    org, project, repo = (quote(part) for part in slug.split("/"))
+    return "https://dev.azure.com/%s/%s/_git/%s" % (org, project, repo)
+
+
+def _push_map(slug, text, title, clone):
+    """Push `text` as `families.yml` on a branch of its own, and return it."""
+    import hashlib
+    branch = "chore/daw-families-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    if len(slug.split("/")) == 2:
+        done = ask.gh(None, "repo", "clone", slug, clone, "--", "--depth", "1", act=True,
+                      timeout=300)
+    else:
+        done = ask.git(os.path.dirname(clone), "clone", "--depth", "1", "--", _azure_url(slug),
+                       clone, act=True, timeout=300)
+    if not done.asked:
+        raise _NoAnswer("%s could not be cloned, so nothing is written there: %s"
+                        % (slug, done.failure))
+    path = os.path.join(clone, forge.MAP_FILE)
+    if os.path.lexists(path):
+        raise SystemExit("%s took a families.yml just now: look at it before you propose one" % slug)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    for step in (("checkout", "-q", "-b", branch), ("add", "--", forge.MAP_FILE),
+                 ("commit", "-q", "-m", title, "--", forge.MAP_FILE),
+                 ("push", "-q", "--no-follow-tags", "origin", "HEAD:refs/heads/" + branch)):
+        done = ask.git(clone, *step, act=True, timeout=300)
+        if not done.asked:
+            raise _NoAnswer("the map is not proposed in %s: %s%s" % (
+                slug, str(done.failure).rstrip("."),
+                ". If its branch %s is there already, this same map was proposed before: open the "
+                "pull request from it, or delete it" % branch if step[0] == "push" else ""))
+    return branch
+
+
+def _map_pull_request(slug, branch, title, body, clone):
+    """The URL of the pull request opened from `branch`, which is pushed."""
+    left = "The branch %s is pushed to %s, with no pull request known: open it from there" % (
+        branch, slug)
+    shape = len(slug.split("/"))
+    if len(body) > _BODY_LIMIT[shape]:
+        cut = "\n\n(cut: it is longer than the forge takes)"
+        body = body[:_BODY_LIMIT[shape] - len(cut)].rsplit("\n", 1)[0] + cut
+    if shape == 2:
+        made = ask.gh(clone, "pr", "create", "--repo", slug, "--head", branch, "--title", title,
+                      "--body", body, act=True, timeout=300)
+    else:
+        org, project, repo = slug.split("/")
+        made = ask.az(clone, "repos", "pr", "create", "--org", "https://dev.azure.com/" + org,
+                      "--project", project, "--repository", repo, "--source-branch", branch,
+                      "--title", title, "--description", body, "--detect", "false", "-o", "json",
+                      act=True, timeout=300)
+    if not made.asked:
+        raise _NoAnswer("the map's pull request is not open: %s. %s"
+                        % (str(made.failure).rstrip("."), left))
+    if shape == 2:
+        url = re.search(r"https://\S+/pull/[0-9]+", made.out)
+        url = url and url.group()
+    else:
+        try:
+            number = json.loads(made.out)["pullRequestId"]
+        except (ValueError, KeyError, TypeError):
+            number = None
+        url = "%s/pullrequest/%d" % (_azure_url(slug), number) if type(number) is int else None
+    if not url:
+        raise _NoAnswer("the forge did not say which pull request it opened. " + left)
+    return url
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -1088,7 +1911,18 @@ def main():
                          "the refresh")
     ap.add_argument("--write", action="store_true",
                     help="with --org: publish a seed daw-family.md as a "
-                         "one-approve PR for each family that has no map yet")
+                         "one-approve PR for each family that has no map yet. "
+                         "With --propose-map: open a pull request that adds the "
+                         "map to --map-repo, refused when it is public or missing")
+    ap.add_argument("--propose-map", default=None, metavar="EVIDENCE.json",
+                    help="read each line the evidence cites again, at its commit, "
+                         "and print the families.yml of the memberships with a "
+                         "dependency or a use that holds: a similar name never "
+                         "does. exit 0 printed, 2 something could not be read, "
+                         "3 refused or nothing held")
+    ap.add_argument("--map-repo", default=None, metavar="SLUG",
+                    help="with --propose-map: the private repository that holds "
+                         "the map, in full")
     ap.add_argument("--sweep", action="store_true",
                     help="the MECHANICAL sweep: read every repo's tree from its "
                          "archive (GitHub's tarball, Azure DevOps' zip export; "
@@ -1114,6 +1948,18 @@ def main():
                          "leans leaves the row true. exit 0 nothing stale, "
                          "3 something is")
     args = ap.parse_args()
+
+    if args.propose_map is not None:
+        for other in ("check", "owner", "repos", "local", "write_members", "push", "org", "sweep",
+                      "admit", "stale"):
+            if getattr(args, other):
+                ap.error("--propose-map goes alone: take --%s out" % other.replace("_", "-"))
+        if args.write and not args.map_repo:
+            ap.error("--propose-map --write needs --map-repo: which repository holds the "
+                     "map is not something this script may invent")
+        sys.exit(propose_map(args.propose_map, args.map_repo, write=args.write))
+    if args.map_repo is not None:
+        ap.error("--map-repo goes with --propose-map")
 
     if args.stale:
         sys.exit(stale(args.stale, owner=args.org or args.owner))

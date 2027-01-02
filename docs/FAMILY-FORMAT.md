@@ -7,7 +7,8 @@ format, what it refuses and why, and what the reader prints.
 
 Today a repository still declares its family in the `## Repo family` table of its `AGENTS.md`
 ([`docs/AGENTS-MD.md`](AGENTS-MD.md)). Finding this file, using it in a ticket and moving the
-tables to it come with the next issue; until then nothing in DAW reads it but the reader.
+tables to it come later: until then no gate, hook or ticket reads it. You can prepare it now, with
+[a proposal from cited lines](#proposing-the-file).
 
 ## The file
 
@@ -118,3 +119,42 @@ each error's `code` and `line` for an invalid one. The reader runs with `--holde
 or with the case's `holder` file when it has one (an empty one: no `--holder`).
 `tests/test_families.py` runs the reader on every one, checks the valid ones against the schema,
 and runs it again copied alone to an empty directory.
+
+## Proposing the file
+
+```bash
+python3 daw/scripts/family_catalog.py --propose-map evidence.json
+python3 daw/scripts/family_catalog.py --propose-map evidence.json --map-repo acme/.families --write
+```
+
+The evidence says, for each membership, which line of one repository needs something and which line
+of the other offers it, each with its path and its commit. Its shape, with an example, is in
+[the skill](../skills/daw-family-catalog/SKILL.md#the-family-map-proposed-from-cited-lines). The
+command does not trust it. It reads each cited line again at the forge, and keeps a membership only when:
+
+- **a dependency holds**: the one line is where a manifest requires a package, and the other where the
+  other repository's manifest says that is its own package, in the same ecosystem. It reads
+  `package.json`, `composer.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`,
+  `pom.xml`, `build.gradle` and a WordPress plugin's header; a Maven or Gradle package needs its group
+  said on both sides;
+- or **a use holds**: the name of a route, an event, a hook or a table is in the code of both lines. A
+  document, a comment, a list of packages and code copied from another project are no use, and neither
+  is a repository's own name, or a part of it.
+
+Two repositories with similar names are never joined for that. What does not hold is left out and
+named on stderr with its reason. The file it prints has every repository in full and no `tickets`, and
+was read back with the reader above. A cited file the forge does not give (no answer, over 64 KiB) ends
+the run with no map. That two lines of code that use one name mean the same thing is not checked: read
+them.
+
+`--write` opens a pull request that adds the file to the repository `--map-repo` names, on a branch of
+its own, and never merges it. The map names private repositories, so a public repository is refused, and
+so is one that is not there (or that your login cannot see), one whose visibility the forge does not say,
+and one that holds a `families.yml` already. On Azure DevOps, git clones and pushes with the login it
+already has for that repository.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The map is printed, and with `--write` its pull request is open. |
+| 2 | The evidence has a bad shape, or something could not be read or done. |
+| 3 | Nothing held, or the map was refused. |
