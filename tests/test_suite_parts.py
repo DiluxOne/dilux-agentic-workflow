@@ -3,8 +3,8 @@
 `scripts/suite_shards.py` gave every check the same cost, so the pytest run of
 `tests/` and the suite's own guards (one check each) fell whole into one shard
 and took it to 10–15 minutes on macOS, against a limit of 15. Each now runs in
-parts, units of their own (`tests-1` … `tests-10`, `guards-1` … `guards-3`),
-whose items are computed (nobody lists a file), and the plan weighs every unit
+parts, units of their own (`tests-1`, `tests-2`…, as many as the files need since #275,
+and `guards-1` … `guards-3`), whose items are computed (nobody lists a file), and the plan weighs every unit
 by the minutes `scripts/suite_costs.txt` measured. `--cover` proves every test
 file and every guard ran in exactly one part, and the gate warns, without
 failing, of a shard past two thirds of its limit.
@@ -122,17 +122,20 @@ def shard_job_limit():
 
 # ── C1: no shard of main's suite is estimated over half the job's limit ─────
 
-def test_c1_no_shard_is_estimated_over_half_the_jobs_limit():
+def test_c1_no_shard_of_several_units_is_estimated_over_half_the_jobs_limit():
     ss = load_shards()
     table = ss.units()
     # By measured time: a file nobody has measured yet weighs a guess (#246).
     weights = ss.unit_weights(table, guesses=False)
     n = ss.plan(table, weights)
     limit = shard_job_limit()
+    shards = ss.assign(table, n, weights)
     for i, load in enumerate(ss.loads(table, n, weights), 1):
-        assert ss.estimate(load) <= limit / 2, (
-            "shard %d/%d is estimated at %.1f minutes with its preflight, over half of the "
-            "%d-minute limit" % (i, n, ss.estimate(load), limit))
+        # A unit alone may take more, up to the gate's warning (#275).
+        most = limit / 2 if len(shards[i - 1]) > 1 else limit * ss.WARN_FRACTION
+        assert ss.estimate(load) <= most, (
+            "shard %d/%d is estimated at %.1f minutes with its preflight, over %.1f of the "
+            "%d-minute limit" % (i, n, ss.estimate(load), most, limit))
     assert ss.SHARD_TARGET_MINUTES <= limit / 2
 
 
@@ -226,7 +229,6 @@ def in_suite_order(paths, extra=None):
     def where(uid):
         m = re.search(r"^if unit %s;" % re.escape(uid), text, re.M)
         return m.start() if m else len(text)
-    moved = False
     for k, path in enumerate(paths):
         lines = open(path, encoding="utf-8").read().splitlines()
         for j, line in enumerate(lines):
@@ -234,19 +236,30 @@ def in_suite_order(paths, extra=None):
             if key in ("units ran", "unit seconds"):
                 items = value.split()
                 ordered = sorted(items, key=lambda it: where(it.split("=")[0]))
-                moved |= ordered != items
                 if extra and k in extra and key == "units ran":
                     ordered.append(next(it for it in items if it.startswith(extra[k] + "=")))
                 lines[j] = "%s: %s" % (key, " ".join(ordered))
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-    return moved
 
 
 def test_c3_cover_passes_when_a_shard_ran_its_units_in_the_suites_order(tmp_path):
     ss = load_shards()
     paths = full_reports(tmp_path, ss)
-    assert in_suite_order(paths), "no shard's units run in another order than the plan's"
+    in_suite_order(paths)
+    # Whichever split the costs give today, one shard's units run in another order than the
+    # plan's: the ones of the first that has several, turned round.
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        ran = lines[1].split(": ")[1].split()
+        if lines[1].startswith("units ran: ") and len(ran) > 1:
+            lines[1] = "units ran: " + " ".join(reversed(ran))
+            break
+    else:
+        raise AssertionError("no shard runs more than one unit")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
     out = cover(paths)
     assert out.returncode == 0, out.stdout + out.stderr
 
@@ -501,8 +514,9 @@ def test_c5_an_unmeasured_unit_takes_the_estimate_and_is_named(tmp_path):
     assert out.returncode == 0, out.stderr
     assert "unit alpha has no measured cost" in out.stderr, out.stderr
     assert "unit beta" not in out.stderr
-    # stdout is $GITHUB_OUTPUT: the two lines and nothing else.
-    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    # stdout is $GITHUB_OUTPUT: the three lines and nothing else.
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count",
+                                                                "suite-costs-key"]
     ss = load_shards()
     w = ss.unit_weights(FIXTURE_UNITS, str(suite))
     assert w["alpha"] == 40 * ss.MILLI_PER_CHECK, w
@@ -541,14 +555,16 @@ def plan_246(tmp_path, costs, **tree):
 
 
 def test_246_files_with_no_measured_cost_do_not_stop_the_plan_and_are_named(tmp_path):
-    new = ["tests/test_new_%d.py" % i for i in range(3)]
+    new = ["tests/test_new_%d.py" % i for i in range(8)]
     suite, script, out = plan_246(tmp_path, MEASURED_246, tests=FIXTURE_TESTS + new)
     assert out.returncode == 0, out.stderr
-    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count"]
+    assert [ln.split("=")[0] for ln in out.stdout.split()] == ["suite-shards", "suite-count",
+                                                                "suite-costs-key"]
     for name in new:
         assert "test %s has no measured cost" % name in out.stderr, out.stderr
-    # Seven files at 1.5 minutes: 6.0 in one part and 4.5 in the other, 2.5 of preflight on top.
-    for uid, minutes in (("tests-1", "8.5"), ("tests-2", "7.0")):
+    # Twelve files at 1.5 minutes: 9.0 in each part, 2.5 of preflight on top, past the ten
+    # a unit alone may take by measure.
+    for uid, minutes in (("tests-1", "11.5"), ("tests-2", "11.5")):
         assert "unit %s is planned at %s minutes" % (uid, minutes) in out.stderr, out.stderr
     assert "unit guards-1 is planned" not in out.stderr, out.stderr
     # What only a guess puts over the target has a shard of its own.
@@ -564,19 +580,153 @@ def test_246_a_plan_within_the_target_names_no_unit_over_it(tmp_path):
     assert "is planned at" not in out.stderr, out.stderr
 
 
-def test_246_a_part_over_the_target_by_measured_minutes_is_still_refused(tmp_path):
+# Since #275 what was measured is refused past ten minutes with its preflight, and no
+# longer past the target of six: between the two it has a shard of its own.
+
+def test_246_a_part_past_ten_minutes_by_measure_is_still_refused(tmp_path):
     # test_a.py fills a part by itself; the three files of the other add up to 1.5 minutes.
-    costs = MEASURED_246.replace(" 1.5\n", " 0.5\n").replace("test_a.py 0.5", "test_a.py 3.6")
-    _suite, _script, out = plan_246(tmp_path, costs, tests=FIXTURE_TESTS + ["tests/test_new.py"])
+    costs = MEASURED_246.replace(" 1.5\n", " 0.5\n").replace("test_a.py 0.5", "test_a.py 7.6")
+    _suite, _script, out = plan_246(tmp_path, costs)
     assert out.returncode != 0 and "suite-count" not in out.stdout, out.stdout
-    assert re.search(r"unit tests-\d alone takes 3\.6 minutes\. Split the unit", out.stderr), out.stderr
+    assert re.search(r"unit tests-\d alone takes 7\.6 minutes, and 10\.1 with its preflight\. "
+                     r"Split the unit", out.stderr), out.stderr
 
 
-def test_246_a_unit_over_the_target_by_its_checks_estimate_is_still_refused(tmp_path):
-    units = [("huge", 240)] + FIXTURE_UNITS
+def test_246_a_unit_past_ten_minutes_by_its_checks_estimate_is_still_refused(tmp_path):
+    units = [("huge", 501)] + FIXTURE_UNITS
     _suite, _script, out = plan_246(tmp_path, MEASURED_246, units=units)
     assert out.returncode != 0 and "suite-count" not in out.stdout, out.stdout
-    assert "unit huge alone takes 3.6 minutes. Split the unit" in out.stderr, out.stderr
+    assert "unit huge alone takes 7.5 minutes" in out.stderr, out.stderr
+
+
+def shards_of(suite, script, out, *costs):
+    n = int(re.search(r"suite-count=(\d+)", out.stdout).group(1))
+    return [shards_cli("--suite", str(suite), "--slice", "%d/%d" % (i, n), *costs,
+                       script=str(script)).stdout.split() for i in range(1, n + 1)]
+
+
+@pytest.mark.parametrize("minutes", ["3.51", "7.50"])
+def test_275_a_unit_between_the_target_and_ten_minutes_has_a_shard_of_its_own(tmp_path, minutes):
+    costs = MEASURED_246.replace("alpha 0.2", "alpha " + minutes).replace("beta 0.1", "beta 3.4")
+    suite, script, out = plan_246(tmp_path, costs)
+    assert out.returncode == 0, out.stderr
+    shards = shards_of(suite, script, out)
+    assert ["alpha"] in shards, shards
+    # Alone is what lets one past the target: two units together still have to fit it.
+    ss = load_shards()
+    weights = ss.unit_weights(FIXTURE_UNITS, str(suite))
+    assert all(ss.fits(sum(weights[u] for u in s)) for s in shards if len(s) > 1), shards
+    assert re.search(r"unit alpha is planned at \d+\.\d minutes with its preflight, over the "
+                     r"6-minute target: it has a shard of its own", out.stderr), out.stderr
+
+
+def test_275_ten_minutes_is_two_thirds_of_the_shard_jobs_limit():
+    ss = load_shards()
+    assert ss.ALONE_LIMIT_MINUTES == shard_job_limit() * ss.WARN_FRACTION == 10
+
+
+def test_275_the_figures_of_the_lost_run_are_planned_apart_and_under_ten_minutes():
+    """What #275 measured on macOS, in minutes: 51.8 for the files the list put at 26.6,
+    and these three. Planned by the list, the first two shared a shard that never ended."""
+    measured = {"tests/test_ask_guards.py": 6.01, "tests/test_parallel_blocks.py": 4.62,
+                "tests/test_specs_merge.py": 4.37}
+    ss = load_shards()
+    costs = ss.read_costs()
+    for name in costs["test"]:
+        costs["test"][name] = ss.milli(0.5)
+    costs["test"].update({name: ss.milli(minutes) for name, minutes in measured.items()})
+    table = ss.units(costs=costs)
+    weights, items = ss.unit_weights(table, costs=costs), ss.part_items(table, costs=costs)
+    n = ss.plan(table, weights, measured=ss.unit_weights(table, guesses=False, costs=costs))
+    of = {f: i for i, s in enumerate(ss.assign(table, n, weights))
+          for u in s if u.startswith("tests-") for f in items[u]}
+    assert len({of[name] for name in measured}) == 3, {name: of[name] for name in measured}
+    assert max(ss.estimate(load) for load in ss.loads(table, n, weights)) <= 10
+
+
+def test_275_c5_the_trees_own_list_is_measured_and_plans_every_shard_under_ten_minutes():
+    """The committed `suite_costs.txt`, whatever a cache holds: written by `--measure` from a
+    `verify` run and no longer a seed, it plans the real tree with no shard over ten minutes,
+    the guesses for what it has not measured included, and the two heaviest files apart."""
+    ss = load_shards()
+    costs = ss.read_costs()
+    assert re.fullmatch(r"https://github\.com/DiluxOne/dilux-agentic-workflow/actions/runs/\d+",
+                        costs["run"] or ""), "the tree's list was not measured by a run: %s" % costs["run"]
+    out = shards_cli("--plan")
+    assert out.returncode == 0, out.stderr
+    assert "planned with scripts/suite_costs.txt (%s)" % costs["run"] in out.stderr, out.stderr
+    n = int(re.search(r"^suite-count=(\d+)$", out.stdout, re.M).group(1))
+    table = ss.units()
+    weights, items = ss.unit_weights(table), ss.part_items(table)
+    shards = ss.assign(table, n, weights)
+    minutes = {" ".join(s): ss.estimate(sum(weights[u] for u in s)) for s in shards}
+    assert not {s: m for s, m in minutes.items() if m > 10}, minutes
+    of = {f: i for i, s in enumerate(shards) for u in s if u.startswith("tests-") for f in items[u]}
+    assert sorted(of) == ss.test_files()
+    assert of["tests/test_ask_guards.py"] != of["tests/test_parallel_blocks.py"], shards
+
+
+# ── #275: how many parts tests/ runs in follows from what its files cost ────
+
+UNITS_275 = [("alpha", 40), ("tests", 1), ("guards-1", 1)]
+
+
+def tree_275(tmp_path, costs, tests=FIXTURE_TESTS):
+    return fixture_tree(tmp_path, units=UNITS_275, tests=tests, costs=costs)
+
+
+def costs_275(**minutes):
+    """Each file at 0.50 minutes, or at what MINUTES says of the letter in its name."""
+    letters = {"tests/test_a.py": "a", "tests/test_b.py": "b", "tests/sub/test_c.py": "c",
+               "tests/d_test.py": "d"}
+    return "run r\nunit alpha 0.20\nguard g-one 0.10\n" + "".join(
+        "test %s %.2f\n" % (t, minutes.get(x, 0.5)) for t, x in letters.items())
+
+
+def parts_275(tmp_path, costs):
+    suite, _script, _ = tree_275(tmp_path, costs)
+    ss = load_shards()
+    table = ss.units(str(suite))
+    assert dict(table)["alpha"] == 40 and "tests" not in dict(table), table
+    items = ss.part_items(table, str(suite))
+    return [items[u] for u, pin in table if u.startswith("tests-") and pin == 1]
+
+
+def test_275_c6_the_parts_grow_with_a_files_cost_and_nobody_edits_a_number(tmp_path):
+    seen = []
+    for k, a in enumerate((0.5, 2.1, 3.4, 6.0)):
+        parts = parts_275(tmp_path / str(k), costs_275(a=a, b=1.5))
+        assert sorted(f for p in parts for f in p) == sorted(FIXTURE_TESTS), parts
+        seen.append(len(parts))
+    # 3.0 minutes fit one part; 4.6 and 5.9 take two; and a file past the target is alone.
+    assert seen == [1, 2, 2, 2], seen
+    assert ["tests/test_a.py"] in parts, parts
+
+
+def test_275_c6_they_are_the_fewest_that_fit_or_hold_a_single_file(tmp_path):
+    parts = parts_275(tmp_path, costs_275(a=4.0, b=4.0, c=4.0, d=4.0))
+    assert sorted(map(len, parts)) == [1, 1, 1, 1], parts
+
+
+def test_275_c6_the_trees_own_number_of_parts_follows_from_its_costs(tmp_path):
+    """The real tree, where one measured file grows until its part is past the target."""
+    ss = load_shards()
+    costs = ss.read_costs()
+    before = [u for u, _ in ss.units(costs=costs) if u.startswith("tests-")]
+    for name in sorted(costs["test"], key=costs["test"].get)[:3]:
+        costs["test"][name] = ss.milli(7)
+    after = [u for u, _ in ss.units(costs=costs) if u.startswith("tests-")]
+    assert len(after) > len(before), (before, after)
+    for path in (SUITE, WORKFLOW):
+        text = open(path, encoding="utf-8").read()
+        assert not re.search(r"^[^#\n]*(tests-\d|suite_tests \d)", text, re.M), path
+
+
+def test_275_c6_the_suite_runs_as_many_parts_as_the_costs_ask(tmp_path):
+    """`--parts` is what `verify_install.sh` asks; tests/test_costs_kept.py runs its loop."""
+    suite, script, _ = tree_275(tmp_path, costs_275(a=3.0, b=3.0, c=3.0))
+    out = shards_cli("--suite", str(suite), "--parts", script=str(script))
+    assert out.stdout.strip() == "3" and out.returncode == 0, out.stdout + out.stderr
 
 
 # ── C6: a shard past two thirds of its limit is named, and nothing fails ────

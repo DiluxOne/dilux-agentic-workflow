@@ -4,8 +4,9 @@ This reads the syntax tree of every file of `daw/scripts/`. It refuses a call
 that starts one of the three outside `ask.py`, and one whose program cannot be
 read from the source, unless `EXCEPTIONS` names it with its reason; and an
 exception whose call is gone. It also refuses a function that asks and is not
-in `ASKS`, which says what it does when it could not ask: C3's test
-(`tests/test_ask_guards.py`) fails the questions of every one that `protects`.
+in `ASKS`, which says what it does when it could not ask: C3's tests
+(`tests/test_ask_guards*.py`, over `tests/ask_guards_kit.py`) fail the questions of every
+one that `protects`.
 """
 import ast
 import os

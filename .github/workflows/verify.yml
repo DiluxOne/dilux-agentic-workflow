@@ -157,8 +157,11 @@ jobs:
   # hundred checks, the setup every shard pays, six minutes a shard. Growth adds
   # shards, never minutes, and nothing here is edited when it does. Since #173
   # the units are weighed by the minutes `scripts/suite_costs.txt` measured on
-  # macOS, and `tests/` and the guards run in parts, units of their own. The values
-  # are integers printed from the checked-out tree, never from the event.
+  # macOS, and `tests/` and the guards run in parts, units of their own; since
+  # #275 by the minutes the last green run on main kept, and by that file when
+  # there are none or they cannot be read. The values are
+  # integers printed from the checked-out tree, and the key of those costs in a
+  # form the plan checked; never anything from the event.
   plan:
     name: how many shards does the suite need?
     runs-on: ubuntu-latest
@@ -166,17 +169,30 @@ jobs:
     outputs:
       suite-shards: ${{ steps.plan.outputs.suite-shards }}
       suite-count: ${{ steps.plan.outputs.suite-count }}
+      suite-costs-key: ${{ steps.plan.outputs.suite-costs-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # The newest costs a green run on main kept (#275), found by the prefix of
+      # their key: no run has saved under this run's own key yet. What matched
+      # is the file's name for the rest of this run, whatever main saves while
+      # it goes on. None is not an error: the plan then uses the tree's list.
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .suite-costs/suite_costs.txt
+          key: suite-costs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: suite-costs-
       - id: plan
+        env:
+          COSTS_KEY: ${{ steps.kept.outputs.cache-matched-key }}
         run: |
           # Without pipefail the step's exit is tee's, and a plan that failed
           # would pass with nothing written for the shards to read.
           set -o pipefail
-          python3 scripts/suite_shards.py --plan | tee -a "$GITHUB_OUTPUT"
+          python3 scripts/suite_shards.py --plan --costs .suite-costs/suite_costs.txt --costs-key "$COSTS_KEY" | tee -a "$GITHUB_OUTPUT"
 
   # A shard of the suite: the units `suite_shards.py` assigns to slice I of N.
   # No count in the name that branch protection reads: the required checks are
@@ -185,9 +201,9 @@ jobs:
   # At most 40 of them at once (#194). The organisation's merge queue limits a
   # run to a number of jobs at once (150 here), and its script cannot count a
   # matrix computed at run time unless the job declares `max-parallel`: without
-  # it the queue stays off. 40 because the last four green runs had 24 shards
-  # and at most 28 jobs at once: nothing waits today, and the suite has room to
-  # grow. Past 40 the extra shards queue within the run; none is dropped, and
+  # it the queue stays off. 40 because the last four green runs then had 24
+  # shards and at most 28 jobs at once. Past 40, as since the costs are the ones
+  # measured on macOS (#275), the extra shards queue within the run; none is dropped, and
   # each one's 15 minutes start when it starts.
   shard:
     name: suite shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} (${{ matrix.os }}, python ${{ matrix.python }})
@@ -248,10 +264,21 @@ jobs:
       - name: The history the eval controls reach back into
         run: git fetch --quiet --no-tags origin "+refs/heads/*:refs/remotes/origin/*" || true
 
+      # The costs the plan weighed with, by the exact key it recorded and never
+      # the newest: main may have saved others since (#275). With no key the
+      # plan used the tree's list, and so does the shard.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.plan.outputs.suite-costs-key != ''
+        with:
+          path: .suite-costs/suite_costs.txt
+          key: ${{ needs.plan.outputs.suite-costs-key }}
       # Each shard settles its own account: the checks it ran against the pins
-      # of its units. The report is what the gate adds back up.
+      # of its units. The report is what the gate adds back up. With a key and
+      # no costs to read it stops: any others would be another split.
       - name: The suite
-        run: bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} --report "suite-report-${{ matrix.shard }}.txt"
+        run: bash scripts/verify_install.sh --shard ${{ matrix.shard }}/${{ needs.plan.outputs.suite-count }} --report "suite-report-${{ matrix.shard }}.txt" --costs .suite-costs/suite_costs.txt --costs-key "$COSTS_KEY"
+        env:
+          COSTS_KEY: ${{ needs.plan.outputs.suite-costs-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -299,14 +326,64 @@ jobs:
           pattern: suite-report-${{ matrix.os }}-${{ matrix.python }}-*
           path: reports
           merge-multiple: true
+      # The gate weighs with the plan's costs, by the key the plan recorded, or it
+      # would expect another split than the one the shards ran (#275).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.plan.outputs.suite-costs-key != ''
+        with:
+          path: .suite-costs/suite_costs.txt
+          key: ${{ needs.plan.outputs.suite-costs-key }}
       # Every unit ran once with its pinned checks, every test file of tests/
       # and every guard in exactly one part; a shard past two thirds of its
       # limit is a warning naming it and its slowest unit, never a failure.
       - name: every unit ran once, with the checks pinned to it
-        run: python3 scripts/suite_shards.py --cover reports/*
+        run: python3 scripts/suite_shards.py --cover reports/* --costs .suite-costs/suite_costs.txt --costs-key "$COSTS_KEY"
+        env:
+          COSTS_KEY: ${{ needs.plan.outputs.suite-costs-key }}
       # What this run measured, in the form of scripts/suite_costs.txt: the
       # macOS gates' output is what that file is written from (#173).
       - name: what each unit, test file and guard took
         run: python3 scripts/suite_shards.py --measure --run "$RUN_URL" reports/*
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  # What a green run on main measured, kept for the plan of every run after it
+  # (#275): `scripts/suite_costs.txt` only moves when somebody writes it, and a
+  # shard planned with old minutes reached the job's limit in the merge queue.
+  # Only a push to main saves, and only when the four gates are green: no
+  # `always()`, so a red or cancelled gate leaves this job skipped. The key
+  # carries the run's id, so no save ever replaces another. Not a required
+  # check, and it asks for no permission: the cache is not the repository.
+  costs:
+    name: keep what the macOS shards measured
+    needs: [suite]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Each report in the folder of its artifact: the two Pythons name their
+      # files the same, and merged one would overwrite the other.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: suite-report-macos-*
+          path: reports
+      # The slower of the two Pythons for each item, and read back as the plan
+      # will read it: what cannot be read is not saved.
+      - name: the costs this run measured on macOS
+        run: |
+          mkdir -p .suite-costs
+          python3 scripts/suite_shards.py --measure --run "$RUN_URL" reports/*/*.txt > .suite-costs/suite_costs.txt
+          python3 scripts/suite_shards.py --read-costs --costs .suite-costs/suite_costs.txt --costs-key "$COSTS_KEY"
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COSTS_KEY: suite-costs-${{ github.run_id }}-${{ github.run_attempt }}
+      # The path is relative to the checkout on purpose: a cache is found by its
+      # path as well as by its key, and the shards restore it on both systems.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .suite-costs/suite_costs.txt
+          key: suite-costs-${{ github.run_id }}-${{ github.run_attempt }}
