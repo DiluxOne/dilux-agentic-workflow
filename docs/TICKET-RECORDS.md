@@ -356,7 +356,7 @@ other, under the next letter, in this repository, `active` and waiting on nobody
 before an unpark. When a third would be needed, or no letter is left after `z`, no part opens:
 
 - The record says `- Stopped: <the criteria and why, in one line>`. It goes once nothing is `not met`.
-- The ticket is parked with `gate-limit` and that line. The park is written on the ticket's own branch, in the
+- The ticket is parked with `gate-limit` and that line, its first 500 characters. The park is written on the ticket's own branch, in the
   worktree that has it or in a temporary one, so your checkout stays where it was. A ticket that is parked
   already stays as it is.
 - When it cannot be parked (its branch is not in this repository, or origin refuses the push), the command

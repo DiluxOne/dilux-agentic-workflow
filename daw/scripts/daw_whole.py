@@ -392,7 +392,8 @@ def _write(root, rec, rows, mine, numbers, commit):
     """Put `rows`, of the code at `commit`, in the record, in place of those of this
     repository's parts `mine`. What is not met opens one more part, or says `stopped`,
     which goes once nothing is; and the record is closed when they are all it has and
-    nothing stands. `(the record written, the letter opened or None)`. Refused when it is no longer the one that was looked at."""
+    nothing stands. `(the record written, the letter opened or None)`. Refused when
+    it is no longer the one that was looked at."""
     # With a part elsewhere, a row of it is another run's answer, not this one's.
     alone = len(mine) == len(_alive(rec))
     here = {p["repo"].lower() for p in mine}
@@ -443,8 +444,8 @@ def whole(root, ticket):
     `{"rec", "ran": [(the row, its tail)], "slug", "branch", "commit", "opened",
     "standing", "parked"}`: `opened` is the letter of the part it opened, or None, and
     `parked` what `_park` says when it could open none, or None; only `rec` for one
-    that was closed before, where nothing runs. Raises `Failed`,
-    `NoVerdict` or `Invalid` with the reason, and nothing is written then."""
+    that was closed before, where nothing runs. Raises `Failed`, `NoVerdict` or
+    `Invalid` with the reason, and nothing is written then."""
     root = os.path.abspath(root)
     rec = _record(root, ticket)
     if rec["closed"]:
