@@ -173,7 +173,7 @@ def kept_text(run=RUN, **minutes):
 
 def small_suite():
     """The suite's own lines (its totals, its units, how it runs a part of `tests/`) over
-    one unit of one check, two parts of `tests/` and a guard."""
+    one unit of one check, the parts of `tests/` and a guard."""
     with open(os.path.join(SCRIPTS, "verify_install.sh"), encoding="utf-8") as fh:
         real = fh.read()
 
@@ -192,20 +192,19 @@ def small_suite():
         'ask_shards --guards "$1" --record "$WORK/parts.txt" -- "$SELF" <<\'PYMETA\'',
         "import sys", "# ── guard: g ──", "assert sys.argv[1]", "PYMETA", "}",
         "if unit gate; then", "ok gate", "fi",
-        "if unit tests-1; then", "suite_tests 1/2", "fi",
-        "if unit tests-2; then", "suite_tests 2/2", "fi",
+        real[real.index("_part=1\nwhile "):real.index("\nif unit unexecuted-hooks;")],
         "if unit guards-1; then", "suite_guards 1/1 && ok guards || bad guards", "fi",
         "settle_units", "exit $(( FAILS > 0 ))", ""])
 
 
 def small_tree(tmp_path, costs=TREE_COSTS):
-    """A tree the real `suite_shards.py` plans: one unit, `tests/` in two parts, one guard."""
+    """A tree the real `suite_shards.py` plans: one unit, `tests/` in its parts, one guard."""
     scripts = tmp_path / "scripts"
     (scripts / "totals.d").mkdir(parents=True)
     for name in ("suite_shards.py", "suite_totals.py"):
         shutil.copy(os.path.join(SCRIPTS, name), scripts / name)
     (scripts / "totals.d" / "base.txt").write_text(
-        "mutations 0\nchecks gate 1\nchecks tests-1 1\nchecks tests-2 1\nchecks guards-1 1\n")
+        "mutations 0\nchecks gate 1\nchecks tests 1\nchecks guards-1 1\n")
     (scripts / "verify_install.sh").write_text(small_suite())
     (scripts / "suite_costs.txt").write_text(costs)
     for rel in TESTS:
@@ -444,3 +443,29 @@ def test_c4_costs_with_no_key_are_refused(tmp_path):
     script = small_tree(tmp_path)
     out = cli("--slice", "1/1", "--costs", keep(tmp_path, kept_text()), script=script)
     assert out.returncode != 0 and "--costs needs --costs-key" in out.stderr, out.stderr
+
+
+# ── A kept cost stops nothing, and the parts of tests/ follow from it ───────
+
+def test_a_file_past_ten_minutes_by_the_kept_costs_is_a_warning_and_has_its_shard(tmp_path):
+    """Refusing would stop every pull request at once, the one that splits it included."""
+    small_tree(tmp_path)
+    keep(tmp_path, kept_text(c=8.0))
+    done, out = plan_step(tmp_path, KEY)
+    assert done.returncode == 0 and out["suite-costs-key"] == KEY, done.stderr
+    said = [ln for ln in done.stderr.splitlines() if ln.startswith("::warning::")]
+    assert len(said) == 1 and "(tests/test_c.py) is planned at 10.5 minutes" in said[0], done.stderr
+    assert "::" not in "".join(out), out
+    # The same cost in the tree's own list is the change's to fix, and is refused.
+    (tmp_path / "scripts" / "suite_costs.txt").write_text(kept_text(c=8.0))
+    done, _out = plan_step(tmp_path, "")
+    assert done.returncode != 0 and "Split the unit" in done.stderr, done.stderr
+
+
+def test_the_parts_of_a_run_are_as_many_as_its_kept_costs_ask(tmp_path):
+    """Three heavy files are three parts by the kept costs and one by the tree's list."""
+    small_tree(tmp_path)
+    keep(tmp_path, kept_text(a=3.2, b=3.2, c=3.2))
+    _out, ran, gate = whole_run(tmp_path, KEY)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    assert len([files for files in ran.values() if files]) == 3, ran

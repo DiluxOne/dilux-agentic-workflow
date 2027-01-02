@@ -8612,8 +8612,8 @@ MUTATIONS = [
     # #246: a test file with no measured cost weighs a guess, and a guess is no reason to refuse.
     ("a guess for a test file nobody has measured refuses the suite's plan again",
      edit("scripts/suite_shards.py",
-          "    guessed = set(over_by_guess(table, weights, measured))\n",
-          "    guessed = set()\n")),
+          "    heaviest = max((u for u, _ in table), key=lambda u: measured[u])\n",
+          "    measured = weights\n    heaviest = max((u for u, _ in table), key=lambda u: measured[u])\n")),
     # #248: git cleans nothing up behind a test. One fault for each key in the two
     # places of tests/conftest.py, for what the machine passes to git, for each
     # refusal of tests/test_git_maintenance_rule.py, for how far it reads and for

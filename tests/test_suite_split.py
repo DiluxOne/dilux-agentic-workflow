@@ -122,7 +122,11 @@ def test_the_pins_add_up_to_the_pinned_total():
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     total = int(re.search(r"^checks (\d+)$", out.stdout, re.M).group(1))
-    assert sum(p for _, p in ss.units()) == total, "the unit pins do not add up to the check total"
+    # `tests` is declared once, with what each of its parts owes, and runs as its parts (#275).
+    parts = [p for u, p in ss.units() if u.startswith("tests-")]
+    assert parts and len(set(parts)) == 1, parts
+    assert sum(p for _, p in ss.units()) == total + sum(parts[1:]), (
+        "the unit pins do not add up to the check total")
 
 
 def write_reports(tmp_path, n, drop=None, dup=None, off=None):
@@ -298,10 +302,17 @@ def test_every_planned_shard_fits_two_thirds_of_its_limit():
     n = ss.plan(table, weights)
     for i, load in enumerate(ss.loads(table, n, weights), 1):
         minutes = ss.estimate(load)
-        assert minutes < limit * 2 / 3, (
+        assert minutes <= limit * 2 / 3, (
             "shard %d/%d: %d checks, about %.1f minutes with its preflight, against a %d-minute "
             "limit" % (i, n, load, minutes, limit))
-        assert minutes <= ss.SHARD_TARGET_MINUTES
+        # Past the target only a unit that is alone: no number of shards makes it lighter (#275).
+        assert minutes <= ss.SHARD_TARGET_MINUTES or len(ss.assign(table, n, weights)[i - 1]) == 1
+
+
+def over_target(ss, table, n, weights):
+    """The shards of more than one unit that N shards leave past the target."""
+    return [s for s in ss.assign(table, n, weights)
+            if len(s) > 1 and ss.estimate(sum(weights[u] for u in s)) > ss.SHARD_TARGET_MINUTES]
 
 
 def test_the_plan_is_the_fewest_shards_that_fit():
@@ -309,7 +320,7 @@ def test_the_plan_is_the_fewest_shards_that_fit():
     table = ss.units()
     weights = ss.unit_weights(table, guesses=False)
     n = ss.plan(table, weights)
-    assert n == 1 or ss.estimate(max(ss.loads(table, n - 1, weights))) > ss.SHARD_TARGET_MINUTES, (
+    assert n == 1 or over_target(ss, table, n - 1, weights), (
         "a plan one shard shorter already fits: the plan is not asked of the suite")
 
 
@@ -323,7 +334,7 @@ def test_checks_added_grow_the_number_of_shards_not_their_time():
         weights = ss.unit_weights(grown, guesses=False)
         m = ss.plan(grown, weights)
         assert m >= last, "%d checks more and fewer shards: %d, then %d" % (extra, last, m)
-        assert max(ss.estimate(x) for x in ss.loads(grown, m, weights)) <= ss.SHARD_TARGET_MINUTES < limit * 2 / 3
+        assert not over_target(ss, grown, m, weights) and ss.SHARD_TARGET_MINUTES < limit * 2 / 3
         last = m
     assert last > first, "6400 checks more and the same shards: the time grew instead"
 
@@ -450,7 +461,7 @@ def test_a_plan_that_fails_fails_its_step(tmp_path):
 
 def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     """The plan aims every shard at SHARD_TARGET_MINUTES by the minutes measured
-    on macOS, the slowest system; the gate warns past two thirds of the shard
+    on macOS, the slowest system, and a unit past it has a shard of its own (#275); the gate warns past two thirds of the shard
     job's limit, which is ten minutes: a macOS shard over ten is named in the
     run, and the pull request links its `verify` run as the measurement."""
     ss = load_shards()
@@ -463,7 +474,7 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     weights = ss.unit_weights(table, guesses=False)
     n = ss.plan(table, weights)
     worst = max(ss.estimate(x) for x in ss.loads(table, n, weights))
-    assert worst <= ss.SHARD_TARGET_MINUTES < 10, worst
+    assert not over_target(ss, table, n, weights) and worst <= 10 > ss.SHARD_TARGET_MINUTES, worst
     with open(os.path.join(ROOT, "scripts", "suite_costs.txt"), encoding="utf-8") as fh:
         head = fh.read()
     assert "macOS" in head, "the costs do not say they are for macOS"
@@ -482,15 +493,16 @@ def test_c2_a_macos_shard_is_planned_and_warned_under_ten_minutes():
     assert "github.run_id" in str(measure[0].get("env", {}).get("RUN_URL", ""))
 
 
-def totals_without(tmp_path, issue):
-    """suite_totals.py's output with `totals.d/<issue>.txt` taken out."""
-    scripts = tmp_path / "scripts"
+def totals_without(tmp_path, *issues):
+    """suite_totals.py's output with the `totals.d/<issue>.txt` of ISSUES taken out."""
+    scripts = tmp_path / ("-".join(map(str, issues))) / "scripts"
     shutil.copytree(os.path.join(ROOT, "scripts", "totals.d"), scripts / "totals.d")
     shutil.copy(os.path.join(ROOT, "scripts", "suite_totals.py"), scripts / "suite_totals.py")
     shutil.copy(os.path.join(ROOT, "scripts", "mutate.py"), scripts / "mutate.py")
-    declared = scripts / "totals.d" / ("%s.txt" % issue)
-    assert declared.is_file(), "scripts/totals.d/%s.txt declares nothing" % issue
-    os.remove(declared)
+    for issue in issues:
+        declared = scripts / "totals.d" / ("%s.txt" % issue)
+        assert declared.is_file(), "scripts/totals.d/%s.txt declares nothing" % issue
+        os.remove(declared)
     out = subprocess.run([sys.executable, str(scripts / "suite_totals.py")], capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
@@ -502,9 +514,8 @@ def unit_pins(text):
 
 
 def test_c7_the_whole_run_reports_the_same_checks_or_173_declares_the_difference(tmp_path):
-    before = totals_without(tmp_path, 173)
-    after = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "suite_totals.py")],
-                           capture_output=True, text=True, timeout=60).stdout
+    # #275 retired the numbered parts of tests/ that #173 declared: both sides are without it.
+    before, after = totals_without(tmp_path, 173, 275), totals_without(tmp_path, 275)
     total = lambda t: int(re.search(r"^checks (\d+)$", t, re.M).group(1))
     parts = ["tests-%d" % i for i in range(1, 5)] + ["guards-%d" % i for i in range(1, 4)]
     old, new = unit_pins(before), unit_pins(after)
@@ -522,12 +533,12 @@ def test_c7_the_whole_run_reports_the_same_checks_or_173_declares_the_difference
 
 
 def test_c7_the_whole_run_runs_every_part_of_both_checks():
-    """With no --shard every unit runs: all eight parts of tests/ (#236) and all three
-    of the guards, each once, at its own boundary, and nothing else runs them."""
+    """With no --shard every unit runs: every part of tests/, as many as there are
+    (#275), in one loop, and all three of the guards, each once, at its own boundary,
+    and nothing else runs them."""
     text = open(SUITE, encoding="utf-8").read()
-    for i in range(1, 9):
-        assert len(re.findall(r"^if unit tests-%d; then$" % i, text, re.M)) == 1
-        assert len(re.findall(r"^suite_tests %d/8$" % i, text, re.M)) == 1
+    assert re.findall(r"^if unit \"?tests.*$", text, re.M) == ['if unit "tests-$_part"; then']
+    assert re.findall(r"^suite_tests .*$", text, re.M) == ['suite_tests "$_part/$TESTS_PARTS"']
     for i in range(1, 4):
         assert len(re.findall(r"^if unit guards-%d; then$" % i, text, re.M)) == 1
         assert len(re.findall(r"^suite_guards %d/3 && ok " % i, text, re.M)) == 1

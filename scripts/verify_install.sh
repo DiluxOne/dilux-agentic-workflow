@@ -169,8 +169,22 @@ ask_shards() {
     python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" "$@"
   fi
 }
-UNIT_IDS=""
+# The unit `tests` is as many as the parts of `tests/`, which follow from what
+# its files cost and not from a number here (#275); each owes its pin.
+PINS=""
+TESTS_PARTS=0
 for _u in $UNITS; do
+  if [ "${_u%%:*}" = tests ]; then
+    TESTS_PARTS="$(ask_shards --parts)" && [ "${TESTS_PARTS:-0}" -ge 1 ] \
+      || { printf 'verify_install.sh: suite_shards.py does not say how many parts tests/ runs in\n' >&2; exit 2; }
+    _part=1
+    while [ "$_part" -le "$TESTS_PARTS" ]; do PINS="$PINS tests-$_part:${_u#*:}"; _part=$((_part + 1)); done
+  else
+    PINS="$PINS $_u"
+  fi
+done
+UNIT_IDS=""
+for _u in $PINS; do
   case " $UNIT_IDS " in *" ${_u%%:*} "*)
     printf 'verify_install.sh: unit %s is pinned twice in UNITS\n' "${_u%%:*}" >&2; exit 2 ;;
   esac
@@ -179,7 +193,7 @@ done
 # The total is the sum of the pins, by construction (`suite_totals.py` derives
 # it), so the table cannot disagree with it; what it owes is still asked of what
 # ran, per unit in `settle_units` and in total at the end.
-pin_of() { local u; for u in $UNITS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}"; return 0; }; done; return 1; }
+pin_of() { local u; for u in $PINS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}"; return 0; }; done; return 1; }
 if [ -n "$ONLY_UNIT" ]; then
   RUN_UNITS="$ONLY_UNIT"   # one with no pin is refused below, like any other
 elif [ -n "$SHARD" ]; then
@@ -250,11 +264,11 @@ settle_units() {
 
 # ── parts: begin ──
 # The two checks that outgrew a shard run in parts, each part a unit of its own
-# (#173): `tests/` in six (#108, #118), its files assigned by `suite_shards.py` from what
-# each one costs (nobody lists them, so a new file is in a part the moment it
-# exists), and the suite's own guards in three. What each part ran goes into
-# the report, and `suite_shards.py --cover` proves every file and every guard
-# ran in exactly one part.
+# (#173): `tests/` in as many as its files need (#275), which `suite_shards.py`
+# assigns from what each one costs (nobody lists them, so a new file is in a
+# part the moment it exists), and the suite's own guards in three. What each
+# part ran goes into the report, and `suite_shards.py --cover` proves every file
+# and every guard ran in exactly one part.
 suite_tests() {
   if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import pytest" 2>/dev/null; then
     skip "pytest is not installed, so the fast layer was not run (the suite above is the measurement)"
@@ -10943,38 +10957,14 @@ PYEOF
 # them could be turned into `exit 0` and every check stayed green. The post net
 # is the only thing that catches a state written with sed or jq.
 fi
-if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 8"
-suite_tests 1/8
+_part=1
+while [ "$_part" -le "$TESTS_PARTS" ]; do
+if unit "tests-$_part"; then
+section "The fast layer over the enforcement core, part $_part of $TESTS_PARTS"
+suite_tests "$_part/$TESTS_PARTS"
 fi
-if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 8"
-suite_tests 2/8
-fi
-if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 8"
-suite_tests 3/8
-fi
-if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 8"
-suite_tests 4/8
-fi
-if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 8"
-suite_tests 5/8
-fi
-if unit tests-6; then
-section "The fast layer over the enforcement core, part 6 of 8"
-suite_tests 6/8
-fi
-if unit tests-7; then
-section "The fast layer over the enforcement core, part 7 of 8"
-suite_tests 7/8
-fi
-if unit tests-8; then
-section "The fast layer over the enforcement core, part 8 of 8"
-suite_tests 8/8
-fi
+_part=$((_part + 1))
+done
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"
 

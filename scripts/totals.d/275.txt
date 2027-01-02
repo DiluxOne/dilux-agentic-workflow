@@ -1,0 +1,11 @@
+# #275: how many parts tests/ runs in follows from what its files cost, so it is no number to
+# declare. One unit, `tests`, pinned to what each of its parts owes, stands for them all.
+checks tests-1 -1 "the fast layer over the enforcement core passes, part 1/8": one of the parts the unit tests now stands for
+checks tests-2 -1 "the fast layer over the enforcement core passes, part 2/8": one of the parts the unit tests now stands for
+checks tests-3 -1 "the fast layer over the enforcement core passes, part 3/8": one of the parts the unit tests now stands for
+checks tests-4 -1 "the fast layer over the enforcement core passes, part 4/8": one of the parts the unit tests now stands for
+checks tests-5 -1 "the fast layer over the enforcement core passes, part 5/8": one of the parts the unit tests now stands for
+checks tests-6 -1 "the fast layer over the enforcement core passes, part 6/8": one of the parts the unit tests now stands for
+checks tests-7 -1 "the fast layer over the enforcement core passes, part 7/8": one of the parts the unit tests now stands for
+checks tests-8 -1 "the fast layer over the enforcement core passes, part 8/8": one of the parts the unit tests now stands for
+checks tests +1
