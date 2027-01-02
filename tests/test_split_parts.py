@@ -65,11 +65,14 @@ CONTRACT = {"name": "catalog api", "shape": "GET /catalog -> [{id, name}]", "own
             "test": "tests/test_catalog.py::test_shape"}
 
 
+FLOW = {"part": "c", "test": "tests/test_shop.py::test_buy"}
+
+
 def plan_of_eleven():
-    return {"why": "11 criteria, over the 7 of a ticket",
+    return {"why": "11 criteria, over the 7 of a ticket", "flow": dict(FLOW),
             "parts": [part("a", ac(1, 2, 3, 4)),
                       part("b", ac(5, 6, 7, 8), ["a"], ["catalog api"]),
-                      part("c", ac(9, 10, 11), ["a"], ["catalog api"])],
+                      part("c", ac(9, 10, 11), ["a", "b"], ["catalog api"])],
             "contracts": [dict(CONTRACT)]}
 
 
@@ -118,6 +121,7 @@ def shop(tmp_path, env):
 
 # ── C1: the approved split is a record by part ───────────────────────────────
 
+# One from before #282, whose `b` and `c` are ready at once and that names no test of the whole flow.
 SPLIT_RECORD = """# FEAT-009: the ticket FEAT-009
 
 - Tier: FEAT
@@ -137,20 +141,23 @@ SPLIT_RECORD = """# FEAT-009: the ticket FEAT-009
 | Contract | Shape | Owner | Test | Used by |
 |----------|-------|-------|------|---------|
 | catalog api | GET /catalog -> [{id, name}] | a | tests/test_catalog.py::test_shape | b, c |"""
+# What `plan_of_eleven` is written as.
+OF_ELEVEN = SPLIT_RECORD.replace("of a ticket\n", "of a ticket\n- Flow: c: %s\n" % FLOW["test"]).replace(
+    "AC-11 | a |", "AC-11 | a, b |")
 
 
 def test_c1_eleven_criteria_in_one_repository_become_parts_each_with_its_ticket(shop):
     before = registry_tip(shop)
     r = split(shop, plan_of_eleven())
     assert r.returncode == 0, r.stderr
-    assert registry_text(shop, TICKET) == SPLIT_RECORD
+    assert registry_text(shop, TICKET) == OF_ELEVEN
 
     rec = loaded(shop)
     assert [(p["part"], p["repo"], p["ticket"]) for p in rec["parts"]] == [
         ("a", HERE, "FEAT-009a"), ("b", HERE, "FEAT-009b"), ("c", HERE, "FEAT-009c")]
     # Each criterion in exactly one part, with the parent's number.
     assert sorted(c for p in rec["parts"] for c in p["criteria"]) == ac(*range(1, 12))
-    assert [p["depends"] for p in rec["parts"]] == [[], ["a"], ["a"]]
+    assert [p["depends"] for p in rec["parts"]] == [[], ["a"], ["a", "b"]]
     assert [p["status"] for p in rec["parts"]] == ["active", "pending", "pending"]
     assert rec["criteria"] == 11
 
@@ -200,7 +207,7 @@ def test_c1_the_copy_is_the_change_as_it_is_and_notes_reads_each_part_from_it(sh
     git(shop, "clone", "-q", "-b", "main", origin, other)
     r = daw(other, "notes", "FEAT-009c")
     assert r.returncode == 0, r.stderr
-    assert "| c | acme/shop | FEAT-009c | AC-09, AC-10, AC-11 | a | pending |" in r.stdout
+    assert "| c | acme/shop | FEAT-009c | AC-09, AC-10, AC-11 | a, b | pending |" in r.stdout
     assert "| catalog api | GET /catalog -> [{id, name}] | a |" in r.stdout
     for n in (9, 10, 11):
         assert "#### Scenario: AC-%02d case %d" % (n, n) in r.stdout
@@ -288,7 +295,7 @@ def test_c1_a_prd_in_one_file_is_copied_as_it_is(tmp_path, env):
     clone = repo(tmp_path, "shop")
     born(clone)
     write(clone, {"docs/daw/prd/prd-%s.md" % TICKET: PRD})
-    plan = {"why": "two ships", "contracts": [],
+    plan = {"why": "two ships", "contracts": [], "flow": dict(FLOW, part="b"),
             "parts": [part("a", ac(1)), part("b", ac(2), ["a"])]}
     r = split(clone, plan)
     assert r.returncode == 0, r.stderr
@@ -467,6 +474,7 @@ def test_c1_a_part_over_the_ceiling_is_written_with_its_reason(shop):
     plan = plan_of_eleven()
     plan["parts"] = [part("a", ac(*range(1, 9)), reason="the eight are one screen"),
                      part("b", ac(9, 10, 11), ["a"], ["catalog api"])]
+    plan["flow"]["part"] = "b"
     r = split(shop, plan)
     assert r.returncode == 0, r.stderr
     assert loaded(shop)["reasons"] == [{"about": "a", "reason": "the eight are one screen",
@@ -490,7 +498,7 @@ def test_c1_a_push_that_loses_its_race_is_written_again_with_the_copy(shop, monk
     origin = git(shop, "config", "remote.origin.url")
     names = git(origin, "ls-tree", "-r", "--name-only", "daw/tickets").splitlines()
     assert COPY in names and "daw/tickets/FEAT-001.md" in names
-    assert registry_text(shop, TICKET) == SPLIT_RECORD
+    assert registry_text(shop, TICKET) == OF_ELEVEN
 
 
 @pytest.mark.parametrize("scenario,passes", [("AC-01 case 1", True), ("case 1", False)])
@@ -543,7 +551,8 @@ FAULTS = {
     "a criterion the PRD does not have": (faulty(c={"criteria": ac(9, 10, 11, 12)}),
                                           "AC-12, which the PRD does not have"),
     "a part with no criterion": (
-        faulty(parts=plan_of_eleven()["parts"] + [part("d", [])]), "the part `d` takes no criterion"),
+        faulty(parts=plan_of_eleven()["parts"] + [part("d", [], ["c"])], flow=dict(FLOW, part="d")),
+        "the part `d` takes no criterion"),
     "a cycle": (faulty(a={"depends": ["b"]}), "the dependencies are a cycle, `a -> b -> a`"),
     "a part that waits on itself": (faulty(a={"depends": ["a"]}), "`a` depends on `a`"),
     "a missing part": (faulty(b={"depends": ["d"]}), "`b` depends on `d`"),

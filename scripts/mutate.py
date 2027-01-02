@@ -10206,12 +10206,12 @@ MUTATIONS = [
     ("#157: record: a result may be of no criterion",
      edit("daw/scripts/daw_tickets.py",
           "        m = _CRITERION.match(row[\"criterion\"])\n"
-          "        if not m:\n",
+          "        if row",
           "        m = _CRITERION.match(row[\"criterion\"]) or _CRITERION.match(\"AC-999\")\n"
-          "        if not m:\n")),
+          "        if row")),
     ("#157: record: a criterion may have two results",
      edit("daw/scripts/daw_tickets.py",
-          "        if int(m.group(1)) in seen:\n",
+          "        if what in seen:\n",
           "        if False:\n")),
     ("#157: record: a result's test may name none",
      edit("daw/scripts/daw_tickets.py",
@@ -10246,20 +10246,20 @@ MUTATIONS = [
           "            raise Invalid(\"%s: `Merges` is a comma list")),
     ("#157: standing: a criterion with no result is no reason",
      edit("daw/scripts/daw_whole.py",
-          "            if row is None:\n"
-          "                kind",
-          "            if row is None:\n"
-          "                continue\n"
-          "            if row is None:\n"
-          "                kind")),
+          "        if row is None:\n"
+          "            kind",
+          "        if row is None:\n"
+          "            continue\n"
+          "        if row is None:\n"
+          "            kind")),
     ("#157: standing: a criterion not met is no reason",
      edit("daw/scripts/daw_whole.py",
-          "            elif row[\"result\"] != MET:\n",
-          "            elif False:\n")),
+          "        elif row[\"result\"] != MET:\n",
+          "        elif False:\n")),
     ("#157: standing: another repository answers for a part",
      edit("daw/scripts/daw_whole.py",
-          "            row = rows.get((_number(name), part[\"repo\"].lower()))\n",
-          "            row = next((r for (n, _), r in rows.items() if n == _number(name)), None)\n")),
+          "        row = rows.get((_number(name), repo.lower()))\n",
+          "        row = next((r for (n, _), r in rows.items() if n == _number(name)), None)\n")),
     ("#157: standing: a dropped part is still to answer",
      edit("daw/scripts/daw_whole.py",
           "    return [p for p in rec[\"parts\"] if not daw_tickets.is_dropped(p)]\n",
@@ -10423,8 +10423,8 @@ MUTATIONS = [
           "    pass                                 # before")),
     ("#157: level: every test runs with the command of none",
      edit("daw/scripts/daw_whole.py",
-          "            level = _level_of(root, part, test) if test and levels else None\n",
-          "            level = None\n")),
+          " for part in marks) if test and levels else ()\n",
+          " for part in marks) if False else ()\n")),
     ("#157: level: a test its Spec names alone has none",
      edit("daw/scripts/daw_whole.py",
           "            bare = said[\"test\"] == name and file in files.get(said[\"block\"], ())\n",
@@ -10494,16 +10494,17 @@ MUTATIONS = [
     # says that a split ticket is merged and not checked yet.
     ("#157: standing: a result from before a later merge stands",
      edit("daw/scripts/daw_whole.py",
-          "            elif later:\n",
-          "            elif False:\n")),
+          "        elif later:\n",
+          "        elif False:\n")),
     ("#157: standing: an old result that is not met is no older",
      edit("daw/scripts/daw_whole.py",
-          "            elif later:\n",
-          "            elif later and row[\"result\"] == MET:\n")),
+          "        elif later:\n",
+          "        elif later and row[\"result\"] == MET:\n")),
     ("#157: standing: the merge of another part makes no result old",
      edit("daw/scripts/daw_whole.py",
           "for letter in sorted(merges)\n",
-          "for letter in sorted({part[\"part\"]} & set(merges))\n")),
+          "for letter in sorted({p[\"part\"] for p in rec[\"parts\"] if name in p[\"criteria\"]}\n"
+          "                                                                  & set(merges))\n")),
     ("#157: standing: a part a result did not know of is no news",
      edit("daw/scripts/daw_whole.py",
           "row[\"merges\"].get(letter, ())]",
@@ -10619,10 +10620,9 @@ MUTATIONS = [
           "        if False:\n")),
     ("#157: reopen: the criteria that were met beside it move too",
      edit("daw/scripts/daw_whole.py",
-          "    names = sorted(failed, key=_number)\n",
-          "    failed = {c: failed.get(c, \"met\") for p in rec[\"parts\"] for c in p[\"criteria\"]\n"
-          "              if set(p[\"criteria\"]) & set(failed)}\n"
-          "    names = sorted(failed, key=_number)\n")),
+          "    names = sorted(set(failed) - {FLOW} or",
+          "    names = sorted({c for p in rec[\"parts\"] if set(p[\"criteria\"]) & set(failed)\n"
+          "                    for c in p[\"criteria\"]} or")),
     ("#157: reopen: the new part waits on another",
      edit("daw/scripts/daw_whole.py",
           "\"depends\": [], \"status\": \"active\"}",
@@ -10642,8 +10642,8 @@ MUTATIONS = [
     ("#157: reopen: the reason of the new part is not written",
      edit("daw/scripts/daw_whole.py",
           "reasons=(rec.get(\"reasons\") or []) + [\n"
-          "        {\"about\": letter, \"reason\": why, \"by\": \"daw whole\"}]), letter\n",
-          "reasons=rec.get(\"reasons\") or []), letter\n")),
+          "        {\"about\": letter, \"reason\": why, \"by\": \"daw whole\"}])\n",
+          "reasons=rec.get(\"reasons\") or [])\n")),
     ("#157: reopen: the parts opened before are not counted",
      edit("daw/scripts/daw_whole.py",
           "opened=was + [letter]",

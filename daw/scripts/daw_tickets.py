@@ -108,6 +108,8 @@ WHOLE_COLUMNS = ("Criterion", "Test", "Result", "Repo", "Commit", "Merges")
 MET, NOT_MET = "met", "not met: "
 WHY_NOT = ("missing", "skipped", "failed", "timed out", "nothing ran")
 NO_TEST = "-"
+# The row, and the key of a plan, of the one test that walks what every part ships (#157).
+FLOW = "flow"
 # How many parts `daw whole` may open for what is not met, in a ticket's life. Their
 # letters stay in the header, which is the count.
 OPENED_MAX = 2
@@ -129,7 +131,7 @@ _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
            ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"),
-           ("Criteria", "criteria"), ("Split", "split"),
+           ("Criteria", "criteria"), ("Split", "split"), ("Flow", "flow"),
            ("Opened by the check", "opened"), ("Stopped", "stopped"), ("Closed", "closed"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
@@ -388,6 +390,7 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
         for key, label in (("criteria", "Criteria"), ("split", "Split"), ("closed", "Closed"),
                            ("opened", "Opened by the check"), ("stopped", "Stopped"),
                            ("contracts", "## Contracts"), ("reasons", "## Reasons"),
+                           ("flow", "Flow"),
                            ("whole", "## Whole")):
             if rec.get(key):
                 raise Invalid("%s: only a record by part has `%s`" % (where, label))
@@ -461,7 +464,27 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
     if len(taken) + len(dropped) != rec["criteria"]:
         raise Invalid("%s: the header says %d criteria, and the parts take %d and %d were dropped"
                       % (where, rec["criteria"], len(taken), len(dropped)))
-    _check_whole(rows("whole", whole_at), letters)
+    _check_flow(rec.get("flow"), letters, where)
+    _check_whole(rows("whole", whole_at), letters, rec.get("flow"))
+
+
+def _check_flow(flow, letters, where):
+    """The line `Flow`, where there is one: a part that takes a criterion carries the
+    test of the whole flow, or no work on the record would be held to it."""
+    if flow is None:
+        return
+    part, test = flow["part"], flow["test"]
+    if part not in letters:
+        raise Invalid("%s: `Flow` is `<part>: <path::name>`, and `%s` is not a part" % (where, part))
+    if is_dropped(letters[part]) or not letters[part]["criteria"]:
+        raise Invalid("%s: `Flow` is carried by the part `%s`, which %s: another part has to carry it"
+                      % (where, part, "was dropped" if is_dropped(letters[part])
+                         else "takes no criterion"))
+    why = cell_problem(test)
+    if why:
+        raise Invalid("%s: the test of `Flow` %s" % (where, why))
+    if not all(test.partition("::")[::2]):
+        raise Invalid("%s: the test of `Flow`, `%s`, is not `path::name`" % (where, test))
 
 
 def _check_opened(opened, letters, where):
@@ -478,9 +501,10 @@ def _check_opened(opened, letters, where):
                       % (where, len(opened), OPENED_MAX))
 
 
-def _check_whole(rows, letters):
+def _check_whole(rows, letters, flow):
     """The rows of `## Whole`, each with its place. One of a criterion no part has
-    any more is taken: a drop leaves it behind, until the next `daw whole`."""
+    any more is taken: a drop leaves it behind, until the next `daw whole`. One of the
+    whole flow is there only beside `flow`, the line that says its test."""
     seen = set()
     for row, at in rows:
         for key in ("criterion", "test", "result", "repo", "commit"):
@@ -488,11 +512,16 @@ def _check_whole(rows, letters):
             if why:
                 raise Invalid("%s: the `%s` of a row of `## Whole` %s" % (at, key, why))
         m = _CRITERION.match(row["criterion"])
-        if not m:
+        if row["criterion"] == FLOW:
+            if not flow:
+                raise Invalid("%s: `## Whole` has a result of `flow`, and the record has no `Flow`"
+                              % at)
+        elif not m:
             raise Invalid("%s: `%s` is not a criterion (AC-<n>)" % (at, row["criterion"]))
-        if int(m.group(1)) in seen:
+        what = int(m.group(1)) if m else FLOW
+        if what in seen:
             raise Invalid("%s: `%s` has two rows in `## Whole`" % (at, row["criterion"]))
-        seen.add(int(m.group(1)))
+        seen.add(what)
         if row["test"] != NO_TEST and not all(row["test"].partition("::")[::2]):
             raise Invalid("%s: the test of `%s`, `%s`, is neither `path::name` nor `%s`"
                           % (at, row["criterion"], row["test"], NO_TEST))
@@ -646,6 +675,8 @@ def render(rec, where="the record"):
         header["blocked-by"] = ", ".join(rec["blocked-by"])
     if rec.get("opened"):
         header["opened"] = ", ".join(rec["opened"])
+    if rec.get("flow"):
+        header["flow"] = "%(part)s: %(test)s" % rec["flow"]
     for key in ("criteria", "split", "stopped", "closed"):
         if rec.get(key) is not None:
             header[key] = rec[key]
@@ -724,6 +755,9 @@ def parse(text, where="the record"):
     _check_id(header["id"], header["tier"], "%s:1" % where)
     if "opened" in header:
         header["opened"] = [letter.strip() for letter in header["opened"].split(",")]
+    if "flow" in header:
+        part, _, test = header["flow"].partition(":")
+        header["flow"] = {"part": part.strip(), "test": test.strip()}
     why = title_problem(header["title"])
     if why:
         raise Invalid("%s:1: %s" % (where, why))

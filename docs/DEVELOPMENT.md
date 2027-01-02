@@ -135,8 +135,12 @@ then; silence is never read as met. What is not met goes to one more part, and `
 it stopped; it is pure too, and is asked inside the change `_rewrite` applies, on the tip the write lands on.
 The park of a stopped ticket comes after the write and is never a reason to undo it: `daw_park.park_apart`
 parks from a worktree of the ticket's branch that `daw_lease.apart` gives, so this checkout does not move.
-`## Whole`, `Opened by the check`, `Stopped` and `Closed` are the record's, so `daw_tickets.py` reads,
-writes and checks them (`_check_whole`, `_check_opened`), and every other writer keeps them. `forge.merges_of` lists the
+`Flow`, `## Whole`, `Opened by the check`, `Stopped` and `Closed` are the record's, so `daw_tickets.py` reads,
+writes and checks them (`_check_flow`, `_check_whole`, `_check_opened`), and every other writer keeps them.
+The test of the whole flow is one more thing to ask beside the criteria, and never a kind of its own:
+`_asked_of` lists both with the repository that answers each, and `standing`, `_write` and who calls them
+take it from there, by the name `flow` in the place of a criterion. Which part carries it is the plan's
+(`faults`), a drop's (`_handed_on`) and `reopen`'s to say, each pure and inside its own write. `forge.merges_of` lists the
 merges, over the page reader it shares with `merged_pr_for`, and `daw_tests.looked_up` is the one look for a
 test that is missing or skipped, for a criterion here and for a contract in `V8-contracts`. A summary of a
 runner is read only to doubt an exit 0: one more runner is one more bounded pattern in `_nothing_passed`.
