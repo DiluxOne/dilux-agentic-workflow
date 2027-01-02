@@ -30,13 +30,16 @@ shape `transition.py` uses.
 """
 import argparse
 import calendar
+import contextlib
 import functools
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -555,6 +558,45 @@ def _checkout(root, branch, tip):
         raise Refused("neither this checkout nor origin has the branch %s" % branch)
     if not done.asked:
         raise Refused("git could not check out %s: %s" % (branch, done.failure))
+
+
+@contextlib.contextmanager
+def apart(root, ticket):
+    """A worktree on the ticket's branch, for whoever writes there and must not move
+    this checkout: the one that has the branch, else a temporary one, which always
+    goes. Raises `Refused`, or `ask.CouldNotAsk` for the caller to refuse with."""
+    branch = ticket_branch(root, ticket)
+    if branch is None:
+        raise Refused("no single branch, here or on origin, names %s" % ticket)
+    there = ticket_worktree(root, branch)
+    if there is not None:
+        yield there
+        return
+    try:
+        top = tempfile.mkdtemp(prefix="daw-apart-")
+    except OSError as why:
+        raise Refused("there is no folder for a worktree of %s: %s" % (branch, why))
+    tree = os.path.join(top, ticket)
+    try:
+        what = ["--quiet", tree, branch]
+        if ask.commit(root, "refs/heads/" + branch) is None:
+            what = ["--quiet", "--no-track", "-b", branch, tree, fetch_branch(root, branch)]
+        made = ask.git(root, "worktree", "add", *what, act=True, timeout=300)
+        if not made.asked:
+            raise Refused("git could not check out %s in a worktree: %s" % (branch, made.failure))
+        yield tree
+    finally:
+        _drop_apart(root, tree, top)
+
+
+def _drop_apart(root, tree, top):
+    """The temporary worktree gone, whatever git says. Said when git still lists it."""
+    gone = ask.git(root, "worktree", "remove", "--force", tree, act=True, timeout=120)
+    shutil.rmtree(top, ignore_errors=True)
+    if not gone.asked:
+        pruned = ask.git(root, "worktree", "prune", act=True)
+        if not pruned.asked:
+            ask.notice("a temporary worktree is gone and git still lists it", pruned.failure)
 
 
 def _catch_up(wt, branch, tip):

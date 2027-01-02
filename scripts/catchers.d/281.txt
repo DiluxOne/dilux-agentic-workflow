@@ -1,0 +1,34 @@
+# What catches each fault #281 adds: #157's third part.
+#157: reopen: what is not met opens no part	test	tests/test_split_whole.py::test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone
+#157: reopen: the criteria that were met beside it move too	test	tests/test_split_whole.py::test_c2_every_criterion_not_met_goes_to_the_one_part_in_order
+#157: reopen: the new part waits on another	test	tests/test_split_whole.py::test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody
+#157: reopen: the new part is in another repository	test	tests/test_split_whole.py::test_c2_with_a_part_in_another_repository_the_new_one_is_in_this
+#157: reopen: the letter is the number of the parts	test	tests/test_split_whole.py::test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody
+#157: reopen: a letter follows z	test	tests/test_split_whole.py::test_c4_reopen_stops_after_two_or_with_no_letter_left
+#157: reopen: the reason of the new part is not written	test	tests/test_split_whole.py::test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone
+#157: reopen: the parts opened before are not counted	test	tests/test_split_whole.py::test_c2_what_fails_again_opens_a_second_part
+#157: reopen: a third part opens	test	tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+#157: write: stopped stays once every criterion is met	test	tests/test_split_whole.py::test_c4_a_fix_merged_after_closes_it_and_stopped_goes
+#157: write: stopped goes with another repository's criterion not met	test	tests/test_split_whole.py::test_c4_with_what_another_repository_did_not_meet_it_is_stopped_still
+#157: standing: stopped holds the parent alone	test	tests/test_split_whole.py::test_c4_standing_says_it_is_stopped_last_and_never_alone
+#157: standing: nobody says that it is stopped	test	tests/test_split_whole.py::test_c4_standing_says_it_is_stopped_last_and_never_alone
+#157: park: a stopped parent is not parked	test	tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+#157: park: one that cannot be made reads as nothing written	test	tests/test_split_whole.py::test_c4_a_park_that_cannot_be_made_never_hides_what_was_written
+#157: park: one there is already is written over	test	tests/test_split_whole.py::test_c4_asked_again_it_writes_nothing_and_leaves_the_park_there_is
+#157: park: whether it is parked is this clone's copy to say	test	tests/test_split_whole.py::test_c4_a_parent_parked_for_something_else_stays_so
+#157: park: this checkout moves to the parent's branch	test	tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+#157: park: a branch on origin alone is not found	test	tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+#157: park: the temporary worktree stays	test	tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+#157: record: one by repository may have parts the check opened	test	tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
+#157: record: one by repository may be stopped	test	tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
+#157: record: the parts the check opened are lost on the next write	test	tests/test_split_whole.py::test_c1_every_other_writer_keeps_them
+#157: record: stopped is lost on the next write	test	tests/test_split_whole.py::test_c1_every_other_writer_keeps_them
+#157: record: stopped may drive the terminal	test	tests/test_split_whole.py::test_c4_a_stopped_that_is_not_one_plain_line_is_refused
+#157: record: the check may have opened what is no part	test	tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+#157: record: the check may have opened one part twice	test	tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+#157: record: the check may have opened three	test	tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+#157: record: a done part may take no criterion with none opened	test	tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+#157: record: an open part may take no criterion once one was opened	test	tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+#157: notes: why the part was opened is not said	test	tests/test_split_whole.py::test_c2_notes_of_the_part_say_why_it_was_opened
+#157: notes: a part is told the reasons of others	test	tests/test_split_whole.py::test_c2_notes_of_the_part_say_why_it_was_opened
+#157: said: the part that was opened is not named	test	tests/test_split_whole.py::test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone

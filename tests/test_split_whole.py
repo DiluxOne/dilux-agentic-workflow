@@ -1,8 +1,9 @@
-"""#157 (P1, #279): `daw whole <ID>` asks a split ticket's PRD of the parts together.
+"""#157 (P1, #279; P3, #281): `daw whole <ID>` asks a split ticket's PRD of the parts together.
 
 On the default branch, with every part merged, it runs the test of each criterion,
 writes what came of it in `## Whole` of the record and, when that one run answers
-every criterion met, `Closed`. Every test runs on local bare repositories and the
+every criterion met, `Closed`. What is not met opens one more part, twice at most, and
+then the ticket is parked. Every test runs on local bare repositories and the
 fake `gh` of `fakecli.py`, with no model and no network.
 """
 import importlib
@@ -10,13 +11,14 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from blockers_kit import (DAW, SCRIPTS, env, git, on_forge, raw, record,  # noqa: E402,F401
+from blockers_kit import (DAW, SCRIPTS, branch, env, git, on_forge, raw, record,  # noqa: E402,F401
                           registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
 
@@ -63,13 +65,14 @@ def change(folder, criteria):
             "openspec/changes/%s/specs/shop/spec.md" % folder: "\n".join(spec)}
 
 
-def parts_record(*rows, more=""):
-    """A record by part: a row is `(letter, repo, criteria, depends, status)`."""
+def parts_record(*rows, more="", said=""):
+    """A record by part: a row is `(letter, repo, criteria, depends, status)`, and
+    `said` the header lines under `Split`."""
     count = sum(len([c for c in r[2].split(", ") if c != "-"]) for r in rows)
     return ("# FEAT-009: the shop\n\n- Tier: FEAT\n- Created by: Tess T <tess@example.test>\n"
-            "- Created: 2026-01-01T00:00:00Z\n- Criteria: %d\n- Split: approved: too big\n\n"
+            "- Created: 2026-01-01T00:00:00Z\n- Criteria: %d\n- Split: approved: too big\n%s\n"
             "| Part | Repo | Ticket | Criteria | Depends on | Status |\n"
-            "|------|------|--------|----------|------------|--------|\n" % count
+            "|------|------|--------|----------|------------|--------|\n" % (count, said)
             + "".join("| %s | %s | FEAT-009%s | %s | %s | %s |\n" % (r[0], r[1], r[0], *r[2:])
                       for r in rows) + more)
 
@@ -77,6 +80,15 @@ def parts_record(*rows, more=""):
 DONE = (("a", HERE, "AC-01, AC-02", "-", "done"), ("b", HERE, "AC-03", "a", "done"))
 WHOLE = ("\n## Whole\n\n| Criterion | Test | Result | Repo | Commit | Merges |\n"
          "|-----------|------|--------|------|--------|--------|\n")
+
+
+REASON = "\n## Reasons\n\n| About | Reason | By |\n|-------|--------|----|\n"
+
+
+def opened(letter, commit, *why):
+    """The reason of a part `daw whole` opened: `why` is each criterion and what came of it."""
+    return "| %s | not met with the parts together at %s: %s | daw whole |\n" % (
+        letter, commit[:12], "; ".join(why))
 
 
 def row(criterion, test, result, commit, merges="a#40, b#41", slug=HERE):
@@ -161,6 +173,16 @@ class Shop:
         assert registry_tip(self.root) == before
         return r.stderr
 
+    def ends(self, letter, files, criteria):
+        """The part `letter` is worked: merged with its change and `files`, and done."""
+        ticket = TICKET.lower() + letter
+        self.land("feat/%s%s-again" % (TICKET, letter),
+                  dict(change("archive/2026-12-30-%s-again" % ticket, criteria), **files))
+        self.forge()
+        r = subprocess.run([sys.executable, DAW, "part", TICKET, letter, "--status", "done"],
+                           capture_output=True, text=True, cwd=str(self.root))
+        assert r.returncode == 0, r
+
     def text(self):
         return registry_text(self.root, TICKET) + "\n"
 
@@ -198,35 +220,27 @@ def test_c1_every_criterion_met_closes_the_parent_and_records_each(shop):
 
 
 def test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open(shop):
-    shop.commit({"tests/test_orders.py": BAD % "test_order"})
+    at = shop.commit({"tests/test_orders.py": BAD % "test_order"})
     shop.forge()
     r = shop.whole()
     assert r.returncode == 1, r
-    assert shop.text() == parts_record(*DONE) + WHOLE + (
-        row("AC-01", A, "met", shop.head) + row("AC-02", A2, "met", shop.head)
-        + row("AC-03", B, "not met: failed", shop.head))
+    assert shop.text().endswith(WHOLE + (
+        row("AC-01", A, "met", at) + row("AC-02", A2, "met", at)
+        + row("AC-03", B, "not met: failed", at)))
     # Why is for the terminal, and never for a branch that every clone reads.
     assert "the secret" in r.stdout and "the secret" not in shop.text()
     assert "FEAT-009 stays open" in r.stdout and "AC-03 is not met in acme/shop" in r.stdout
+    assert "Closed" not in shop.text()
 
-    # Repaired: the next run replaces its rows, with what it merged since, and closes.
-    shop.land("fix/FEAT-009b-again", {"tests/test_orders.py": OK % "test_order"})
-    shop.forge()
+    # Repaired by the part it opened: the next run replaces its rows, with what it
+    # merged since, and closes.
+    shop.ends("c", {"tests/test_orders.py": OK % "test_order"}, {"AC-03": B})
     r = shop.whole()
     assert r.returncode == 0, r
     assert shop.text().endswith(WHOLE + "".join(
-        row(c, t, "met", shop.head, "a#40, b#41, b#42")
+        row(c, t, "met", shop.head, "a#40, b#41, c#42")
         for c, t in (("AC-01", A), ("AC-02", A2), ("AC-03", B))))
     assert "\n- Closed: " in shop.text()
-
-
-def test_c1_a_run_that_changes_nothing_writes_nothing(shop):
-    shop.commit({"tests/test_orders.py": BAD % "test_order"})
-    shop.forge()
-    assert shop.whole().returncode == 1
-    before = registry_tip(shop.root)
-    assert shop.whole().returncode == 1
-    assert registry_tip(shop.root) == before
 
 
 def test_c1_a_dropped_part_is_asked_nothing_and_its_criteria_are_who_took_thems(shop):
@@ -419,6 +433,7 @@ def test_c1_a_criterion_with_no_test_line_is_missing_and_never_passed_over(shop)
     shop.forge()
     r = shop.whole()
     assert r.returncode == 1 and row("AC-03", "-", "not met: missing", shop.head) in shop.text(), r
+    raw(shop.root, TICKET, parts_record(*DONE))
     git(shop.root, "rm", "-rq", "openspec/changes/feat-009b-orders")
     shop.commit({})
     shop.forge()
@@ -644,6 +659,10 @@ def test_c1_only_a_record_by_part_has_them():
     rec = dt.parse(plain % "")
     with pytest.raises(dt.Invalid, match="only a record by part has `Closed`"):
         dt.parse(plain % "- Closed: 2026-12-30T10:20:30Z\n")
+    with pytest.raises(dt.Invalid, match="only a record by part has `Opened by the check`"):
+        dt.parse(plain % "- Opened by the check: c\n")
+    with pytest.raises(dt.Invalid, match="only a record by part has `Stopped`"):
+        dt.parse(plain % "- Stopped: it failed\n")
     with pytest.raises(dt.Invalid, match="only a record by part has `## Whole`"):
         dt.render(dict(rec, whole=dt.parse(FULL)["whole"]))
 
@@ -656,20 +675,399 @@ def test_c1_every_other_writer_keeps_them(shop):
                  "| api | GET / | b | tests/test_api.py::test_api | - |\n")
     rows = (DONE[0], DONE[1][:4] + ("active",), ("c", HERE, "AC-04", "-", "pending"))
     whole = WHOLE + row("AC-01", A, "met", "1" * 40) + row("AC-04", B, "met", "1" * 40)
-    raw(shop.root, TICKET, parts_record(*rows, more=contracts + whole).replace(
-        "too big\n", "too big\n- Closed: 2026-12-30T10:20:30Z\n"))
+    lines = "- Opened by the check: c\n- Stopped: it failed\n- Closed: 2026-12-30T10:20:30Z\n"
+    raw(shop.root, TICKET, parts_record(*rows, more=contracts + whole, said=lines))
 
     def daw(*args):
         r = subprocess.run([sys.executable, DAW, *args], capture_output=True, text=True,
                            cwd=str(shop.root))
         assert r.returncode == 0, r
-        assert "\n- Closed: 2026-12-30T10:20:30Z\n" in shop.text()
+        assert "\n" + lines in shop.text()
         assert shop.text().endswith(whole), shop.text()
     daw("part", TICKET, "c", "--status", "active")
     daw("contract", TICKET, "api", "--shape", "GET /all", "--reason", "it lists")
     daw("block", TICKET, "--by", "FEAT-001")
     assert module("daw_tickets").set_parked(str(shop.root), "FEAT-009b", None, "question") is None
     daw("part", TICKET, "c", "--status", "dropped: no time", "--give", "AC-04=b")
+
+
+# ── C2: what is not met opens one more part, with that and no more ───────────
+
+@pytest.mark.parametrize("files, why", [
+    ({"tests/test_orders.py": BAD % "test_order"}, "failed"),
+    ({"tests/test_orders.py": "import pytest\n\n\n@pytest.mark.skip\n" + OK % "test_order"},
+     "skipped"),
+    ({"tests/test_orders.py": OK % "test_another"}, "missing"),
+], ids=["fails", "is skipped", "is not there"])
+def test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone(shop, files, why):
+    at = shop.commit(files)
+    shop.forge()
+    before, origin = registry_tip(shop.root), git(shop.root, "config", "remote.origin.url")
+    r = shop.whole()
+    assert r.returncode == 1, r
+    # `a` keeps what is met, `b` is done and has nothing left, and the parent is open.
+    assert shop.text() == parts_record(
+        DONE[0], ("b", HERE, "-", "a", "done"), ("c", HERE, "AC-03", "-", "active"),
+        said="- Opened by the check: c\n",
+        more=REASON + opened("c", at, "AC-03 %s (%s)" % (why, B)) + WHOLE
+        + row("AC-01", A, "met", at) + row("AC-02", A2, "met", at)
+        + row("AC-03", B, "not met: " + why, at))
+    # The part, its reason and the results are one commit.
+    assert git(origin, "rev-list", "--count", "%s..daw/tickets" % before) == "1"
+    for said in ("FEAT-009 stays open", "part `c`, FEAT-009c", "takes AC-03",
+                 "daw notes FEAT-009c", "family_next.py FEAT-009"):
+        assert said in r.stdout, r.stdout
+    # It is a part like any other: it is next, and the parts are not together until it is over.
+    shop.refused("`c` is active", "daw part FEAT-009 c --status done")
+    walk = subprocess.run([sys.executable, os.path.join(SCRIPTS, "family_next.py"), TICKET],
+                          capture_output=True, text=True, cwd=str(shop.root))
+    assert "FEAT-009c" in walk.stdout, walk
+
+
+def test_c2_every_criterion_not_met_goes_to_the_one_part_in_order(shop):
+    at = shop.commit({"tests/test_orders.py": BAD % "test_order",
+                      "tests/test_catalog.py": OK % "test_list"})
+    shop.forge()
+    assert shop.whole().returncode == 1
+    text = shop.text()
+    assert "| a | acme/shop | FEAT-009a | AC-01 | - | done |" in text
+    assert "| c | acme/shop | FEAT-009c | AC-02, AC-03 | - | active |" in text
+    assert opened("c", at, "AC-02 missing (%s)" % A2, "AC-03 failed (%s)" % B) in text
+    assert "FEAT-009d" not in text
+
+
+def test_c2_what_fails_again_opens_a_second_part(shop):
+    shop.commit({"tests/test_orders.py": BAD % "test_order"})
+    shop.forge()
+    assert shop.whole().returncode == 1
+    shop.ends("c", {"tests/test_orders.py": BAD % "test_order" + "\n"}, {"AC-03": B})
+    r = shop.whole()
+    assert r.returncode == 1 and "part `d`, FEAT-009d" in r.stdout, r
+    text = shop.text()
+    assert "\n- Opened by the check: c, d\n" in text
+    assert "| c | acme/shop | FEAT-009c | - | - | done |" in text
+    assert "| d | acme/shop | FEAT-009d | AC-03 | - | active |" in text
+    assert opened("d", shop.head, "AC-03 failed (%s)" % B) in text
+
+
+def test_c2_with_a_part_in_another_repository_the_new_one_is_in_this(shop):
+    theirs = row("AC-04", "web.test.js::page", "met", "d" * 40, "a#40, b#41, c#40", THERE)
+    raw(shop.root, TICKET, parts_record(*ACROSS) + WHOLE + theirs)
+    shop.merged("feat/FEAT-009c-page", "c" * 40, THERE)
+    shop.commit({"tests/test_orders.py": BAD % "test_order"})
+    shop.forge()
+    assert shop.whole().returncode == 1
+    assert "| c | acme/web | FEAT-009c | AC-04 | a | done |" in shop.text()
+    assert "| d | acme/shop | FEAT-009d | AC-03 | - | active |" in shop.text()
+    assert shop.text().endswith(theirs)
+
+
+def test_c2_a_push_that_lost_its_race_opens_it_on_the_new_tip(shop):
+    """Another clone pushed while this one did: nothing of it is lost, and one part opens."""
+    at = shop.commit({"tests/test_orders.py": BAD % "test_order"})
+    shop.forge()
+    dt = module("daw_tickets")
+    real, lost = dt._push, []
+
+    def push(root, remote, sha):
+        if not lost:
+            lost.append(1)
+            raw(shop.root, TICKET, parts_record(*DONE, more=REASON + "| b | alone | Tess T |\n"))
+        return real(root, remote, sha)
+    shop.mp.setattr(dt, "_push", push)
+    code, out, err = shop.here()
+    assert code == 1 and lost, err
+    assert REASON + "| b | alone | Tess T |\n" + opened("c", at, "AC-03 failed (%s)" % B) \
+        + WHOLE in shop.text()
+    assert shop.text().count("FEAT-009c") == 1 and "part `c`" in out
+
+
+def test_c2_notes_of_the_part_say_why_it_was_opened(shop):
+    at = shop.commit({"tests/test_orders.py": BAD % "test_order"})
+    shop.forge()
+    dt = module("daw_tickets")
+    remote, ref = dt.registry(str(shop.root))
+    (path, spec), = [one for one in change("x", {"AC-01": A, "AC-02": A2, "AC-03": B}).items()
+                     if one[0].endswith("spec.md")]
+    copy = "<!-- %s -->\n\n%s" % (path, spec)
+    sha = dt._commit(str(shop.root), dt.fetch(str(shop.root), remote, ref),
+                     {dt.prd_path(TICKET): copy, "daw/tickets/FEAT-009.md": parts_record(
+                         *DONE, more=REASON + "| b | alone | Tess T |\n")}, "the copy")
+    assert dt._push(str(shop.root), remote, sha) is None
+    assert shop.whole().returncode == 1
+    r = subprocess.run([sys.executable, DAW, "notes", "FEAT-009c"], capture_output=True, text=True,
+                       cwd=str(shop.root))
+    assert r.returncode == 0, r
+    assert REASON + opened("c", at, "AC-03 failed (%s)" % B) + "\n## Criteria\n" in r.stdout
+    assert "#### Scenario: AC-03 a case" in r.stdout and "AC-01" not in r.stdout
+
+
+def reopened(rows, failed, said=""):
+    """`reopen` on a record of `rows`: what it was given, and what it answers."""
+    dt, whole = module("daw_tickets"), module()
+    assert hasattr(whole, "reopen"), "what is not met opens no part"
+    rec = dt.parse(parts_record(*rows, said=said), "r.md")
+    before = json.dumps(rec)
+    new, letter = whole.reopen(rec, failed, "1" * 40)
+    assert json.dumps(rec) == before, "the record it was given changed"
+    if letter:
+        assert dt.parse(dt.render(new, "r.md"), "r.md")["opened"] == new["opened"]
+    return rec, new, letter
+
+
+def test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody():
+    rows = (("a", HERE, "AC-01, AC-02", "-", "done"), ("b", HERE, "-", "-", "dropped: no time"),
+            ("d", HERE, "AC-10, AC-9", "a", "done"))
+    _, new, letter = reopened(rows, {"AC-10": "failed (x.py::y)", "AC-02": "missing (-)"})
+    assert letter == "e" and new["opened"] == ["e"]
+    assert new["parts"][-1] == {"part": "e", "repo": HERE, "ticket": "FEAT-009e",
+                                "criteria": ["AC-02", "AC-10"], "depends": [], "status": "active"}
+    assert [p["criteria"] for p in new["parts"][:-1]] == [["AC-01"], [], ["AC-9"]]
+    assert new["reasons"] == [{"about": "e", "by": "daw whole", "reason":
+                               "not met with the parts together at 111111111111: AC-02 missing (-); "
+                               "AC-10 failed (x.py::y)"}]
+
+
+OPENED = parts_record(("a", HERE, "AC-01, AC-02, AC-03", "-", "done"), ("b", HERE, "-", "a", "done"),
+                      ("c", HERE, "AC-04", "-", "active"), ("d", HERE, "AC-05", "-", "active"),
+                      said="- Opened by the check: c, d\n")
+OPENED_FAULTS = {
+    "a third": ("check: c, d", "check: b, c, d", "at most 2"),
+    "one twice": ("check: c, d", "check: c, c", "`c`"),
+    "no part": ("check: c, d", "check: c, e", "`e`"),
+    "none": ("check: c, d", "check: ", "not a part"),
+    "a hole": ("check: c, d", "check: c,, d", "not a part"),
+    "a done part with no criterion and none opened":
+        ("- Opened by the check: c, d\n", "", "the part `b` takes no criterion"),
+    "a pending part with no criterion": ("| - | a | done |", "| - | a | pending |",
+                                         "the part `b` takes no criterion"),
+    "an active part with no criterion": ("| - | a | done |", "| - | a | active |",
+                                         "the part `b` takes no criterion"),
+}
+
+
+@pytest.mark.parametrize("name", OPENED_FAULTS)
+def test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused(name):
+    dt = module("daw_tickets")
+    rec = dt.parse(OPENED, "r.md")
+    assert rec["opened"] == ["c", "d"] and dt.render(rec, "r.md") == OPENED
+    old, new, said = OPENED_FAULTS[name]
+    assert old in OPENED
+    with pytest.raises(dt.Invalid) as why:
+        dt.parse(OPENED.replace(old, new, 1), "r.md")
+    assert said in str(why.value) and "r.md" in str(why.value), why.value
+
+
+# ── C4: a third failure opens nothing, and the parent is parked with why ─────
+
+TWICE = (DONE[0], ("b", HERE, "-", "a", "done"), ("c", HERE, "-", "-", "done"),
+         ("d", HERE, "AC-03", "-", "done"))
+WHY_TWICE = REASON + opened("c", "1" * 40, "AC-03 failed (%s)" % B) \
+    + opened("d", "2" * 40, "AC-03 failed (%s)" % B)
+MERGED4 = "a#40, b#41, c#42, d#43"
+
+
+def stopped(commit, *why):
+    return "the check opened 2 parts already (c, d), and no more: not met with the parts " \
+        "together at %s: %s" % (commit[:12], "; ".join(why))
+
+
+class Twice:
+    """A shop whose check opened two parts, both done, and what the last took fails still."""
+
+    def __init__(self, shop, parent=True):
+        self.shop, self.root = shop, shop.root
+        self.spare = shop.tmp / "spare"
+        self.spare.mkdir()
+        shop.mp.setenv("TMPDIR", str(self.spare))
+        if parent:
+            self.parent()
+        shop.land("feat/FEAT-009c-again", {"c.txt": "c\n"})
+        shop.land("feat/FEAT-009d-again", dict(
+            change("archive/2026-12-31-feat-009d-again", {"AC-03": B}),
+            **{"tests/test_orders.py": BAD % "test_order"}))
+        shop.forge()
+        raw(self.root, TICKET, parts_record(*TWICE, said="- Opened by the check: c, d\n",
+                                            more=WHY_TWICE))
+        self.at = shop.head
+        self.line = stopped(self.at, "AC-03 failed (%s)" % B)
+
+    def parent(self):
+        """The branch of the parent, paused by its split, on origin alone."""
+        self.branch = branch(self.root, TICKET, "IDLE",
+                             action="pause: split into FEAT-009a, FEAT-009b")
+
+    def folder(self, name):
+        origin = git(self.root, "config", "remote.origin.url")
+        return git(origin, "show", "%s:daw/tickets/%s/%s" % (self.branch, TICKET, name))
+
+    def parked(self):
+        return json.loads(self.folder("state.json")).get("parked")
+
+    def checkout(self):
+        """What of this checkout must not move, and the worktrees there are."""
+        return (git(self.root, "symbolic-ref", "HEAD"), self.shop.head,
+                git(self.root, "status", "--porcelain"),
+                re.findall("^worktree .*", git(self.root, "worktree", "list", "--porcelain"), re.M),
+                os.listdir(str(self.spare)))
+
+    def record(self, result="not met: failed"):
+        at = self.shop.head
+        return parts_record(*TWICE, said="- Opened by the check: c, d\n- Stopped: %s\n" % self.line,
+                            more=WHY_TWICE + WHOLE + row("AC-01", A, "met", at, MERGED4)
+                            + row("AC-02", A2, "met", at, MERGED4)
+                            + row("AC-03", B, result, at, MERGED4))
+
+
+@pytest.mark.parametrize("where", ["on origin alone", "here too", "in another worktree"])
+def test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why(shop, where):
+    twice = Twice(shop)
+    if where == "on origin alone":               # and this clone never fetched it
+        git(shop.root, "update-ref", "-d", "refs/remotes/origin/" + twice.branch)
+    else:
+        git(shop.root, "branch", "-q", "--no-track", twice.branch, "origin/" + twice.branch)
+    if where == "in another worktree":
+        git(shop.root, "worktree", "add", "-q", str(shop.tmp / "parent"), twice.branch)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and r.stderr == "", r
+    assert shop.text() == twice.record()
+    parked = twice.parked()
+    assert (parked["reason"], parked["detail"], parked["needs"]) == ("gate-limit", twice.line, "owner")
+    last = json.loads(twice.folder("journal.jsonl").splitlines()[-1])
+    assert (last["record"], last["reason"], last["detail"]) == ("park", "gate-limit", twice.line)
+    # This checkout is where it was, and nothing is left of the worktree it used.
+    assert twice.checkout() == before
+    for said in ("FEAT-009 stays open", twice.line, "FEAT-009 is parked with `gate-limit`",
+                 "daw whole FEAT-009", "daw unpark FEAT-009"):
+        assert said in r.stdout, r.stdout
+    assert r.stdout.count(twice.line) == 1 and "FEAT-009e" not in r.stdout
+
+
+def test_c4_asked_again_it_writes_nothing_and_leaves_the_park_there_is(shop):
+    twice = Twice(shop)
+    assert shop.whole().returncode == 1
+    before, parent = registry_tip(shop.root), twice.folder("journal.jsonl")
+    r = shop.whole()
+    assert r.returncode == 1 and "was parked already: gate-limit" in r.stdout, r
+    assert registry_tip(shop.root) == before and twice.folder("journal.jsonl") == parent
+
+
+def test_c4_a_parent_parked_for_something_else_stays_so(shop):
+    """It was parked in another clone: what origin says counts, not this clone's copy."""
+    twice = Twice(shop)
+    other = os.path.join(str(shop.tmp), "other")
+    git(shop.tmp, "clone", "-q", git(shop.root, "config", "remote.origin.url"), other)
+    git(shop.root, "branch", "-q", "--no-track", twice.branch, "origin/" + twice.branch)
+    assert "parked: question" in module("daw_park").park(other, TICKET, "question", "which shop?",
+                                                         record_row=False)
+    r = shop.whole()
+    assert r.returncode == 1 and "was parked already: question" in r.stdout, r
+    assert twice.parked()["detail"] == "which shop?"
+    assert shop.text() == twice.record()
+
+
+def test_c4_a_fix_merged_after_closes_it_and_stopped_goes(shop):
+    twice = Twice(shop)
+    assert shop.whole().returncode == 1
+    shop.commit({"tests/test_orders.py": OK % "test_order"})
+    shop.forge()
+    r = shop.whole()
+    assert r.returncode == 0, r
+    # The count stays: it is of the ticket's whole life.
+    assert "\n- Opened by the check: c, d\n- Closed: " in shop.text()
+    assert "Stopped" not in shop.text() and "stopped" not in r.stdout
+    assert twice.parked()["reason"] == "gate-limit"        # to unpark it is a person's
+
+
+def test_c4_a_park_that_cannot_be_made_never_hides_what_was_written(shop):
+    twice = Twice(shop, parent=False)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and shop.text() == twice.record(), r
+    for said in ("FEAT-009 could not be parked", "no single branch", "the record is written",
+                 "daw whole FEAT-009"):
+        assert said in r.stderr, r.stderr
+    assert "Nothing was written" not in r.stderr and "is parked" not in r.stdout
+    assert twice.checkout() == before
+
+    # Its branch is there, and origin takes no push of it: nothing of the park stays.
+    twice.parent()
+    hook = os.path.join(git(shop.root, "config", "remote.origin.url"), "hooks", "pre-receive")
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 1\n")
+    os.chmod(hook, 0o755)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and "could not be parked: it did not land" in r.stderr, r
+    assert twice.checkout() == before and twice.parked() is None
+    assert git(shop.root, "rev-parse", twice.branch) == git(shop.root, "rev-parse",
+                                                            "origin/" + twice.branch)
+
+    # Nor can it from a worktree whose folder somebody deleted.
+    os.unlink(hook)
+    git(shop.root, "worktree", "add", "-q", str(shop.tmp / "gone"), twice.branch)
+    shutil.rmtree(str(shop.tmp / "gone"))
+    r = shop.whole()
+    assert r.returncode == 1 and "could not be parked" in r.stderr, r
+    assert "Traceback" not in r.stderr and twice.parked() is None
+    git(shop.root, "worktree", "prune")
+
+    # The next one tries the park again.
+    r = shop.whole()
+    assert r.returncode == 1 and r.stderr == "" and twice.parked()["reason"] == "gate-limit", r
+
+
+def test_c4_reopen_stops_after_two_or_with_no_letter_left():
+    failed = {"AC-03": "failed (x.py::y)"}
+    for status in ("done", "dropped: no time"):          # a dropped one counts too
+        rows = TWICE[:2] + (("c", HERE, "AC-03", "-", "done"), ("d", HERE, "-", "-", status))
+        rec, new, letter = reopened(rows, failed, "- Opened by the check: c, d\n")
+        assert letter is None and new == dict(
+            rec, stopped=stopped("1" * 40, "AC-03 failed (x.py::y)"))
+    rows = (DONE[0], ("z", HERE, "AC-03", "-", "done"))
+    rec, new, letter = reopened(rows, failed)
+    assert letter is None and new["parts"] == rec["parts"] and "opened" not in new
+    assert new["stopped"] == ("no letter is left after `z`: not met with the parts together at "
+                              "111111111111: AC-03 failed (x.py::y)")
+
+
+def test_c4_with_what_another_repository_did_not_meet_it_is_stopped_still(shop):
+    """Every criterion here is met, and the one that stopped it is another repository's."""
+    theirs = row("AC-04", "web.test.js::page", "not met: failed", "d" * 40, slug=THERE)
+    said = "- Opened by the check: b, c\n- Stopped: it failed there\n"
+    raw(shop.root, TICKET, parts_record(*ACROSS, said=said) + WHOLE + theirs)
+    shop.merged("feat/FEAT-009c-page", "c" * 40, THERE)
+    shop.forge()
+    r = shop.whole()
+    assert r.returncode == 0 and "is stopped: it failed there" in r.stdout, r
+    assert "parked" not in r.stdout and r.stderr == ""
+    assert "\n" + said in shop.text()
+
+
+def test_c4_standing_says_it_is_stopped_last_and_never_alone():
+    dt, whole = module("daw_tickets"), module()
+    rec = dict(dt.parse(parts_record(*DONE), "r.md"), stopped="it failed")
+    merges = {"a": [40], "b": [41]}
+    got = whole.standing(rec, merges)
+    assert [s["kind"] for s in got] == ["missing"] * 3 + ["stopped"]
+    assert got[-1] == {"kind": "stopped", "what": TICKET, "repo": None,
+                       "text": "FEAT-009 is stopped: it failed"}
+    rec["whole"] = [{"criterion": c, "test": A, "result": "met", "repo": HERE, "commit": "1" * 40,
+                     "merges": merges} for c in ("AC-01", "AC-02", "AC-03")]
+    assert whole.standing(rec, merges) == []
+
+
+@pytest.mark.parametrize("line", ["", "a | b", "a \x1b[2J b"])
+def test_c4_a_stopped_that_is_not_one_plain_line_is_refused(line):
+    dt = module("daw_tickets")
+    good = parts_record(*DONE, said="- Stopped: AC-03 failed\n- Closed: 2026-12-30T10:20:30Z\n")
+    rec = dt.parse(good, "r.md")                 # beside `Closed` too: it never blocks alone
+    assert rec["stopped"] == "AC-03 failed" and dt.render(rec, "r.md") == good
+    with pytest.raises(dt.Invalid, match="`Stopped`"):
+        dt.parse(good.replace("AC-03 failed", line), "r.md")
+    with pytest.raises(dt.Invalid, match="`Stopped`"):
+        dt.render(dict(rec, stopped=line or "a\nb"), "r.md")
 
 
 # ── C7: what cannot be asked is no verdict, and the parent does not close ────

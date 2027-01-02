@@ -676,6 +676,13 @@ def park(world):
                    daw_park.Refused)
 
 
+def park_apart(world):
+    """From a checkout that is not on the ticket's branch, and stays so."""
+    git(world / "repo", "checkout", "-q", "main")
+    return refusal(lambda: daw_park.park_apart(str(world / "repo"), TICKET, "gate-limit", "why"),
+                   daw_park.Refused)
+
+
 def worktree(*argv):
     return lambda world: script("ticket_worktree", *argv, "--ticket", "T-1", "--root",
                                 world / "repo", cwd=world)
@@ -1003,6 +1010,7 @@ STEPS = [
     (TICKETS, "a take over", in_define, take_over, None),
     (TICKETS, "a take from another branch", in_define, elsewhere, None),
     (TICKETS, "a take with no local branch", in_define, only_on_origin, None),
+    (TICKETS, "a park from another branch", in_define, park_apart, None),
     (TICKETS, "a release", taken, lambda w: refusal(
         lambda: daw_lease.release(str(w / "repo"), TICKET, "s-1"), daw_lease.Refused), ()),
     (TICKETS, "the release at the closeout", closed_pr, release_committed, ()),
@@ -1070,7 +1078,7 @@ SHARES = {
     },
     TICKETS: {
         "daw_lease.py": "has_origin _ls_remote _fetch push state_at fetch_heartbeat "
-                        "ticket_branch remote_heads ticket_worktree _checkout _catch_up _commit "
+                        "ticket_branch remote_heads ticket_worktree _checkout apart _catch_up _commit "
                         "checkpoint release_committed",
         "daw_state.py": "current_branch",
         "daw_tickets.py": "load_notes load_prd probe fetch names_at load load_all _author "
