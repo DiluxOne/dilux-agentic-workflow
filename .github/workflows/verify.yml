@@ -53,19 +53,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
+      # The one list of them, each at a fixed version, and why each is needed
+      # (#270). A line of its own here is refused (tests/test_suite_tools.py).
       - name: Install what the suite asserts it needs
-        run: |
-          # pytest alongside pyyaml, and for the same reason as the note below:
-          # without it, the fast layer over the enforcement core gets SKIPPED
-          # in CI, and a skip is summed into "N/N passed". Which means the 54
-          # tests that run on the author's machine had never once run here.
-          python3 -m pip install --quiet pyyaml pytest
-          # The Claude CLI validates the plugin manifests against the real
-          # schema. Without it those two checks used to SKIP, and a skip was
-          # summed into "N/N passed" — so the manifests had never once been
-          # validated in CI. A skip now fails the run, which means this install
-          # is load-bearing rather than a convenience.
-          npm install -g @anthropic-ai/claude-code
+        run: bash scripts/suite_tools.sh
       - name: rsync (absent from the macOS runner image)
         if: runner.os == 'macOS'
         run: command -v rsync >/dev/null || brew install rsync
@@ -239,19 +230,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
+      # The one list of them, each at a fixed version, and why each is needed
+      # (#270). A line of its own here is refused (tests/test_suite_tools.py).
       - name: Install what the suite asserts it needs
-        run: |
-          # pytest alongside pyyaml, and for the same reason as the note below:
-          # without it, the fast layer over the enforcement core gets SKIPPED
-          # in CI, and a skip is summed into "N/N passed". Which means the 54
-          # tests that run on the author's machine had never once run here.
-          python3 -m pip install --quiet pyyaml pytest
-          # The Claude CLI validates the plugin manifests against the real
-          # schema. Without it those two checks used to SKIP, and a skip was
-          # summed into "N/N passed" — so the manifests had never once been
-          # validated in CI. A skip now fails the run, which means this install
-          # is load-bearing rather than a convenience.
-          npm install -g @anthropic-ai/claude-code
+        run: bash scripts/suite_tools.sh
       - name: rsync (absent from the macOS runner image)
         if: runner.os == 'macOS'
         run: command -v rsync >/dev/null || brew install rsync

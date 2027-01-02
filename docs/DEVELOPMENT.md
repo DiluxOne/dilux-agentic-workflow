@@ -131,8 +131,12 @@ checked yet, and its words: `split_parent_reason`, `daw run` and `family_next.py
 `family_next.decide` takes the yes or no of it as `closed`. `Closed` is written in two places, `_write` and
 `close_recorded`, each inside the change `_rewrite` applies, so `standing` is asked of the tip the write
 lands on. What could not be asked raises `NoVerdict`, and nothing is written
-then; silence is never read as met. `## Whole` and `Closed` are the record's, so `daw_tickets.py` reads,
-writes and checks them (`_check_whole`), and every other writer keeps them. `forge.merges_of` lists the
+then; silence is never read as met. What is not met goes to one more part, and `reopen` says which, or that
+it stopped; it is pure too, and is asked inside the change `_rewrite` applies, on the tip the write lands on.
+The park of a stopped ticket comes after the write and is never a reason to undo it: `daw_park.park_apart`
+parks from a worktree of the ticket's branch that `daw_lease.apart` gives, so this checkout does not move.
+`## Whole`, `Opened by the check`, `Stopped` and `Closed` are the record's, so `daw_tickets.py` reads,
+writes and checks them (`_check_whole`, `_check_opened`), and every other writer keeps them. `forge.merges_of` lists the
 merges, over the page reader it shares with `merged_pr_for`, and `daw_tests.looked_up` is the one look for a
 test that is missing or skipped, for a criterion here and for a contract in `V8-contracts`. A summary of a
 runner is read only to doubt an exit 0: one more runner is one more bounded pattern in `_nothing_passed`.
@@ -514,6 +518,9 @@ The rules it works by:
 
 - **A missing dependency is a failure, not a skip.** A skip prints as a green ✓
   and lowers the total, and nobody can eyeball a total they never memorised.
+  In CI, `make pre-pr` and `verify.yml` first install what is missing from the one list in
+  `scripts/suite_tools.sh`, whose fixed versions a person moves there; on your machine nothing is
+  installed, and the verdict names each check that failed or did not run right before its counts.
 - **The total is declared** (in `scripts/totals.d/`, see
   [Declaring a check or a mutation](#declaring-a-check-or-a-mutation)), and the
   last check settles the account. Several environment conditions can otherwise

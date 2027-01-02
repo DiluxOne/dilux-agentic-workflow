@@ -48,6 +48,14 @@
       "description": "How a split by part was approved and why it was made (#156): `approved`, `autopilot` or `headless`, a colon and the reason. Only a record by part has it.",
       "type": "string"
     },
+    "opened": {
+      "description": "`Opened by the check`: the parts `daw whole` opened for the criteria it found not met (#157), a comma list of letters, at most two in the ticket's life, so it is the count too. Only a record by part has it.",
+      "type": "string"
+    },
+    "stopped": {
+      "description": "Why `daw whole` opens no more parts for the criteria it found not met (#157), in one line with no `|`. It goes once none is. Only a record by part has it.",
+      "type": "string"
+    },
     "closed": {
       "description": "When `daw whole` found every criterion of a ticket split by part met with its parts together (#157), UTC, `YYYY-MM-DDTHH:MM:SSZ`. Only a record by part has it.",
       "type": "string"

@@ -833,8 +833,8 @@ def main_contract(root, ticket, name, new, reason, out=None, err=None):
 
 def part_notes(root, ticket, ref):
     """What whoever works on the part `ticket` reads first: its row, the
-    contracts it owns or uses, and the text of its criteria from the PRD's
-    copy. Raises `Failed` or `Invalid`."""
+    contracts it owns or uses, the reasons the record has about it, and the text
+    of its criteria from the PRD's copy. Raises `Failed` or `Invalid`."""
     found = daw_tickets.part_of(root, ticket, ref)
     if found is None:
         raise Failed("%s is no part of a ticket split by part on `%s`"
@@ -852,6 +852,9 @@ def part_notes(root, ticket, ref):
               if row["part"] == c["owner"] or row["part"] in c["used"]]
     if shared:
         lines += ["", "## Contracts", ""] + daw_tickets.contracts_table(shared)
+    why = [r for r in rec.get("reasons") or [] if r["about"] == row["part"]]
+    if why:
+        lines += ["", "## Reasons", ""] + daw_tickets.reasons_table(why)
     lines += ["", "## Criteria"]
     for name in row["criteria"]:
         # Another clone pushed it: nothing in it may drive this terminal.

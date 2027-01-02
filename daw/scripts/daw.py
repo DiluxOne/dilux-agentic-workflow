@@ -114,11 +114,13 @@ on stderr).
 of the default branch, with every part merged, it runs the test of each criterion
 of this repository's parts and writes the result in the record, with `Closed`
 once every criterion of the ticket has one that is met, whatever repository it is
-of. `--close` runs no test, from any checkout: it asks the forge what merged and
-closes from the results recorded, or is refused naming what is missing and where.
-The rules are `daw_whole.py`'s. Exit: 0 = every criterion here is met, or it is
-closed · 1 = one is not, and it is recorded · 2 = refused or no verdict (the
-reason on stderr), and nothing is written.
+of. The criteria that are not met go to one more part, which opens; after two such
+parts none opens, and the ticket is parked with `gate-limit`. `--close` runs no
+test, from any checkout: it asks the forge what merged and closes from the results
+recorded, or is refused naming what is missing and where. The rules are
+`daw_whole.py`'s. Exit: 0 = every criterion here is met, or it is closed · 1 = one
+is not, and it is recorded · 2 = refused or no verdict (the reason on stderr), and
+nothing is written.
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
@@ -912,7 +914,8 @@ def main(argv=None):
     con.add_argument("--reason", default=None, help="why, written in the record")
     con.add_argument("--root", default=".", help="the repository (default: .)")
     whl = sub.add_parser("whole", help="run the test of each criterion of a split ticket with its "
-                                       "parts together, and close it when all are met (#157)")
+                                       "parts together: close it when all are met, and open one "
+                                       "more part for what is not (#157)")
     whl.add_argument("ticket")
     whl.add_argument("--close", action="store_true",
                      help="run no test: close it from the results recorded, or say what is missing")

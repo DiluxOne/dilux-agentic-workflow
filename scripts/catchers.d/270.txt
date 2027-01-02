@@ -1,0 +1,31 @@
+# What catches each fault #270 adds or re-aims.
+#270 list: pytest is not in it	test	tests/test_suite_tools.py::test_c1_the_list_has_each_tool_at_a_fixed_version
+#270 list: a version may move by itself	test	tests/test_suite_tools.py::test_c1_the_list_has_each_tool_at_a_fixed_version
+#270 install: pip takes whatever is newest	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
+#270 install: npm takes whatever is newest	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
+#270 make: the script runs after the first checks	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
+#270 make: the order is left to the version of make	test	tests/test_suite_tools.py::test_c1_the_order_does_not_depend_on_the_version_of_make
+#270 make: nothing is installed in CI	test	tests/test_suite_tools.py::test_c1_in_ci_each_missing_tool_is_installed_at_its_version_before_the_first_check
+#270 install: what is there is installed again	test	tests/test_suite_tools.py::test_c2_in_ci_with_the_three_present_nothing_is_installed
+#270 make: a person's machine is written to	test	tests/test_suite_tools.py::test_c3_with_no_ci_nothing_is_installed
+#270 folder: npm writes to the system's	test	tests/test_suite_tools.py::test_c4_the_checks_that_follow_find_what_went_to_the_users_folder
+#270 folder: pip is refused on a Python the system manages	test	tests/test_suite_tools.py::test_c4_the_checks_that_follow_find_what_went_to_the_users_folder
+#270 folder: its bin is not on the PATH of the checks	test	tests/test_suite_tools.py::test_c4_the_checks_that_follow_find_what_went_to_the_users_folder
+#270 folder: Python looks for it under the HOME of the moment	test	tests/test_suite_tools.py::test_c4_the_checks_that_follow_find_what_went_to_the_users_folder
+#270 folder: its bin hides a tool of the machine	test	tests/test_suite_tools.py::test_c4_nothing_in_the_users_folder_hides_a_tool_of_the_machine
+#270 folder: its bin hides a tool from the script	test	tests/test_suite_tools.py::test_c4_nothing_in_the_users_folder_hides_a_tool_of_the_machine
+#270 folder: the next step's PATH is not told	test	tests/test_suite_tools.py::test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder
+#270 folder: the next step's Python is not told	test	tests/test_suite_tools.py::test_c4_the_steps_that_follow_in_github_actions_are_told_the_folder
+#270 failure: it goes on	test	tests/test_suite_tools.py::test_c5_an_install_that_fails_names_the_tool_and_no_check_runs
+#270 failure: the tool is not named	test	tests/test_suite_tools.py::test_c5_an_install_that_fails_names_the_tool_and_no_check_runs
+#270 failure: an install that leaves no tool passes	test	tests/test_suite_tools.py::test_c5_an_install_that_fails_names_the_tool_and_no_check_runs
+#270 one list: verify.yml installs one by itself	test	tests/test_suite_tools.py::test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself
+#270 one list: the Makefile installs one by itself	test	tests/test_suite_tools.py::test_c6_neither_the_workflow_nor_the_makefile_installs_one_by_itself
+#270 one list: the prose job does not take it	test	tests/test_suite_tools.py::test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first
+#270 verdict: what failed is not named	test	tests/test_suite_verdict.py::test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts
+#270 verdict: what did not run is not named	test	tests/test_suite_verdict.py::test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts
+#270 verdict: the names come after the counts	test	tests/test_suite_verdict.py::test_c7_what_failed_and_what_did_not_run_are_named_right_before_the_counts
+#270 verdict: a name brings every line it printed	test	tests/test_suite_verdict.py::test_c7_a_name_of_several_lines_gives_its_first
+#270 verdict: a list with nothing in it is printed	test	tests/test_suite_verdict.py::test_c7_a_run_with_neither_prints_no_list
+#270 verdict: a name is read as a second check that failed	test	tests/test_suite_verdict.py::test_c7_a_check_named_in_the_verdict_is_not_read_as_a_second_one
+CI stops installing the CLI the manifest checks need, so they skip	test	tests/test_suite_tools.py::test_c6_each_job_that_runs_the_suite_or_the_linter_runs_the_script_first

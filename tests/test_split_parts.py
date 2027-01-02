@@ -222,6 +222,19 @@ def test_c1_notes_of_a_part_leaves_out_the_contracts_of_others(shop):
     assert r.returncode == 0 and "catalog api" not in r.stdout, r.stdout
 
 
+def test_281_c2_notes_of_a_part_say_the_reasons_about_it_and_of_no_other(shop):
+    plan = plan_of_eleven()
+    plan["parts"][0]["reason"], plan["parts"][1]["reason"] = "it ships together", "it is one page"
+    assert split(shop, plan).returncode == 0
+    r = daw(shop, "notes", "FEAT-009a")
+    assert r.returncode == 0, r.stderr
+    assert "\n## Reasons\n\n| About | Reason | By |\n" in r.stdout
+    assert "| a | it ships together | " in r.stdout and "it is one page" not in r.stdout
+    # A part with none has no such table.
+    r = daw(shop, "notes", "FEAT-009c")
+    assert r.returncode == 0 and "## Reasons" not in r.stdout, r
+
+
 @pytest.mark.parametrize("ticket,said", [("FEAT-009z", "no part"), ("FEAT-010a", "no part")])
 def test_c1_notes_of_what_is_no_part_is_refused(shop, ticket, said):
     assert split(shop, plan_of_eleven()).returncode == 0

@@ -28,8 +28,30 @@ NPM ?= $(shell command -v npm)
 # runs whole, in one report, and the same cover reads it.
 SUITE_REPORT := $(or $(TMPDIR),/tmp)/daw-suite-report.txt
 
+# A CI runner may lack what the suite needs, so there it is installed before the
+# first check (#270), from the one list in scripts/suite_tools.sh. On a person's
+# machine nothing is: `CI` is not set, and the suite says what is missing.
+#
+# A user who cannot write to the system's folders gets them in PYTHONUSERBASE,
+# which every command below is told: a test gives a process another HOME, where
+# Python would look for that folder in vain. Its bin/ goes last on the PATH, so
+# nothing in it hides a tool of the machine.
+SUITE_TOOLS :=
+ifneq ($(strip $(CI)),)
+PYTHONUSERBASE := $(or $(PYTHONUSERBASE),$(HOME)/.local)
+PATH := $(PATH):$(PYTHONUSERBASE)/bin
+export PYTHONUSERBASE PATH
+SUITE_TOOLS := suite-tools
+.PHONY: suite-tools
+suite-tools:
+	bash scripts/suite_tools.sh
+endif
+
+# One rule, never two: dx.mk gives `pre-pr` its recipe, and then make 3.81, the
+# one macOS has, puts what a second rule adds before what the first one asked,
+# so the tools would come after every check.
 .PHONY: verify mutations behavioral
-pre-pr: verify mutations behavioral
+pre-pr: $(SUITE_TOOLS) verify mutations behavioral
 
 verify:
 	python3 scripts/lint_method.py
