@@ -54,6 +54,8 @@ HTTP_404 = re.compile(r"HTTP 404")
 HTTP_422 = re.compile(r"HTTP 422")
 AZ_NO_ITEM = re.compile(r"TF401174")
 AZ_NO_VERSION = re.compile(r"TF401175")
+# A repository, or its project, that is not there or that this login cannot see.
+AZ_NO_REPO = re.compile(r"\bTF(?:401019|200016)\b")
 # A pull request number the forge has nothing under.
 GH_NO_PR = re.compile(r"Could not resolve to a PullRequest\b")
 AZ_NO_PR = re.compile(r"TF401180")

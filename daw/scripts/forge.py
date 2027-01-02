@@ -1092,6 +1092,129 @@ def repos_of(owner, cwd=None, env=None, why=None):
                     % (owner,))
 
 
+# ── what a repository is, and the family map it holds (#294) ─────────────────
+#
+# The map, `families.yml`, names private repositories, so who writes or reads it
+# asks first whether its own repository is public. Three answers again: what the
+# forge says, None when it says there is no such repository, or NO_VERDICT. An
+# unknown visibility is never read as private. GitHub answers 404 for a
+# repository this login cannot see too, and Azure DevOps has one error for both:
+# None is "is not there, or this login cannot see it".
+
+MAP_FILE = "families.yml"
+NO_REPO = "is not there, or this login cannot see it"
+
+
+def _gh_facts(slug, cwd, why):
+    raw, err = _gh_api(["repos/%s" % slug], cwd)
+    if err == "absent":
+        return None
+    if raw is None:
+        return _say(why, err)
+    try:
+        repo = json.loads(raw)
+    except ValueError:
+        repo = None
+    if not isinstance(repo, dict):
+        return _say(why, "%s: gh answered something that is not a repository" % slug)
+    seen, private = repo.get("visibility"), repo.get("private")
+    # `visibility` has a third value, `internal`, which `private` says too. A
+    # GitHub Enterprise of before it has `private` alone.
+    public = {"public": True, "private": False, "internal": False}.get(seen) \
+        if isinstance(seen, str) else None
+    if seen is None and isinstance(private, bool):
+        public = not private
+    if public is None or (isinstance(private, bool) and private is public):
+        return _say(why, "%s: gh did not say whether it is public" % slug)
+    if not isinstance(repo.get("fork"), bool):
+        return _say(why, "%s: gh did not say whether it is a fork" % slug)
+    parent = repo.get("parent")
+    if parent is not None:
+        parent = parent.get("full_name") if isinstance(parent, dict) else ""
+        if not _gh_slug_ok(parent):
+            return _say(why, "%s: gh named its parent in a shape it should not" % slug)
+    return {"public": public, "fork": repo["fork"], "parent": parent if repo["fork"] else None}
+
+
+def _az_facts(slug, cwd, why):
+    org, project, name = _az_slug(slug)
+    got = _asked(["az", "devops", "invoke", "--area", "git", "--resource", "repositories",
+                  "--route-parameters", "project=%s" % project, "repositoryId=%s" % name,
+                  "--query-parameters", "includeParent=true",
+                  "--org", _az_org({"org": org}), "--detect", "false", "-o", "json"],
+                 cwd, TIMEOUT, (ask.AZ_NO_REPO,))
+    if not got.asked:
+        return _say(why, got.failure)
+    if not got.yes:
+        return None
+    try:
+        repo = json.loads(got.out)
+    except ValueError:
+        repo = None
+    if not isinstance(repo, dict):
+        return _say(why, "%s: az answered something that is not a repository" % slug)
+    of = repo.get("project") if isinstance(repo.get("project"), dict) else {}
+    seen = of.get("visibility")
+    public = {"public": True, "private": False}.get(seen) if isinstance(seen, str) else None
+    if public is None:
+        return _say(why, "%s: az did not say whether its project is public" % slug)
+    # Azure DevOps leaves `isFork` out of a repository that is none.
+    fork, parent = repo.get("isFork"), repo.get("parentRepository")
+    if fork is None:
+        fork = parent is not None
+    if not isinstance(fork, bool):
+        return _say(why, "%s: az did not say whether it is a fork" % slug)
+    if parent is not None:
+        home = parent.get("project") if isinstance(parent, dict) else None
+        # A fork is in its parent's organisation: Azure DevOps makes no other.
+        parent = "%s/%s/%s" % (org, home.get("name"), parent.get("name")) \
+            if isinstance(home, dict) and home.get("name") and parent.get("name") else ""
+        if _az_slug(parent) is None:
+            return _say(why, "%s: az named its parent in a shape it should not" % slug)
+    return {"public": public, "fork": fork, "parent": parent if fork else None}
+
+
+def repo_facts(slug, cwd=None, env=None, why=None):
+    """`{"public": bool, "fork": bool, "parent": slug or None}` of repository
+    `slug`, None when the forge answers that it is not there (or that this
+    login cannot see it: the forges do not tell the two apart), or NO_VERDICT,
+    with the reason appended to `why`, for any other failure and for a
+    visibility the forge does not say."""
+    with _using(env):
+        shape = _shape(slug)
+        if shape is None:
+            return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
+        return (_gh_facts if shape == 2 else _az_facts)(slug, cwd or os.getcwd(), why)
+
+
+def map_file(slug, sha=None, cwd=None, env=None, why=None):
+    """The family map repository `slug` holds: `{"status", "text", "sha",
+    "public"}`, or NO_VERDICT with the reason appended to `why`.
+
+    `status` is `found`, `no-file` (the repository has no `families.yml` at
+    that commit: `text` is None) or `no-repo` (`repo_facts` said None: the
+    other three are None). It is read at `sha`, else at the default branch's
+    head, and `sha` is the commit it was read at. A commit the forge does not
+    have, and a file over MAX_FILE_BYTES, are NO_VERDICT."""
+    if sha is not None and not (isinstance(sha, str) and _SHA.fullmatch(sha)):
+        return _say(why, "`%s` is not a commit" % (sha,))
+    facts = repo_facts(slug, cwd, env, why)
+    if facts is NO_VERDICT:
+        return NO_VERDICT
+    if facts is None:
+        return {"status": "no-repo", "text": None, "sha": None, "public": None}
+    got = file_at_default(slug, MAP_FILE, cwd, env) if sha is None \
+        else file_at_commit(slug, MAP_FILE, sha, cwd, env)
+    if got is NO_COMMIT:
+        return _say(why, "%s has no commit %s" % (slug, sha))
+    if got is NO_VERDICT:
+        return _say(why, "%s: the forge did not give its %s (no answer, a file over %d KiB or not "
+                         "UTF-8, or a repository with no commit yet)"
+                    % (slug, MAP_FILE, MAX_FILE_BYTES // 1024))
+    return {"status": "no-file" if got["text"] is None else "found", "text": got["text"],
+            "sha": got["sha"], "public": facts["public"]}
+
+
 def _inside(root, name):
     """Whether archive member `name`, unpacked under `root`, stays there.
     An absolute name, a `..` or a symlinked directory all resolve outside."""
