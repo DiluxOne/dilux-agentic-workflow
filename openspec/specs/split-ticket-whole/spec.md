@@ -7,7 +7,7 @@ What `daw whole <ID>` does with a ticket split by part once its parts are merged
 ## Requirements
 
 ### Requirement: It checks a split ticket with its parts together
-`daw whole <ID>` SHALL run the test of each criterion of this repository's parts on the default branch with every part merged, write a row of `## Whole` for each with its test, its result, the commit looked at and every merge of every part, and write `Closed` in the record when every criterion of the ticket then has a result that is `met` and is not old. It exits 0 when every criterion of this repository is met, and 1 when one is not, which it records beside the part it opened for it or the reason it opened none.
+`daw whole <ID>` SHALL run the test of each criterion of this repository's parts on the default branch with every part merged, write a row of `## Whole` for each with its test, its result, the commit looked at and every merge of every part, and write `Closed` once every criterion of the ticket has a result that is `met` and is not old. It exits 0 when every criterion of this repository is met, and 1 when one is not, recorded with the part it opened or why it opened none.
 
 #### Scenario: Every criterion is met
 - **WHEN** every part is merged and the test of every criterion passes on the default branch
