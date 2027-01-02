@@ -70,16 +70,26 @@ def standing(rec, merges):
     prints `text` as it is, whatever the kind:
 
     - `missing`: a criterion with no result from the repository of its part;
+    - `old`: one whose result was there before a merge of `merges`, whichever part
+      it is of. Said before `not-met`: it is no answer about the code of today;
     - `not-met`: a criterion whose result says so.
+
+    Only the merges given count, so for who did not ask the forge nothing is old.
     """
     rows = {(_number(r["criterion"]), r["repo"].lower()): r for r in rec.get("whole") or []}
     out = []
     for part in _alive(rec):
         for name in part["criteria"]:
             row = rows.get((_number(name), part["repo"].lower()))
+            later = row and ["%s#%d" % (letter, number) for letter in sorted(merges)
+                             for number in merges[letter]
+                             if number not in row["merges"].get(letter, ())]
             if row is None:
                 kind, text = "missing", ("%s has no result from %s yet: run `daw whole %s` there"
                                          % (name, part["repo"], rec["id"]))
+            elif later:
+                kind, text = "old", ("%s was checked in %s before %s merged: run `daw whole %s` there "
+                                     "again" % (name, part["repo"], ", ".join(later), rec["id"]))
             elif row["result"] != MET:
                 kind, text = "not-met", "%s is not met in %s: %s (%s)" % (
                     name, part["repo"], row["result"][len(NOT_MET):], row["test"])

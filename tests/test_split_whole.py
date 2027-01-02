@@ -884,6 +884,56 @@ def test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check():
         assert whole.unchecked(dict(rec, closed="2026-12-30T00:00:00Z")) is None
 
 
+# ── C6: a later merge of a part makes a result old, and it is asked again ────
+
+def test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge(across):
+    """`c` merged again once both were checked: no result is of the code of today."""
+    seed(across, ours("1" * 40) + theirs())
+    across.merged("fix/FEAT-009c-again", "e" * 40, THERE)
+    across.forge()
+    err = across.refused("FEAT-009 stays open", "AC-01 was checked in acme/shop before c#41 merged",
+                         "AC-04 was checked in acme/web before c#41 merged",
+                         "`daw whole FEAT-009` there again", more=["--close"])
+    assert len([line for line in err.splitlines() if line.startswith("- AC-")]) == 4, err
+    # The walk asks the forge, and says the same.
+    r = walk(across)
+    assert r.returncode == 0 and UNCHECKED in r.stdout, r
+    assert "AC-04 was checked in acme/web before c#41 merged" in r.stdout, r.stdout
+
+    # Asked again here, the results of this repository are of today, and the other's still old.
+    r = across.whole()
+    again = "a#40, b#41, c#40, c#41"
+    assert r.returncode == 0 and "AC-04 was checked in acme/web before c#41" in r.stdout, r
+    assert across.text() == (parts_record(*ACROSS) + WHOLE + ours(across.head, again) + theirs())
+    err = across.refused("AC-04", "c#41", more=["--close"])
+    assert "AC-01" not in err, err
+
+    # And once it is asked there too, it closes.
+    seed(across, ours(across.head, again) + theirs(merges=again))
+    assert across.whole(TICKET, "--close").returncode == 0
+
+
+def test_c6_standing_says_each_merge_a_result_did_not_have():
+    dt, whole = module("daw_tickets"), module()
+    rec = dt.parse(parts_record(*ACROSS) + WHOLE + ours("1" * 40) + theirs("not met: failed"), "r.md")
+    had = {"a": [40], "b": [41], "c": [40]}
+    assert [s["kind"] for s in whole.standing(rec, had)] == ["not-met"]
+    # One entry for each criterion: what an older code answered says nothing of today's.
+    got = whole.standing(rec, {"a": [40, 42], "b": [41], "c": [40, 43, 44]})
+    assert [(s["kind"], s["what"], s["repo"]) for s in got] == [
+        ("old", "AC-01", HERE), ("old", "AC-02", HERE), ("old", "AC-03", HERE),
+        ("old", "AC-04", THERE)]
+    assert all("a#42, c#43, c#44 merged" in s["text"] for s in got), got
+    # A merge the row has and the forge no longer names takes nothing from it, and a part
+    # the row knew nothing of is all news.
+    assert [s["kind"] for s in whole.standing(rec, {"a": [40]})] == ["not-met"]
+    rec["whole"][0]["merges"] = {"a": [40]}
+    assert [(s["kind"], s["what"]) for s in whole.standing(rec, had)] == [
+        ("old", "AC-01"), ("not-met", "AC-04")]
+    # Who did not ask the forge gives no merges, and nothing reads as old.
+    assert [s["kind"] for s in whole.standing(rec, {})] == ["not-met"]
+
+
 # ── C7: what cannot be asked is no verdict, and the parent does not close ────
 
 def no_verdict(shop, *said):
