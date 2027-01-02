@@ -689,7 +689,8 @@ def test_282_nothing_writes_a_flow_that_breaks_a_rule(flow):
 W1 = row("AC-01", A, "met", "1" * 40, "a#40, a#43, b#41")
 FAULTS = {
     "a criterion twice": (W1, W1 + W1.replace("AC-01", "AC-1"), "AC-1"),
-    "no criterion": ("| AC-01 | " + A, "| flow | " + A, "flow"),
+    "no criterion": ("| AC-01 | " + A, "| AC-x | " + A, "`AC-x` is not a criterion"),
+    "a flow with no line": ("| AC-01 | " + A, "| flow | " + A, "flow"),
     "another result": ("| met |", "| maybe |", "maybe"),
     "a result with no why": ("| met |", "| not met |", "not met"),
     "a short commit": ("1" * 40, "1" * 39, "commit"),

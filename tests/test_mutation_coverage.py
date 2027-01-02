@@ -1769,19 +1769,25 @@ RULES_156 = {
 }
 
 
-def test_156_every_rule_has_a_mutation_and_the_test_that_kills_it():
+def faults_and_rules_agree(prefix, rules):
+    """Each fault of `mutate.py` whose label starts with `prefix` is in `rules`, with the test that
+    kills it, and nothing else is."""
     spec = importlib.util.spec_from_file_location(
-        "mutate_156", os.path.join(ROOT, "scripts", "mutate.py"))
+        "mutate_of_rules", os.path.join(ROOT, "scripts", "mutate.py"))
     mutate = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mutate)
-    mine = {label for label, _ in mutate.MUTATIONS if label.startswith("#156: ")}
-    assert mine == set(RULES_156), "only in one of the two lists: %s" % (mine ^ set(RULES_156))
+    mine = {label for label, _ in mutate.MUTATIONS if label.startswith(prefix)}
+    assert mine == set(rules), "only in one of the two lists: %s" % (mine ^ set(rules))
     # The line that says what catches it names the same test, and the reader of
     # the lines refuses one that is not in the tree.
     lines = mutate.read_catchers()
-    for name, test in RULES_156.items():
+    for name, test in rules.items():
         caught = [c.what for c in lines.get(name, [])]
         assert len(caught) == 1 and caught[0].endswith(".py::" + test), "%s: %s" % (name, caught)
+
+
+def test_156_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    faults_and_rules_agree("#156: ", RULES_156)
 
 
 def test_156_the_tests_reach_no_forge_no_network_and_no_model():
@@ -1809,3 +1815,425 @@ def test_c8_each_part_of_156_has_its_faults_and_the_whole_flow_its_test():
         assert any(name.startswith("#156: %s: " % kind) for name in define), "no fault of " + kind
     assert "\ndef test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent(" in _source(
         "test_split_define.py")
+
+
+# The rules of #157 (`daw whole`: P1, #279; P2, #280; P3, #281; P4, #282), each with the fault
+# that breaks it and the test that goes red.
+RULES_157 = {
+    "#157: merges: one page is every merge":
+        "test_157_github_lists_every_merge_of_the_ticket_from_both_pages",
+    "#157: merges: one with no commit is left out":
+        "test_157_github_a_failure_or_a_merge_with_no_commit_is_no_verdict",
+    "#157: merges: a page gh could not give has none":
+        "test_157_github_a_failure_or_a_merge_with_no_commit_is_no_verdict",
+    "#157: merges: of a wrong shape az answers, the rest is every merge":
+        "test_157_azure_a_failure_or_a_merge_with_no_commit_is_no_verdict",
+    "#157: merges: a pull request that was closed is a merge":
+        "test_157_github_lists_every_merge_of_the_ticket_from_both_pages",
+    "#157: test: a file nobody could read does not have it":
+        "test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing",
+    "#157: verify: a contract's test nobody could read fails":
+        "test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing",
+    "#157: record: one by repository may be closed":
+        "test_c1_only_a_record_by_part_has_them",
+    "#157: record: one by repository may have results":
+        "test_c1_only_a_record_by_part_has_them",
+    "#157: record: closed may be any word":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: what is not closed does not say so":
+        "test_c1_every_criterion_met_closes_the_parent_and_records_each",
+    "#157: record: closed is lost on the next write":
+        "test_c1_every_criterion_met_closes_the_parent_and_records_each",
+    "#157: record: the results are lost on the next write":
+        "test_c1_every_criterion_met_closes_the_parent_and_records_each",
+    "#157: record: a result's cell may drive the terminal":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may be of no criterion":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a criterion may have two results":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result's test may name none":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may be any word":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may be of no repository":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may be of no commit":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may rest on no merge":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a result may rest on the merge of no part":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: record: a merge that does not parse is passed over":
+        "test_c1_a_whole_that_breaks_a_rule_is_refused_by_line",
+    "#157: standing: a criterion with no result is no reason":
+        "test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close",
+    "#157: standing: a criterion not met is no reason":
+        "test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open",
+    "#157: standing: another repository answers for a part":
+        "test_c1_standing_says_what_is_missing_and_what_is_not_met",
+    "#157: standing: a dropped part is still to answer":
+        "test_c1_a_dropped_part_is_asked_nothing_and_its_criteria_are_who_took_thems",
+    "#157: result: a test outside the checkout is run":
+        "test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run",
+    "#157: result: a test that is not there is run":
+        "test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run",
+    "#157: result: a test skipped in its source is run":
+        "test_c1_a_test_that_is_not_there_or_is_skipped_is_never_run",
+    "#157: result: a test nobody could read is run":
+        "test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing",
+    "#157: result: a command that does not parse is a failure":
+        "test_c7_a_command_that_cannot_start_is_no_verdict",
+    "#157: result: a command that cannot start is a failure":
+        "test_c7_a_command_that_cannot_start_is_no_verdict",
+    "#157: result: a test that did not end failed":
+        "test_c1_a_test_that_does_not_end_is_timed_out",
+    "#157: result: a runner that found no test failed":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: an exit 0 hides that nothing ran":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: any exit is met":
+        "test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open",
+    "#157: result: a skip of unittest is met":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: a go package with no test to run ran one":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: a skip of go is met":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: a summary in colour is not read":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: jest and vitest that found none ran one":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: what jest counts in all ran":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: what pytest left out ran":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: result: a summary with one that passed is a skip":
+        "test_c1_the_exit_code_says_it_and_a_summary_says_when_nothing_ran",
+    "#157: refused: a part's own ID is no ticket at all":
+        "test_c1_what_has_no_parts_here_is_refused",
+    "#157: refused: a record that is not by part is looked at":
+        "test_c1_what_has_no_parts_here_is_refused",
+    "#157: refused: a ticket with a part open is looked at":
+        "test_c1_an_open_part_is_refused_with_the_commands_that_end_it",
+    "#157: refused: a repository's name has to be written alike":
+        "test_c1_the_repository_is_compared_without_case",
+    "#157: refused: a checkout that is not the tip is looked at":
+        "test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused",
+    "#157: refused: a checkout with edits is looked at":
+        "test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused",
+    "#157: refused: a file the person's git hides is no edit":
+        "test_c1_a_checkout_that_is_not_the_tip_or_not_clean_is_refused",
+    "#157: refused: a part with no merge is looked at":
+        "test_c1_a_part_with_no_merge_is_refused",
+    "#157: refused: a part merged into another branch is looked at":
+        "test_c1_a_part_merged_only_into_another_branch_is_refused",
+    "#157: no verdict: a forge silent on the tip is a refusal":
+        "test_c7_a_forge_that_cannot_be_asked_is_no_verdict",
+    "#157: no verdict: a forge silent on a merge is no merge":
+        "test_c7_a_forge_that_cannot_be_asked_is_no_verdict",
+    "#157: no verdict: a shallow clone says that a part did not merge":
+        "test_c7_a_shallow_clone_does_not_say_that_a_part_did_not_merge",
+    "#157: no verdict: a change nobody can read names no test":
+        "test_c7_a_change_nobody_can_read_is_no_verdict",
+    "#157: no verdict: with no test command every test is met":
+        "test_c7_with_no_test_command_there_is_no_verdict",
+    "#157: no verdict: of two tests of a criterion the first is its own":
+        "test_c7_a_criterion_that_names_two_tests_or_one_no_cell_holds_is_no_verdict",
+    "#157: no verdict: a test no cell can hold is run first":
+        "test_c7_a_criterion_that_names_two_tests_or_one_no_cell_holds_is_no_verdict",
+    "#157: no verdict: a Spec nobody can read marks no level":
+        "test_c7_a_spec_nobody_can_read_says_no_level",
+    "#157: no verdict: a person git does not know waits for the tests":
+        "test_c7_no_identity_to_write_as_stops_it_before_a_test_runs",
+    "#157: level: every test runs with the command of none":
+        "test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks",
+    "#157: level: a test its Spec names alone has none":
+        "test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks",
+    "#157: level: a fix-plan marks none":
+        "test_c1_a_test_runs_with_the_command_of_the_level_its_spec_marks",
+    "#157: run: a criterion that names no test is met":
+        "test_c1_a_criterion_with_no_test_line_is_missing_and_never_passed_over",
+    "#157: run: a test two criteria share runs twice":
+        "test_c1_each_test_runs_once_and_alone_and_two_criteria_share_it",
+    "#157: write: a checkout that moved is written of":
+        "test_c1_a_checkout_that_moved_while_the_tests_ran_proves_nothing",
+    "#157: write: rows that changed are written over":
+        "test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over",
+    "#157: write: what a part waits on may change under it":
+        "test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over",
+    "#157: write: one another run closed is written over":
+        "test_c1_a_record_closed_meanwhile_is_left_as_it_is",
+    "#157: write: the last repository to check leaves it open":
+        "test_c5_the_last_repository_checked_closes_it",
+    "#157: write: it closes with a criterion not met":
+        "test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open",
+    "#157: write: the results of another repository are lost":
+        "test_c5_the_last_repository_checked_closes_it",
+    "#157: write: the result of a criterion nobody has is kept":
+        "test_c1_the_rows_of_criteria_no_part_has_go",
+    "#157: write: the criteria another part took have two results":
+        "test_c1_the_rows_of_criteria_no_part_has_go",
+    "#157: write: a closed one is looked at again":
+        "test_c1_every_criterion_met_closes_the_parent_and_records_each",
+    "#157: said: what a test prints drives the terminal":
+        "test_c1_what_a_test_prints_cannot_drive_the_terminal",
+    "#157: said: a criterion not met exits 0":
+        "test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open",
+    "#157: standing: a result from before a later merge stands":
+        "test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge",
+    "#157: standing: an old result that is not met is no older":
+        "test_c6_standing_says_each_merge_a_result_did_not_have",
+    "#157: standing: the merge of another part makes no result old":
+        "test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge",
+    "#157: standing: a part a result did not know of is no news":
+        "test_c6_standing_says_each_merge_a_result_did_not_have",
+    "#157: merges: what a dropped part merged is asked":
+        "test_c5_the_walk_ends_when_every_part_is_done_or_dropped",
+    "#157: close: one with a part open closes":
+        "test_c5_what_has_nothing_to_close_is_refused",
+    "#157: close: one whose parts were all dropped closes":
+        "test_c5_what_has_nothing_to_close_is_refused",
+    "#157: close: a closed one is asked about again":
+        "test_c5_a_close_from_what_is_recorded_runs_nothing",
+    "#157: close: the forge is not asked again what merged":
+        "test_c5_a_forge_that_does_not_answer_closes_nothing",
+    "#157: close: what is missing does not stop it":
+        "test_c5_a_close_is_refused_naming_the_repository_with_no_result",
+    "#157: close: one thing that is missing is named, and not the rest":
+        "test_c5_a_close_is_refused_naming_the_repository_with_no_result",
+    "#157: close: a record whose parts changed is closed":
+        "test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed",
+    "#157: close: what it asks is the record it read first":
+        "test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed",
+    "#157: close: stopped stays in what is closed":
+        "test_c5_a_close_takes_off_why_it_was_stopped",
+    "#157: close: the flag runs the tests":
+        "test_c5_a_close_from_what_is_recorded_runs_nothing",
+    "#157: unchecked: a closed one still waits for its check":
+        "test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check",
+    "#157: unchecked: one with a part open waits for its check":
+        "test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check",
+    "#157: unchecked: one whose parts were all dropped waits for its check":
+        "test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check",
+    "#157: unchecked: what is missing nowhere is asked of a repository":
+        "test_c5_a_reason_of_no_repository_names_none",
+    "#157: walk: what nobody checked is ready to close":
+        "test_280_parts_all_over_and_not_closed_are_unchecked_and_nothing_else_is",
+    "#157: walk: it does not ask whether a split was checked":
+        "test_c5_until_it_is_closed_every_reader_says_what_is_missing",
+    "#157: walk: a forge silent on the merges is no later merge":
+        "test_c5_the_walk_gives_no_verdict_when_the_merges_cannot_be_read",
+    "#157: walk: a later merge is not said":
+        "test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge",
+    "#157: walk: a part with no merge is not said":
+        "test_c5_the_walk_says_a_part_the_forge_has_no_merge_of",
+    "#157: parent: merged and not checked, it ends":
+        "test_c5_until_its_parts_are_checked_together_the_parent_takes_its_pause_alone",
+    "#157: run: merged and not checked, a part is next":
+        "test_c5_until_it_is_closed_every_reader_says_what_is_missing",
+    "#157: reopen: what is not met opens no part":
+        "test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone",
+    "#157: reopen: the criteria that were met beside it move too":
+        "test_c2_every_criterion_not_met_goes_to_the_one_part_in_order",
+    "#157: reopen: the new part waits on another":
+        "test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody",
+    "#157: reopen: the new part is in another repository":
+        "test_c2_with_a_part_in_another_repository_the_new_one_is_in_this",
+    "#157: reopen: the letter is the number of the parts":
+        "test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody",
+    "#157: reopen: a letter follows z":
+        "test_c4_reopen_stops_after_two_or_with_no_letter_left",
+    "#157: reopen: the reason of the new part is not written":
+        "test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone",
+    "#157: reopen: the parts opened before are not counted":
+        "test_c2_what_fails_again_opens_a_second_part",
+    "#157: reopen: a third part opens":
+        "test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why",
+    "#157: write: stopped stays once every criterion is met":
+        "test_c4_a_fix_merged_after_closes_it_and_stopped_goes",
+    "#157: write: stopped goes with another repository's criterion not met":
+        "test_c4_with_what_another_repository_did_not_meet_it_is_stopped_still",
+    "#157: standing: stopped holds the parent alone":
+        "test_c4_standing_says_it_is_stopped_last_and_never_alone",
+    "#157: standing: nobody says that it is stopped":
+        "test_c4_standing_says_it_is_stopped_last_and_never_alone",
+    "#157: park: a stopped parent is not parked":
+        "test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why",
+    "#157: park: one that cannot be made reads as nothing written":
+        "test_c4_a_park_that_cannot_be_made_never_hides_what_was_written",
+    "#157: park: one there is already is written over":
+        "test_c4_asked_again_it_writes_nothing_and_leaves_the_park_there_is",
+    "#157: park: whether it is parked is this clone's copy to say":
+        "test_c4_a_parent_parked_for_something_else_stays_so",
+    "#157: park: this checkout moves to the parent's branch":
+        "test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why",
+    "#157: park: a branch on origin alone is not found":
+        "test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why",
+    "#157: park: the temporary worktree stays":
+        "test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why",
+    "#157: record: one by repository may have parts the check opened":
+        "test_c1_only_a_record_by_part_has_them",
+    "#157: record: one by repository may be stopped":
+        "test_c1_only_a_record_by_part_has_them",
+    "#157: record: the parts the check opened are lost on the next write":
+        "test_c1_every_other_writer_keeps_them",
+    "#157: record: stopped is lost on the next write":
+        "test_c1_every_other_writer_keeps_them",
+    "#157: record: stopped may drive the terminal":
+        "test_c4_a_stopped_that_is_not_one_plain_line_is_refused",
+    "#157: record: the check may have opened what is no part":
+        "test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused",
+    "#157: record: the check may have opened one part twice":
+        "test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused",
+    "#157: record: the check may have opened three":
+        "test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused",
+    "#157: record: a done part may take no criterion with none opened":
+        "test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused",
+    "#157: record: an open part may take no criterion once one was opened":
+        "test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused",
+    "#157: notes: why the part was opened is not said":
+        "test_c2_notes_of_the_part_say_why_it_was_opened",
+    "#157: notes: a part is told the reasons of others":
+        "test_c2_notes_of_the_part_say_why_it_was_opened",
+    "#157: said: the part that was opened is not named":
+        "test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone",
+    "#157: refused: a ticket with no record is one not split":
+        "test_c1_what_has_no_parts_here_is_refused",
+    "#157: refused: what is no ticket is asked of the registry":
+        "test_c1_what_has_no_parts_here_is_refused",
+    "#157: refused: a ticket with no part here is looked at":
+        "test_c1_what_has_no_parts_here_is_refused",
+    "#157: no verdict: an origin no forge has is a refusal":
+        "test_c7_an_origin_on_no_forge_is_no_verdict",
+    "#157: reopen: the part opens on the record it read first":
+        "test_c2_a_push_that_lost_its_race_opens_it_on_the_new_tip",
+    "#157: flow: a split is written with no test of the whole flow":
+        "test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow",
+    "#157: flow: a DOC ticket owes the test of the whole flow":
+        "test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow",
+    "#157: flow: the one a DOC ticket names is not looked at":
+        "test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow",
+    "#157: flow: any part may carry it":
+        "test_c3_a_plan_whose_flow_is_not_the_last_parts_is_refused",
+    "#157: flow: what a part waits on through another does not count":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: any key goes in the one of a plan":
+        "test_c3_a_plan_whose_flow_is_not_the_last_parts_is_refused",
+    "#157: flow: the split does not write it":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: the box does not show who carries it":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: DEFINE is not told to name one":
+        "test_c3_the_documents_say_a_plan_that_daw_split_takes",
+    "#157: flow: one by repository may have it":
+        "test_c1_only_a_record_by_part_has_them",
+    "#157: flow: what is no part may carry it":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: a part that was dropped may carry it":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: a part with no criterion may carry it":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: its test may drive the terminal":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: its test may name none":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: it is lost on the next write":
+        "test_c1_every_other_writer_keeps_them",
+    "#157: flow: a result of it needs no line":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: it may have two results":
+        "test_282_a_flow_that_breaks_a_rule_is_refused",
+    "#157: flow: it stays with the part that was dropped":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: of several the first letter takes it over":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a part another waits on takes it over":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a done part takes it over before an open one":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a done part of any repository takes it over":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a repository written another way is another":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a done part left with no criterion takes it over":
+        "test_c3_a_done_part_left_with_no_criterion_does_not_take_the_flow_over",
+    "#157: flow: what came of it stays when it goes":
+        "test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it",
+    "#157: flow: who carries it after a drop merges before another":
+        "test_c3_the_part_that_carries_it_is_the_last_one_after_any_drop",
+    "#157: flow: who carries it waits twice on what it waited on":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a drop does not say who carries it":
+        "test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left",
+    "#157: flow: a drop does not say that it goes":
+        "test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it",
+    "#157: flow: it keeps no parent open":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: the repository of another part answers for it":
+        "test_282_standing_asks_the_flow_of_the_repository_of_the_part_that_carries_it",
+    "#157: flow: its test is not run":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: it is run where no part carries it":
+        "test_c3_the_flow_of_another_repository_is_asked_there_and_kept",
+    "#157: flow: its result goes before the criteria":
+        "test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent",
+    "#157: flow: the level its own part marks is not the first":
+        "test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks",
+    "#157: flow: the level another part marked is not asked":
+        "test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks",
+    "#157: flow: the first part that marked it says its level":
+        "test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks",
+    "#157: flow: one that changed while the tests ran is written over":
+        "test_c3_a_flow_that_changed_while_the_tests_ran_is_not_written_over",
+    "#157: flow: what another repository answered is lost":
+        "test_c3_the_flow_of_another_repository_is_asked_there_and_kept",
+    "#157: flow: it is counted as a criterion":
+        "test_c3_the_commit_of_the_check_counts_the_criteria_and_not_the_flow",
+    "#157: flow: alone, it opens what every part took":
+        "test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow",
+    "#157: flow: beside a criterion, what its part took opens too":
+        "test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow",
+    "#157: flow: the reason of the new part does not name it":
+        "test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow",
+    "#157: flow: the part that opens does not carry it":
+        "test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow",
+    "#157: flow: it moves to a repository without its test":
+        "test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow",
+    "#157: flow: nobody says that the part that opened carries it":
+        "test_c3_the_whole_flow_that_keeps_failing_stops_as_a_criterion_does",
+    "#157: flow: the notes of its part do not say its test":
+        "test_c3_the_notes_of_the_part_that_carries_it_say_its_test_and_no_others_do",
+    "#157: flow: the notes of every part say its test":
+        "test_c3_the_notes_of_the_part_that_carries_it_say_its_test_and_no_others_do",
+}
+
+
+def test_157_every_rule_has_a_mutation_and_the_test_that_kills_it():
+    faults_and_rules_agree("#157: ", RULES_157)
+
+
+def test_157_each_of_its_parts_has_its_faults_and_the_whole_flow_its_test():
+    for kind in ("merges", "record", "standing", "result", "refused", "no verdict", "level", "run",
+                 "write", "said", "close", "unchecked", "walk", "parent", "reopen", "park", "notes",
+                 "flow"):
+        assert any(name.startswith("#157: %s: " % kind) for name in RULES_157), "no fault of " + kind
+    flow = _source("test_split_whole_flow.py")
+    assert "\ndef test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent(" in flow
+    # A test for each criterion of #157; C8 is this file's.
+    whole = _source("test_split_whole.py") + flow
+    for n in range(1, 8):
+        assert "\ndef test_c%d_" % n in whole, "no test for C%d" % n
+
+
+def test_157_the_tests_reach_no_forge_no_network_and_no_model():
+    """Local repositories, whose `git` names a forge that only the fake `gh` answers for."""
+    whole, flow = _source("test_split_whole.py"), _source("test_split_whole_flow.py")
+    for text in (whole, flow):
+        assert "from fakecli import FakeCLI" in text and "FakeCLI(tmp_path, monkeypatch)" in text
+        assert "from blockers_kit import" in text
+        assert not re.search(r"""\[\s*["'](gh|az|opencode|claude|codex|copilot|gemini)["']""", text)
+        assert not re.search("|".join(("API" + "_KEY", "GH" + "_TOKEN", "ANTHROPIC", "urllib",
+                                       "requests")), text)
+        # The one address is the name `origin` is given, and nobody opens it.
+        assert set(re.findall(r"https?://[^\s\"']*", text)) <= {"https://github.com/acme/"}

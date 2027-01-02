@@ -1,0 +1,55 @@
+# What catches each fault #282 adds: #157's fourth part, and the rules of the other three that had none.
+#157: refused: a ticket with no record is one not split	test	tests/test_split_whole.py::test_c1_what_has_no_parts_here_is_refused
+#157: refused: what is no ticket is asked of the registry	test	tests/test_split_whole.py::test_c1_what_has_no_parts_here_is_refused
+#157: refused: a ticket with no part here is looked at	test	tests/test_split_whole.py::test_c1_what_has_no_parts_here_is_refused
+#157: no verdict: an origin no forge has is a refusal	test	tests/test_split_whole.py::test_c7_an_origin_on_no_forge_is_no_verdict
+#157: reopen: the part opens on the record it read first	test	tests/test_split_whole.py::test_c2_a_push_that_lost_its_race_opens_it_on_the_new_tip
+#157: flow: a split is written with no test of the whole flow	test	tests/test_split_whole_flow.py::test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow
+#157: flow: a DOC ticket owes the test of the whole flow	test	tests/test_split_whole_flow.py::test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow
+#157: flow: the one a DOC ticket names is not looked at	test	tests/test_split_whole_flow.py::test_c3_only_a_doc_ticket_is_split_with_no_test_of_the_whole_flow
+#157: flow: any part may carry it	test	tests/test_split_whole_flow.py::test_c3_a_plan_whose_flow_is_not_the_last_parts_is_refused
+#157: flow: what a part waits on through another does not count	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: any key goes in the one of a plan	test	tests/test_split_whole_flow.py::test_c3_a_plan_whose_flow_is_not_the_last_parts_is_refused
+#157: flow: the split does not write it	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: the box does not show who carries it	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: DEFINE is not told to name one	test	tests/test_split_whole_flow.py::test_c3_the_documents_say_a_plan_that_daw_split_takes
+#157: flow: one by repository may have it	test	tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
+#157: flow: what is no part may carry it	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: a part that was dropped may carry it	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: a part with no criterion may carry it	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: its test may drive the terminal	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: its test may name none	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: it is lost on the next write	test	tests/test_split_whole.py::test_c1_every_other_writer_keeps_them
+#157: flow: a result of it needs no line	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: it may have two results	test	tests/test_split_whole.py::test_282_a_flow_that_breaks_a_rule_is_refused
+#157: flow: it stays with the part that was dropped	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: of several the first letter takes it over	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a part another waits on takes it over	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a done part takes it over before an open one	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a done part of any repository takes it over	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a repository written another way is another	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a done part left with no criterion takes it over	test	tests/test_split_whole_flow.py::test_c3_a_done_part_left_with_no_criterion_does_not_take_the_flow_over
+#157: flow: what came of it stays when it goes	test	tests/test_split_whole_flow.py::test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it
+#157: flow: who carries it after a drop merges before another	test	tests/test_split_whole_flow.py::test_c3_the_part_that_carries_it_is_the_last_one_after_any_drop
+#157: flow: who carries it waits twice on what it waited on	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a drop does not say who carries it	test	tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
+#157: flow: a drop does not say that it goes	test	tests/test_split_whole_flow.py::test_c3_with_no_part_left_to_carry_it_the_flow_goes_with_what_came_of_it
+#157: flow: it keeps no parent open	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: the repository of another part answers for it	test	tests/test_split_whole.py::test_282_standing_asks_the_flow_of_the_repository_of_the_part_that_carries_it
+#157: flow: its test is not run	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: it is run where no part carries it	test	tests/test_split_whole_flow.py::test_c3_the_flow_of_another_repository_is_asked_there_and_kept
+#157: flow: its result goes before the criteria	test	tests/test_split_whole_flow.py::test_c3_green_parts_whose_whole_flow_fails_do_not_close_the_parent
+#157: flow: the level its own part marks is not the first	test	tests/test_split_whole_flow.py::test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks
+#157: flow: the level another part marked is not asked	test	tests/test_split_whole_flow.py::test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks
+#157: flow: the first part that marked it says its level	test	tests/test_split_whole_flow.py::test_c3_the_flow_runs_once_with_the_command_of_the_level_a_spec_marks
+#157: flow: one that changed while the tests ran is written over	test	tests/test_split_whole_flow.py::test_c3_a_flow_that_changed_while_the_tests_ran_is_not_written_over
+#157: flow: what another repository answered is lost	test	tests/test_split_whole_flow.py::test_c3_the_flow_of_another_repository_is_asked_there_and_kept
+#157: flow: it is counted as a criterion	test	tests/test_split_whole_flow.py::test_c3_the_commit_of_the_check_counts_the_criteria_and_not_the_flow
+#157: flow: alone, it opens what every part took	test	tests/test_split_whole.py::test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow
+#157: flow: beside a criterion, what its part took opens too	test	tests/test_split_whole.py::test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow
+#157: flow: the reason of the new part does not name it	test	tests/test_split_whole.py::test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow
+#157: flow: the part that opens does not carry it	test	tests/test_split_whole.py::test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow
+#157: flow: it moves to a repository without its test	test	tests/test_split_whole.py::test_282_reopen_moves_the_criteria_not_met_and_else_those_of_the_part_with_the_flow
+#157: flow: nobody says that the part that opened carries it	test	tests/test_split_whole_flow.py::test_c3_the_whole_flow_that_keeps_failing_stops_as_a_criterion_does
+#157: flow: the notes of its part do not say its test	test	tests/test_split_whole_flow.py::test_c3_the_notes_of_the_part_that_carries_it_say_its_test_and_no_others_do
+#157: flow: the notes of every part say its test	test	tests/test_split_whole_flow.py::test_c3_the_notes_of_the_part_that_carries_it_say_its_test_and_no_others_do
