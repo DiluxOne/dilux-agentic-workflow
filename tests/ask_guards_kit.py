@@ -651,6 +651,27 @@ def lost_tests(world):
     return next((said for _, level, said in found if level == "fail"), None)
 
 
+def screen_tested(world):
+    """`daw verify` of a screen and an e2e test the branch commits: it has one only
+    once git said what changed and gave the test as HEAD holds it."""
+    root = world / "repo"
+    (root / ".daw").mkdir(exist_ok=True)
+    (root / ".daw" / "config.yml").write_text(
+        'version: 2\ntests:\n  levels:\n    e2e:\n      asks: ["web/**"]\n      paths: ["e2e/**"]\n')
+    for path, text in (("e2e/page.spec.ts", "test('shows it', () => {})\n"), ("web/page.ts", "x\n")):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "the page")
+    with prepared():
+        state = dict(json.loads(state_of(world).read_text()),
+                     config=daw_config.record(str(root), TICKET))
+    try:
+        return daw_levels.screen_missing(str(root), state, commits=True)
+    except ask.CouldNotAsk as why:
+        return str(why)
+
+
 def passed_threat(world):
     """The state of a ticket in CODE whose named file is plain code: its edge
     passed `threat`."""
@@ -1060,6 +1081,7 @@ STEPS = [
     (GUARDS, "the coverage", in_define, coverage, None),
     (GUARDS, "the coverage's floor", in_define, floor, ()),
     (GUARDS, "the tests a change lost", in_define, lost_tests, None),
+    (GUARDS, "the e2e test of a changed screen", in_define, screen_tested, None),
     (GUARDS, "the steps the branch's files add", in_define, added_steps, None),
     (GUARDS, "the write of a sensitive file", in_define, sensitive_write, None),
     (GUARDS, "the credentials a run left", in_define, credentials, None),
@@ -1103,7 +1125,7 @@ SHARES = {
                          "_Blocks._undo for_session",
         "daw_coverage.py": "merge_base changed_lines measure_base base_floor",
         "daw_lease.py": "ticket_ref",
-        "daw_levels.py": "_changed _tests",
+        "daw_levels.py": "_changed _tests _at_head",
         "daw_run.py": "scrub_changes",
         "daw_steps.py": "changed _differ _gained left_out",
         "hook-gate.py": "staged_ticket_folder_altered",

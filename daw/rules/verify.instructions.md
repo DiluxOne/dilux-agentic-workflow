@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.7.0
+version: 2.8.0
 ---
 
 # Phase 4: VERIFY
@@ -136,6 +136,12 @@ Only after the user approves:
    the closeout, not as part of it.
 2. Update `daw/tickets/<ID>/state.json`:
    - `phase` → `"CLOSEOUT"`
+   - **A changed screen owes an e2e test** (#286). Where the project sets both `asks` and `paths` of
+     `tests.levels.e2e`, this edge is refused, for every ticket opened with a type, when a file `asks`
+     matches changed and no e2e test goes with it: none added or edited, and none that is there marked
+     `(e2e)` in the spec. Go back to CODE and write or edit one under `paths`, or, when one that is
+     there already covers the screen, go back to PLAN and mark it. Never skip it, and never
+     add an empty one to pass. `daw verify` asks the same of the commits (`V9-screen`).
    - Add an entry to `history`: transition VERIFY → CLOSEOUT, **stamped with `ticket` and `tier`** (see `.daw/rules/state.instructions.md`)
 
 Report: "Moving on to the CLOSEOUT phase."

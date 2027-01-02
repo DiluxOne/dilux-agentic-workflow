@@ -1,0 +1,32 @@
+# What catches each fault #286 adds.
+#286 screen: any file the branch changed is one	test	tests/test_steps_screen.py::test_a_screen_is_a_changed_file_asks_matches_and_no_test
+#286 screen: a test file `asks` matches is one	test	tests/test_steps_screen.py::test_a_screen_is_a_changed_file_asks_matches_and_no_test
+#286 screen: a test of the project's own command is one	test	tests/test_steps_screen.py::test_a_test_that_asks_matches_is_no_screen
+#286 screen: what the refusal says of them is not on one line	test	tests/test_steps_screen.py::test_the_refusal_is_one_line_with_a_few_names
+#286 test: one the ticket added or edited does not count	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: any changed file under the paths of the level is one	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: one that is skipped counts	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: a file that is not there any more counts	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: a file nobody can parse counts	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: a file in a language nobody reads does not count	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: the refusal does not say why a changed file is none	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: a link on the disk is followed	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: a link in HEAD is read	test	tests/test_steps_screen.py::test_an_added_or_edited_test_counts_when_it_is_there_and_not_skipped
+#286 test: one the Spec marks does not count	test	tests/test_steps_screen.py::test_a_marked_test_counts_when_it_is_there_and_not_skipped
+#286 test: the mark of a test nobody wrote counts	test	tests/test_steps_screen.py::test_a_marked_test_counts_when_it_is_there_and_not_skipped
+#286 test: the mark of another level counts	test	tests/test_steps_screen.py::test_a_marked_test_counts_when_it_is_there_and_not_skipped
+#286 test: a marked one outside the paths of the level counts	test	tests/test_steps_screen.py::test_a_marked_test_counts_when_it_is_there_and_not_skipped
+#286 test: a marked one that names no file is not looked for in its block	test	tests/test_steps_screen.py::test_a_marked_test_with_no_file_is_looked_for_in_the_files_of_its_block
+#286 setup: a level with no `asks` starts git	test	tests/test_steps_screen.py::test_a_level_that_is_not_set_up_asks_for_nothing_and_starts_no_git
+#286 setup: a level with no `paths` asks	test	tests/test_steps_screen.py::test_a_level_that_is_not_set_up_asks_for_nothing_and_starts_no_git
+#286 setup: the levels are the checkout's and not the ticket's	test	tests/test_steps_screen.py::test_the_levels_are_the_ones_the_ticket_recorded
+#286 setup: a config that is not the one recorded asks for nothing	test	tests/test_steps_screen.py::test_the_levels_are_the_ones_the_ticket_recorded
+#286 setup: a state that lost its `config` is not told the one it recorded	test	tests/test_steps_screen.py::test_the_levels_are_the_ones_the_ticket_recorded
+#286 edge: VERIFY closes on a screen with no test	test	tests/test_steps_screen.py::test_c6_a_state_written_by_hand_is_refused_by_both_hooks
+#286 edge: every edge asks it	test	tests/test_steps_screen.py::test_c6_a_state_written_by_hand_is_refused_by_both_hooks
+#286 edge: it hides a step the ticket owes	test	tests/test_steps_screen.py::test_c6_a_step_the_ticket_owes_is_refused_before_it
+#286 verify: the pull request is not asked	test	tests/test_steps_screen.py::test_c6_verify_closes_only_once_an_e2e_test_goes_with_the_screen
+#286 verify: a file a build left in the checkout counts	test	tests/test_steps_screen.py::test_c6_verify_closes_only_once_an_e2e_test_goes_with_the_screen
+#286 verify: a test is read from the disk of the checkout	test	tests/test_steps_screen.py::test_a_marked_test_with_no_file_is_looked_for_in_the_files_of_its_block
+#286 verify: git not answering is an answer	test	tests/test_steps_screen.py::test_git_not_answering_is_no_unchanged_screen
+#286 verify: a ticket of version 1 is asked	test	tests/test_steps_screen.py::test_a_ticket_of_version_1_is_asked_nothing_new

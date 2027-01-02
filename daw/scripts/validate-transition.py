@@ -3577,7 +3577,8 @@ def passed_refusal(root, state, graph, fresh):
     """Why the edges `fresh`, the ones just taken to reach `state`, do not pass
     exactly the gates the ticket does not owe, or an earlier one passed a gate
     it owes now; None when they do. The hook, post mode and `transition.py`
-    ask it, each before the evidence of the gates that are owed."""
+    ask it, each before the evidence of the gates that are owed. Last, of the
+    edge that closes VERIFY, a changed screen with no e2e test (#286)."""
     tier = _run_tier(state)
     taken = [e for e in fresh if isinstance(e, dict) and _edge_gates(graph, tier, e)]
     if not taken:
@@ -3592,7 +3593,10 @@ def passed_refusal(root, state, graph, fresh):
                        or "it passes %s, and it should pass %s" % tuple(
                            ", ".join("`%s`" % row["gate"] for row in some) or "no gate"
                            for some in (held or [], want))))
-    return standing_refusal(root, state, graph, taken, rows)
+    why = standing_refusal(root, state, graph, taken, rows)
+    if not why and any((e.get("from"), e.get("to")) == ("VERIFY", "CLOSEOUT") for e in taken):
+        why = _daw_module("daw_levels").screen_missing(root, state)
+    return why
 
 
 def standing_edges(state, graph):

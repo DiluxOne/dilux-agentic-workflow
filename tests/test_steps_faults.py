@@ -1,7 +1,7 @@
 """Every rule of the steps a ticket owes by what it really changed has a fault.
 
-`RULES` names them, by the issue that brought each (#284, P1 of #163, and the
-parts that follow, which add theirs beside their faults). A fault is labelled
+`RULES` names them, by the issue that brought each: #284, #285 and #286, the
+three parts of #163. A fault is labelled
 `#<issue> <rule>: <what breaks>` in `scripts/mutate.py`, and its line in
 `scripts/catchers.d/<issue>.txt` names a test of `tests/`. That the test goes red
 is what `mutate.py` measures; here nothing runs it, and nothing asks a network
@@ -29,6 +29,11 @@ RULES = {
              "claim": "only a gate an edge passed and the ticket owes now is claimed after its phase",
              "earned": "a gate is earned late by its claim and its state, after its edge",
              "history": "`history.md` says each step added, in its place and on one line"},
+    "#286": {"screen": "a screen is a changed file the `asks` of `e2e` matches, and no test",
+             "test": "an e2e test is one added, edited or marked, that is there and not skipped",
+             "setup": "only a level with `asks` and `paths`, as the ticket recorded it, asks",
+             "edge": "the edge that closes VERIFY asks it, last, and no other does",
+             "verify": "`daw verify` asks it of the commits alone, and doubt is no verdict"},
 }
 
 
