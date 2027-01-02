@@ -213,7 +213,7 @@ def test_c3_a_closed_ticket_fails_it_too_in_its_journal_and_its_receipt(doc_clos
         assert line.startswith("NO VERDICT ") and "no merge base with the default branch" in line
 
 
-# ── C3, the hooks: an edge and a marker moved by hand ────────────────────────
+# ── A ticket walked by hand, for the hooks and for one step at a time ───────
 
 @pytest.fixture()
 def project(tmp_path, monkeypatch):
@@ -257,6 +257,60 @@ def reviewed(project):
     for n in (1, 2):
         P.write(project, ".daw-work/review-block-%d.md" % n, "verifier: PASS\narch: PASS\n")
 
+
+# ── C4: what was named is owed, touched or not ───────────────────────────────
+
+def test_c4_a_sensitive_file_named_and_never_touched_is_owed_in_every_phase(project):
+    """Its Spec names the login, and the branch changed plain code alone."""
+    P.write(project, "src/list.py", "def rows():\n    return [1]\n")
+    S.S.spec(project, "TASK", "src/list.py", LOGIN)
+    assert set(changed(project)) == {"src/list.py"}
+    want = {step: dict(row) for step, row in owed(project, in_code(project, "PLAN")).items()}
+    assert want["threat"]["path"] == LOGIN
+    for phase in ("CODE", "VERIFY", "CLOSEOUT"):
+        state = in_code(project, phase)
+        assert owed(project, state) == want == owed(project, state, commits=True), phase
+
+
+def test_c4_when_the_ticket_closes_its_threat_model_is_still_owed(doc_closed, tmp_path,
+                                                                 monkeypatch):
+    """A DOC whose Spec names the login nobody touched: at the edge that closes
+    it, and once it is closed."""
+    steps()
+    D._set_env(doc_closed / "home", monkeypatch)
+    branch = S.G.TYPES["DOC"][2]
+    there = ci(doc_closed / "first", tmp_path, branch)
+    P.git(there, "checkout", "-q", branch)
+    S.S.spec(there, "DOC", "docs/guide.md", LOGIN)
+    committed(there, "docs: a spec")
+    assert S.G.saved_state(there, S.DOC)["phase"] == "CLOSEOUT"
+    r = to(there, "IDLE")
+    assert r.returncode == 2 and "was taken" in r.stderr and "[%s]" % LOGIN in r.stderr, r.stderr
+    done = V.copy_of(doc_closed, tmp_path, monkeypatch)
+    S.S.spec(done, "DOC", "docs/guide.md", LOGIN)
+    committed(done, "docs: a spec")
+    state = S.G.saved_state(done, S.DOC)
+    assert state["phase"] == "IDLE" and LOGIN not in changed(done, True)
+    assert owed(done, state)["threat"]["path"] == LOGIN
+    said, = bad(done, "V3-", branch=branch)
+    assert said.startswith("FAIL ") and "[%s]" % LOGIN in said, said
+
+
+def test_c4_what_changed_moves_no_step_that_was_owed_already(project):
+    """A step keeps its rule and its file, whatever the branch changed since."""
+    for type_, files in (("TASK", ["src/list.py", LOGIN]), ("FEAT", ["src/list.py"]),
+                         ("DOC", ["docs/a.md"]), ("TASK", [])):
+        old = S.standing(project, type_, "CODE", *files)
+        before = owed(project, old)
+        for rel in ("app/auth.py", "docs/b.md", "package.json"):
+            P.write(project, rel, "x\n")
+        after = owed(project, old)
+        assert {step: after[step] for step in before} == before
+        assert list(after) == S.S.every(type_)
+        P.git(project, "clean", "-q", "-f", "-d", "app", "docs", "package.json")
+
+
+# ── C3, the hooks: an edge and a marker moved by hand ────────────────────────
 
 def test_both_hooks_ask_the_edge_out_of_code(project):
     old = in_code(project, gates={"tests": True, "sast": True})

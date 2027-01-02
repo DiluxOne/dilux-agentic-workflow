@@ -17,6 +17,7 @@ RULES = {
     "#284": {"changed": "a file counts wherever it differs from the merge base",
              "own": "what DAW writes by itself is left out, and nothing beside it",
              "code": "what changed counts from the entry into CODE on",
+             "adds": "what changed adds steps, and never takes or moves one",
              "doubt": "when git does not answer, every step is owed or there is no verdict",
              "file": "a step what changed brought names a file that brought it",
              "marker": "the block marker does not move over a step that came up",

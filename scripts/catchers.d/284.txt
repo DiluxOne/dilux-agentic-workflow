@@ -17,6 +17,8 @@
 #284 code: a ticket that went back is asked as if it wrote nothing	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
 #284 code: a run the ticket was opened in again remembers the one before	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
 #284 code: what another ticket of the history did counts	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
+#284 adds: what changed takes the place of what was named	test	tests/test_steps_real.py::test_c4_when_the_ticket_closes_its_threat_model_is_still_owed
+#284 adds: a step that was owed already takes the file that changed	test	tests/test_steps_real.py::test_c4_what_changed_moves_no_step_that_was_owed_already
 #284 doubt: a branch with no merge base changed nothing	test	tests/test_steps_real.py::test_changed_that_git_does_not_answer_is_no_empty_answer
 #284 doubt: git not answering owes only what the named files do	test	tests/test_steps_real.py::test_changed_that_git_does_not_answer_is_no_empty_answer
 #284 doubt: git not answering `daw verify` is an answer	test	tests/test_steps_real.py::test_c3_a_closed_ticket_fails_it_too_in_its_journal_and_its_receipt
