@@ -2,12 +2,12 @@
 
 ## Purpose
 
-What `daw whole <ID>` does with a ticket split by part once its parts are merged: it asks the ticket's whole PRD of the code with every part together, and keeps the answer in the ticket's record on the branch `daw/tickets`.
+What `daw whole <ID>` does with a ticket split by part once its parts are merged: it asks the ticket's whole PRD of the code with every part together, keeps the answer in the ticket's record on the branch `daw/tickets`, and opens one more part for what is not met, or parks the ticket.
 
 ## Requirements
 
 ### Requirement: It checks a split ticket with its parts together
-`daw whole <ID>` SHALL run the test of each criterion of this repository's parts on the default branch with every part merged, write a row of `## Whole` for each with its test, its result, the commit looked at and every merge of every part, and write `Closed` in the record when that one run answers every criterion of the ticket `met`. It exits 0 when every criterion of this repository is met, and 1 when one is not, which it records.
+`daw whole <ID>` SHALL run the test of each criterion of this repository's parts on the default branch with every part merged, write a row of `## Whole` for each with its test, its result, the commit looked at and every merge of every part, and write `Closed` in the record when that one run answers every criterion of the ticket `met`. It exits 0 when every criterion of this repository is met, and 1 when one is not, which it records beside the part it opened for it or the reason it opened none.
 
 #### Scenario: Every criterion is met
 - **WHEN** every part is merged and the test of every criterion passes on the default branch
@@ -29,6 +29,82 @@ What `daw whole <ID>` does with a ticket split by part once its parts are merged
 - **THEN** every one of them is listed, with the commit it left
 - **TEST** tests/test_forge.py::test_157_github_lists_every_merge_of_the_ticket_from_both_pages
 - **TEST** tests/test_forge.py::test_157_azure_lists_every_merge_that_succeeded
+
+### Requirement: It opens one more part for what is not met
+When criteria of this repository are not met, `daw whole` SHALL move exactly those, in the commit that writes the results, to one new part: the letter after the record's last one, in this repository, `active`, waiting on no other part, with a reason that names the commit, each criterion, what came of it and its test. It SHALL write the part's letter in `Opened by the check` and print the part, its criteria and the commands that say why it was opened and what is next.
+
+#### Scenario: A test fails, is skipped or does not exist
+- **WHEN** every part is merged and the test of one criterion fails, is skipped or is not there
+- **THEN** the ticket stays open and one part opens with that criterion alone, the part that had it keeps the others or is left with none, and `daw whole` is refused until the new part is over
+- **TEST** tests/test_split_whole.py::test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone
+
+#### Scenario: Several criteria are not met
+- **WHEN** criteria of more than one part are not met
+- **THEN** one part takes them all, in order
+- **TEST** tests/test_split_whole.py::test_c2_every_criterion_not_met_goes_to_the_one_part_in_order
+- **TEST** tests/test_split_whole.py::test_c2_reopen_takes_the_letter_after_the_last_and_waits_on_nobody
+
+#### Scenario: It fails again
+- **WHEN** the part that was opened is over and a criterion is still not met
+- **THEN** a second part opens with it
+- **TEST** tests/test_split_whole.py::test_c2_what_fails_again_opens_a_second_part
+
+#### Scenario: Another repository has a part
+- **WHEN** a criterion of this repository is not met and another repository has a part
+- **THEN** the new part is in this repository, and the other's part and its results stay as they were
+- **TEST** tests/test_split_whole.py::test_c2_with_a_part_in_another_repository_the_new_one_is_in_this
+
+#### Scenario: The record moved during the push
+- **WHEN** another clone writes the record while this one pushes, and its parts stay the same
+- **THEN** the part opens once, on the record as the other left it
+- **TEST** tests/test_split_whole.py::test_c2_a_push_that_lost_its_race_opens_it_on_the_new_tip
+
+### Requirement: It opens two parts at most and then parks the ticket
+When criteria are not met and two parts were opened already, counting one that was dropped since, or no letter is left after `z`, `daw whole` SHALL open none: it writes `Stopped` in the record, one line with the limit it met, the commit, the criteria and why, parks the ticket with `gate-limit` and that line unless it is parked already, and exits 1. The checkout it runs in SHALL stay on its branch and its commit, with its files as they were.
+
+#### Scenario: A third failure
+- **WHEN** two parts were opened already and a criterion is not met
+- **THEN** no part opens, the record says `Stopped`, the ticket is parked on its branch on origin with the same reason, the checkout does not move and no temporary worktree is left
+- **TEST** tests/test_split_whole.py::test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why
+- **TEST** tests/test_split_whole.py::test_c4_reopen_stops_after_two_or_with_no_letter_left
+
+#### Scenario: The ticket is parked already
+- **WHEN** it stops and origin has the ticket parked, for this or for another reason
+- **THEN** that park stays as it is, and the command says so
+- **TEST** tests/test_split_whole.py::test_c4_asked_again_it_writes_nothing_and_leaves_the_park_there_is
+- **TEST** tests/test_split_whole.py::test_c4_a_parent_parked_for_something_else_stays_so
+
+#### Scenario: A fix is merged after it stopped
+- **WHEN** every criterion is met once a fix is merged
+- **THEN** `Stopped` goes, `Opened by the check` stays and the ticket closes; it stays parked until a person unparks it
+- **TEST** tests/test_split_whole.py::test_c4_a_fix_merged_after_closes_it_and_stopped_goes
+
+#### Scenario: Another repository's criterion is not met
+- **WHEN** every criterion of this repository is met and a row of another says `not met`
+- **THEN** `Stopped` stays and is shown after what keeps the ticket open, which it never does by itself
+- **TEST** tests/test_split_whole.py::test_c4_with_what_another_repository_did_not_meet_it_is_stopped_still
+- **TEST** tests/test_split_whole.py::test_c4_standing_says_it_is_stopped_last_and_never_alone
+
+### Requirement: A park that cannot be made leaves the record written
+When the ticket cannot be parked, `daw whole` SHALL keep what it wrote in the record, say on stderr why the park was not made and exit 1, and the next `daw whole` that stops SHALL try the park again.
+
+#### Scenario: The ticket's branch is missing or cannot be written
+- **WHEN** neither this repository nor origin has the ticket's branch, or origin refuses the push of the park
+- **THEN** the record has the results and `Stopped`, nothing of the park is left, and a later run parks the ticket once it can
+- **TEST** tests/test_split_whole.py::test_c4_a_park_that_cannot_be_made_never_hides_what_was_written
+
+### Requirement: The notes of a part say the reasons about it
+`daw notes <ID><letter>` SHALL print the reasons the record has about that part, and about no other, before the text of its criteria.
+
+#### Scenario: The check opened the part
+- **WHEN** the notes of a part that `daw whole` opened are asked for
+- **THEN** they say which criteria were not met, why and at which commit
+- **TEST** tests/test_split_whole.py::test_c2_notes_of_the_part_say_why_it_was_opened
+
+#### Scenario: The split gave the part a reason
+- **WHEN** the plan of the split gave reasons to some parts
+- **THEN** each part's notes print its own, and those of a part with none have no such table
+- **TEST** tests/test_split_parts.py::test_281_c2_notes_of_a_part_say_the_reasons_about_it_and_of_no_other
 
 ### Requirement: It does not close a ticket with parts in other repositories
 With a part in another repository, `daw whole` SHALL write the rows of its own repository, keep those of the others and say what is missing, and SHALL NOT write `Closed`, also when every criterion already has a row that is met.
@@ -149,11 +225,11 @@ When something cannot be asked, `daw whole` SHALL exit 2, say that there is no v
 - **TEST** tests/test_split_whole.py::test_c1_a_record_closed_meanwhile_is_left_as_it_is
 
 ### Requirement: The record of a split ticket holds its check
-A record split by part SHALL keep `## Whole` and `Closed` through every command that writes it, and DAW SHALL refuse, naming the record, a row or a stamp that breaks their format, and either of them in a record that is not split by part.
+A record split by part SHALL keep `## Whole`, `Opened by the check`, `Stopped` and `Closed` through every command that writes it, and DAW SHALL refuse, naming the record, a row, a line or a stamp that breaks their format, and any of them in a record that is not split by part. A part that is `done` may have no criteria only in a record with `Opened by the check`.
 
 #### Scenario: Another command writes the record
 - **WHEN** `daw part`, `daw contract`, `daw block` or a park writes the record
-- **THEN** `## Whole` and `Closed` stay as they were
+- **THEN** `## Whole`, `Opened by the check`, `Stopped` and `Closed` stay as they were
 - **TEST** tests/test_split_whole.py::test_c1_every_other_writer_keeps_them
 
 #### Scenario: The format is broken
@@ -161,7 +237,17 @@ A record split by part SHALL keep `## Whole` and `Closed` through every command 
 - **THEN** the record is refused, naming what is wrong
 - **TEST** tests/test_split_whole.py::test_c1_a_whole_that_breaks_a_rule_is_refused_by_line
 
+#### Scenario: The parts it opened are not of their form
+- **WHEN** `Opened by the check` names no part, one twice or more than two, or a part has no criteria and is open, or is `done` with none opened
+- **THEN** the record is refused, naming what is wrong
+- **TEST** tests/test_split_whole.py::test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused
+
+#### Scenario: The reason it stopped is not one plain line
+- **WHEN** `Stopped` is empty or holds a `|`, a newline or a control character
+- **THEN** the record is refused; beside `Closed` it is not
+- **TEST** tests/test_split_whole.py::test_c4_a_stopped_that_is_not_one_plain_line_is_refused
+
 #### Scenario: The record is not split by part
-- **WHEN** a record that is not split by part has `Closed` or `## Whole`
+- **WHEN** a record that is not split by part has any of them
 - **THEN** it is refused
 - **TEST** tests/test_split_whole.py::test_c1_only_a_record_by_part_has_them
