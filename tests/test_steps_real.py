@@ -218,7 +218,6 @@ def test_c3_a_closed_ticket_fails_it_too_in_its_journal_and_its_receipt(doc_clos
 @pytest.fixture()
 def project(tmp_path, monkeypatch):
     """A repository with one commit on `main`, and the ticket's branch."""
-    steps()
     monkeypatch.setenv("HOME", str(tmp_path))
     D._set_env(tmp_path, monkeypatch)
     root = tmp_path / "proj"
