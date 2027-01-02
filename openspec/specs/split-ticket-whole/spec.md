@@ -7,11 +7,11 @@ What `daw whole <ID>` does with a ticket split by part once its parts are merged
 ## Requirements
 
 ### Requirement: It checks a split ticket with its parts together
-`daw whole <ID>` SHALL run the test of each criterion of this repository's parts on the default branch with every part merged, and the test of the whole flow when the part that carries it is of this repository; write a row of `## Whole` for each, the flow's named `flow`, with its test, its result, the commit looked at and every merge of every part; and write `Closed` once every criterion of the ticket, and the whole flow where the record names it, have a result that is `met` and is not old. It exits 0 when everything it asked is met, and 1 when something is not, recorded with the part it opened or why it opened none.
+`daw whole <ID>` SHALL run, on the default branch with every part merged, the test of each criterion of this repository's parts and that of the whole flow when one of them carries it. It writes a row of `## Whole` for each, the flow's named `flow`, and `Closed` once every criterion of the ticket and the whole flow it names have a result that is `met` and is not old. It exits 0 when all it asked is met, and 1 when something is not, recorded with the part it opened or why it opened none.
 
 #### Scenario: Every criterion is met
 - **WHEN** every part is merged and the test of every criterion passes on the default branch
-- **THEN** the record holds the commit and the result of each criterion, and `Closed`, in one commit, and the command exits 0
+- **THEN** the record holds, in one commit, the test, the result, the commit looked at and every merge of every part in the row of each criterion, and `Closed`, and the command exits 0
 - **TEST** tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
 - **TEST** tests/test_split_whole.py::test_c5_the_last_repository_checked_closes_it
 
@@ -152,11 +152,11 @@ Once every part of a ticket split by part is over and until its record has `Clos
 - **TEST** tests/test_split_parts.py::test_c5_the_walk_of_a_ticket_whose_parts_were_all_dropped_ends
 
 ### Requirement: It opens one more part for what is not met
-When criteria of this repository are not met, `daw whole` SHALL move exactly those, and when the whole flow alone is not, the criteria of the part that carries it, in the commit that writes the results, to one new part: the letter after the record's last one, in this repository, `active`, waiting on no other part, with a reason that names the commit, each criterion and the flow that are not met, what came of each and its test. A new part in the repository of the part that carried the whole flow SHALL carry it from then on. It SHALL write the part's letter in `Opened by the check` and print the part, its criteria and the commands that say why it was opened and what is next.
+`daw whole` SHALL move the criteria of this repository that are not met, and when the whole flow alone is not, those of the part that carries it, to one new part, in the commit that writes the results: the letter after the last one, in this repository, `active` and waiting on no other. Its reason names the commit, what is not met, why and each test. It carries the whole flow when that was carried in this repository, and its letter goes in `Opened by the check`.
 
 #### Scenario: A test fails, is skipped or does not exist
 - **WHEN** every part is merged and the test of one criterion fails, is skipped or is not there
-- **THEN** the ticket stays open and one part opens with that criterion alone, the part that had it keeps the others or is left with none, and `daw whole` is refused until the new part is over
+- **THEN** the ticket stays open and one part opens with that criterion alone, the part that had it keeps the others or is left with none, `daw whole` is refused until the new part is over, and it prints the part, its criteria and the commands that say why it was opened and what is next
 - **TEST** tests/test_split_whole.py::test_c2_a_criterion_not_met_opens_one_more_part_with_it_alone
 
 #### Scenario: Several criteria are not met
@@ -275,11 +275,11 @@ When the ticket cannot be parked, `daw whole` SHALL keep what it wrote in the re
 - **TEST** tests/test_split_whole_flow.py::test_c3_the_documents_say_a_plan_that_daw_split_takes
 
 ### Requirement: A dropped part hands on the test of the whole flow
-When the part that carries the whole flow is dropped, DAW SHALL give it, in the same write, to the last open part, the one no other open part waits on and of several the last letter; with none open, to a done part that takes a criterion, in the same repository first; and with none of those it SHALL take out the line `Flow` and its row of `## Whole`. After the drop of any part, an open part that carries the flow SHALL wait on every other open part. `daw part` says who carries it now, or that it went.
+When the part that carries the whole flow is dropped, DAW SHALL give it, in the same write, to the last open part; with none open, to a done part that takes a criterion, in the same repository first; and with none, take out `Flow` and its row of `## Whole`. After the drop of any part, an open part that carries the flow SHALL wait on every other open part. `daw part` says who carries it now, or that it went.
 
 #### Scenario: Parts are open
 - **WHEN** the part that carries the flow is dropped and others are open
-- **THEN** the last of them carries it and waits on the others
+- **THEN** the one no other open part waits on, directly or not, and of several the last letter, carries it and waits on the others
 - **TEST** tests/test_split_whole_flow.py::test_c3_a_dropped_part_hands_the_flow_to_the_last_one_left
 
 #### Scenario: Only done parts are left
