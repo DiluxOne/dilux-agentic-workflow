@@ -884,6 +884,17 @@ def test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check():
         assert whole.unchecked(dict(rec, closed="2026-12-30T00:00:00Z")) is None
 
 
+def test_c5_a_reason_of_no_repository_names_none(monkeypatch):
+    """Whoever says it prints each text as it is, whatever its kind."""
+    dt, whole = module("daw_tickets"), module()
+    monkeypatch.setattr(whole, "standing", lambda *_: [
+        {"kind": "another", "what": "FEAT-009", "repo": None, "text": "it was stopped"},
+        {"kind": "missing", "what": "AC-04", "repo": THERE, "text": "AC-04 has none"}])
+    said = whole.unchecked(dt.parse(parts_record(*ACROSS), "r.md"))
+    assert "\n- it was stopped\n- AC-04 has none\n" in said
+    assert "`, in acme/web, checks it" in said and "None" not in said, said
+
+
 # ── C6: a later merge of a part makes a result old, and it is asked again ────
 
 def test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge(across):

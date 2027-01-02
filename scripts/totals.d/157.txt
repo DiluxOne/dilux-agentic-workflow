@@ -2,3 +2,5 @@
 checks source-integrity +1
 # One fault for each rule of `daw whole`, of the record's `## Whole` and `Closed`, and of `forge.merges_of` (tests/test_split_whole.py, tests/test_forge.py).
 mutations +80
+# P2 (#280): one fault for each rule of the close from recorded results, of a result a later merge made old, and of who says that a split ticket is not checked yet (tests/test_split_whole.py, tests/test_split_parts.py, tests/test_family_next.py).
+mutations +25
