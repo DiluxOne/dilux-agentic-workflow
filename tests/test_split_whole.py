@@ -668,3 +668,148 @@ def test_c1_every_other_writer_keeps_them(shop):
     daw("block", TICKET, "--by", "FEAT-001")
     assert module("daw_tickets").set_parked(str(shop.root), "FEAT-009b", None, "question") is None
     daw("part", TICKET, "c", "--status", "dropped: no time", "--give", "AC-04=b")
+
+
+# ── C7: what cannot be asked is no verdict, and the parent does not close ────
+
+def no_verdict(shop, *said):
+    """Exit 2, `no verdict` and why, with the registry where it was."""
+    err = shop.refused("no verdict", "Nothing was written", *said)
+    assert "- Closed:" not in shop.text() and "## Whole" not in shop.text()
+    return err
+
+
+def configured(shop, text):
+    shop.commit({".daw/config.yml": text})
+    shop.forge()
+
+
+def test_c7_with_no_test_command_there_is_no_verdict(shop):
+    configured(shop, "version: 2\n")
+    no_verdict(shop, "`tests.local.command` is not set", ".daw/config.yml")
+
+
+def test_c7_a_config_nobody_can_read_is_no_verdict(shop):
+    configured(shop, "version: 2\ntests:\n  local: {command: 7}\n")
+    no_verdict(shop, ".daw/config.yml is invalid")
+
+
+@pytest.mark.parametrize("command, said", [
+    ("daw-no-such-runner-279", "could not start"),
+    ("sh -c 'exit 127'", "could not start"),
+    ("sh 'unclosed", "No closing quotation"),
+])
+def test_c7_a_command_that_cannot_start_is_no_verdict(shop, command, said):
+    configured(shop, CONFIG % json.dumps(command))
+    no_verdict(shop, said, A)
+
+
+def test_c7_a_test_handed_as_an_option_is_no_verdict(shop):
+    shop.commit(dict(change("feat-009b-orders", {"AC-03": "tests/test_orders.py::-x"}),
+                     **{"tests/test_orders.py": "'-x'\n",
+                        ".daw/config.yml": (CONFIG % json.dumps("true")).replace(
+                            '"{tests}"', '"-k {tests}"')}))
+    shop.forge()
+    no_verdict(shop, "'-x' is refused")
+
+
+def test_c7_one_test_nobody_can_answer_leaves_out_the_ones_that_were_met(shop):
+    """The last one cannot start: the two before it were met, and neither is written."""
+    shop.commit({"run.py": "import sys\nsys.exit(127 if 'orders' in sys.argv[1] else 0)\n",
+                 ".daw/config.yml": CONFIG % json.dumps("%s run.py" % sys.executable)})
+    shop.forge()
+    no_verdict(shop, B, "could not start")
+
+
+@pytest.mark.parametrize("answer, fails, said", [
+    ("repo", {"rc": 1, "err": "HTTP 502\n"}, "default branch of acme/shop"),
+    ("tip", {"rc": 1, "err": "HTTP 502\n"}, "default branch of acme/shop"),
+    ("merges", {"rc": 1, "err": "HTTP 502\n"}, "what merged for FEAT-009a in acme/shop"),
+    ("merges", {"out": json.dumps([{"number": 40, "headRefName": "feat/FEAT-009a-x",
+                                    "state": "MERGED", "mergeCommit": None}])}, "#40"),
+])
+def test_c7_a_forge_that_cannot_be_asked_is_no_verdict(shop, answer, fails, said):
+    shop.forge(**{answer: fails})
+    no_verdict(shop, said, *(["HTTP 502"] if "rc" in fails else []))
+
+
+def test_c7_a_forge_silent_about_another_repository_is_no_verdict(shop):
+    raw(shop.root, TICKET, parts_record(*ACROSS))
+    shop.forge()                                 # no answer for acme/web
+    no_verdict(shop, "FEAT-009c in acme/web")
+
+
+def test_c7_an_origin_on_no_forge_is_no_verdict(shop):
+    on_forge(shop.cli, "/srv/git/")
+    no_verdict(shop, "which repository this is")
+
+
+def test_c7_a_registry_that_cannot_be_read_is_refused(shop):
+    origin = git(shop.root, "config", "remote.origin.url")
+    os.rename(origin, origin + ".away")
+    r = shop.whole()
+    os.rename(origin + ".away", origin)
+    assert r.returncode == 2 and "cannot be reached" in r.stderr, r
+    assert shop.text() == parts_record(*DONE)
+
+
+def test_c7_a_shallow_clone_does_not_say_that_a_part_did_not_merge(shop):
+    shop.commit({"README.md": "# on\n"})
+    origin = git(shop.root, "config", "remote.origin.url")
+    shallow = os.path.join(str(shop.tmp), "work", "shallow", "shop")
+    git(shop.tmp, "clone", "-q", "--depth", "1", "--branch", "main", "file://" + origin, shallow)
+    git(shallow, "remote", "set-url", "origin", origin)
+    shop.forge()
+    full, shop.root = shop.root, shallow
+    err = no_verdict(shop, "shallow", "git fetch --unshallow")
+    assert "not into" not in err
+    shop.root = full
+    assert shop.whole().returncode == 0
+
+
+def test_c7_a_change_nobody_can_read_is_no_verdict(shop):
+    shop.commit({"openspec/changes/feat-009b-again/proposal.md": "## Why\n"})
+    shop.forge()
+    no_verdict(shop, "FEAT-009b", "has 2 OpenSpec changes")
+    git(shop.root, "rm", "-rq", "openspec/changes/feat-009b-again",
+        "openspec/changes/feat-009b-orders/proposal.md")
+    shop.commit({})
+    shop.forge()
+    no_verdict(shop, "the OpenSpec change of FEAT-009b cannot be read")
+
+
+def test_c7_a_spec_nobody_can_read_says_no_level(shop):
+    path = os.path.join(str(shop.root), "docs", "daw", "specs", "spec-FEAT-009b.md")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "wb") as fh:
+        fh.write(b"\xff\xfe")
+    configured(shop, CONFIG % json.dumps("true") + "  levels:\n    e2e:\n      paths: [\"e2e/**\"]\n"
+               "      command: \"true\"\n")
+    no_verdict(shop, "spec-FEAT-009b.md cannot be read")
+
+
+def test_c7_a_criterion_that_names_two_tests_or_one_no_cell_holds_is_no_verdict(shop):
+    both = change("feat-009b-orders", {"AC-03": "%s\n- **TEST** %s" % (A, B)})
+    shop.commit(both)
+    shop.forge()
+    no_verdict(shop, "AC-03 names 2 tests", A, B)
+    shop.commit(change("feat-009b-orders", {"AC-03": "tests/test_orders.py::a | b"}))
+    shop.forge()
+    no_verdict(shop, "AC-03", "cannot be written in the record")
+
+
+def test_c7_a_test_file_nobody_can_read_is_no_verdict_and_never_missing(shop):
+    daw_tests, whole = module("daw_tests"), module()
+
+    def unreadable(path, *args, **how):
+        raise PermissionError(13, "Permission denied", path)
+    shop.mp.setattr(daw_tests, "open", unreadable, raising=False)
+    with pytest.raises(whole.NoVerdict, match="could not be read"):
+        whole.result_of(str(shop.root), {"command": "true"}, B)
+
+
+def test_c7_no_identity_to_write_as_stops_it_before_a_test_runs(shop):
+    with open(os.environ["GIT_CONFIG_GLOBAL"], "w", encoding="utf-8") as fh:
+        fh.write("[user]\n\tuseConfigOnly = true\n")
+    write(shop.root, {".daw-work/ran": ""})
+    shop.refused("no identity")
