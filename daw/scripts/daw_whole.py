@@ -514,7 +514,9 @@ def close_recorded(root, ticket):
         if left:
             raise Failed("%s stays open:\n%s" % (ticket, "\n".join("- " + what["text"]
                                                                    for what in left)))
-        return dict(now, closed=daw_receipt.now_iso())
+        new = dict(now, closed=daw_receipt.now_iso())
+        new.pop("stopped", None)         # what it was about is met, or was dropped since
+        return new
 
     return {"rec": daw_tickets._rewrite(root, ticket, change, "daw: %s whole: closed" % ticket),
             "now": True}

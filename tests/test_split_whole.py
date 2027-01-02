@@ -791,6 +791,20 @@ def test_c5_it_may_be_closed_from_a_repository_with_no_part(across):
     assert stamp(across.text())[0] == parts_record(*parts) + WHOLE + theirs(merges="a#41")
 
 
+def test_c5_a_close_takes_off_why_it_was_stopped(across):
+    """What stopped it was given up by a person, who dropped the part: nothing is not met any more,
+    and the row the drop left behind is of a criterion nobody has."""
+    def record(*said):
+        return parts_record(*ACROSS, ("d", HERE, "-", "-", "dropped: no time"),
+                            said="".join(said)).replace("Criteria: 4", "Criteria: 5") + (
+            REASON + "| AC-05 | no time | T <t@t> |\n") + WHOLE + ours("1" * 40) + theirs() + row(
+            "AC-05", B, "not met: failed", "1" * 40, ALL)
+    raw(across.root, TICKET, record("- Opened by the check: b, d\n", "- Stopped: it failed\n"))
+    r = across.whole(TICKET, "--close")
+    assert r.returncode == 0, r
+    assert stamp(across.text())[0] == record("- Opened by the check: b, d\n")
+
+
 def test_c5_what_has_nothing_to_close_is_refused(across):
     for status in ("pending", "active"):
         seed(across, ours("1" * 40) + theirs(), ACROSS[:2] + (ACROSS[2][:4] + (status,),))

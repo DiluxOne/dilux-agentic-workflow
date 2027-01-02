@@ -316,7 +316,7 @@ repository's parts, once and alone, and writes what came of it in the record.
   the code of today, met or not: it keeps the ticket open until `daw whole` runs there again.
 - **`--close`** runs no test, and looks at no checkout: any clone will do. It asks the forge again what
   merged and closes from the results recorded, or is refused naming each criterion that is missing, old
-  or not met, and its repository.
+  or not met, and its repository. It takes `Stopped` off.
 
 **Until it is closed** the ticket is "merged, not checked yet", and so say, with what is missing and the
 command: `family_next.py` (`/daw-family-status`), which asks the forge for later merges; and the gate and

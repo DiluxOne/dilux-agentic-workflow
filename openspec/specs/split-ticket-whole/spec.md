@@ -63,6 +63,11 @@ With a part in another repository, `daw whole` SHALL write the rows of its own r
 - **TEST** tests/test_split_whole.py::test_c5_a_close_from_what_is_recorded_runs_nothing
 - **TEST** tests/test_split_whole.py::test_c5_it_may_be_closed_from_a_repository_with_no_part
 
+#### Scenario: A ticket that stopped has nothing left that is not met
+- **WHEN** the record says `Stopped`, and a person dropped the part whose criterion was not met
+- **THEN** the ticket is closed and `Stopped` goes
+- **TEST** tests/test_split_whole.py::test_c5_a_close_takes_off_why_it_was_stopped
+
 #### Scenario: There is nothing to close
 - **WHEN** a part is still open or has no merge, every part was dropped, or the ticket has no record
 - **THEN** it is refused, saying which

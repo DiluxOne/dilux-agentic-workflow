@@ -92,6 +92,7 @@
 #157: close: one thing that is missing is named, and not the rest	test	tests/test_split_whole.py::test_c5_a_close_is_refused_naming_the_repository_with_no_result
 #157: close: a record whose parts changed is closed	test	tests/test_split_whole.py::test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed
 #157: close: what it asks is the record it read first	test	tests/test_split_whole.py::test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed
+#157: close: stopped stays in what is closed	test	tests/test_split_whole.py::test_c5_a_close_takes_off_why_it_was_stopped
 #157: close: the flag runs the tests	test	tests/test_split_whole.py::test_c5_a_close_from_what_is_recorded_runs_nothing
 #157: unchecked: a closed one still waits for its check	test	tests/test_split_whole.py::test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check
 #157: unchecked: one with a part open waits for its check	test	tests/test_split_whole.py::test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check
