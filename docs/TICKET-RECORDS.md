@@ -235,11 +235,12 @@ contract whose owner is not a part; a repository that is not a slug; and a part 
   when the ticket is in that mode, else `approved`. It is a record, never a gate.
 - **`Status`** and **`Parked`** are those of every record. The first part that waits on no other is born
   `active`. `## Contracts`, `## Reasons` and `## Whole` are there only with something in them, in that
-  order. `## Whole` and the line `Closed` are `daw whole`'s, [below](#when-the-parts-are-together).
+  order. `## Whole` and the lines `Opened by the check`, `Stopped` and `Closed` are `daw whole`'s,
+  [below](#when-the-parts-are-together).
 - **The PRD is copied** to `daw/tickets/prd/FEAT-009.md` in the same commit: the change's `proposal.md`
   and its `spec.md` files, each under a comment with its path, or the PRD's one file as it is. It is as
   visible as the records. `daw notes FEAT-009a` reads it in any clone and prints the part's row, the
-  contracts it owns or uses and the text of its criteria.
+  contracts it owns or uses, the reasons about it and the text of its criteria.
 - **`daw part <ID> <letter> --status <s>`** changes that one row: `pending`, `active`, or `done`, which
   needs a merged pull request of its repository whose branch names `FEAT-009a`. `dropped: <why>` needs
   more, [below](#to-drop-a-part).
@@ -310,7 +311,7 @@ repository's parts, once and alone, and writes what came of it in the record.
 | Exit | What it means |
 |---|---|
 | 0 | Every criterion of this repository is met. It says whether the ticket closed, or what is missing |
-| 1 | One is not met, and it is recorded |
+| 1 | One is not met, and it is recorded. It says which part opened, or that it stopped |
 | 2 | Refused, or no verdict. Nothing is written, not even the criteria that were met |
 
 **It refuses** a ticket with no record, not split by part, or with no part here; a part still `pending` or
@@ -322,8 +323,46 @@ parts changed while the tests ran. Each refusal says what to do.
 start, a change, a Spec or a test file that cannot be read, a shallow clone without the merge, or a forge
 that does not answer. That never reads as met, nor as failed.
 
-A DAW from before this refuses a record with `Closed` or `## Whole`, naming the line, so a team updates
-before it runs `daw whole`.
+A DAW from before this refuses a record with `Opened by the check`, `Stopped`, `Closed` or `## Whole`,
+naming the line, so a team updates before it runs `daw whole`.
+
+#### What is not met
+
+**One more part opens**, in the same commit as the results. It takes the criteria that are not met and no
+other, under the next letter, in this repository, `active` and waiting on nobody:
+
+```markdown
+- Opened by the check: c
+
+| Part | Repo | Ticket | Criteria | Depends on | Status |
+|------|------|--------|----------|------------|--------|
+| a | owner/shop | FEAT-009a | AC-01 | - | done |
+| b | owner/shop | FEAT-009b | - | a | done |
+| c | owner/shop | FEAT-009c | AC-02 | - | active |
+
+## Reasons
+
+| About | Reason | By |
+|-------|--------|----|
+| c | not met with the parts together at 5f0c1a2b3c4d: AC-02 failed (tests/test_catalog.py::test_empty) | daw whole |
+```
+
+- It is worked as any other part. `daw notes FEAT-009c` prints why it was opened, and `daw whole` is refused
+  until it is over.
+- Each criterion is still in one part, so a part that is `done` may be left with none. That is so only in a
+  record with `Opened by the check`.
+
+**Two parts at most**, in the ticket's whole life: one that is dropped counts too, and so do those from
+before an unpark. When a third would be needed, or no letter is left after `z`, no part opens:
+
+- The record says `- Stopped: <the criteria and why, in one line>`. It goes once nothing is `not met`.
+- The ticket is parked with `gate-limit` and that line. The park is written on the ticket's own branch, in the
+  worktree that has it or in a temporary one, so your checkout stays where it was. A ticket that is parked
+  already stays as it is.
+- When it cannot be parked (its branch is not in this repository, or origin refuses the push), the command
+  says why and exits 1. The record is written all the same, and the next `daw whole` tries the park again.
+- To go on, merge a fix into the default branch and run `daw whole` again. To unpark the ticket is a person's:
+  `daw unpark FEAT-009 --answer "…"`.
 
 ### To drop a part
 

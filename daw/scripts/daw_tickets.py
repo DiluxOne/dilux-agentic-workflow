@@ -721,9 +721,9 @@ def parse(text, where="the record"):
         if key == "criteria" and re.match(r"^[1-9][0-9]{0,5}$", header[key]):
             header[key] = int(header[key])
     _check_header(header, where)
+    _check_id(header["id"], header["tier"], "%s:1" % where)
     if "opened" in header:
         header["opened"] = [letter.strip() for letter in header["opened"].split(",")]
-    _check_id(header["id"], header["tier"], "%s:1" % where)
     why = title_problem(header["title"])
     if why:
         raise Invalid("%s:1: %s" % (where, why))

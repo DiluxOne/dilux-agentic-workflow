@@ -230,6 +230,7 @@ def test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open(shop):
     # Why is for the terminal, and never for a branch that every clone reads.
     assert "the secret" in r.stdout and "the secret" not in shop.text()
     assert "FEAT-009 stays open" in r.stdout and "AC-03 is not met in acme/shop" in r.stdout
+    assert "Closed" not in shop.text()
 
     # Repaired by the part it opened: the next run replaces its rows, with what it
     # merged since, and closes.
@@ -790,7 +791,8 @@ def test_c2_notes_of_the_part_say_why_it_was_opened(shop):
                      if one[0].endswith("spec.md")]
     copy = "<!-- %s -->\n\n%s" % (path, spec)
     sha = dt._commit(str(shop.root), dt.fetch(str(shop.root), remote, ref),
-                     {dt.prd_path(TICKET): copy}, "the copy")
+                     {dt.prd_path(TICKET): copy, "daw/tickets/FEAT-009.md": parts_record(
+                         *DONE, more=REASON + "| b | alone | Tess T |\n")}, "the copy")
     assert dt._push(str(shop.root), remote, sha) is None
     assert shop.whole().returncode == 1
     r = subprocess.run([sys.executable, DAW, "notes", "FEAT-009c"], capture_output=True, text=True,
@@ -920,7 +922,9 @@ class Twice:
 @pytest.mark.parametrize("where", ["on origin alone", "here too", "in another worktree"])
 def test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why(shop, where):
     twice = Twice(shop)
-    if where != "on origin alone":
+    if where == "on origin alone":               # and this clone never fetched it
+        git(shop.root, "update-ref", "-d", "refs/remotes/origin/" + twice.branch)
+    else:
         git(shop.root, "branch", "-q", "--no-track", twice.branch, "origin/" + twice.branch)
     if where == "in another worktree":
         git(shop.root, "worktree", "add", "-q", str(shop.tmp / "parent"), twice.branch)

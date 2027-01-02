@@ -113,7 +113,9 @@ on stderr).
 `whole` looks at a split ticket's PRD with its parts together (#157): at the tip
 of the default branch, with every part merged, it runs the test of each criterion
 of this repository's parts and writes the result in the record, with `Closed`
-when this one run answers every criterion met. With parts in other repositories
+when this one run answers every criterion met. The criteria that are not met go to
+one more part, which opens; after two such parts none opens, and the ticket is
+parked with `gate-limit`. With parts in other repositories
 it records its own rows and does not close. The rules are `daw_whole.py`'s. Exit:
 0 = every criterion here is met · 1 = one is not, and it is recorded · 2 =
 refused or no verdict (the reason on stderr), and nothing is written.
@@ -910,7 +912,8 @@ def main(argv=None):
     con.add_argument("--reason", default=None, help="why, written in the record")
     con.add_argument("--root", default=".", help="the repository (default: .)")
     whl = sub.add_parser("whole", help="run the test of each criterion of a split ticket with its "
-                                       "parts together, and close it when all are met (#157)")
+                                       "parts together: close it when all are met, and open one "
+                                       "more part for what is not (#157)")
     whl.add_argument("ticket")
     whl.add_argument("--root", default=".", help="the repository (default: .)")
     park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")

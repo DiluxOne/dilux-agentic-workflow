@@ -126,8 +126,12 @@ A split ticket's PRD with its parts together (#157) is `daw/scripts/daw_whole.py
 which order, and what each test answers (`result_of`). `standing` is the one answer to what keeps the parent
 open, and it is pure: whoever asks it prints each `text` as it is and judges no kind by its name, so a new
 kind needs no change in its callers. What could not be asked raises `NoVerdict`, and nothing is written
-then; silence is never read as met. `## Whole` and `Closed` are the record's, so `daw_tickets.py` reads,
-writes and checks them (`_check_whole`), and every other writer keeps them. `forge.merges_of` lists the
+then; silence is never read as met. What is not met goes to one more part, and `reopen` says which, or that
+it stopped; it is pure too, and is asked inside the change `_rewrite` applies, on the tip the write lands on.
+The park of a stopped ticket comes after the write and is never a reason to undo it: `daw_park.park_apart`
+parks from a worktree of the ticket's branch that `daw_lease.apart` gives, so this checkout does not move.
+`## Whole`, `Opened by the check`, `Stopped` and `Closed` are the record's, so `daw_tickets.py` reads,
+writes and checks them (`_check_whole`, `_check_opened`), and every other writer keeps them. `forge.merges_of` lists the
 merges, over the page reader it shares with `merged_pr_for`, and `daw_tests.looked_up` is the one look for a
 test that is missing or skipped, for a criterion here and for a contract in `V8-contracts`. A summary of a
 runner is read only to doubt an exit 0: one more runner is one more bounded pattern in `_nothing_passed`.
