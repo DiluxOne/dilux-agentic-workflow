@@ -164,7 +164,8 @@ def plan(wt, ticket):
     if st.get("graph") is not None and not os.path.lexists(path):
         owes = next((row for row in daw_steps.of_ticket(wt, st) if row["step"] == "spec"), None)
         if owes is None:
-            return None, "the ticket owes no Spec by the files it names (`daw steps %s`)" % ticket
+            return None, ("the ticket owes no Spec by the files it names and changes "
+                          "(`daw steps %s`)" % ticket)
         raise Refused("%s is not there, and the ticket owes `spec` (%s). Go back to PLAN and write "
                       "it" % (SPEC % ticket, daw_steps.because(owes)))
     try:

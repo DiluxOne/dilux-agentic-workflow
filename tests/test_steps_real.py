@@ -473,16 +473,19 @@ def test_changed_reads_the_tree_the_index_and_what_git_would_take(project):
 
 def test_changed_names_a_path_as_git_has_it(project):
     """A name to confuse who reads it, and a repository inside the folder asked of."""
-    os.mkdir(project / "sub")
-    for name in (b"a\nb.py", b"caf\xc3\xa9.md", b"\xff.py"):
-        with open(os.path.join(os.fsencode(str(project)), b"sub", name), "w") as fh:
-            fh.write("x\n")
-    names = {"a\nb.py", "caf\u00e9.md", os.fsdecode(b"\xff.py")}
-    assert set(changed(project)) == {"sub/" + name for name in names}
-    assert set(changed(project / "sub")) == names
-    committed(project)
+    for name in ("a\nb.py", "caf\u00e9.md"):
+        P.write(project, "sub/" + name, "x\n")
+    # One that is no UTF-8 goes into the index alone: macOS creates no such file.
+    subprocess.run(["git", "-C", str(project), "update-index", "--index-info"], check=True,
+                   text=True, input='100644 %s\t"sub/\\377.py"\n' % P.git(
+                       project, "rev-parse", "HEAD:src/old.py"))
+    names = {"a\nb.py": False, "caf\u00e9.md": False, os.fsdecode(b"\xff.py"): True}
+    assert changed(project) == {"sub/" + name: held for name, held in names.items()}
+    assert changed(project / "sub") == names
+    P.git(project, "add", "sub/a\nb.py", "sub/caf\u00e9.md")
+    P.git(project, "commit", "-q", "-m", "feat: names")
     assert set(changed(project, True)) == {"sub/" + name for name in names}
-    assert set(changed(project / "sub", True)) == names
+    assert changed(project / "sub", True) == dict.fromkeys(names, True)
 
 
 def test_changed_sees_a_submodule_the_repository_says_to_ignore(project):
@@ -552,6 +555,17 @@ def test_changed_reads_a_gitignore_nobody_committed(project, text, counts):
     P.write(project, ".daw-work/list", HOOKS)
     os.symlink(".daw-work/list", project / ".gitignore")
     assert changed(project) == {".gitignore": False}
+
+
+def test_the_lines_a_hook_appends_are_read_once(project, monkeypatch):
+    """Every edge asks for them, and `session-boot.py` is a whole module to run."""
+    daw_steps, real, ran = steps(), importlib.util.spec_from_file_location, []
+    monkeypatch.setattr(importlib.util, "spec_from_file_location",
+                        lambda name, *rest: ran.append(name) or real(name, *rest))
+    daw_steps._hooks_lines.cache_clear()
+    P.write(project, ".gitignore", "*.pyc\n" + HOOKS)
+    assert changed(project) == {} == changed(project)
+    assert ran == ["daw_session_boot"]
 
 
 def test_changed_that_git_does_not_answer_is_no_empty_answer(project, monkeypatch):
@@ -628,7 +642,8 @@ def test_the_blocks_say_which_step_wants_the_spec_that_is_not_there(project, mon
     steps()
     monkeypatch.setattr(daw_blocks, "limit", lambda wt: 3)
     monkeypatch.setattr(daw_blocks.daw_run, "_state", lambda wt, ticket: in_code(project))
-    assert daw_blocks.plan(str(project), "TASK-007")[0] is None
+    blocks, why = daw_blocks.plan(str(project), "TASK-007")
+    assert blocks is None and "owes no Spec by the files it names and changes" in why, why
     sensitive(project)
     with pytest.raises(daw_blocks.Refused) as why:
         daw_blocks.plan(str(project), "TASK-007")

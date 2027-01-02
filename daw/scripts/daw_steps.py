@@ -29,6 +29,7 @@ A step is owed for the first of these reasons that asks for it:
 docs/INSTALL.md has the table for the person who reads the answer.
 """
 import collections
+import functools
 import importlib.util
 import json
 import os
@@ -334,16 +335,23 @@ def _daws_own(path):
         or CHANGE_FILE.fullmatch(path) is not None)
 
 
+@functools.lru_cache(maxsize=None)
+def _hooks_lines():
+    """The lines a hook appends to `.gitignore`, from the one list of them. Read
+    once: it is a whole module to run."""
+    boot = importlib.util.spec_from_file_location(
+        "daw_session_boot", os.path.join(_HERE, "session-boot.py"))
+    module = importlib.util.module_from_spec(boot)
+    boot.loader.exec_module(module)
+    return frozenset(line.encode() for line in module.GITIGNORE_ENTRIES)
+
+
 def _only_daws_lines(root, sides):
     """Is all that `.gitignore` gained the lines a hook appends to it
     (`session-boot.py`), with none lost? Since one of `sides`, the merge base
     and what an open merge brings, and in each view of it. With no sides it is
     untracked, and every line of it is gained."""
-    boot = importlib.util.spec_from_file_location(
-        "daw_session_boot", os.path.join(_HERE, "session-boot.py"))
-    module = importlib.util.module_from_spec(boot)
-    boot.loader.exec_module(module)
-    entries = {line.encode() for line in module.GITIGNORE_ENTRIES}
+    entries = _hooks_lines()
     if not sides:
         if _unreadable(root, IGNORES):
             return False

@@ -23,7 +23,8 @@ asked when it was written, with the same code:
 - `V3-journal`: the journal's transitions are the state's history, the run
   replays through `validate()` as post mode replays it, and `history.md` is
   the journal's. Of a ticket opened with a type, no edge it stands on passed a
-  gate it owes by the files it names (`daw_steps`, #260).
+  gate it owes by the files it names (`daw_steps`, #260) and, once it entered
+  CODE, by the ones its commits change (#284).
 - `V4-config`: the recorded config is the one the state recorded, and the
   workspace commit it names exists at the forge with that organization file.
 - `V5-legacy`: a ticket whose state is outside its folder is not verifiable
