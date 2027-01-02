@@ -651,6 +651,23 @@ def lost_tests(world):
     return next((said for _, level, said in found if level == "fail"), None)
 
 
+def added_steps(world):
+    """The block marker of a ticket in CODE whose branch changed plain code, and
+    `.gitignore` as a hook does: it moves only once git said which files."""
+    root = world / "repo"
+    state = json.loads(state_of(world).read_text())
+    run = {key: state[key] for key in ("ticket", "tier", "graph")}
+    state.update(phase="CODE", steps={"files": ["src/a.py"], "added": []}, history=[
+        dict(run, **{"from": "CLASSIFY", "to": "DEFINE"}),
+        dict(run, **{"from": "PLAN", "to": "CODE", "passed": [{
+            "gate": "threat", "reason": "a FEAT owes no `threat` for the files it names"}]})])
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("A = 1\n")
+    with open(root / ".gitignore", "a", encoding="utf-8") as fh:
+        fh.write(".daw-paused/\n")
+    return vt.added_refusal(str(root), state, vt.graph_for(GRAPH, state))
+
+
 def credentials(world):
     (world / "repo" / "left.txt").write_text("x\n")
     return refusal(lambda: daw_run.scrub_changes(str(world / "repo"), {}), daw_run.Refused)
@@ -1027,6 +1044,7 @@ STEPS = [
     (GUARDS, "the coverage", in_define, coverage, None),
     (GUARDS, "the coverage's floor", in_define, floor, ()),
     (GUARDS, "the tests a change lost", in_define, lost_tests, None),
+    (GUARDS, "the steps the branch's files add", in_define, added_steps, None),
     (GUARDS, "the credentials a run left", in_define, credentials, None),
     (GUARDS, "a run's start", in_define, start_a_run, ()),
     (GUARDS, "a park", in_define, park, ()),
@@ -1070,6 +1088,7 @@ SHARES = {
         "daw_lease.py": "ticket_ref",
         "daw_levels.py": "_changed _tests",
         "daw_run.py": "scrub_changes",
+        "daw_steps.py": "changed _differ _only_daws_lines",
         "hook-gate.py": "staged_ticket_folder_altered",
         "ticket_worktree.py": "_toplevel _worktrees _default_ref open_wt close_wt",
         "validate-transition.py": "_branch_insertions _commit_evidence_missing "

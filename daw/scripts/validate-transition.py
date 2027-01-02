@@ -3529,10 +3529,10 @@ def _run_tier(state):
                  if isinstance(e, dict) and e.get("tier")), None)
 
 
-def _owes(root, state):
+def _owes(root, state, commits=False):
     """`daw_steps.of_ticket`; an entry that names no type is refused."""
     try:
-        return _daw_module("daw_steps").of_ticket(root, state)
+        return _daw_module("daw_steps").of_ticket(root, state, commits)
     except ValueError as why:
         raise Block("what the ticket owes cannot be told: %s" % why)
 
@@ -3556,9 +3556,8 @@ def _passes_owed(passes, want, rows):
         why = next((r for r in rows if r["step"] in steps.OF_GATE.get(gate, ())), None)
         if why is None:
             return "its reason for `%s` is not the one DAW writes" % gate
-        return "it passes `%s`, and the ticket owes `%s` (%s%s)" % (
-            gate, why["step"], why["rule"],
-            "" if why["path"] is None else " [%s]" % steps.shown(why["path"]))
+        return "it passes `%s`, and the ticket owes `%s` (%s)" % (
+            gate, why["step"], steps.because(why))
     return None
 
 
@@ -3603,17 +3602,19 @@ def standing_edges(state, graph):
     return stands
 
 
-def standing_refusal(root, state, graph, besides=(), rows=None):
+def standing_refusal(root, state, graph, besides=(), rows=None, commits=False):
     """Why an edge the ticket stands on, none of `besides`, passed a gate the
     ticket owes now, naming the phase to go back to; None when none did. What
-    a Spec names may make a step owed after its phase. The other way round is
-    no fault: an edge that asked for more than is owed now did more."""
+    a Spec names, or what CODE changed (#284), may make a step owed after its
+    phase. The other way round is no fault: an edge that asked for more than is
+    owed now did more. With `commits`, what changed is read from the commits
+    alone, and `ask.CouldNotAsk` goes up when git does not say it."""
     tier = _run_tier(state)
     passes = {key: e for key, e in standing_edges(state, graph).items()
               if _passing(e) and not any(e is b for b in besides)}
     if not passes:
         return None
-    steps, rows = _daw_module("daw_steps"), _owes(root, state) if rows is None else rows
+    steps, rows = _daw_module("daw_steps"), _owes(root, state, commits) if rows is None else rows
     for key, entry in passes.items():
         why = _passes_owed(entry["passed"], steps.passed(
             tier, _edge_gates(graph, tier, entry), rows), rows)
@@ -3622,6 +3623,16 @@ def standing_refusal(root, state, graph, besides=(), rows=None):
                     "`transition.py` takes the edge again with the gates the ticket owes now."
                     % (key, why, key.split("->")[0]))
     return None
+
+
+def added_refusal(root, state, graph):
+    """Why the block marker may not move (#284): an edge the ticket stands on
+    passed a gate that what CODE changed makes owed. The step, the rule and the
+    file are in it. None when no such gate is owed now. Both hooks and
+    `transition.py --block` ask it, so a step that came up in a block is earned
+    before the next one, and not at the end of CODE."""
+    why = standing_refusal(root, state, graph)
+    return why and "the block marker does not move: " + why
 
 
 def standing_unearned(state, graph):
@@ -3891,6 +3902,17 @@ def _journal_entries(state_path):
             continue
         out.append(entry)
     return out
+
+
+def _block_moved(state_path, state, landed):
+    """Is the marker of `state` another than the last one the journal recorded,
+    with no edge in `landed`? An edge is asked by `passed_refusal`, and the way
+    back to the phase that earns a step is never refused for that step."""
+    if any(entry.get("from") != entry.get("to") for entry in landed):
+        return False
+    recorded = [e.get("block") for e in _journal_lines(state_path)
+                if isinstance(e, dict) and e.get("record") == "block"]
+    return state.get("block") != (recorded[-1] if recorded else None)
 
 
 def read_gates_snapshot(state_path):
@@ -4837,6 +4859,8 @@ def decide_pre(state_path, graph_path, tool_name, tool_input, paths, repo=None, 
             # what spends the finished block's reviews.
             reason = block_review_missing(root, old_state.get("block"),
                                           new_state.get("block"))
+            if not reason and new_state.get("block") != old_state.get("block"):
+                reason = added_refusal(root, new_state, graph)
             if reason:
                 return reason
     return None
@@ -5843,6 +5867,8 @@ def decide_post(state_path, graph_path):
     edges = _effective_edges(graph, tier)
     reason = (journal_differs(state_path, disk_state)
               or passed_refusal(daw_state.root_of(state_path), disk_state, graph, landed))
+    if not reason and _block_moved(state_path, disk_state, landed):
+        reason = added_refusal(daw_state.root_of(state_path), disk_state, graph)
     if reason:
         raise Block(reason)
     for entry in landed:

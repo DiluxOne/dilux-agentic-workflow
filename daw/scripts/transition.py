@@ -639,6 +639,17 @@ def _unchanged(state, root):
         return None
 
 
+def _added(vt, args, state, graph, block):
+    """Why the marker may not move to `block`, for a step that what CODE changed
+    brought (#284), or None: the question both hooks ask."""
+    if block == state.get("block"):
+        return None
+    try:
+        return vt.added_refusal(daw_state.root_of(args.state), state, graph)
+    except vt.Block as why:
+        return str(why)
+
+
 def _gates_owed(vt, state, root):
     """The gates the ticket owes by its files (#260), or None for every one: a
     ticket of version 1, and a state no repository is given for."""
@@ -1458,7 +1469,8 @@ def main():
             if args.write:
                 _reason = vt.block_review_missing(
                     daw_state.root_of(args.state),
-                    old_state.get("block"), block_val)
+                    old_state.get("block"), block_val) or _added(vt, args, old_state, graph,
+                                                                 block_val)
                 if _reason:
                     print("daw-transition: " + _reason, file=sys.stderr)
                     sys.exit(2)
@@ -1519,7 +1531,7 @@ def main():
             # state, at the entry the measured runs actually use.
             _reason = vt.block_review_missing(
                 daw_state.root_of(args.state),
-                old_state.get("block"), block_val)
+                old_state.get("block"), block_val) or _added(vt, args, old_state, graph, block_val)
             if _reason:
                 print("daw-transition: " + _reason, file=sys.stderr)
                 sys.exit(2)

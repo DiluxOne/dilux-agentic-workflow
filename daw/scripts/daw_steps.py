@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The steps a change owes, by its type and by the paths it touches (#258), and
-the ones a ticket owes, by the files it names (#260).
+the ones a ticket owes, by the files it names (#260) and the ones it really
+changes (#284).
 
 `owed(type, files, rules, facts, added)` is the rule, and it is pure: no clock,
 file, network or model, so the same question always has the same answer. The
 rest of this module gathers what it is given: `rules_of`, the kinds of a path
 (`daw/rules/path-rules.json` and `steps.paths` of `.daw/config.yml`);
-`facts_of`, what only the disk and the config say; `of_ticket`, all of it for a
-ticket, from the files its box, its cause and its Spec name; and `main`,
-`daw steps`.
+`facts_of`, what only the disk and the config say; `changed`, the files that
+differ from the merge base; `of_ticket`, all of it for a ticket, from the files
+its box, its cause and its Spec name and, once it entered CODE, the changed ones;
+and `main`, `daw steps`.
 
 A ticket of version 2 of the graph passes the gates of an edge it does not owe:
 `OF_GATE` says which steps a gate is for, and `passed` what its edge writes.
@@ -26,6 +28,8 @@ A step is owed for the first of these reasons that asks for it:
 
 docs/INSTALL.md has the table for the person who reads the answer.
 """
+import collections
+import importlib.util
 import json
 import os
 import re
@@ -37,7 +41,9 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import ask  # noqa: E402 — the one place that starts git (#236)
 import daw_config  # noqa: E402 — the one reader of the settings
+import daw_coverage  # noqa: E402 — the one reader of the merge base
 import daw_levels  # noqa: E402 — the one reader of the test levels
 import daw_tests  # noqa: E402 — the one matcher of a glob
 
@@ -70,6 +76,11 @@ OF_GATE = {"define": ("cause", "change"), "spec": ("spec",), "threat": ("threat"
            "commit": ("commit",), "pr": ("pr",)}
 RCA = "docs/daw/specs/rca-%s.md"                      # a BUG's cause
 SPECS = ("docs/daw/specs/spec-%s.md", "docs/daw/specs/fix-%s.md")
+# What DAW writes by itself, which is no change of the ticket's: where its phases
+# write documents, and the file its hooks add their own lines to.
+DOCUMENTS = ("docs/daw/", "openspec/changes/", "openspec/specs/")
+CHANGE_FILE = re.compile(r"openspec/changes/(?:archive/)?[^/]+/\.openspec\.yaml")
+IGNORES = ".gitignore"
 
 
 class Unreadable(ValueError):
@@ -188,6 +199,12 @@ def shown(text):
                    for c in text)
 
 
+def because(row):
+    """Why the step of `row` is owed, on one line: its rule, and the file that
+    asked for it when one did."""
+    return row["rule"] + ("" if row["path"] is None else " [%s]" % shown(row["path"]))
+
+
 def passed(type_, gates, rows):
     """`[{gate, reason}]` of the `gates` of an edge that a ticket owing `rows`
     does not owe, in the edge's order. The reason is the type's and the gate's
@@ -263,13 +280,93 @@ def _unreadable(root, path):
     return None if stat.S_ISREG(mode) else "it is unreadable: not a regular file"
 
 
+def changed(root, commits=False):
+    """`{path: tracked}` of the files that differ from the merge base with the
+    default branch: in the working tree or in the index, and the untracked ones
+    git would take (False). With `commits`, the ones HEAD's commits change, and
+    nothing of the disk. A rename is its two paths, and a deletion counts. The
+    files DAW writes by itself are left out (`_daws_own`).
+
+    Raises `ask.CouldNotAsk` when git gives no answer, and when there is no
+    merge base: that is not a branch that changed nothing."""
+    base, against = daw_coverage.merge_base(root)
+    if base is None:
+        raise ask.CouldNotAsk("git merge-base HEAD <the default branch>", against,
+                              "Fetch the default branch with its history, then try again")
+    views = [(base, "HEAD")] if commits else [(base,), ("--cached", base)]
+    out = dict.fromkeys(_differ(root, views), True)
+    if not commits:
+        new = ask.git(root, "ls-files", "--others", "--exclude-standard", "-z", raw=True).out
+        for path in _paths(new):
+            out.setdefault(path, False)
+    return {path: out[path] for path in sorted(out)
+            if not (_daws_own(path) or path == IGNORES and _only_daws_lines(
+                root, out[path] and views))}
+
+
+def _differ(root, views):
+    """The paths that differ in one of `views`, each what `git diff` compares."""
+    return {path for view in views for path in _paths(ask.git(
+        root, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty",
+        "--relative", "-z", *view, "--", raw=True).out)}
+
+
+def _paths(listing):
+    """The paths of a `-z` listing of git: they need not be UTF-8."""
+    return [os.fsdecode(path) for path in listing.split(b"\0") if path]
+
+
+def _daws_own(path):
+    """Does DAW write `path` by itself? Its tickets, its runtime, and the
+    documents of its phases: a script among them is the ticket's."""
+    import daw_state  # same directory
+    if path in (daw_state.LEGACY_STATE, daw_state.JOURNAL) or path.startswith(tuple(
+            folder + "/" for folder in (daw_state.TICKETS, daw_state.SESSIONS, daw_state.WORK,
+                                        ".daw-paused"))):
+        return True
+    return unjudged(path) is None and (
+        path.startswith(DOCUMENTS) and path.endswith(".md")
+        or CHANGE_FILE.fullmatch(path) is not None)
+
+
+def _only_daws_lines(root, views):
+    """Is all that `.gitignore` gained, in each of `views`, the lines a hook
+    appends to it (`session-boot.py`), with none lost? With no views it is
+    untracked, and every line of it is gained."""
+    boot = importlib.util.spec_from_file_location(
+        "daw_session_boot", os.path.join(_HERE, "session-boot.py"))
+    module = importlib.util.module_from_spec(boot)
+    boot.loader.exec_module(module)
+    entries = {line.encode() for line in module.GITIGNORE_ENTRIES}
+    if not views:
+        if _unreadable(root, IGNORES):
+            return False
+        try:
+            with open(os.path.join(root, IGNORES), "rb") as fh:
+                lines = fh.read().split(b"\n")
+        except OSError:
+            return False
+        return {line.rstrip(b"\r") for line in lines if line} <= entries
+    for view in views:
+        told = ask.git(root, "diff", "-U0", "--text", "--no-color", "--no-renames", "--no-ext-diff",
+                       "--no-textconv", *view, "--", IGNORES, raw=True).out
+        if not told:
+            continue
+        lines = [line.rstrip(b"\r") for line in told.partition(b"\n@@")[2].split(b"\n")[1:]]
+        gained, lost = (collections.Counter(line[1:] for line in lines if line.startswith(sign))
+                        for sign in (b"+", b"-"))
+        if lost - gained or not gained or not set(gained - lost) <= entries:
+            return False
+    return True
+
+
 # ── A ticket ─────────────────────────────────────────────────────────────────
 
 class _Untold(ValueError):
     """What the ticket owes cannot be told, and this says why."""
 
 
-def of_ticket(root, state):
+def of_ticket(root, state, commits=False):
     """What `owed` returns, for the ticket of `state`, whose folder is in `root`.
 
     Its files are the ones of the box (`state.steps.files`), of a BUG's cause
@@ -277,8 +374,13 @@ def of_ticket(root, state):
     those of the config the ticket recorded. When one of them cannot be told,
     or no file is named and one should be by now, it owes every step, and each
     rule says why. A closed or a paused ticket is read as its last entry left
-    it. A `ValueError` for a ticket with no type."""
-    return _answer(root, state)[0]
+    it. A `ValueError` for a ticket with no type.
+
+    Once it entered CODE, the files of `changed(root, commits)` are asked about
+    too, and they only add: a step the named ones owe keeps its rule, whether
+    they were touched or not. When git does not say which they are, every step
+    is owed, or, with `commits`, `ask.CouldNotAsk` goes up."""
+    return _answer(root, state, commits)[0]
 
 
 def carried(state):
@@ -292,7 +394,17 @@ def carried(state):
                 **{key: last.get(key) for key in ("ticket", "tier", "graph", "steps")})
 
 
-def _answer(root, state):
+def _entered_code(state):
+    """Did the ticket enter CODE since it last left CLASSIFY? Its history says
+    so, and one that went back a phase did enter it: its code is there."""
+    ticket, inside = carried(state).get("ticket"), False
+    for entry in state.get("history") or []:
+        if isinstance(entry, dict) and entry.get("ticket") in (None, ticket):
+            inside = entry.get("from") != "CLASSIFY" and (inside or entry.get("to") == "CODE")
+    return inside
+
+
+def _answer(root, state, commits=False):
     """`(the steps, are they all there is to say?)`: not while the files of the
     ticket are still to be named."""
     now = carried(state)
@@ -312,12 +424,45 @@ def _answer(root, state):
                 "FEAT": "a FEAT names them in its Spec"}.get(
                     type_, "a %s names them with `--file` when it leaves CLASSIFY" % type_))
         data = _recorded(root, ticket, state)
-        return (owed(type_, files, rules_of(data), facts_of(root, data, files), steps["added"]),
-                bool(files))
+        rules = rules_of(data)
+        rows = owed(type_, files, rules, facts_of(root, data, files), steps["added"])
     except (_Untold, Unreadable, daw_config.Invalid) as why:
         added = steps["added"] if steps and not malformed(steps) else ()
-        return [{"step": step, "rule": "%s, so every step is owed" % shown(str(why)), "path": None}
-                for step in STEPS if step in _every(type_) or step in added], True
+        return _all(type_, added, "%s, so every step is owed" % shown(str(why))), True
+    if _entered_code(state):
+        try:
+            more = [path for path in changed(root, commits) if path not in files]
+        except ask.CouldNotAsk as why:
+            if commits:
+                raise
+            return _all(type_, steps["added"], "the files the ticket changed are not known, so "
+                        "every step is owed: %s" % shown(str(why))), True
+        rows = _with(rows, type_, files, more, rules, facts_of(root, data, files + more),
+                     steps["added"])
+    return rows, bool(files)
+
+
+def _all(type_, added, rule):
+    """Every step of `type_`, and the `added` ones, for the same `rule`."""
+    return [{"step": step, "rule": rule, "path": None}
+            for step in STEPS if step in _every(type_) or step in added]
+
+
+def _with(rows, type_, files, more, rules, facts, added):
+    """`rows`, what `files` owe, and the steps that only `more` files bring. One
+    that the type or the number of files asks for names a file of them too, so
+    every step says which file it came with."""
+    out = {row["step"]: row for row in rows}
+    for row in owed(type_, files + more, rules, facts, added):
+        if row["step"] not in out:
+            out[row["step"]] = dict(row, path=row["path"] or _one_that_counts(more, rules, facts))
+    return [out[step] for step in STEPS if step in out]
+
+
+def _one_that_counts(paths, rules, facts):
+    """The first of `paths` that is no documentation, and no test if there is one."""
+    code = [path for path in paths if (kind_of(path, rules) or ("",))[0] != "documentation"]
+    return next((path for path in code if not _match(path, facts["tests"])), code[0])
 
 
 def malformed(steps):

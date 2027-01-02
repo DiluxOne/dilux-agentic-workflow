@@ -79,6 +79,7 @@ ASKS = _kinds(
                         "_merge_head _base_now _as_staged _in_conflict _files_sealed _files_at "
                         "_changed _described_at",
         "daw_state.py": "current_branch",
+        "daw_steps.py": "changed _differ _only_daws_lines",
         "daw_tickets.py": "load_notes load_prd _workspace_clone probe fetch names_at load load_all _author "
                           "_signs _commit _push repo_name inside_checkout unpublished",
         "daw_verify.py": "_registry",

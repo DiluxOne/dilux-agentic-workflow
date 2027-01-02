@@ -1,0 +1,66 @@
+"""Every rule of the steps a ticket owes by what it really changed has a fault.
+
+`RULES` names them, by the issue that brought each (#284, P1 of #163, and the
+parts that follow, which add theirs beside their faults). A fault is labelled
+`#<issue> <rule>: <what breaks>` in `scripts/mutate.py`, and its line in
+`scripts/catchers.d/<issue>.txt` names a test of `tests/`. That the test goes red
+is what `mutate.py` measures; here nothing runs it, and nothing asks a network
+or a model.
+"""
+import importlib.util
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+RULES = {
+    "#284": {"changed": "a file counts wherever it differs from the merge base",
+             "own": "what DAW writes by itself is left out, and nothing beside it",
+             "code": "what changed counts from the entry into CODE on",
+             "doubt": "when git does not answer, every step is owed or there is no verdict",
+             "file": "a step what changed brought names a file that brought it",
+             "marker": "the block marker does not move over a step that came up",
+             "verify": "`daw verify` asks the commits alone",
+             "blocks": "a Spec that came to be owed is asked for by its step and its file"},
+}
+
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(
+        "steps_faults_" + name, os.path.join(ROOT, "scripts", name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _faults():
+    """`{label: (issue, rule)}` of the faults of the issues of `RULES`; the rule
+    is None in a label that does not name one."""
+    out = {}
+    for label, _ in _script("mutate").MUTATIONS:
+        issue = re.match(r"#\d+(?=[ :])", label)
+        if issue and issue.group() in RULES:
+            rule = re.match(r"#\d+ ([^:]+): \S", label)
+            out[label] = (issue.group(), rule and rule.group(1))
+    return out
+
+
+def test_every_rule_has_a_fault_and_every_fault_a_rule():
+    wanted = {(issue, rule) for issue, rules in RULES.items() for rule in rules}
+    have = set(_faults().values())
+    assert have == wanted, "with no fault: %s; with no rule here: %s" % (
+        sorted(wanted - have), sorted(have - wanted, key=str))
+
+
+def test_every_fault_names_a_test_that_is_there():
+    catchers, shards = _script("catchers"), _script("suite_shards")
+    with open(os.path.join(ROOT, "scripts", "verify_install.sh"), encoding="utf-8") as fh:
+        suite = fh.read()
+    faults = _faults()
+    assert faults
+    # `read` refuses a line whose test is not there.
+    lines = catchers.read([label for label, _ in _script("mutate").MUTATIONS], suite,
+                          [unit for unit, _ in shards.units(shards.SUITE)])
+    for label in faults:
+        tests = [one for one in lines.get(label, ()) if one.kind == "test"]
+        assert tests, "no test of tests/ is named to catch: " + label

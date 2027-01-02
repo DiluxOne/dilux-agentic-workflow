@@ -343,7 +343,18 @@ def post(repo, old, new):
     return said
 
 
-repo = S.repo
+@pytest.fixture()
+def repo(tmp_path, monkeypatch):
+    """`test_steps.py`'s, with a default branch: in CODE, what differs from it
+    counts too (#284)."""
+    made = S.repo.__wrapped__(tmp_path, monkeypatch)
+    for args in (("checkout", "-q", "-b", "main"),
+                 ("commit", "-q", "--allow-empty", "-m", "init"), ("checkout", "-q", "-b", "it")):
+        subprocess.run(["git", "-C", str(made), "-c", "user.name=t", "-c", "user.email=t@t",
+                        *args], check=True)
+    return made
+
+
 DEFINE_ROW = whys("DOC", "define")
 OWED = [{"gate": "define", "reason": "a TASK owes no `change` for the files it names"}]
 REFUSED = {
@@ -633,8 +644,6 @@ def test_a_type_that_owes_a_change_has_no_way_past_it(repo):
     assert specs.approval_line(str(repo), TASK, old) is None
     owes = dict(old, steps={"files": ["src/api/list.py"], "added": []})
     assert specs.owes_no_change(str(repo), TASK, owes) is None
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit",
-                    "-q", "--allow-empty", "-m", "init"], check=True)
     with pytest.raises(specs.SpecsRefused):
         specs.approval_line(str(repo), TASK, owes)
     # A change that is there is applied, owed or not; and an old tier is as it was.

@@ -188,25 +188,27 @@ def described(root, ticket, tier, text=None):
     return reason, change
 
 
-def owes_no_change(root, ticket, state):
+def owes_no_change(root, ticket, state, commits=False):
     """Why a ticket opened with a type leaves what is described as it is (#260):
-    it has no change, and by the files it names it owes neither one nor a
-    cause, so no document of its own says why. None for any other ticket."""
+    it has no change, and by the files it names and the ones it changed it owes
+    neither one nor a cause, so no document of its own says why. None for any
+    other ticket. `commits` is `daw_steps.of_ticket`'s."""
     if daw_steps.carried(state).get("graph") is None or _change_named(root, ticket) is not None:
         return None
-    passed = daw_steps.passed(state["tier"], ["define"], daw_steps.of_ticket(root, state))
+    passed = daw_steps.passed(state["tier"], ["define"],
+                              daw_steps.of_ticket(root, state, commits))
     return passed[0]["reason"] if passed else None
 
 
-def may_leave(root, ticket, state):
+def may_leave(root, ticket, state, commits=False):
     """May the ticket leave what is described as it is, when it has no change?"""
-    return is_fix(state.get("tier")) or owes_no_change(root, ticket, state) is not None
+    return is_fix(state.get("tier")) or owes_no_change(root, ticket, state, commits) is not None
 
 
-def _left_as_is(root, ticket, state):
+def _left_as_is(root, ticket, state, commits=False):
     """`(why the ticket leaves the descriptions as they are, None)`, or `(None,
     its change)`, for one that may leave them: `described` for a fix."""
-    reason = owes_no_change(root, ticket, state)
+    reason = owes_no_change(root, ticket, state, commits)
     return (reason, None) if reason else described(root, ticket, state["tier"])
 
 
@@ -985,9 +987,11 @@ def _malformed(body):
     return None
 
 
-def receipt_problem(root, ticket):
+def receipt_problem(root, ticket, commits=False):
     """Why `receipts/specs-applied.json` is not the one the step wrote for this
-    ticket, or None. `daw verify` asks (V1). It does not apply the change again."""
+    ticket, or None. `daw verify` asks (V1), of the `commits` alone, and then
+    `ask.CouldNotAsk` goes up when git does not say what they change. It does not
+    apply the change again."""
     try:
         with open(_receipt_path(root, ticket), encoding="utf-8") as fh:
             body = json.load(fh)
@@ -1001,7 +1005,7 @@ def receipt_problem(root, ticket):
         if body["change"] != change:
             return "it is of %s, and ticket %s's change is %s" % (body["change"], ticket, change)
         if change is None:
-            why = _unchanged_problem(root, ticket, body)
+            why = _unchanged_problem(root, ticket, body, commits)
             if why:
                 return why
         else:
@@ -1020,17 +1024,18 @@ def receipt_problem(root, ticket):
     return None
 
 
-def _unchanged_problem(root, ticket, body):
+def _unchanged_problem(root, ticket, body, commits=False):
     """Why the ticket may not have this receipt of no change, or None."""
     state = ticket_state(root, ticket)
-    if not applies(state) or not may_leave(root, ticket, state):
+    if not applies(state) or not may_leave(root, ticket, state, commits):
         return ("it says ticket %s has no change, and only a FIX or a QUICK-FIX, or a type that "
-                "owes none by the files it names, leaves the descriptions as they are" % ticket)
+                "owes none by the files it names and changes, leaves the descriptions as they are"
+                % ticket)
     if body["archived"] or body["change_sha256"] or body["specs"]:
         return "it says nothing changed, and names what did"
-    if body["unchanged"] != _left_as_is(root, ticket, state)[0]:
+    if body["unchanged"] != _left_as_is(root, ticket, state, commits)[0]:
         return "its reason is not the one %s gives" % (
-            "the files the ticket names" if owes_no_change(root, ticket, state)
+            "the files the ticket names" if owes_no_change(root, ticket, state, commits)
             else approved_document(ticket, state["tier"]))
     return None
 

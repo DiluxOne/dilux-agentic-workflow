@@ -326,7 +326,11 @@ def _check_json_receipt(run, root, ticket, name, rel):
 def _check_specs_receipt(run, root, ticket, rel):
     """V1 for the receipt of the change applied on the way into CLOSEOUT (#207)."""
     import daw_specs
-    why = daw_specs.receipt_problem(root, ticket)
+    try:
+        why = daw_specs.receipt_problem(root, ticket, commits=True)
+    except ask.CouldNotAsk as cannot:
+        run.add("V1-receipt", NO_VERDICT, rel, "what the ticket owes is not known: %s" % cannot)
+        return
     if why:
         run.add("V1-receipt", FAIL, rel, why)
     else:
@@ -450,9 +454,11 @@ def _check_journal(run, root, ticket, state, state_path):
     try:
         graph = vt.graph_for(GRAPH, {"graph": vt.run_graph(state)})
         vt.replay_run(state_path, graph, state)
-        # What each edge passed, computed again from the committed documents, and
-        # that every gate it asked for was earned (#260).
-        why = (vt.journal_differs(state_path, state) or vt.standing_refusal(root, state, graph)
+        # What each edge passed, computed again from the committed documents and
+        # from the files the commits change (#284), and that every gate it asked
+        # for was earned (#260).
+        why = (vt.journal_differs(state_path, state)
+               or vt.standing_refusal(root, state, graph, commits=True)
                or vt.standing_unearned(state, graph))
     except vt.Block as why:
         run.add("V3-journal", FAIL, daw_state.display(state_path),
