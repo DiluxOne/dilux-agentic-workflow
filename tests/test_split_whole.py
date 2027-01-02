@@ -11,13 +11,14 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from blockers_kit import (DAW, SCRIPTS, env, git, on_forge, raw, record,  # noqa: E402,F401
+from blockers_kit import (DAW, SCRIPTS, branch, env, git, on_forge, raw, record,  # noqa: E402,F401
                           registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
 
@@ -659,6 +660,8 @@ def test_c1_only_a_record_by_part_has_them():
         dt.parse(plain % "- Closed: 2026-12-30T10:20:30Z\n")
     with pytest.raises(dt.Invalid, match="only a record by part has `Opened by the check`"):
         dt.parse(plain % "- Opened by the check: c\n")
+    with pytest.raises(dt.Invalid, match="only a record by part has `Stopped`"):
+        dt.parse(plain % "- Stopped: it failed\n")
     with pytest.raises(dt.Invalid, match="only a record by part has `## Whole`"):
         dt.render(dict(rec, whole=dt.parse(FULL)["whole"]))
 
@@ -671,7 +674,7 @@ def test_c1_every_other_writer_keeps_them(shop):
                  "| api | GET / | b | tests/test_api.py::test_api | - |\n")
     rows = (DONE[0], DONE[1][:4] + ("active",), ("c", HERE, "AC-04", "-", "pending"))
     whole = WHOLE + row("AC-01", A, "met", "1" * 40) + row("AC-04", B, "met", "1" * 40)
-    lines = "- Opened by the check: c\n- Closed: 2026-12-30T10:20:30Z\n"
+    lines = "- Opened by the check: c\n- Stopped: it failed\n- Closed: 2026-12-30T10:20:30Z\n"
     raw(shop.root, TICKET, parts_record(*rows, more=contracts + whole, said=lines))
 
     def daw(*args):
@@ -797,11 +800,11 @@ def test_c2_notes_of_the_part_say_why_it_was_opened(shop):
     assert "#### Scenario: AC-03 a case" in r.stdout and "AC-01" not in r.stdout
 
 
-def reopened(rows, failed, **header):
+def reopened(rows, failed, said=""):
     """`reopen` on a record of `rows`: what it was given, and what it answers."""
     dt, whole = module("daw_tickets"), module()
     assert hasattr(whole, "reopen"), "what is not met opens no part"
-    rec = dict(dt.parse(parts_record(*rows), "r.md"), **header)
+    rec = dt.parse(parts_record(*rows, said=said), "r.md")
     before = json.dumps(rec)
     new, letter = whole.reopen(rec, failed, "1" * 40)
     assert json.dumps(rec) == before, "the record it was given changed"
@@ -851,6 +854,216 @@ def test_c2_a_record_with_opened_parts_that_breaks_a_rule_is_refused(name):
     with pytest.raises(dt.Invalid) as why:
         dt.parse(OPENED.replace(old, new, 1), "r.md")
     assert said in str(why.value) and "r.md" in str(why.value), why.value
+
+
+# ── C4: a third failure opens nothing, and the parent is parked with why ─────
+
+TWICE = (DONE[0], ("b", HERE, "-", "a", "done"), ("c", HERE, "-", "-", "done"),
+         ("d", HERE, "AC-03", "-", "done"))
+WHY_TWICE = REASON + opened("c", "1" * 40, "AC-03 failed (%s)" % B) \
+    + opened("d", "2" * 40, "AC-03 failed (%s)" % B)
+MERGED4 = "a#40, b#41, c#42, d#43"
+
+
+def stopped(commit, *why):
+    return "the check opened 2 parts already (c, d), and no more: not met with the parts " \
+        "together at %s: %s" % (commit[:12], "; ".join(why))
+
+
+class Twice:
+    """A shop whose check opened two parts, both done, and what the last took fails still."""
+
+    def __init__(self, shop, parent=True):
+        self.shop, self.root = shop, shop.root
+        self.spare = shop.tmp / "spare"
+        self.spare.mkdir()
+        shop.mp.setenv("TMPDIR", str(self.spare))
+        if parent:
+            self.parent()
+        shop.land("feat/FEAT-009c-again", {"c.txt": "c\n"})
+        shop.land("feat/FEAT-009d-again", dict(
+            change("archive/2026-12-31-feat-009d-again", {"AC-03": B}),
+            **{"tests/test_orders.py": BAD % "test_order"}))
+        shop.forge()
+        raw(self.root, TICKET, parts_record(*TWICE, said="- Opened by the check: c, d\n",
+                                            more=WHY_TWICE))
+        self.at = shop.head
+        self.line = stopped(self.at, "AC-03 failed (%s)" % B)
+
+    def parent(self):
+        """The branch of the parent, paused by its split, on origin alone."""
+        self.branch = branch(self.root, TICKET, "IDLE",
+                             action="pause: split into FEAT-009a, FEAT-009b")
+
+    def folder(self, name):
+        origin = git(self.root, "config", "remote.origin.url")
+        return git(origin, "show", "%s:daw/tickets/%s/%s" % (self.branch, TICKET, name))
+
+    def parked(self):
+        return json.loads(self.folder("state.json")).get("parked")
+
+    def checkout(self):
+        """What of this checkout must not move, and the worktrees there are."""
+        return (git(self.root, "symbolic-ref", "HEAD"), self.shop.head,
+                git(self.root, "status", "--porcelain"),
+                re.findall("^worktree .*", git(self.root, "worktree", "list", "--porcelain"), re.M),
+                os.listdir(str(self.spare)))
+
+    def record(self, result="not met: failed"):
+        at = self.shop.head
+        return parts_record(*TWICE, said="- Opened by the check: c, d\n- Stopped: %s\n" % self.line,
+                            more=WHY_TWICE + WHOLE + row("AC-01", A, "met", at, MERGED4)
+                            + row("AC-02", A2, "met", at, MERGED4)
+                            + row("AC-03", B, result, at, MERGED4))
+
+
+@pytest.mark.parametrize("where", ["on origin alone", "here too", "in another worktree"])
+def test_c4_a_third_failure_opens_nothing_and_parks_the_parent_with_why(shop, where):
+    twice = Twice(shop)
+    if where != "on origin alone":
+        git(shop.root, "branch", "-q", "--no-track", twice.branch, "origin/" + twice.branch)
+    if where == "in another worktree":
+        git(shop.root, "worktree", "add", "-q", str(shop.tmp / "parent"), twice.branch)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and r.stderr == "", r
+    assert shop.text() == twice.record()
+    parked = twice.parked()
+    assert (parked["reason"], parked["detail"], parked["needs"]) == ("gate-limit", twice.line, "owner")
+    last = json.loads(twice.folder("journal.jsonl").splitlines()[-1])
+    assert (last["record"], last["reason"], last["detail"]) == ("park", "gate-limit", twice.line)
+    # This checkout is where it was, and nothing is left of the worktree it used.
+    assert twice.checkout() == before
+    for said in ("FEAT-009 stays open", twice.line, "FEAT-009 is parked with `gate-limit`",
+                 "daw whole FEAT-009", "daw unpark FEAT-009"):
+        assert said in r.stdout, r.stdout
+    assert r.stdout.count(twice.line) == 1 and "FEAT-009e" not in r.stdout
+
+
+def test_c4_asked_again_it_writes_nothing_and_leaves_the_park_there_is(shop):
+    twice = Twice(shop)
+    assert shop.whole().returncode == 1
+    before, parent = registry_tip(shop.root), twice.folder("journal.jsonl")
+    r = shop.whole()
+    assert r.returncode == 1 and "was parked already: gate-limit" in r.stdout, r
+    assert registry_tip(shop.root) == before and twice.folder("journal.jsonl") == parent
+
+
+def test_c4_a_parent_parked_for_something_else_stays_so(shop):
+    """It was parked in another clone: what origin says counts, not this clone's copy."""
+    twice = Twice(shop)
+    other = os.path.join(str(shop.tmp), "other")
+    git(shop.tmp, "clone", "-q", git(shop.root, "config", "remote.origin.url"), other)
+    git(shop.root, "branch", "-q", "--no-track", twice.branch, "origin/" + twice.branch)
+    assert "parked: question" in module("daw_park").park(other, TICKET, "question", "which shop?",
+                                                         record_row=False)
+    r = shop.whole()
+    assert r.returncode == 1 and "was parked already: question" in r.stdout, r
+    assert twice.parked()["detail"] == "which shop?"
+    assert shop.text() == twice.record()
+
+
+def test_c4_a_fix_merged_after_closes_it_and_stopped_goes(shop):
+    twice = Twice(shop)
+    assert shop.whole().returncode == 1
+    shop.commit({"tests/test_orders.py": OK % "test_order"})
+    shop.forge()
+    r = shop.whole()
+    assert r.returncode == 0, r
+    # The count stays: it is of the ticket's whole life.
+    assert "\n- Opened by the check: c, d\n- Closed: " in shop.text()
+    assert "Stopped" not in shop.text() and "stopped" not in r.stdout
+    assert twice.parked()["reason"] == "gate-limit"        # to unpark it is a person's
+
+
+def test_c4_a_park_that_cannot_be_made_never_hides_what_was_written(shop):
+    twice = Twice(shop, parent=False)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and shop.text() == twice.record(), r
+    for said in ("FEAT-009 could not be parked", "no single branch", "the record is written",
+                 "daw whole FEAT-009"):
+        assert said in r.stderr, r.stderr
+    assert "Nothing was written" not in r.stderr and "is parked" not in r.stdout
+    assert twice.checkout() == before
+
+    # Its branch is there, and origin takes no push of it: nothing of the park stays.
+    twice.parent()
+    hook = os.path.join(git(shop.root, "config", "remote.origin.url"), "hooks", "pre-receive")
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 1\n")
+    os.chmod(hook, 0o755)
+    before = twice.checkout()
+    r = shop.whole()
+    assert r.returncode == 1 and "could not be parked: it did not land" in r.stderr, r
+    assert twice.checkout() == before and twice.parked() is None
+    assert git(shop.root, "rev-parse", twice.branch) == git(shop.root, "rev-parse",
+                                                            "origin/" + twice.branch)
+
+    # Nor can it from a worktree whose folder somebody deleted.
+    os.unlink(hook)
+    git(shop.root, "worktree", "add", "-q", str(shop.tmp / "gone"), twice.branch)
+    shutil.rmtree(str(shop.tmp / "gone"))
+    r = shop.whole()
+    assert r.returncode == 1 and "could not be parked" in r.stderr, r
+    assert "Traceback" not in r.stderr and twice.parked() is None
+    git(shop.root, "worktree", "prune")
+
+    # The next one tries the park again.
+    r = shop.whole()
+    assert r.returncode == 1 and r.stderr == "" and twice.parked()["reason"] == "gate-limit", r
+
+
+def test_c4_reopen_stops_after_two_or_with_no_letter_left():
+    failed = {"AC-03": "failed (x.py::y)"}
+    for status in ("done", "dropped: no time"):          # a dropped one counts too
+        rows = TWICE[:2] + (("c", HERE, "AC-03", "-", "done"), ("d", HERE, "-", "-", status))
+        rec, new, letter = reopened(rows, failed, "- Opened by the check: c, d\n")
+        assert letter is None and new == dict(
+            rec, stopped=stopped("1" * 40, "AC-03 failed (x.py::y)"))
+    rows = (DONE[0], ("z", HERE, "AC-03", "-", "done"))
+    rec, new, letter = reopened(rows, failed)
+    assert letter is None and new["parts"] == rec["parts"] and "opened" not in new
+    assert new["stopped"] == ("no letter is left after `z`: not met with the parts together at "
+                              "111111111111: AC-03 failed (x.py::y)")
+
+
+def test_c4_with_what_another_repository_did_not_meet_it_is_stopped_still(shop):
+    """Every criterion here is met, and the one that stopped it is another repository's."""
+    theirs = row("AC-04", "web.test.js::page", "not met: failed", "d" * 40, slug=THERE)
+    said = "- Opened by the check: b, c\n- Stopped: it failed there\n"
+    raw(shop.root, TICKET, parts_record(*ACROSS, said=said) + WHOLE + theirs)
+    shop.merged("feat/FEAT-009c-page", "c" * 40, THERE)
+    shop.forge()
+    r = shop.whole()
+    assert r.returncode == 0 and "is stopped: it failed there" in r.stdout, r
+    assert "parked" not in r.stdout and r.stderr == ""
+    assert "\n" + said in shop.text()
+
+
+def test_c4_standing_says_it_is_stopped_last_and_never_alone():
+    dt, whole = module("daw_tickets"), module()
+    rec = dict(dt.parse(parts_record(*DONE), "r.md"), stopped="it failed")
+    merges = {"a": [40], "b": [41]}
+    got = whole.standing(rec, merges)
+    assert [s["kind"] for s in got] == ["missing"] * 3 + ["stopped"]
+    assert got[-1] == {"kind": "stopped", "what": TICKET, "repo": None,
+                       "text": "FEAT-009 is stopped: it failed"}
+    rec["whole"] = [{"criterion": c, "test": A, "result": "met", "repo": HERE, "commit": "1" * 40,
+                     "merges": merges} for c in ("AC-01", "AC-02", "AC-03")]
+    assert whole.standing(rec, merges) == []
+
+
+@pytest.mark.parametrize("line", ["", "a | b", "a \x1b[2J b"])
+def test_c4_a_stopped_that_is_not_one_plain_line_is_refused(line):
+    dt = module("daw_tickets")
+    good = parts_record(*DONE, said="- Stopped: AC-03 failed\n- Closed: 2026-12-30T10:20:30Z\n")
+    rec = dt.parse(good, "r.md")                 # beside `Closed` too: it never blocks alone
+    assert rec["stopped"] == "AC-03 failed" and dt.render(rec, "r.md") == good
+    with pytest.raises(dt.Invalid, match="`Stopped`"):
+        dt.parse(good.replace("AC-03 failed", line), "r.md")
+    with pytest.raises(dt.Invalid, match="`Stopped`"):
+        dt.render(dict(rec, stopped=line or "a\nb"), "r.md")
 
 
 # ── C7: what cannot be asked is no verdict, and the parent does not close ────

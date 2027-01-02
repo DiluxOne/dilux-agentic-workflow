@@ -403,6 +403,22 @@ def park(root, ticket, reason, detail, by=None, needs=None, now=None, digest=Non
     return describe(ticket, parked) + "." + (" " + note if note else "")
 
 
+def park_apart(root, ticket, reason, detail):
+    """Park `ticket` from a worktree of its own branch, so this checkout stays where
+    it is. `(True, what park says)`, or `(False, why it was parked already)` with
+    nothing written. No row of a record shows it: whoever parks this way wrote there
+    already. Raises Refused."""
+    try:
+        with daw_lease.apart(root, ticket) as there:
+            wt = _where(there, ticket)[0]      # as origin has it now
+            parked = parked_of(wt, ticket)
+            if parked:
+                return False, describe(ticket, parked).split("is parked: ", 1)[1]
+            return True, park(wt, ticket, reason, detail, record_row=False)
+    except (daw_lease.Refused, ask.CouldNotAsk) as why:
+        raise Refused(str(why))
+
+
 def _last_park(root, ticket):
     for rec in reversed(records(root, ticket)):
         if rec.get("record") == "park":

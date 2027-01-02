@@ -71,7 +71,7 @@ ASKS = _kinds(
         "daw_coverage.py": "merge_base changed_lines measure_base base_floor",
         "daw_lease.py": "has_origin _ls_remote _fetch push state_at fetch_heartbeat "
                         "ticket_branch remote_heads ticket_ref ticket_worktree _checkout "
-                        "_catch_up _commit checkpoint release_committed",
+                        "apart _catch_up _commit checkpoint release_committed",
         "daw_levels.py": "_changed _tests",
         "daw_run.py": "scrub_changes",
         "daw_specs.py": "_blob_at _commit_at _listed_at _archived_here _approved _index_entries "
@@ -111,7 +111,7 @@ ASKS = _kinds(
     # It never blocks: it says so, and goes on.
     notice={
         "daw_coverage.py": "_drop_worktree",
-        "daw_lease.py": "local_heartbeat beat delete_heartbeat undo_index _undo",
+        "daw_lease.py": "local_heartbeat beat delete_heartbeat undo_index _undo _drop_apart",
         "daw_receipt.py": "_git_config",
         "family_index_pr.py": "_catch_up",
         "hook-gate.py": "consume_spent_merge consume_spent_proposal",

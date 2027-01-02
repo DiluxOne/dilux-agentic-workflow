@@ -130,7 +130,7 @@ _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
            ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"),
            ("Criteria", "criteria"), ("Split", "split"),
-           ("Opened by the check", "opened"), ("Closed", "closed"))
+           ("Opened by the check", "opened"), ("Stopped", "stopped"), ("Closed", "closed"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -382,9 +382,11 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
     change after the split. `*_at` are the lines of each table's rows."""
     if rec.get("closed") is not None and not _STAMP.match(rec["closed"]):
         raise Invalid("%s: `Closed` is not a UTC ISO stamp (YYYY-MM-DDTHH:MM:SSZ)" % where)
+    if rec.get("stopped") is not None and cell_problem(rec["stopped"]):
+        raise Invalid("%s: `Stopped` %s" % (where, cell_problem(rec["stopped"])))
     if not by_part(rec):
         for key, label in (("criteria", "Criteria"), ("split", "Split"), ("closed", "Closed"),
-                           ("opened", "Opened by the check"),
+                           ("opened", "Opened by the check"), ("stopped", "Stopped"),
                            ("contracts", "## Contracts"), ("reasons", "## Reasons"),
                            ("whole", "## Whole")):
             if rec.get(key):
@@ -644,7 +646,7 @@ def render(rec, where="the record"):
         header["blocked-by"] = ", ".join(rec["blocked-by"])
     if rec.get("opened"):
         header["opened"] = ", ".join(rec["opened"])
-    for key in ("criteria", "split", "closed"):
+    for key in ("criteria", "split", "stopped", "closed"):
         if rec.get(key) is not None:
             header[key] = rec[key]
     _check_header(header, where)
