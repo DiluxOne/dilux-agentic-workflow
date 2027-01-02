@@ -102,6 +102,14 @@ _PARKED = re.compile(r"^parked: ([a-z][a-z-]{0,39})$")
 PART_COLUMNS = ("Part", "Repo", "Ticket", "Criteria", "Depends on", "Status")
 CONTRACT_COLUMNS = ("Contract", "Shape", "Owner", "Test", "Used by")
 REASON_COLUMNS = ("About", "Reason", "By")
+# What came of each criterion once the parts were together (#157), written by
+# `daw whole` alone: its one result is `met`, or `not met: ` and why.
+WHOLE_COLUMNS = ("Criterion", "Test", "Result", "Repo", "Commit", "Merges")
+MET, NOT_MET = "met", "not met: "
+WHY_NOT = ("missing", "skipped", "failed", "timed out", "nothing ran")
+NO_TEST = "-"
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_MERGE = re.compile(r"^([a-z])#([1-9][0-9]{0,9})$")
 _LETTER = re.compile(r"^[a-z]$")
 _CRITERION = re.compile(r"^AC-([0-9]{1,6})$")
 _HOW = re.compile(r"^(approved|autopilot|headless): \S")
@@ -118,7 +126,7 @@ _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
            ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"),
-           ("Criteria", "criteria"), ("Split", "split"))
+           ("Criteria", "criteria"), ("Split", "split"), ("Closed", "closed"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -362,15 +370,18 @@ def _check_parts(parts, rows_at, where, ticket=None):
                       % (where, line, " -> ".join(cycle)))
 
 
-def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None):
+def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, whole_at=None):
     """What a record by part promises about its PRD, checked on every read and
     every write: each criterion is in one part, or dropped with its reason, and
     they add up to the header's count; each contract is owned by a part that is
     not dropped and used by parts. `split.criteria` is never asked here: it may
     change after the split. `*_at` are the lines of each table's rows."""
+    if rec.get("closed") is not None and not _STAMP.match(rec["closed"]):
+        raise Invalid("%s: `Closed` is not a UTC ISO stamp (YYYY-MM-DDTHH:MM:SSZ)" % where)
     if not by_part(rec):
-        for key, label in (("criteria", "Criteria"), ("split", "Split"),
-                           ("contracts", "## Contracts"), ("reasons", "## Reasons")):
+        for key, label in (("criteria", "Criteria"), ("split", "Split"), ("closed", "Closed"),
+                           ("contracts", "## Contracts"), ("reasons", "## Reasons"),
+                           ("whole", "## Whole")):
             if rec.get(key):
                 raise Invalid("%s: only a record by part has `%s`" % (where, label))
         return
@@ -440,6 +451,41 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None):
     if len(taken) + len(dropped) != rec["criteria"]:
         raise Invalid("%s: the header says %d criteria, and the parts take %d and %d were dropped"
                       % (where, rec["criteria"], len(taken), len(dropped)))
+    _check_whole(rows("whole", whole_at), letters)
+
+
+def _check_whole(rows, letters):
+    """The rows of `## Whole`, each with its place. One of a criterion no part has
+    any more is taken: a drop leaves it behind, until the next `daw whole`."""
+    seen = set()
+    for row, at in rows:
+        for key in ("criterion", "test", "result", "repo", "commit"):
+            why = cell_problem(row[key])
+            if why:
+                raise Invalid("%s: the `%s` of a row of `## Whole` %s" % (at, key, why))
+        m = _CRITERION.match(row["criterion"])
+        if not m:
+            raise Invalid("%s: `%s` is not a criterion (AC-<n>)" % (at, row["criterion"]))
+        if int(m.group(1)) in seen:
+            raise Invalid("%s: `%s` has two rows in `## Whole`" % (at, row["criterion"]))
+        seen.add(int(m.group(1)))
+        if row["test"] != NO_TEST and not all(row["test"].partition("::")[::2]):
+            raise Invalid("%s: the test of `%s`, `%s`, is neither `path::name` nor `%s`"
+                          % (at, row["criterion"], row["test"], NO_TEST))
+        if row["result"] not in (MET,) + tuple(NOT_MET + why for why in WHY_NOT):
+            raise Invalid("%s: the result `%s` is neither `%s` nor `%s<%s>`"
+                          % (at, row["result"], MET, NOT_MET, "|".join(WHY_NOT)))
+        why = slug_problem(row["repo"])
+        if why:
+            raise Invalid("%s: %s" % (at, why))
+        if not _COMMIT.match(row["commit"]):
+            raise Invalid("%s: `%s` is not a commit, 40 hex characters" % (at, row["commit"]))
+        if not any(row["merges"].values()):
+            raise Invalid("%s: `Merges` of `%s` names no merge" % (at, row["criterion"]))
+        for letter in row["merges"]:
+            if letter not in letters:
+                raise Invalid("%s: `Merges` names a merge of `%s`, which is not a part"
+                              % (at, letter))
 
 
 def _check_row(part, names, at):
@@ -531,13 +577,35 @@ def reasons_table(reasons):
     return _table_lines(REASON_COLUMNS, [[r["about"], r["reason"], r["by"]] for r in reasons])
 
 
+def whole_table(rows):
+    """What came of each criterion, as the lines of its table."""
+    return _table_lines(WHOLE_COLUMNS, [
+        [r["criterion"], r["test"], r["result"], r["repo"], r["commit"],
+         ", ".join("%s#%d" % (letter, number) for letter, numbers in r["merges"].items()
+                   for number in numbers)] for r in rows])
+
+
+def _merges(cell, at):
+    """`{a part's letter: [a merged pull request's number, ...]}` of a cell."""
+    out = {}
+    for name in _listed(cell, at, "Merges"):
+        m = _MERGE.match(name)
+        if not m:
+            raise Invalid("%s: `Merges` is a comma list of `<part>#<number>`, and `%s` is not one"
+                          % (at, name))
+        out.setdefault(m.group(1), []).append(int(m.group(2)))
+    return out
+
+
 def _by_part_lines(rec):
-    """The body of a record by part: its table, and the two that may follow."""
+    """The body of a record by part: its table, and the three that may follow."""
     lines = [""] + parts_table(rec["parts"])
     if rec.get("contracts"):
         lines += ["", "## Contracts", ""] + contracts_table(rec["contracts"])
     if rec.get("reasons"):
         lines += ["", "## Reasons", ""] + reasons_table(rec["reasons"])
+    if rec.get("whole"):
+        lines += ["", "## Whole", ""] + whole_table(rec["whole"])
     return lines
 
 
@@ -552,7 +620,7 @@ def render(rec, where="the record"):
         header["autonomy"] = rec["autonomy"]
     if rec.get("blocked-by"):
         header["blocked-by"] = ", ".join(rec["blocked-by"])
-    for key in ("criteria", "split"):
+    for key in ("criteria", "split", "closed"):
         if rec.get(key) is not None:
             header[key] = rec[key]
     _check_header(header, where)
@@ -728,11 +796,15 @@ def _parse_by_part(header, lines, i, where):
         rows_at.append(line)
     _check_parts(parts, rows_at, where, ticket=header["id"])
     header["parts"] = parts
+    header.setdefault("closed", None)
     tables = (("## Contracts", "contracts", CONTRACT_COLUMNS,
                lambda c, at: {"name": c[0], "shape": c[1], "owner": c[2], "test": c[3],
                               "used": _listed(c[4], at, "Used by")}),
               ("## Reasons", "reasons", REASON_COLUMNS,
-               lambda c, at: {"about": c[0], "reason": c[1], "by": c[2]}))
+               lambda c, at: {"about": c[0], "reason": c[1], "by": c[2]}),
+              ("## Whole", "whole", WHOLE_COLUMNS,
+               lambda c, at: {"criterion": c[0], "test": c[1], "result": c[2], "repo": c[3],
+                              "commit": c[4], "merges": _merges(c[5], at)}))
     lines_of = {}
     for heading, key, columns, read in tables:
         i = _skip_blank(lines, i)
@@ -742,8 +814,8 @@ def _parse_by_part(header, lines, i, where):
             lines_of[key + "_at"] = [line for _, line in rows]
     i = _skip_blank(lines, i)
     if i < len(lines):
-        raise Invalid("%s:%d: a record by part ends with its table, `## Contracts` and "
-                      "`## Reasons`, in that order" % (where, i + 1))
+        raise Invalid("%s:%d: a record by part ends with its table, `## Contracts`, "
+                      "`## Reasons` and `## Whole`, in that order" % (where, i + 1))
     _check_split(header, where, rows_at, **lines_of)
     return header
 

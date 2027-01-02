@@ -44,12 +44,14 @@ import daw_park  # noqa: E402
 import daw_run  # noqa: E402
 import daw_specs  # noqa: E402
 import daw_tickets  # noqa: E402
+import daw_whole  # noqa: E402
 import daw_workspace  # noqa: E402
 import test_ask_rule as rule  # noqa: E402
 import test_parallel_blocks as blocks_of  # noqa: E402
 import test_specs_apply as specs_of  # noqa: E402
 import test_specs_merge as merge_of  # noqa: E402
 import test_ticket_lease as lease_of  # noqa: E402
+from blockers_kit import raw  # noqa: E402
 from registry_seed import seed  # noqa: E402
 
 TICKET, BRANCH = lease_of.TICKET, lease_of.BRANCH
@@ -533,6 +535,52 @@ def verified_family(world):
     return " ".join(c["reason"] for c in run.checks if c["verdict"] == verify.NO_VERDICT) or None
 
 
+SPLIT = """# FEAT-009: the shop
+
+- Tier: FEAT
+- Created by: t <t@t>
+- Created: 2026-01-01T00:00:00Z
+- Criteria: 1
+- Split: approved: too big
+
+| Part | Repo | Ticket | Criteria | Depends on | Status |
+|------|------|--------|----------|------------|--------|
+| a | acme/shop | FEAT-009a | AC-01 | - | done |
+"""
+
+
+def all_merged(top):
+    """A split ticket whose one part is on the default branch, checked out."""
+    root = lease_of.clone(top, lease_of.make_origin(top), "repo")
+    change = root / "openspec" / "changes" / "feat-009a-shop"
+    for path, text in {
+            change / "proposal.md": "## Why\n\nIt is needed.\n",
+            change / "specs" / "shop" / "spec.md": (
+                "## ADDED Requirements\n\n### Requirement: FR-01 the shop\n\nIt SHALL answer.\n\n"
+                "#### Scenario: AC-01 asked\n\n- **WHEN** asked\n- **THEN** it answers\n"
+                "- **TEST** tests/test_shop.py::test_shop\n"),
+            root / "tests" / "test_shop.py": "def test_shop():\n    pass\n",
+            root / ".daw" / "config.yml": "version: 2\ntests:\n  local:\n    command: \"true\"\n",
+    }.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "the shop")
+    git(root, "push", "-q", "origin", "main")
+    raw(root, "FEAT-009", SPLIT)
+
+
+def parts_together(world):
+    """`daw whole`, on a forge that names this commit as the tip and the merge."""
+    root = str(world / "repo")
+    tip = git(root, "rev-parse", "HEAD").strip()
+    with pytest.MonkeyPatch.context() as mp:
+        for name, says in (("slug_of", "acme/shop"), ("head_at_default", {"sha": tip, "branch": "main"}),
+                           ("merges_of", [{"number": 7, "commit": tip}])):
+            mp.setattr(daw_whole.forge, name, lambda *_, says=says, **__: says)
+        return refusal(lambda: daw_whole.whole(root, "FEAT-009"), daw_tickets.Failed, ask.CouldNotAsk)
+
+
 def blockers(world):
     got = daw_blockers.blocked(str(world / "repo"), TICKET)
     return None if got["state"] == daw_blockers.CLEAR else " ".join(daw_blockers.lines(got))
@@ -958,6 +1006,7 @@ STEPS = [
     ("what blocks a ticket", in_define, blockers, ()),
     ("what blocks a ticket, with no origin", without_registry, no_origin, None),
     ("the parts of a split, verified", in_define, verified_family, ()),
+    ("the parts of a split, together", all_merged, parts_together, ()),
     ("the workspace's rules", family, workspace_config, ()),
     ("the workspace's registry", family, members_registry, ()),
     ("the workspace itself", family, own_workspace, None),

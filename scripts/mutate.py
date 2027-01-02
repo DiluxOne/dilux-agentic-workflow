@@ -367,8 +367,8 @@ MUTATIONS = [
     # so a merge it misses must still be found by the plain merged listing.
     ("the family gate trusts the head: search alone and refuses merges it misses",
      edit("daw/scripts/forge.py",
-          '    return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)',
-          "    return None")),
+          '"--limit", "100"], ["--limit", "1000"])\n',
+          '"--limit", "100"],)\n')),
     ("a pull request closed without merging satisfies the receipt check",
      edit("daw/scripts/validate-transition.py",
           '    if pr.get("state") in ("OPEN", "MERGED"):',
@@ -1721,12 +1721,12 @@ MUTATIONS = [
           "        if True:")),
     ("a gh failure reads as none merged",
      edit("daw/scripts/forge.py",
-          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
+          '                         "--json", "number,headRefName,state" + more], cwd, MERGED_TIMEOUT)\n'
           '    if err:\n'
           '        return _say(why, err)\n',
-          '                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)\n'
+          '                         "--json", "number,headRefName,state" + more], cwd, MERGED_TIMEOUT)\n'
           '    if err:\n'
-          '        return None\n')),
+          '        return []\n')),
     ("non-JSON output raises again",
      edit("daw/scripts/forge.py",
           '    try:\n'
@@ -1808,7 +1808,8 @@ MUTATIONS = [
     ("az's answer of the wrong shape reads as none merged",
      edit("daw/scripts/forge.py",
           "        if norm is None:\n"
-          '            return _say(why, "az answered a pull request of a shape it should not.")\n'
+          '            yield _say(why, "az answered a pull request of a shape it should not."), None\n'
+          "            return\n"
           '        if norm["state"] == "MERGED"',
           "        if norm is None:\n"
           "            continue\n"
@@ -9687,15 +9688,15 @@ MUTATIONS = [
           "    return run.finish(ticket)\n",
           "    return run.finish(ticket)\n")),
     ("#156: verify: a contract's test that is not there passes",
-     edit("daw/scripts/daw_verify.py",
-          "    if not daw_tests.holds_test(root, path, test):\n",
-          "    if False:\n")),
+     edit("daw/scripts/daw_tests.py",
+          '    if not names_test(text, test):\n        return MISSING, "is not there"\n',
+          "")),
     ("#156: verify: a contract's test that is skipped passes",
-     edit("daw/scripts/daw_verify.py",
+     edit("daw/scripts/daw_tests.py",
           "    if runs and not any(runs):\n",
           "    if False:\n")),
     ("#156: verify: a contract's test is read outside the checkout",
-     edit("daw/scripts/daw_verify.py",
+     edit("daw/scripts/daw_tests.py",
           "    if os.path.commonpath([top, full]) != top:\n",
           "    if False:\n")),
     ("#156: verify: a contract of another repository has its test here",

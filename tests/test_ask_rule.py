@@ -81,6 +81,7 @@ ASKS = _kinds(
         "daw_tickets.py": "load_notes load_prd _workspace_clone probe fetch names_at load load_all _author "
                           "_signs _commit _push repo_name inside_checkout unpublished",
         "daw_verify.py": "_registry",
+        "daw_whole.py": "_at_the_tip _on_the_branch whole",
         "daw_workspace.py": "agents_text _own_slug holds_map _default_branch _from_clone",
         "family_catalog.py": "write_members _standing bootstrap",
         "family_index_pr.py": "_ws_slug publish _leash merge _row_ticket update_row",
@@ -102,7 +103,7 @@ ASKS = _kinds(
         "family_next.py": "_read_index main",
         "forge.py": "resolve known _target _gh_list _gh_view _gh_mine _az_list _az_view _az_mine "
                     "_gh_head _gh_file _az_file _az_default_branch _az_ref _gh_file_at "
-                    "_az_file_at _gh_merged_page _az_merged_for _gh_repos _az_repos _gh_tarball "
+                    "_az_file_at _gh_merged_page _az_merged_page _gh_repos _az_repos _gh_tarball "
                     "_az_zip create_issue _gh_issue_type issue_view _gh_blockers _az_related",
         "session-boot.py": "awaiting_review",
     },
