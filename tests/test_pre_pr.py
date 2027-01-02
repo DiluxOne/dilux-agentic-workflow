@@ -6,8 +6,9 @@ verify.yml or mutations.yml and not to the Makefile fails here. What CI alone
 runs is named and left out: the shards that inject the faults the change selects
 (`mutations`: the whole list for a change to how they are judged, longer than an
 autopilot run, #78; as many as `mutate.py --plan-shards` computes, required
-before a merge), the runs of tests/ under load (`load`), and what joins the
-lines a whole run found (`catchers`, never on a pull request).
+before a merge), the runs of tests/ under load (`load`), what joins the lines a
+whole run found (`catchers`, never on a pull request), and what keeps the costs a
+green push to `main` measured (`costs`, #275).
 """
 import os
 import re
@@ -23,7 +24,10 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
-CI_ONLY_JOBS = {"mutations", "load", "catchers"}
+CI_ONLY_JOBS = {"mutations", "load", "catchers", "costs"}
+# What only a run in CI has: the shard of its matrix, and the costs its plan restored
+# from the cache. Here the suite runs whole, and weighs with the tree's list (#275).
+CI_ONLY_FLAGS = {"--shard", "--costs", "--costs-key"}
 COMMAND = re.compile(r"^(python3|bash) ((?:scripts|evals)/\S+)(.*)$")
 
 if not shutil.which("make"):
@@ -36,7 +40,7 @@ def shape(line):
     m = COMMAND.match(line.strip())
     if not m:
         return None
-    flags = [t for t in m.group(3).split() if t.startswith("--") and t != "--shard"]
+    flags = [t for t in m.group(3).split() if t.startswith("--") and t not in CI_ONLY_FLAGS]
     return (m.group(2), tuple(flags))
 
 
@@ -183,9 +187,10 @@ def test_each_limit_and_the_queue_have_a_fault_the_tests_catch(label, tmp_path, 
 # the faults anchored beside them still find what they break (#192, C5). The
 # same holds for the lines #194 changed in verify.yml, mutate.py and
 # DEVELOPMENT.md: every mutation still applies to the changed tree (#194, C4).
+# A copy of the tree asks nothing, as `every_fault_applies` says, and is no skip:
+# "Test first" runs this file in one, where a skipped case is no verdict (#270).
 def test_every_mutation_still_finds_what_it_breaks():
-    if not kit.every_fault_applies():
-        pytest.skip("a copy of the tree: the anchors are asked of the tree itself")
+    kit.every_fault_applies()
 
 
 # The section on CI says where mutations.yml runs and how many of its shards

@@ -2806,8 +2806,8 @@ MUTATIONS = [
      edit("scripts/suite_shards.py", '            notes.append("unit %s has no measured cost',
           '            (lambda *a: None)("unit %s has no measured cost')),
     ("the measured costs are ignored, and every unit weighs its checks again",
-     edit("scripts/suite_shards.py", "    if not os.path.isfile(path):\n        return costs\n",
-          "    if True:\n        return costs\n")),
+     edit("scripts/suite_shards.py", "    if not os.path.isfile(path):\n        return no_costs()\n",
+          "    if True:\n        return no_costs()\n")),
     ("the plan weighs in floats again, and 3.11 and 3.12 split the shards differently",
      edit("scripts/suite_shards.py", "                    costs[parts[0]][parts[1]] = milli(minutes)\n",
           "                    costs[parts[0]][parts[1]] = minutes\n")),
@@ -2982,7 +2982,7 @@ MUTATIONS = [
     # at two. A fault with no line is what pays one since #233.
     ("a fault with no line is priced as if something were known to catch it",
      edit("scripts/mutate.py",
-          '        self.whole = sum(self.of(("unit", u)) for u, _ in table)\n',
+          '        self.whole = sum(self.in_the_whole(u) for u, _ in table)\n',
           '        self.whole = self.of(("unit", "gate"))\n', last=True)),
     # …and 13 of its 116 shards still ran past their limit at a target of 88%
     # of it: an estimate with no margin under the timeout is cancelled by the
@@ -4287,7 +4287,7 @@ MUTATIONS = [
           r'rf"^\s*(?:[-*]\s*)?\|?\s*\*{{0,2}}{name}\*{{0,2}}\s*[:|]\s*(.+?)\s*\|?\s*$"')),
     ("the fast layer over the enforcement core stops being run, so it rots unnoticed",
      edit("scripts/verify_install.sh",
-          '  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
+          '  PYTEST_OUT="$(ask_shards --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
           '  PYTEST_OUT="$(true)"')),
     ("a run that owes evidence and names no ticket is read as owing nothing again",
      edit("daw/scripts/validate-transition.py",
@@ -4473,7 +4473,7 @@ MUTATIONS = [
     # at most (#181, #233). tests/test_shard_plan.py.
     ("the plan prices its Linux shards in macOS minutes",
      edit("scripts/mutate.py",
-          'MACOS_TO_LINUX = 2',
+          'MACOS_TO_LINUX = 4',
           'MACOS_TO_LINUX = 1', last=True)),
     ("the plan aims a shard at its whole limit, not two thirds of it",
      edit("scripts/mutate.py",
@@ -8170,7 +8170,7 @@ MUTATIONS = [
           '                or any(k[1] in (touched if k[0] == "test" else ())', last=True)),
     ("#233: the code every unit of the suite shares is no unit's",
      edit("scripts/mutate.py",
-          '    moved = set(units_now) if None in moved else moved\n',
+          '    moved = set(units_now) | _pinned_units() if None in moved else moved\n',
           '', last=True)),
     ("#233: a fault the change adds or alters is not selected",
      edit("scripts/mutate.py",
@@ -8612,8 +8612,8 @@ MUTATIONS = [
     # #246: a test file with no measured cost weighs a guess, and a guess is no reason to refuse.
     ("a guess for a test file nobody has measured refuses the suite's plan again",
      edit("scripts/suite_shards.py",
-          "    guessed = set(over_by_guess(table, weights, measured))\n",
-          "    guessed = set()\n")),
+          "    heaviest = max((u for u, _ in table), key=lambda u: measured[u])\n",
+          "    measured = weights\n    heaviest = max((u for u, _ in table), key=lambda u: measured[u])\n")),
     # #248: git cleans nothing up behind a test. One fault for each key in the two
     # places of tests/conftest.py, for what the machine passes to git, for each
     # refusal of tests/test_git_maintenance_rule.py, for how far it reads and for
@@ -10942,6 +10942,156 @@ MUTATIONS = [
      edit("daw/scripts/daw_steps.py",
           "\"pr\": (\"pr\",)}",
           "\"pr\": ()}")),
+    # #275: the costs a green main measured are kept, every job of a run weighs with the same,
+    # and the parts of tests/ follow from them (RULES_275 of tests/test_costs_kept.py).
+    ("#275 keep: a merge queue run keeps its costs",
+     edit(".github/workflows/verify.yml",
+          "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n",
+          "    if: github.event_name == 'merge_group'\n")),
+    ("#275 keep: a run that is not green keeps its costs",
+     edit(".github/workflows/verify.yml",
+          "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n",
+          "    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'\n")),
+    ("#275 keep: the key of a save does not carry its run",
+     edit(".github/workflows/verify.yml",
+          "        with:\n          path: .suite-costs/suite_costs.txt\n          key: suite-costs-${{ github.run_id }}-${{ github.run_attempt }}\n",
+          "        with:\n          path: .suite-costs/suite_costs.txt\n          key: suite-costs-7-${{ github.run_attempt }}\n", last=True)),
+    ("#275 keep: one Python's reports overwrite the other's",
+     edit(".github/workflows/verify.yml",
+          "          pattern: suite-report-macos-*\n",
+          "          pattern: suite-report-macos-*\n          merge-multiple: true\n")),
+    ("#275 keep: costs that do not read back are saved",
+     edit(".github/workflows/verify.yml",
+          "          python3 scripts/suite_shards.py --read-costs --costs",
+          "          true --read-costs --costs")),
+    ("#275 keep: the last Python of an item is kept and not the slower",
+     edit("scripts/suite_shards.py",
+          "                worst[kind][name] = max(worst[kind].get(name, 0), secs)\n",
+          "                worst[kind][name] = secs\n")),
+    ("#275 plan: the kept costs are not looked for by their prefix",
+     edit(".github/workflows/verify.yml",
+          "          restore-keys: suite-costs-\n",
+          "")),
+    ("#275 plan: the kept costs are restored and nobody weighs with them",
+     edit("scripts/suite_shards.py",
+          "            n, said = planned(suite, costs, refuse=False)\n",
+          "            n, said = planned(suite, read_costs(suite), refuse=False)\n")),
+    ("#275 plan: the log does not say which run the costs came from",
+     edit("scripts/suite_shards.py",
+          "            say(\"planned with the costs kept by %s (%s)\" % (costs[\"run\"], key))\n",
+          "")),
+    ("#275 list: kept costs that cannot be read stop the plan",
+     edit("scripts/suite_shards.py",
+          "        except (Unreadable, SystemExit) as err:\n",
+          "        except SystemExit as err:\n")),
+    ("#275 list: kept costs no plan comes out of stop every run",
+     edit("scripts/suite_shards.py",
+          "        except (Unreadable, SystemExit) as err:\n",
+          "        except Unreadable as err:\n")),
+    ("#275 list: with nothing kept nobody is told",
+     edit("scripts/suite_shards.py",
+          "        why = \": no run on main has kept its costs\"\n",
+          "        why = \"\"\n")),
+    ("#275 list: a cost given twice is taken",
+     edit("scripts/suite_shards.py",
+          " \\\n                    and parts[1] not in costs[parts[0]]:\n",
+          ":\n")),
+    ("#275 list: a cost over the job's limit is taken",
+     edit("scripts/suite_shards.py",
+          "                if minutes <= JOB_LIMIT_MINUTES:\n",
+          "                if True:\n")),
+    ("#275 list: a number with a sign is taken",
+     edit("scripts/suite_shards.py",
+          "MINUTES = re.compile(r\"^[0-9]+",
+          "MINUTES = re.compile(r\"^-?[0-9]+")),
+    ("#275 list: a name that could be an option or a command is taken",
+     edit("scripts/suite_shards.py",
+          "                    and SAFE_NAME.match(parts[1]) and MINUTES",
+          "                    and MINUTES")),
+    ("#275 list: a list with no cost is read as one",
+     edit("scripts/suite_shards.py",
+          "    if not costs[\"unit\"] and not costs[\"test\"] and not costs[\"guard\"]:\n",
+          "    if False:\n")),
+    ("#275 list: the costs of another run pass for the key's",
+     edit("scripts/suite_shards.py",
+          "    if not run or run.group(1) != named.group(1):\n",
+          "    if not run:\n")),
+    ("#275 list: a key of any end is an output of the plan",
+     edit("scripts/suite_shards.py",
+          "COSTS_KEY = re.compile(r\"^suite-costs-([1-9][0-9]*)-[1-9][0-9]*\\Z\")\n",
+          "COSTS_KEY = re.compile(r\"^suite-costs-([1-9][0-9]*)-[1-9][0-9]*\")\n")),
+    ("#275 list: the tree's list goes back to a seed nobody measured",
+     edit("scripts/suite_costs.txt",
+          "run https://github.com/",
+          "run seed:")),
+    ("#275 same: a shard takes the newest costs when the recorded ones are gone",
+     edit(".github/workflows/verify.yml",
+          "          key: ${{ needs.plan.outputs.suite-costs-key }}\n",
+          "          key: ${{ needs.plan.outputs.suite-costs-key }}\n          restore-keys: suite-costs-\n")),
+    ("#275 same: the gate takes the newest costs when the recorded ones are gone",
+     edit(".github/workflows/verify.yml",
+          "          key: ${{ needs.plan.outputs.suite-costs-key }}\n",
+          "          key: ${{ needs.plan.outputs.suite-costs-key }}\n          restore-keys: suite-costs-\n", last=True)),
+    ("#275 same: a shard that cannot read the recorded costs runs another split",
+     edit("scripts/suite_shards.py",
+          "    except Unreadable as err:\n        raise SystemExit(\"the plan of this run",
+          "    except Unreadable as err:\n        return read_costs(suite)\n        raise SystemExit(\"the plan of this run")),
+    ("#275 same: the gate adds up the shards by the tree's costs",
+     edit("scripts/suite_shards.py",
+          "cover(table, args.cover, args.suite, warnings, costs)",
+          "cover(table, args.cover, args.suite, warnings)")),
+    ("#275 same: a shard asks for its slice without the plan's costs",
+     edit("scripts/verify_install.sh",
+          "  if [ -n \"$COSTS$COSTS_KEY\" ]; then\n",
+          "  if false; then\n")),
+    ("#275 same: costs with no key are weighed with",
+     edit("scripts/suite_shards.py",
+          "    if args.costs and args.costs_key is None:\n",
+          "    if False:\n")),
+    ("#275 shard: two heavy units share a shard past the target",
+     edit("scripts/suite_shards.py",
+          "        if all(len(s) <= 1 or fits(",
+          "        if all(len(s) <= 2 or fits(")),
+    ("#275 shard: a unit past the target refuses the plan again",
+     edit("scripts/suite_shards.py",
+          "ALONE_LIMIT_MINUTES = JOB_LIMIT_MINUTES * 2 // 3\n",
+          "ALONE_LIMIT_MINUTES = SHARD_TARGET_MINUTES\n")),
+    ("#275 shard: a unit past ten minutes by measure is planned",
+     edit("scripts/suite_shards.py",
+          "    if refuse and too_heavy(measured[heaviest]):\n",
+          "    if False:\n")),
+    ("#275 shard: a unit past ten minutes by the kept costs refuses the plan",
+     edit("scripts/suite_shards.py",
+          "            n, said = planned(suite, costs, refuse=False)\n",
+          "            n, said = planned(suite, costs)\n")),
+    ("#275 parts: tests/ runs in a number of parts somebody wrote",
+     edit("scripts/suite_shards.py",
+          "    for p in range(1, len(names) + 1):\n",
+          "    for p in [8]:\n        return p\n")),
+    ("#275 parts: a part past the target gets no part more",
+     edit("scripts/suite_shards.py",
+          "        if all(len(items) <= 1 or fits(sum(",
+          "        if all(True or fits(sum(")),
+    ("#275 parts: the suite does not reach the last part of tests/",
+     edit("scripts/verify_install.sh",
+          "_part=1\nwhile [ \"$_part\" -le \"$TESTS_PARTS\" ]; do\nif unit",
+          "_part=1\nwhile [ \"$_part\" -lt \"$TESTS_PARTS\" ]; do\nif unit")),
+    ("#275 split: a step of the guards is in no file",
+     edit("tests/ask_guards_kit.py",
+          "    (SPECS, \"the descriptions, undone\",",
+          "    (\"\", \"the descriptions, undone\",")),
+    ("#275 split: a function that protects is in no file's share",
+     edit("tests/ask_guards_kit.py",
+          " _files_at \"\n                        \"_changed _described_at\",",
+          " _files_at \"\n                        \"_changed\",")),
+    ("#275 split: a file says nothing of a function whose question never failed",
+     edit("tests/ask_guards_kit.py",
+          "    missing = sorted(set(shared(name)) - FAILED[name])\n",
+          "    missing = []\n")),
+    ("#275 mutations: each file nobody measured costs the whole suite the largest",
+     edit("scripts/mutate.py",
+          "        return -(-sum(known) // (len(known) * MACOS_TO_LINUX))\n",
+          "        return self.of((kind, name))\n", last=True)),
 ]
 
 
@@ -11487,8 +11637,9 @@ SHARD_TARGETS = (30, JOB_LIMIT_MINUTES * 2 // 3)
 ANSWER_LIMIT_MINUTES = 40
 # The default `--jobs` on GitHub's runners: how many faults a shard injects at once.
 RUNNER_JOBS = 2
-# `suite_costs.txt` holds minutes of macOS, twice Linux's, and the shards run on Linux.
-MACOS_TO_LINUX = 2
+# `suite_costs.txt` holds minutes of macOS, and the shards run on Linux: the test files that
+# took 51.8 there took about 13.3 here (#275).
+MACOS_TO_LINUX = 4
 # What a fault costs beside its catchers: the copy of the tree and the fixtures
 # a unit builds before its first check.
 FAULT_MINUTES = 0.1
@@ -11508,8 +11659,8 @@ class Costs:
         self.notes, self.known = [], {}
         table = self.shards.units(self.shards.SUITE)
         self.parts = self.shards.part_items(table, self.shards.SUITE)
-        tests = sum(self.of(("test", f)) for f in self.shards.test_files(self.shards.SUITE))
-        self.whole = sum(self.of(("unit", u)) for u, _ in table)
+        tests = sum(self.in_a_sum("test", f) for f in self.shards.test_files(self.shards.SUITE))
+        self.whole = sum(self.in_the_whole(u) for u, _ in table)
         # `baseline()` runs the whole suite, then `tests/` again on its own.
         self.whole_baseline = self.whole + tests
         self.setup = self.shards.milli(self.shards.PREFLIGHT_MINUTES)
@@ -11527,6 +11678,23 @@ class Costs:
                 macos = self.shards.item_cost(kind, name, self.costs, self.notes)
                 self.known[key] = -(-macos // MACOS_TO_LINUX)
         return self.known[key]
+
+    def in_a_sum(self, kind, name):
+        """What an item costs as one of many: measured, or the mean of its kind.
+        The largest is right for one catcher alone, and added once per test file
+        nobody has measured it made the whole suite, which each fault with no
+        line pays for, too dear for the matrix (#275)."""
+        known = self.costs[kind].values()
+        if name in self.costs[kind] or not known:
+            return self.of((kind, name))
+        return -(-sum(known) // (len(known) * MACOS_TO_LINUX))
+
+    def in_the_whole(self, unit):
+        """What a unit costs in a run of the whole suite."""
+        if unit not in self.parts:
+            return self.in_a_sum("unit", unit)
+        inner = "guard" if unit.startswith("guards-") else "test"
+        return sum(self.in_a_sum(inner, item) for item in self.parts[unit])
 
 
 def _keys(asked):
@@ -11780,7 +11948,8 @@ def select(base, lines):
     units_then = catchers.unit_texts(_git("show", base + ":scripts/verify_install.sh") or "")
     # The code outside every unit is every unit's.
     moved = {u for u in units_now if units_now[u] != units_then.get(u)}
-    moved = set(units_now) if None in moved else moved
+    # A part of tests/ is one of them with no boundary of its own to read (#275).
+    moved = set(units_now) | _pinned_units() if None in moved else moved
     folder = "scripts/%s/" % catchers.DIR_NAME
     listing = (_git("ls-tree", "-z", "--name-only", base, folder) or "").split("\0")
     written_then = _written_lines(_git("show", "%s:%s" % (base, p)) or "" for p in listing if p)

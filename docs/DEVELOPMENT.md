@@ -699,7 +699,7 @@ is the `fromJSON` of that output, and `--shard` reads its N and its `--faults` f
 
 **A fault costs what its catchers cost** (#233), read from `scripts/suite_costs.txt`: a check, its
 unit; a test, its file; one with no measured cost, the largest of its kind; a fault with no line, the
-whole suite. Those are minutes of macOS, twice Linux's, where the shards run. A shard's estimate is
+whole suite, where a file with no measured cost counts as the mean of its kind (#275). Those are minutes of macOS, about four times Linux's, where the shards run (`MACOS_TO_LINUX`, measured). A shard's estimate is
 its setup, the baseline of each catcher it uses, once, and its faults two at a time; faults with the
 same catchers sit together, and those with no line get shards of their own, so only those pay the
 whole suite's baseline. The plan aims a shard at 30 minutes, and at 120 when that needs more than the
@@ -758,32 +758,52 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   of shards, the fewest that keep every shard under six minutes with the setup every shard pays
   (`SHARD_TARGET_MINUTES`, `PREFLIGHT_MINUTES`), and `--slice I/N` the units of shard I (heaviest
   first into the lightest shard, so a pull request's shards are main's). Each unit weighs the
-  minutes `scripts/suite_costs.txt` measured on macOS, the slowest system (#173); a unit with no
+  minutes measured on macOS, the slowest system (#173): in CI the last ones a green run on `main`
+  kept, and `scripts/suite_costs.txt` when there are none (next point); a unit with no
   measured cost takes what its checks cost today (`MINUTES_PER_CHECK`, a minute and a half per
-  hundred), never less, and `--plan` names it on stderr. Add checks, and the count follows; a
-  single unit too heavy for any shard, by measured time or by the estimate of its checks, is
-  refused with the reason: split it. A test file or a guard with no measured cost weighs a guess,
-  which may add shards and never refuses the plan (#246): a part that only the guess puts over
-  six minutes gets a shard of its own, and `--plan` names it on stderr. Every weight is a
+  hundred), never less, and `--plan` names it on stderr. Add checks, and the count follows. A
+  single unit over the six minutes has a shard of its own, since no number of shards makes it
+  lighter, and `--plan` names it on stderr; past ten minutes with its setup (`ALONE_LIMIT_MINUTES`,
+  two thirds of the job's limit), by the tree's measured time or by the estimate of its checks, it
+  is refused with the reason: split it (#275). A test file or a guard with no measured cost weighs
+  a guess, which may add shards and never refuses the plan (#246). Every weight is a
   whole number of thousandths of a minute: `sum()` of floats differs between Python 3.11 and
   3.12, and a plan that broke a tie differently on the shards' Python than on the gate's ran a
   split `--cover` refused. `--cover` compares each shard's units as a set (missing, extra or
   repeated still refused): the suite runs them in its own order, not the plan's.
-- **The two checks that outgrew a shard run in parts** (#173). `tests/` runs as units `tests-1`
-  … `tests-8` (a fifth since #108, a sixth since #118, a seventh since #154, an eighth since #236): `suite_shards.py --tests I/8` computes each part's files from every file pytest
+- **Each green run on `main` keeps what it measured** (#275), and the next plans weigh with it. The
+  job `costs` of `verify.yml` runs only on a push to `main` whose four gates are green: it measures
+  the reports of both macOS gates, the slower Python for each item, and saves them in the GitHub
+  Actions cache under `suite-costs-<run id>-<attempt>`. The `plan` job restores the newest save and
+  hands it over as `--costs FILE --costs-key KEY`; its log names the list it used and the run behind
+  it. Kept costs come from outside the tree, so they are data: with none, or with a list that is
+  empty or malformed, holds a name or a number it does not admit, or is another run's than its key
+  says, the plan uses `scripts/suite_costs.txt`, says why and goes on. They never refuse a plan
+  either: a unit past ten minutes by them is a `::warning::`. The plan records the key it used
+  (`suite-costs-key`), and every shard and gate of that run restores that key and never the newest,
+  because `main` may save while the run goes on and other costs are another split. One that cannot
+  read the recorded costs stops and names the key: run the workflow again, which plans again. To
+  reproduce a run's split, hand `--costs` and `--costs-key` to `suite_shards.py` or to
+  `verify_install.sh`; without them, as in `make pre-pr` and `mutate.py`, the tree's list is used.
+- **The two checks that outgrew a shard run in parts** (#173). `tests/` is one unit in `totals.d/`,
+  `tests`, pinned to what each part owes, and runs as units `tests-1` … `tests-P`. P is no number to
+  raise (#275): it is the fewest parts in which each one fits a shard or holds a single file, and
+  `--parts` prints it. `suite_shards.py --tests I/P` computes each part's files from every file pytest
   collects under `tests/`, by their measured cost, so a new test file is in a part the moment it
-  exists and nobody keeps a list. The suite's own guards (the `PYMETA` heredoc, in the function
+  exists and nobody keeps a list. A file too heavy for a shard is split, as
+  `tests/test_ask_guards.py` was. The suite's own guards (the `PYMETA` heredoc, in the function
   `suite_guards`) run as units `guards-1` … `guards-3`: a `# ── guard: <name> ──` line starts
   each guard, and `--guards I/3` runs the text before the first marker and then the guards of
   part I. A new guard gets its own marker, unless it reads a variable of the guard above it.
-- **The costs are written from a run, never by hand.** The `suite` gate prints
+- **The tree's list is written from a run, never by hand.** The `suite` gate prints
   `suite_shards.py --measure` over its reports, in the form of `suite_costs.txt` with the run it
   came from. Each gate sees one system and one Python, so the file is written by
   `suite_shards.py --measure --run <url>` over the reports of both macOS gates of one run (the
   `suite-report-macos-*` artifacts), which keeps the slower of the two Pythons for each item.
-  Until a run is measured so, the file is a seed (a Linux whole run, each time doubled), and its
-  `run` line says `seed:`. `make verify` prints the same measurement of a local run. An item it has never measured takes the
-  largest measured cost of its kind (half a minute when there is none), and is named.
+  Its `run` line is that run's address: the seed it began as, a Linux run with each time doubled,
+  would fail `tests/test_suite_parts.py` (#275). `make verify` prints the same measurement of a local run. An item it has never measured takes the
+  largest measured cost of its kind (half a minute when there is none), and is named: no line is
+  added for a new test file, whose cost `main` measures on its first green run.
 - **Every shard settles its own account**: each of its units ran the checks pinned to it, or the
   shard is red. `--report FILE` writes what ran (`units ran: id=count …`), what each unit took
   (`unit seconds:`), what each part ran (`tests ran:`, `test seconds:`, `guards ran:`), and what
@@ -803,8 +823,9 @@ pinned to the checks it owes in `scripts/totals.d/`; the check total is the sum 
   once (150 here) and cannot count a matrix computed at run time unless the job declares its
   limit: without it the queue stays off, and two pull requests that pass on their own can break
   `main` together. The last four green runs had 24 shards and at most 28 jobs at once, so nothing
-  waits today and the suite has room to grow; past 40 the extra shards queue within the run, none
-  is dropped. `tests/test_suite_split.py` holds the number, and `mutate.py` has a fault for it.
+  waited then; past 40 the extra shards queue within the run, none is dropped. Since the costs are
+  the ones measured on macOS a run has more shards than that and may go in two waves (#275): longer,
+  and no shard near its limit. `tests/test_suite_split.py` holds the number, and `mutate.py` has a fault for it.
 
 ### Writing a test of a running program
 
@@ -879,8 +900,11 @@ What a script does when it could not ask is one rule:
 `tests/test_ask_rule.py` reads the syntax tree of every script and names the file, the line and what to
 use. A program it cannot read from the source is refused too; the calls that stay are in its `EXCEPTIONS`,
 each with its reason. Its list `ASKS` says of every function that asks whether it `protects`, `reports` or
-is a `notice`. A new one that protects also needs a step in `tests/test_ask_guards.py`, which makes each of
-its questions fail in turn and checks that nothing went on.
+is a `notice`. A new one that protects also needs a step in `tests/ask_guards_kit.py`, marked with the
+file that runs it, and its name in that file's share: `tests/test_ask_guards.py`,
+`test_ask_guards_tickets.py` and `test_ask_guards_specs.py` make each of its questions fail in turn and
+check that nothing went on. They are three because one took six minutes on macOS (#275), and
+`tests/test_ask_guards_split.py` fails when a step or a function is in none of them, or in two.
 
 ### Declaring a check or a mutation
 
