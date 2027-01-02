@@ -515,7 +515,7 @@ a tool the record has driven live is still called unverified in the wild	check	s
 CI's pull-request fetch goes back to a depth git refuses	check	stale-base	a fetch in verify.yml cannot execute, so the step that needs it has never run
 DEFINE stops measuring the drift when resuming a branch that already existed	check	stale-base	a branch resumed days later is worked on without anyone checking how far behind it is
 the branch rules stop ruling out git pull	check	stale-base	git pull is not ruled out, so the agent will reach for it and merge on a tree it did not check
-a part of tests/ is handed a file the tree does not have, and pytest runs none	check	tests-1	tests/ fails, collects nothing, or no longer runs — the loop used while writing a rule is broken (part $1)
+a part of tests/ is handed a file the tree does not have, and pytest runs none	test	tests/test_suite_parts.py::test_c3_a_file_that_skips_at_module_level_passes_its_part
 the tier lock runs after the early return again	check	tier-idle	the FSM invariants can be walked around with an in-phase write
 Claude's post-write net is neutralised	check	unexecuted-hooks	$label: a state forged behind the pre-write hook survived the post net
 Claude's session boot never runs	check	unexecuted-hooks	the session boot emitted nothing — the pipeline never starts and nothing reports it
