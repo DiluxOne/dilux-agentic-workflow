@@ -10928,36 +10928,44 @@ PYEOF
 # is the only thing that catches a state written with sed or jq.
 fi
 if unit tests-1; then
-section "The fast layer over the enforcement core, part 1 of 8"
-suite_tests 1/8
+section "The fast layer over the enforcement core, part 1 of 10"
+suite_tests 1/10
 fi
 if unit tests-2; then
-section "The fast layer over the enforcement core, part 2 of 8"
-suite_tests 2/8
+section "The fast layer over the enforcement core, part 2 of 10"
+suite_tests 2/10
 fi
 if unit tests-3; then
-section "The fast layer over the enforcement core, part 3 of 8"
-suite_tests 3/8
+section "The fast layer over the enforcement core, part 3 of 10"
+suite_tests 3/10
 fi
 if unit tests-4; then
-section "The fast layer over the enforcement core, part 4 of 8"
-suite_tests 4/8
+section "The fast layer over the enforcement core, part 4 of 10"
+suite_tests 4/10
 fi
 if unit tests-5; then
-section "The fast layer over the enforcement core, part 5 of 8"
-suite_tests 5/8
+section "The fast layer over the enforcement core, part 5 of 10"
+suite_tests 5/10
 fi
 if unit tests-6; then
-section "The fast layer over the enforcement core, part 6 of 8"
-suite_tests 6/8
+section "The fast layer over the enforcement core, part 6 of 10"
+suite_tests 6/10
 fi
 if unit tests-7; then
-section "The fast layer over the enforcement core, part 7 of 8"
-suite_tests 7/8
+section "The fast layer over the enforcement core, part 7 of 10"
+suite_tests 7/10
 fi
 if unit tests-8; then
-section "The fast layer over the enforcement core, part 8 of 8"
-suite_tests 8/8
+section "The fast layer over the enforcement core, part 8 of 10"
+suite_tests 8/10
+fi
+if unit tests-9; then
+section "The fast layer over the enforcement core, part 9 of 10"
+suite_tests 9/10
+fi
+if unit tests-10; then
+section "The fast layer over the enforcement core, part 10 of 10"
+suite_tests 10/10
 fi
 if unit unexecuted-hooks; then need_fsm; need_all
 section "The hooks nothing used to execute"

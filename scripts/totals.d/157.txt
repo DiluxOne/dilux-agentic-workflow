@@ -2,3 +2,6 @@
 checks source-integrity +1
 # One fault for each rule of `daw whole`, of the record's `## Whole` and `Closed`, and of `forge.merges_of` (tests/test_split_whole.py, tests/test_forge.py).
 mutations +80
+# Seven test files nobody had measured have their cost now, and with the one of #157 a part of tests/ went past a shard's six minutes: tests/ runs in ten parts, tests-9 and tests-10 are two more.
+checks tests-9 +1
+checks tests-10 +1

@@ -90,9 +90,12 @@ test tests/test_fault_select.py 0.39
 test tests/test_forge.py 0.54
 test tests/test_git_maintenance.py 0.02
 test tests/test_git_maintenance_rule.py 0.08
+test tests/test_graph_version.py 1.36
 test tests/test_headless.py 0.16
 test tests/test_impact_scan.py 0.11
 test tests/test_issue_flow.py 0.02
+test tests/test_levels.py 0.34
+test tests/test_levels_flow.py 0.38
 test tests/test_live.py 0.07
 test tests/test_live_rule.py 0.04
 test tests/test_local_tests.py 0.16
@@ -122,6 +125,8 @@ test tests/test_specs_merge.py 0.80
 test tests/test_specs_upgrade.py 0.32
 test tests/test_specs_verify.py 0.34
 test tests/test_split_define.py 0.90
+test tests/test_split_parts.py 1.72
+test tests/test_split_whole.py 1.24
 test tests/test_state_hooks.py 0.68
 test tests/test_state_legacy.py 0.04
 test tests/test_state_literal.py 0.00
@@ -130,8 +135,11 @@ test tests/test_state_signing.py 0.02
 test tests/test_state_writer_docs.py 0.00
 test tests/test_steps.py 0.08
 test tests/test_steps_bug.py 0.04
+test tests/test_steps_config.py 0.02
 test tests/test_steps_gates.py 0.60
+test tests/test_steps_paths.py 0.04
 test tests/test_steps_run.py 0.14
+test tests/test_steps_unknown.py 0.02
 test tests/test_suite_parts.py 0.16
 test tests/test_suite_split.py 0.12
 test tests/test_ticket_blockers.py 0.34
