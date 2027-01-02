@@ -1088,7 +1088,7 @@ SHARES = {
         "daw_lease.py": "ticket_ref",
         "daw_levels.py": "_changed _tests",
         "daw_run.py": "scrub_changes",
-        "daw_steps.py": "changed _differ _only_daws_lines",
+        "daw_steps.py": "changed _differ _gained",
         "hook-gate.py": "staged_ticket_folder_altered",
         "ticket_worktree.py": "_toplevel _worktrees _default_ref open_wt close_wt",
         "validate-transition.py": "_branch_insertions _commit_evidence_missing "

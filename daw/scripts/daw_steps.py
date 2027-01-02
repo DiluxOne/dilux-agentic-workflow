@@ -285,7 +285,9 @@ def changed(root, commits=False):
     default branch: in the working tree or in the index, and the untracked ones
     git would take (False). With `commits`, the ones HEAD's commits change, and
     nothing of the disk. A rename is its two paths, and a deletion counts. The
-    files DAW writes by itself are left out (`_daws_own`).
+    files DAW writes by itself are left out (`_daws_own`), and so are, while a
+    merge is open, the ones equal to what it brings: once it is committed the
+    merge base has moved, and says so by itself.
 
     Raises `ask.CouldNotAsk` when git gives no answer, and when there is no
     merge base: that is not a branch that changed nothing."""
@@ -293,8 +295,11 @@ def changed(root, commits=False):
     if base is None:
         raise ask.CouldNotAsk("git merge-base HEAD <the default branch>", against,
                               "Fetch the default branch with its history, then try again")
-    views = [(base, "HEAD")] if commits else [(base,), ("--cached", base)]
-    out = dict.fromkeys(_differ(root, views), True)
+    views = [[(base, "HEAD")] if commits else [(base,), ("--cached", base)]]
+    brought = None if commits else ask.commit(root, "MERGE_HEAD")
+    if brought is not None:
+        views.append([(brought,), ("--cached", brought)])
+    out = dict.fromkeys(set.intersection(*(_differ(root, side) for side in views)), True)
     if not commits:
         new = ask.git(root, "ls-files", "--others", "--exclude-standard", "-z", raw=True).out
         for path in _paths(new):
@@ -329,16 +334,17 @@ def _daws_own(path):
         or CHANGE_FILE.fullmatch(path) is not None)
 
 
-def _only_daws_lines(root, views):
-    """Is all that `.gitignore` gained, in each of `views`, the lines a hook
-    appends to it (`session-boot.py`), with none lost? With no views it is
+def _only_daws_lines(root, sides):
+    """Is all that `.gitignore` gained the lines a hook appends to it
+    (`session-boot.py`), with none lost? Since one of `sides`, the merge base
+    and what an open merge brings, and in each view of it. With no sides it is
     untracked, and every line of it is gained."""
     boot = importlib.util.spec_from_file_location(
         "daw_session_boot", os.path.join(_HERE, "session-boot.py"))
     module = importlib.util.module_from_spec(boot)
     boot.loader.exec_module(module)
     entries = {line.encode() for line in module.GITIGNORE_ENTRIES}
-    if not views:
+    if not sides:
         if _unreadable(root, IGNORES):
             return False
         try:
@@ -347,17 +353,20 @@ def _only_daws_lines(root, views):
         except OSError:
             return False
         return {line.rstrip(b"\r") for line in lines if line} <= entries
-    for view in views:
-        told = ask.git(root, "diff", "-U0", "--text", "--no-color", "--no-renames", "--no-ext-diff",
-                       "--no-textconv", *view, "--", IGNORES, raw=True).out
-        if not told:
-            continue
-        lines = [line.rstrip(b"\r") for line in told.partition(b"\n@@")[2].split(b"\n")[1:]]
-        gained, lost = (collections.Counter(line[1:] for line in lines if line.startswith(sign))
-                        for sign in (b"+", b"-"))
-        if lost - gained or not gained or not set(gained - lost) <= entries:
-            return False
-    return True
+    return any(all(_gained(root, view) <= entries for view in side) for side in sides)
+
+
+def _gained(root, view):
+    """The lines `.gitignore` gained in `view`, what `git diff` compares; with
+    None in them when it lost one, or changed in another way than its lines."""
+    told = ask.git(root, "diff", "-U0", "--text", "--no-color", "--no-renames", "--no-ext-diff",
+                   "--no-textconv", *view, "--", IGNORES, raw=True).out
+    if not told:
+        return set()
+    lines = [line.rstrip(b"\r") for line in told.partition(b"\n@@")[2].split(b"\n")[1:]]
+    gained, lost = (collections.Counter(line[1:] for line in lines if line.startswith(sign))
+                    for sign in (b"+", b"-"))
+    return set(gained - lost) | ({None} if lost - gained or not gained else set())
 
 
 # ── A ticket ─────────────────────────────────────────────────────────────────

@@ -20,6 +20,7 @@ RULES = {
              "adds": "what changed adds steps, and never takes or moves one",
              "doubt": "when git does not answer, every step is owed or there is no verdict",
              "file": "a step what changed brought names a file that brought it",
+             "merge": "what an open merge brings is not the ticket's, and its own changes are",
              "marker": "the block marker does not move over a step that came up",
              "verify": "`daw verify` asks the commits alone",
              "blocks": "a Spec that came to be owed is asked for by its step and its file"},

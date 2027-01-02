@@ -310,6 +310,82 @@ def test_c4_what_changed_moves_no_step_that_was_owed_already(project):
         P.git(project, "clean", "-q", "-f", "-d", "app", "docs", "package.json")
 
 
+# ── C5: the default branch, brought into the ticket's ────────────────────────
+
+def main_moves(repo, *files):
+    """Another ticket's work lands on the default branch, a sensitive file in it."""
+    here = P.git(repo, "branch", "--show-current")
+    P.git(repo, "checkout", "-q", "main")
+    for rel in files:
+        P.write(repo, rel, "theirs = 1\n")
+    committed(repo, "feat: another ticket's")
+    if P.git(repo, "remote"):
+        P.git(repo, "push", "-q", "origin", "main")
+    P.git(repo, "checkout", "-q", here)
+
+
+def test_c5_what_the_default_branch_brings_is_not_the_tickets(repo, tmp_path):
+    before, mine = owed(repo), changed(repo)
+    assert "threat" not in before and mine == changed(repo, True)
+    main_moves(repo, LOGIN, "package.json")
+    assert changed(repo) == mine and owed(repo) == before
+    # While the merge is open, and once it is committed.
+    P.git(repo, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+    assert (repo / LOGIN).is_file() and P.git(repo, "rev-parse", "MERGE_HEAD")
+    assert changed(repo) == mine and owed(repo) == before
+    P.git(repo, "commit", "-q", "-m", "merge main")
+    assert changed(repo) == mine == changed(repo, True)
+    assert owed(repo) == before == owed(repo, commits=True)
+    P.ok(to(repo, "VERIFY"))
+    there = ci(repo, tmp_path)
+    assert bad(there, "V3-journal") == []
+    # And a change of the ticket's own to that same file counts.
+    sensitive(repo)
+    assert changed(repo) == dict(mine, **{LOGIN: True})
+    assert owed(repo)["threat"]["path"] == LOGIN
+
+
+def test_c5_in_an_open_merge_the_tickets_own_changes_count(project):
+    for rel in ("src/list.py", "src/mine.py"):
+        P.write(project, rel, "mine = 1\n")
+    committed(project, "feat: mine")
+    main_moves(project, "src/list.py", LOGIN, "src/theirs.py", "src/index.py")
+    got = subprocess.run(["git", "-C", str(project), "merge", "-q", "main"], capture_output=True)
+    assert got.returncode == 1, "the merge was to stop in a conflict"
+    # In conflict, it is not theirs; nor is what a merge is used to slip in, in
+    # the tree, in the index or beside them.
+    mine = {"src/list.py": True, "src/mine.py": True}
+    assert changed(project) == mine
+    sensitive(project)
+    P.write(project, "src/index.py", "slipped = 1\n")
+    P.git(project, "add", "src/index.py")
+    P.write(project, "src/index.py", "theirs = 1\n")
+    P.write(project, "src/new.py", "x\n")
+    assert changed(project) == dict(mine, **{LOGIN: True, "src/index.py": True,
+                                             "src/new.py": False})
+    # Settled as they have it, it is theirs; the commits say what they said.
+    P.git(project, "checkout", "-q", "MERGE_HEAD", "--", ".")
+    assert changed(project) == {"src/mine.py": True, "src/new.py": False}
+    assert changed(project, True) == mine
+    committed(project, "merge main")
+    assert changed(project) == {"src/mine.py": True, "src/new.py": True} == changed(project, True)
+
+
+def test_c5_gitignore_in_an_open_merge_is_the_hooks_over_either_side(project):
+    P.write(project, ".gitignore", "*.pyc\n" + HOOKS)
+    committed(project, "chore: what the hooks ignore")
+    main_moves(project, "src/theirs.py")
+    P.git(project, "checkout", "-q", "main")
+    P.write(project, ".gitignore", "*.log\n*.pyc\n")
+    committed(project, "chore: the logs")
+    P.git(project, "checkout", "-q", "chore/it")
+    P.git(project, "merge", "-q", "--no-commit", "--no-ff", "main")
+    assert (project / ".gitignore").read_text() == "*.log\n*.pyc\n" + HOOKS
+    assert changed(project) == {}
+    P.write(project, ".gitignore", "*.log\n*.pyc\nsrc/\n" + HOOKS)
+    assert changed(project) == {".gitignore": True}
+
+
 # ── C3, the hooks: an edge and a marker moved by hand ────────────────────────
 
 def test_both_hooks_ask_the_edge_out_of_code(project):

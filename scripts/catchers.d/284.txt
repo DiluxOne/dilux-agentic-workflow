@@ -25,6 +25,11 @@
 #284 file: a step the type or the number of files asks for names none	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
 #284 file: it names one that is only documentation	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
 #284 file: it names a test beside the code that brought it	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
+#284 merge: what an open one brings is the ticket's	test	tests/test_steps_real.py::test_c5_what_the_default_branch_brings_is_not_the_tickets
+#284 merge: what is slipped in the tree of an open one is not seen	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: what is staged in an open one is not seen	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: `daw verify` leaves out what an open one brings	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: `.gitignore` is read against the merge base alone	test	tests/test_steps_real.py::test_c5_gitignore_in_an_open_merge_is_the_hooks_over_either_side
 #284 marker: a gate owed now lets it move	test	tests/test_steps_real.py::test_the_helper_moves_no_marker_over_a_step_that_came_up
 #284 marker: the write hook does not ask	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
 #284 marker: the write hook asks on a write that leaves it	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
