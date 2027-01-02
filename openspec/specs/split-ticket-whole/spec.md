@@ -13,6 +13,7 @@ What `daw whole <ID>` does with a ticket split by part once its parts are merged
 - **WHEN** every part is merged and the test of every criterion passes on the default branch
 - **THEN** the record holds the commit and the result of each criterion, and `Closed`, in one commit, and the command exits 0
 - **TEST** tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
+- **TEST** tests/test_split_whole.py::test_c5_the_last_repository_checked_closes_it
 
 #### Scenario: A criterion is not met
 - **WHEN** the test of a criterion fails
