@@ -153,17 +153,12 @@ While an edge the ticket stands on passed the threat model and nobody earned it 
 - **TEST** tests/test_steps_added.py::test_rules_nobody_can_read_stop_the_write
 
 ### Requirement: A step that came up after its phase is earned where the ticket stands
-In CODE, VERIFY and CLOSEOUT, `transition.py --claim` SHALL take a gate that an edge the ticket stands on passed and that the ticket owes now, with its receipt and, for a Spec, the impact scan. It SHALL set the gate and add its claim event, and SHALL leave the phase, the commits, the receipts, the spent records and the block marker as they are. Both hooks SHALL refuse any other such claim. From then on the edge, the block marker and `daw verify` SHALL take the gate as earned, by the event and the gate together while the ticket is open. A refusal of the edge or of the marker SHALL give those commands beside the phase to go back to.
+In CODE, VERIFY and CLOSEOUT, `transition.py --claim` SHALL take a gate that an edge the ticket stands on passed and that the ticket owes now, with its receipt and, for a Spec, the impact scan. It SHALL set the gate and add its claim event, and leave the phase, the commits, the receipts, the spent records and the block marker as they are. `transition.py` and both hooks SHALL refuse such a claim of any other gate.
 
 #### Scenario: The ticket closes with a step added halfway
 - **WHEN** a BUG earned a threat model and a Spec in CODE and closes
 - **THEN** its earlier commits, its receipts and its block marker are the same ones, and it never went back a phase
 - **TEST** tests/test_steps_added.py::test_c2_its_earlier_commits_receipts_and_marker_are_the_same_ones
-
-#### Scenario: The pull request is checked
-- **WHEN** `daw verify` runs on a clone of that closed ticket
-- **THEN** it passes, with the impact scan in the ticket's evidence, and it fails when the record of the step is taken out of the journal
-- **TEST** tests/test_steps_added.py::test_c2_daw_verify_passes_it_on_a_clone
 
 #### Scenario: The claim is not due
 - **WHEN** the gate has no receipt, the ticket does not owe it, no edge passed it, or it is a Spec with no impact scan
@@ -180,15 +175,28 @@ In CODE, VERIFY and CLOSEOUT, `transition.py --claim` SHALL take a gate that an 
 - **THEN** it is refused, and an event left there earns nothing
 - **TEST** tests/test_steps_added.py::test_a_gate_is_claimed_late_only_from_code_on_and_if_an_edge_passed_it
 
-#### Scenario: Half of a claim
-- **WHEN** the state holds the gate with no event after the edge, or the event with no gate
-- **THEN** the step is still owed
-- **TEST** tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
-
 #### Scenario: A change is claimed in CLOSEOUT
 - **WHEN** a DOC claims its OpenSpec change after the edge into CLOSEOUT
 - **THEN** the claim is taken, what the change was approved against is recorded, and the helper says to go back to VERIFY and take that edge again
 - **TEST** tests/test_steps_added.py::test_a_change_claimed_in_closeout_is_applied_by_the_edge_taken_again
+
+### Requirement: A gate claimed after its phase counts as earned
+The next edge, the block marker and `daw verify` SHALL take as earned a passed gate whose claim event comes after the edge that passed it and, while the ticket is open, that the state holds. While the gate is owed and not earned, the refusal of the edge and of the marker SHALL give, from CODE on, the commands that earn it, beside the phase to go back to.
+
+#### Scenario: The edge asks for a step nobody earned
+- **WHEN** a ticket in CODE takes its next edge owing a step an earlier one passed
+- **THEN** the refusal offers the claim in CODE, and out of PLAN it offers only going back
+- **TEST** tests/test_steps_added.py::test_the_claim_is_offered_only_where_it_is_taken
+
+#### Scenario: The pull request is checked
+- **WHEN** `daw verify` runs on a clone of that closed ticket
+- **THEN** it passes, with the impact scan in the ticket's evidence, and it fails when the record of the step is taken out of the journal
+- **TEST** tests/test_steps_added.py::test_c2_daw_verify_passes_it_on_a_clone
+
+#### Scenario: Half of a claim
+- **WHEN** the state holds the gate with no event after the edge, or the event with no gate
+- **THEN** the step is still owed
+- **TEST** tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
 
 ### Requirement: The record says which file added a step
 The journal SHALL hold one `step-added` line for each file that made a step owed after its edge passed it, with the steps, the rule, the phase and the moment: written when a write is refused, and, for a file git tracks, when the block marker or a forward edge is asked for, before its verdict. `history.md` SHALL show it among the transitions. From then on its file SHALL count in what the ticket owes, whether it is there or not.
