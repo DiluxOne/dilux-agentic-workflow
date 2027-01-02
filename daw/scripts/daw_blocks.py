@@ -161,9 +161,13 @@ def plan(wt, ticket):
     if limit(wt) <= 1:
         return None, "`%s` is 1" % KEY
     path = os.path.join(wt, *(SPEC % ticket).split("/"))
-    if st.get("graph") is not None and not os.path.lexists(path) and not any(
-            row["step"] == "spec" for row in daw_steps.of_ticket(wt, st)):
-        return None, "the ticket owes no Spec by the files it names (`daw steps %s`)" % ticket
+    if st.get("graph") is not None and not os.path.lexists(path):
+        owes = next((row for row in daw_steps.of_ticket(wt, st) if row["step"] == "spec"), None)
+        if owes is None:
+            return None, ("the ticket owes no Spec by the files it names and changes "
+                          "(`daw steps %s`)" % ticket)
+        raise Refused("%s is not there, and the ticket owes `spec` (%s). Go back to PLAN and write "
+                      "it" % (SPEC % ticket, daw_steps.because(owes)))
     try:
         with open(path, encoding="utf-8") as fh:
             blocks = block_graph.read(fh.read())

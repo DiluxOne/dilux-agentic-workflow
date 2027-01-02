@@ -38,7 +38,8 @@ theirs. What you pass to `--autonomy` and what the state stores is always the En
    a ticket opened before the types, names FEATURE, read FEAT; where it names FIX, read BUG.**
    QUICK-FIX is only such a ticket's: no new one is opened with any of the three. A command's `--tier` takes the ticket's own value: the gate refuses a receipt earned under
    another. And `steps`, the helper's too: the files and the steps a type's ticket was opened with.
-   `daw steps <ID>` says what it owes by them, and each edge asks only for the gates of those.
+   `daw steps <ID>` says what it owes by them, by its cause and its Spec and, from CODE on, by what
+   the branch really changed; each edge asks only for the gates of those.
    `autonomy` was missing from this list for one release, which meant the mode was remembered only for as
    long as the CLASSIFY turn stayed in the context window: a compaction or a new session silently
    put the run back to asking. The runs `autopilot` exists for are the long ones, and the long ones

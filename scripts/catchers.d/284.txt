@@ -1,0 +1,46 @@
+# What catches each fault #284 adds.
+#284 changed: what is staged and undone in the tree is missed	test	tests/test_steps_real.py::test_changed_reads_the_tree_the_index_and_what_git_would_take
+#284 changed: what is in the tree and not staged is missed	test	tests/test_steps_real.py::test_changed_reads_the_tree_the_index_and_what_git_would_take
+#284 changed: a file git does not hold yet is missed	test	tests/test_steps_real.py::test_c3_the_step_is_asked_when_code_ends_and_earned_by_going_back
+#284 changed: an untracked file is said to be tracked	test	tests/test_steps_real.py::test_changed_reads_the_tree_the_index_and_what_git_would_take
+#284 changed: a renamed file leaves its old path out	test	tests/test_steps_real.py::test_changed_reads_the_tree_the_index_and_what_git_would_take
+#284 changed: the paths are the repository's and not the folder's	test	tests/test_steps_real.py::test_changed_names_a_path_as_git_has_it
+#284 changed: a submodule the repository says to ignore is missed	test	tests/test_steps_real.py::test_changed_sees_a_submodule_the_repository_says_to_ignore
+#284 own: a file DAW writes counts as the ticket's	test	tests/test_steps_real.py::test_changed_leaves_out_what_daw_writes_and_nothing_beside_it
+#284 own: a script beside DAW's documents is DAW's	test	tests/test_steps_real.py::test_changed_leaves_out_what_daw_writes_and_nothing_beside_it
+#284 own: a path written to confuse is DAW's	test	tests/test_steps_real.py::test_changed_leaves_out_what_daw_writes_and_nothing_beside_it
+#284 own: any line of .gitignore is a hook's	test	tests/test_steps_real.py::test_changed_leaves_out_gitignore_only_for_the_lines_a_hook_appends
+#284 own: a line .gitignore lost is a hook's	test	tests/test_steps_real.py::test_changed_leaves_out_gitignore_only_for_the_lines_a_hook_appends
+#284 own: a .gitignore nobody committed is a hook's, whatever it holds	test	tests/test_steps_real.py::test_changed_reads_a_gitignore_nobody_committed
+#284 own: a .gitignore that is a link is read through it	test	tests/test_steps_real.py::test_changed_reads_a_gitignore_nobody_committed
+#284 code: what the branch changed counts before CODE	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
+#284 code: a ticket that went back is asked as if it wrote nothing	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
+#284 code: a run the ticket was opened in again remembers the one before	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
+#284 code: what another ticket of the history did counts	test	tests/test_steps_real.py::test_before_code_only_the_named_files_count
+#284 adds: what changed takes the place of what was named	test	tests/test_steps_real.py::test_c4_when_the_ticket_closes_its_threat_model_is_still_owed
+#284 adds: a step that was owed already takes the file that changed	test	tests/test_steps_real.py::test_c4_what_changed_moves_no_step_that_was_owed_already
+#284 doubt: a branch with no merge base changed nothing	test	tests/test_steps_real.py::test_changed_that_git_does_not_answer_is_no_empty_answer
+#284 doubt: git not answering owes only what the named files do	test	tests/test_steps_real.py::test_changed_that_git_does_not_answer_is_no_empty_answer
+#284 doubt: git not answering `daw verify` is an answer	test	tests/test_steps_real.py::test_c3_a_closed_ticket_fails_it_too_in_its_journal_and_its_receipt
+#284 file: a step the type or the number of files asks for names none	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
+#284 file: it names one that is only documentation	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
+#284 file: it names a test beside the code that brought it	test	tests/test_steps_real.py::test_a_step_the_type_asks_for_names_a_file_that_brought_it
+#284 merge: what an open one brings is the ticket's	test	tests/test_steps_real.py::test_c5_what_the_default_branch_brings_is_not_the_tickets
+#284 merge: what is slipped in the tree of an open one is not seen	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: what is staged in an open one is not seen	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: `daw verify` leaves out what an open one brings	test	tests/test_steps_real.py::test_c5_in_an_open_merge_the_tickets_own_changes_count
+#284 merge: `.gitignore` is read against the merge base alone	test	tests/test_steps_real.py::test_c5_gitignore_in_an_open_merge_is_the_hooks_over_either_side
+#284 marker: a gate owed now lets it move	test	tests/test_steps_real.py::test_the_helper_moves_no_marker_over_a_step_that_came_up
+#284 marker: the write hook does not ask	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
+#284 marker: the write hook asks on a write that leaves it	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
+#284 marker: the post hook does not ask	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
+#284 marker: the post hook asks on every tool call	test	tests/test_steps_real.py::test_both_hooks_ask_the_block_marker
+#284 marker: the way back is refused for the step it earns	test	tests/test_steps_real.py::test_the_way_back_is_never_refused_for_the_step_it_earns
+#284 marker: the helper does not ask for `--block`	test	tests/test_steps_real.py::test_the_helper_moves_no_marker_over_a_step_that_came_up
+#284 marker: the helper does not ask for `--block` with `--claim`	test	tests/test_steps_real.py::test_the_helper_moves_no_marker_over_a_step_that_came_up
+#284 marker: the helper asks for a marker that stays	test	tests/test_steps_real.py::test_the_helper_moves_no_marker_over_a_step_that_came_up
+#284 verify: the journal is asked of the checkout and not of the commits	test	tests/test_steps_real.py::test_c3_daw_verify_fails_in_ci_naming_the_file_nobody_modelled
+#284 verify: the receipt of no change is asked of the checkout	test	tests/test_steps_real.py::test_c3_a_closed_ticket_fails_it_too_in_its_journal_and_its_receipt
+#284 verify: the disk of the checkout is read for what the commits change	test	tests/test_steps_real.py::test_changed_reads_the_tree_the_index_and_what_git_would_take
+#284 verify: a file a build left in the checkout counts	test	tests/test_steps_real.py::test_c3_daw_verify_fails_in_ci_naming_the_file_nobody_modelled
+#284 blocks: a Spec that came to be owed is said to be unreadable	test	tests/test_steps_real.py::test_the_blocks_say_which_step_wants_the_spec_that_is_not_there
