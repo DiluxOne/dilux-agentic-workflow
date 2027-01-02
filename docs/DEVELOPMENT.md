@@ -477,17 +477,27 @@ a type passes the gates of the steps it does not owe (#260). The tiers above are
   built-in ones, because a document for people is sensitive only by an added rule.
 - **What the disk and the settings say** reaches it as `facts` (`facts_of`): a link or a folder, the
   limit of a BUG's files, the globs of the tests.
-- **A ticket's** are `of_ticket(root, state)`: it gathers the files of the box, of the RCA's `## Files`
+- **A ticket's** are `of_ticket(root, state, commits=False)`: it gathers the files of the box, of the RCA's `## Files`
   (`named_by`, its one reader) and of the Spec (`validate_spec._changed_files`), and the rules of the
   config the ticket recorded. A doubt owes every step. Nothing stores the answer: the state's `steps`
   holds only what the box named, and is guarded as `graph` is (`_check_steps`).
+- **What really changed** is `changed(root, commits=False)` (#284), `{path: tracked}` against
+  `daw_coverage.merge_base`; `commits=True` is `daw verify`'s, and reads HEAD's commits alone.
+  `of_ticket` asks it once the history has an entry into CODE, and adds only the steps the named files
+  do not owe. What DAW writes by itself is left out as narrowly as it can be told (`_daws_own`,
+  `_only_daws_lines`): a file DAW starts to write in the repository goes there, or the hook right after
+  `transition.py` computes another `passed`. Git not answering is `ask.CouldNotAsk`: every step is owed,
+  and `daw verify` has no verdict.
 - **A gate belongs to steps** by the table `OF_GATE`, and `passed` writes what an edge passes. The two
   halves are in `validate-transition.py`: `_check_passed`, inside `validate()`, says where `passed`
   may be and its shape; `passed_refusal`, which both hooks and `transition.py` ask before the
   evidence, computes it again. `daw verify` asks `standing_refusal` and `standing_unearned` of the
-  edges the ticket stands on. An edge that asked for more than is owed now is not refused.
+  edges the ticket stands on. An edge that asked for more than is owed now is not refused. The block
+  marker asks `added_refusal`, in both hooks and in `transition.py --block`; the post hook only when the
+  marker is not the last one the journal recorded, so no other tool call starts git for it.
 - **A new rule** comes with its test in `tests/test_steps_paths.py` and its fault in
-  `scripts/mutate.py`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test
+  `scripts/mutate.py`. One about what changed goes in `RULES` of `tests/test_steps_faults.py`, with
+  its fault `#<issue> <rule>: <what breaks>`. A pattern added to `QUICKFIX_SENSITIVE` needs a `sensitive` glob too: a test
   holds the built-in rules to at least what the short lane stops.
 
 ## How this repo is kept honest

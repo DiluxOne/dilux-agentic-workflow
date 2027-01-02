@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.15.0
+version: 2.16.0
 ---
 
 # Phase 3: CODE (Implementation)
@@ -248,6 +248,11 @@ start):
    before one starts. (A live run set `1/5` on arrival, which reads as "block 1 done" with no
    block implemented.)
 
+   They refuse it too when a file the branch changed owes a step the ticket passed (a threat model, for
+   a file in an authentication path no document named). The refusal names the step, the file and the
+   phase. Put the file back if it was not meant to change; if it was, go back to that phase, one at a
+   time, and earn the step there.
+
 9. **Report progress:** "Block N completed (N/M)."
 
 > 🔎 **Why the implementer neither commits nor touches the state.** Its job is to write code inside a
@@ -328,7 +333,9 @@ state's `block`. On resume, work continues from the last incomplete block.
 > **Where it goes next.** Every type goes to **VERIFY**; a QUICK-FIX opened before has none: it
 > transitions straight to **CLOSEOUT** (`CODE → CLOSEOUT`, gates `define`, `tests`,
 > `sast`). The types take `CODE → VERIFY`, with the gates `tests` and `sast`
-> when the ticket owes them (`daw steps <ID>`). The graph is the authority; taking the other edge is a refused write,
+> when the ticket owes them (`daw steps <ID>`). What the branch really changed counts now, and not
+> only what the documents named: run `daw steps <ID>` before the edge, and a step it lists that an
+> earlier edge passed is earned by going back to its phase. The graph is the authority; taking the other edge is a refused write,
 > not a detour.
 
 Once the WHOLE implementation is complete (all blocks or all steps):

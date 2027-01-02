@@ -757,7 +757,7 @@ with a type when DAW had no steps, is asked for every gate of its path, as befor
 | `spec`, `threat`, `sast`, `verify`, `commit`, `pr` | the step of that name |
 | `tests` | `test-first`; in a `BUG`, `bug-test` too |
 
-Its files come from three places, added together:
+Its files come from four places, added together:
 
 - **The box**: `transition.py --to DEFINE --type DOC --file docs/guide.md …`, once per file, and
   `--owe <step>` for a step you want besides. They go on the edge out of CLASSIFY and hold until the
@@ -765,21 +765,33 @@ Its files come from three places, added together:
 - **The cause of a `BUG`**: in `docs/daw/specs/rca-<ID>.md`, a `## Files` heading and under it one
   line per file, `- <path>`, and nothing else.
 - **The Spec**: the **Files** of its blocks, or the path each step of a fix-plan names.
+- **What the branch really changed**, once the ticket entered CODE: every file that differs from the
+  merge base with the default branch, in the working tree or staged, and the new ones git would take.
+  A rename is its two paths, and a deletion counts. These only add: a file that was named and never
+  touched still owes its steps. What the default branch brings in a merge is not the ticket's.
 
 It owes every step, and `daw steps <ID>` says why, when nobody can tell which files it changes: a
 `DOC` or a `TASK` with no `--file`, a `BUG` whose cause names none, a `FEAT` past DEFINE with no
-Spec; a cause or a Spec that is there and names no file or cannot be read; or a recorded config that
-was edited.
+Spec; a cause or a Spec that is there and names no file or cannot be read; a recorded config that was
+edited; or, from CODE on, a git that does not say what changed (a clone with no default branch, say).
 
 On each edge, the gates the ticket passed are in the history entry, in the journal and in
 `history.md`, with the reason: `passed: define (a DOC owes no `change` for the files it names)`. The
-hooks and `daw verify` compute them again, so an entry written by hand is refused. When a Spec names
-a file that makes an earlier step owed, the next edge is refused and names the phase to go back to.
+hooks and `daw verify` compute them again, so an entry written by hand is refused. When a Spec names,
+or the branch changes, a file that makes an earlier step owed, the next edge is refused, and so is the
+next move of the block marker (`--block`): the refusal names the step, the rule, the file and the phase
+to go back to, and the step is earned there. `daw verify` asks the same of the commits alone, so what
+no hook saw fails the pull request by name.
+
+What DAW writes by itself is not the ticket's: its folder `daw/tickets/`, its runtime, the `.md`
+documents under `docs/daw/`, `openspec/changes/` and `openspec/specs/`, and the lines its hooks add to
+`.gitignore`. Anything else there counts, a script under `docs/daw/` too.
 
 Three limits, on purpose:
 
-- **Only the files that are named count.** A `DOC` that names `docs/` and then edits code has passed
-  the gates that code would ask for: the review of its pull request is what sees it.
+- **A file no rule knows owes every step**, named or changed: a `package.json`, or a coverage report
+  nobody ignores. Before the ticket is opened, say what it is in `steps.paths`, or ignore what nobody
+  commits: `.gitignore` is such a file too, and the settings are the ones the ticket recorded.
 - A `DOC` or a `TASK` that owes `spec` and not `change` (a `SKILL.md`, say) still needs an OpenSpec
   change, because the Spec's validator asks for one.
 - A threat model is checked against the Spec. Only a `BUG` with no Spec has it checked against the
