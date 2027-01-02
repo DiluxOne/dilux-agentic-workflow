@@ -18,6 +18,7 @@ DAW = os.path.join(SCRIPTS, "daw.py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 
+import family_kit  # noqa: E402
 from fakecli import FakeCLI  # noqa: E402
 
 BRANCH = "refs/heads/daw/tickets"
@@ -615,7 +616,7 @@ def test_c9_a_family_member_writes_to_its_workspace(tmp_path, env, monkeypatch):
     fake = FakeCLI(tmp_path, monkeypatch)
     fake.add("gh", {})                       # the forge does not answer: the clone does
     ws_origin = make_origin(tmp_path, "ws")
-    clone(tmp_path, ws_origin, "ws")
+    family_kit.repoint(clone(tmp_path, ws_origin, "ws"), "o/ws", ws_origin)
     origin = make_origin(tmp_path)
     repo = clone(tmp_path, origin, "project")
     (repo / "AGENTS.md").write_text("# project\n\n## Repo family\n\n| Field | Value |\n"
@@ -648,6 +649,7 @@ def test_c9_a_familys_issues_are_the_workspaces_so_members_never_share_a_number(
     fake = FakeCLI(tmp_path, monkeypatch)
     ws_origin = make_origin(tmp_path, "ws")
     ws = clone(tmp_path, ws_origin, "ws", id_source="issue")
+    family_kit.repoint(ws, "o/ws", ws_origin)
     project = family_member(tmp_path, "project", "project")
     web = family_member(tmp_path, "web", "web")
 

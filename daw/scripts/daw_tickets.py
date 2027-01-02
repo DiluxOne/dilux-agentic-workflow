@@ -902,7 +902,9 @@ def _or_failed(cannot):
 
 def _workspace_clone(root):
     """`(sibling clone, its origin URL)` of the family's workspace, or None for
-    a repository in no family. Raises `Failed` when it cannot be named."""
+    a repository in no family. Raises `Failed` when it cannot be named, and
+    when the clone there is another repository's (`daw_family`)."""
+    import daw_family
     import daw_workspace
     try:
         with _or_failed("which workspace this repository belongs to is not known"):
@@ -911,13 +913,17 @@ def _workspace_clone(root):
         raise Failed("AGENTS.md § Repo family: %s" % why)
     if ws == daw_workspace.NO_FAMILY:
         return None
-    sibling = os.path.join(os.path.dirname(os.path.abspath(root)), ws["slug"].rsplit("/", 1)[-1])
     with _or_failed("the clone of the workspace %s could not name its remote" % ws["slug"]):
-        url = ask.remote_url(sibling) if os.path.isdir(sibling) else None
+        try:
+            sibling = daw_family.clone_of(root, ws["slug"])
+        except daw_family.Refused as why:
+            raise Failed("the ticket registry is the workspace %s's branch `%s`, and %s"
+                         % (ws["slug"], BRANCH, why)) from None
+        url = ask.remote_url(sibling) if sibling else None
     if not url:
         raise NoClone("the ticket registry is the workspace %s's branch `%s`, and there is no "
                      "clone of the workspace at %s to name its remote: clone it there"
-                     % (ws["slug"], BRANCH, sibling))
+                     % (ws["slug"], BRANCH, daw_family.beside(root, ws["slug"])))
     return sibling, url
 
 

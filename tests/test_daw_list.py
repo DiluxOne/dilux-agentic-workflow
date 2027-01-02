@@ -18,8 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "daw", "scripts")
 DAW = os.path.join(SCRIPTS, "daw.py")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 import daw_tickets  # noqa: E402
+import family_kit  # noqa: E402
 
 
 def git(cwd, *args, check=True):
@@ -70,6 +72,13 @@ def repo(tmp_path, name):
     git(clone, "commit", "-q", "-m", "init")
     git(clone, "remote", "add", "origin", str(origin))
     git(clone, "push", "-q", "origin", "main")
+    return clone
+
+
+def named(tmp_path, clone, slug):
+    """`clone`, its origin written as GitHub's `slug`: what a part, or a
+    Workspace row, that says an owner is compared with."""
+    family_kit.repoint(clone, slug, tmp_path / "origins" / (clone.name + ".git"))
     return clone
 
 
@@ -205,8 +214,9 @@ def test_c1_a_part_with_no_branch_stays_with_its_status_and_no_phase(family):
     assert got["web"]["status"] == "pending" and got["web"]["unknown"] is None
 
 
-def test_c1_a_member_lists_its_workspaces_registry(family):
+def test_c1_a_member_lists_its_workspaces_registry(family, tmp_path):
     ws, api, web = family
+    named(tmp_path, ws, "o/ws")
     record(ws, "FEAT-1", "catalog", [("api", "active"), ("ws", "active")])
     branch(api, "feat/FEAT-1-catalog", "FEAT-1", "CODE")
     branch(ws, "feat/FEAT-1-catalog", "FEAT-1", "PLAN")
@@ -431,7 +441,7 @@ def test_c4_two_branches_naming_the_id_are_unknown_naming_both(family):
     assert "feat/FEAT-1-catalog" in row["unknown"] and "fix/FEAT-1-again" in row["unknown"]
 
 
-def test_c4_a_repository_name_that_is_no_path_segment_is_refused(family):
+def test_c4_a_repository_name_that_is_no_path_segment_is_refused(family, tmp_path):
     # Since #146 the record's parser refuses `api/` before `daw list` sees it,
     # so `clone_of`'s own refusal is asked directly: it is what stands between
     # a name and a directory next to this one, whoever calls it.
@@ -439,6 +449,7 @@ def test_c4_a_repository_name_that_is_no_path_segment_is_refused(family):
     for name in ("api/", "", ".", "..", "o/.."):
         clone, why = module().clone_of(str(ws), name)
         assert clone is None and "not a repository name" in why, name
+    named(tmp_path, api, "o/api")
     assert module().clone_of(str(ws), "o/api") == (str(api), None)
 
 
@@ -643,7 +654,7 @@ def waits(tmp_path, env, monkeypatch):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import blockers_kit as kit
     from fakecli import FakeCLI
-    ws, api = repo(tmp_path, "ws"), repo(tmp_path, "api")
+    ws, api = (named(tmp_path, repo(tmp_path, name), "acme/" + name) for name in ("ws", "api"))
     cli = FakeCLI(tmp_path, monkeypatch)
     cli.add("gh", {"pr list --repo acme/api": {"out": "[]"}})
 

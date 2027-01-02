@@ -47,6 +47,7 @@ STATES = ("OPEN", "MERGED", "CLOSED")
 # substring: `evil.example/dev.azure.com/...` is not Azure DevOps.
 _HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", re.I)
 _SCP = re.compile(r"^(?:[^@/]+@)?([^/:]+):(?!//)(.*)$")
+_DRIVE = re.compile(r"^\s*[A-Za-z]:[\\/]")          # `C:/work/acme/ws`: a folder of Windows
 
 # The environment every `gh` and `az` of the question under way runs in (#111):
 # None, the process's own, unless a public question was handed `env` (a
@@ -139,6 +140,31 @@ def parse_remote(url):
             parts = parts[1:]           # the collection the old URLs still carry
         return _azure_git(org, parts)
     return None
+
+
+def names(url, slug):
+    """Does `url`, a remote's, name the repository `slug` (`owner/repo`, or
+    `org/project/repo`), in any case?
+
+    On a host this module knows, `parse_remote` says. On any other (GitHub
+    Enterprise, an SSH alias, a proxy) the end of the path is compared, because
+    a slug names no host. A local path names no repository."""
+    split = None if _DRIVE.match(url or "") else _split(url)
+    if not split or "/" not in slug:                # a bare name says nobody's repository
+        return False
+    host, parts = split
+    remote = parse_remote(url)
+    if remote is None and not _known_host(host):
+        count = len(slug.split("/"))
+        remote = (_azure_path(url) if count == 3 else None) or {
+            "slug": _strip_git("/".join(unquote(part) for part in parts[-count:]))}
+    return remote is not None and remote["slug"].lower() == slug.lower()
+
+
+def _known_host(host):
+    """Is `host` one `parse_remote` reads? A path it refuses there names nothing."""
+    return host in ("github.com", "dev.azure.com", "ssh.dev.azure.com",
+                    "vs-ssh.visualstudio.com") or host.endswith(".visualstudio.com")
 
 
 def _azure_path(url):

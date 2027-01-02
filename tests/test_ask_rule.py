@@ -69,6 +69,7 @@ ASKS = _kinds(
                          "_Blocks._unjudged _Blocks._worktree _Blocks._hand_on _Blocks._remove "
                          "_Blocks._integrate _Blocks._clash _Blocks._undo for_session",
         "daw_coverage.py": "merge_base changed_lines measure_base base_floor",
+        "daw_family.py": "checked",
         "daw_lease.py": "has_origin _ls_remote _fetch push state_at fetch_heartbeat "
                         "ticket_branch remote_heads ticket_ref ticket_worktree _checkout "
                         "apart _catch_up _commit checkpoint release_committed",

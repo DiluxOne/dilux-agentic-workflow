@@ -155,17 +155,19 @@ def _dup_shorts(rows):
 
 
 def _read_index(root, ticket):
-    """The index at the workspace's origin — fetched, then read from the ref."""
+    """The index at the workspace's origin — fetched, then read from the ref.
+    A clone beside this repository that is another one's is refused
+    (`daw_family`) before it is fetched."""
+    import daw_family
     slug = _fip._ws_slug(root)
     if not slug:
         return None, None, "cannot resolve the workspace repository from here"
-    name = slug.rsplit("/", 1)[-1]
-    siblings = os.path.dirname(os.path.abspath(root))
-    ws = root if _fip._ws_map(root) else os.path.join(siblings, name)
-    if not os.path.isdir(os.path.join(ws, ".git")):
-        return None, None, ("the workspace clone %s is not there — "
-                            "family_impact.py clones it" % ws)
+    own = _fip._ws_map(root)
+    ws = root if own else daw_family.beside(root, slug)
     try:
+        if not (os.path.isdir(os.path.join(ws, ".git")) if own
+                else daw_family.checked(ws, slug)):
+            return None, None, "the workspace clone %s is not there: clone %s there" % (ws, slug)
         # What is here may be older than the index: the next step is never
         # told from it as if it were today's.
         if ask.remote_url(ws) is not None:
@@ -175,6 +177,8 @@ def _read_index(root, ticket):
         default = ask.default_branch(ws) or "main"
         text = ask.file_at(ws, "refs/remotes/origin/" + default,
                            "docs/daw/prd/prd-%s.md" % ticket, timeout=60)
+    except daw_family.Refused as why:
+        return None, None, str(why)
     except ask.CouldNotAsk as why:
         return None, None, "the index of %s could not be read: %s" % (slug, why)
     if text is None:

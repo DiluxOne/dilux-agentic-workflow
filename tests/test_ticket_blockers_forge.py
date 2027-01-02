@@ -12,6 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import family_kit  # noqa: E402
 from blockers_kit import (DAW, NONE_MERGED, blocked, branch, daw, env, git, merged, on_forge,  # noqa: E402,F401
                           raw, record, registry_text, registry_tip, repo)
 from fakecli import FakeCLI  # noqa: E402
@@ -159,6 +160,7 @@ def test_c2_under_counter_the_forges_relation_is_never_read(tmp_path, env, monke
 
 def test_c2_a_familys_issues_are_asked_in_the_workspace(tmp_path, env, monkeypatch):
     ws = repo(tmp_path, "ws", CONFIG)
+    family_kit.repoint(ws, "acme/ws", tmp_path / "origins" / "ws.git")
     api = repo(tmp_path, "api")
     (api / "AGENTS.md").write_text("# api\n\n## Repo family\n\n| Field | Value |\n"
                                    "|---|---|\n| Workspace | acme/ws |\n")

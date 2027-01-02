@@ -20,8 +20,9 @@ come from; the working tree is read only when there is no commit.
 
 `read_config(root, ws)` reads the workspace's `.daw/config.yml` at its default
 branch: the forge first (`forge.file_at_default`), then a sibling clone that
-already exists, fetched first. It never clones, and it never falls back to an
-older copy: when both fail it raises `Unreachable` with the remedies.
+already exists, fetched first, and only when its `origin` is the workspace's
+(`daw_family`). It never clones, and it never falls back to an older copy: when
+both fail it raises `Unreachable` with the remedies.
 """
 import os
 import re
@@ -30,6 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ask  # noqa: E402  (the one place that starts git, #236)
+import daw_family  # noqa: E402
 import forge  # noqa: E402
 
 NO_FAMILY = "no-family"
@@ -152,9 +154,13 @@ def refuse_azure(ws, who):
     return None
 
 
-def _remedies(ws, sibling):
+def _login(ws):
     login = "`gh auth login`" if ws["provider"] == "github" else "`az login`"
-    return ["log in to the forge (%s) so the workspace can be read" % login,
+    return "log in to the forge (%s) so the workspace can be read" % login
+
+
+def _remedies(ws, sibling):
+    return [_login(ws),
             "run `git fetch` in the sibling clone at %s" % sibling,
             "clone the workspace %s next to this repository, at %s" % (ws["slug"], sibling)]
 
@@ -184,16 +190,25 @@ def _from_clone(clone):
 def read_config(root, ws):
     """The workspace's `.daw/config.yml` at its default branch, as
     `{"text": str|None, "sha", "how"}`. Raises `Unreachable` when neither the
-    forge nor a sibling clone answers: an older copy is never used."""
+    forge nor a sibling clone answers, and when the clone there is another
+    repository's: an older copy is never used, nor somebody else's file."""
     root = os.path.abspath(root)
     got = forge.file_at_default(ws["slug"], CONFIG_PATH, root)
     if got is not forge.NO_VERDICT:
         return {"text": got["text"], "sha": got["sha"], "how": "forge"}
-    sibling = os.path.join(os.path.dirname(root), ws["slug"].rsplit("/", 1)[-1])
-    if os.path.isdir(os.path.join(sibling, ".git")):
-        got, why = _from_clone(sibling)
-        if got is not None:
-            return {"text": got["text"], "sha": got["sha"], "how": "clone at %s" % sibling}
+    sibling = daw_family.beside(root, ws["slug"])
+    got = why = None
+    try:
+        if daw_family.clone_of(root, ws["slug"]) is not None:
+            got, why = _from_clone(sibling)
+    except daw_family.Refused as wrong:
+        raise Unreachable("the workspace %s did not answer through the forge, and %s"
+                          % (ws["slug"], wrong.reason), [_login(ws), wrong.fix]) from None
+    except ask.CouldNotAsk as could_not:
+        why = str(could_not)
+    if got is not None:
+        return {"text": got["text"], "sha": got["sha"], "how": "clone at %s" % sibling}
+    if why is not None:
         reason = ("the workspace %s did not answer through the forge, and the sibling clone "
                   "at %s could not be fetched or read (%s)"
                   % (ws["slug"], sibling, why.rstrip(".")))

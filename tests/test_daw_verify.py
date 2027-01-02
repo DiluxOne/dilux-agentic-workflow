@@ -21,6 +21,7 @@ import sys
 
 import pytest
 
+import family_kit
 from fakecli import FakeCLI
 from registry_seed import seed  # #106: a ticket is born in the registry
 
@@ -317,6 +318,7 @@ def built_member(tmp_path_factory):
         ws_origin = base / "ws.git"
         P.git(base, "init", "-q", "--bare", "-b", "main", str(ws_origin))
         P.git(base, "clone", "-q", str(ws_origin), str(base / "ws"))
+        family_kit.repoint(base / "ws", WS, ws_origin)
         seed(repo, TICKET)
         P.ok(P.transition(repo, "--to", "CLASSIFY", "--action", "classify: the catalog",
                           "--write"))

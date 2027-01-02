@@ -140,6 +140,8 @@ def _git_family(tmp_path):
     for name in ("alpha", "beta"):
         d = str(tmp_path / name)
         subprocess.run(["git", "-C", d, "init", "-q"], check=True)
+        subprocess.run(["git", "-C", d, "remote", "add", "origin",
+                        "https://github.com/acme/%s.git" % name], check=True)
         for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
             subprocess.run(["git", "-C", d, "config", k, v], check=True)
         subprocess.run(["git", "-C", d, "add", "-A"], check=True, capture_output=True)

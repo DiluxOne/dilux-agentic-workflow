@@ -30,6 +30,7 @@ LEVELS_SCHEMA = os.path.join(ROOT, "tests", "fixtures", "config", "levels.schema
 sys.path.insert(0, SCRIPTS)
 
 import daw_config  # noqa: E402
+import family_kit  # noqa: E402
 
 SHA = "a" * 40
 SHA2 = "b" * 40
@@ -246,6 +247,7 @@ def test_c4_a_fetched_sibling_clone_is_the_fallback(tmp_path, home, fakes):
     upstream = repo(tmp_path, name="upstream", workspace=None,
                     own="version: 1\nforge: azure\n")
     subprocess.run(["git", "clone", "-q", str(upstream), str(tmp_path / "ws")], check=True)
+    family_kit.repoint(tmp_path / "ws", "acme/ws", upstream)
     sha = subprocess.run(["git", "-C", str(upstream), "rev-parse", "HEAD"],
                          capture_output=True, text=True).stdout.strip()
     fakes.git()

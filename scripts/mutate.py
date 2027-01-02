@@ -8569,8 +8569,8 @@ MUTATIONS = [
           '        return ticket, None\n')),
     ("#236 family: a clone whose fetch failed is a plain one",
      edit("daw/scripts/family_impact.py",
-          '        return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest\n',
-          '        return sha, files, "clone at %s" % dest\n')),
+          '    return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest\n',
+          '    return sha, files, "clone at %s" % dest\n')),
     ("#236 family: the ticket's repository is fetched whatever git said",
      edit("daw/scripts/family_impact.py",
           '        if stale:\n'

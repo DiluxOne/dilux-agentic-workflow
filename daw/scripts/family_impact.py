@@ -44,6 +44,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
+import daw_family                                             # noqa: E402
 import daw_receipt                                            # noqa: E402
 import daw_workspace as _workspace                            # noqa: E402
 import forge                                                  # noqa: E402
@@ -114,7 +115,8 @@ def _read_repo(slug, siblings, paths):
     The forge first (GitHub or Azure DevOps, by the slug's shape); a sibling
     clone that already exists second, fetched so it is not read stale. Never
     a clone: gather's job is to LOOK at the family, and a look that leaves a
-    thousand working trees behind is a different job. `how` travels into the
+    thousand working trees behind is a different job. A clone there that is
+    another repository's (`daw_family`) is not read: it is no copy of this one. `how` travels into the
     report because "read from the forge" and "read from a clone on this disk"
     are not the same claim.
     """
@@ -123,19 +125,21 @@ def _read_repo(slug, siblings, paths):
         return sha, files, "forge"
     reason = files
     dest = os.path.join(siblings, slug.rsplit("/", 1)[-1])
-    if os.path.exists(os.path.join(dest, ".git")):
+    try:
+        if daw_family.checked(dest, slug) is None:
+            return None, {}, ("unreachable: the forge did not answer (%s) and there is no "
+                              "clone under %s" % (reason, siblings))
         stale = _fetch(dest)
-        try:
-            sha, files = _read_clone(dest, paths)
-        except ask.CouldNotAsk as why:
-            return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
-                              "could not be read (%s)" % (reason, dest, why))
-        if sha is None:
-            return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
-                              "holds nothing of an origin" % (reason, dest))
-        return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest
-    return None, {}, ("unreachable: the forge did not answer (%s) and there is no "
-                      "clone under %s" % (reason, siblings))
+        sha, files = _read_clone(dest, paths)
+    except daw_family.Refused as why:
+        return None, {}, "unreachable: the forge did not answer (%s), and %s" % (reason, why)
+    except ask.CouldNotAsk as why:
+        return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
+                          "could not be read (%s)" % (reason, dest, why))
+    if sha is None:
+        return None, {}, ("unreachable: the forge did not answer (%s) and the clone at %s "
+                          "holds nothing of an origin" % (reason, dest))
+    return sha, files, OLD_COPY % (dest, stale) if stale else "clone at %s" % dest
 
 
 STORE_ROWS = "docs/daw/store/renglones.md"

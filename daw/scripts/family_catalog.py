@@ -50,6 +50,8 @@ them, for terminals where the user's SSH agent is live.
     python3 family_catalog.py --owner NAME     # who to enumerate (default: the workspace's owner)
     python3 family_catalog.py --repos a,b,c    # explicit list instead of enumeration
     python3 family_catalog.py --local DIR      # read sibling clones under DIR, no forge
+        # a clone there whose `origin` is another repository than the one its
+        # name stands for ends the command before anything is written (#293)
     python3 family_catalog.py --org ACME [--write]
         # the ORGANIZATION sweep, from anywhere, no clones: the forge lists
         # every repo, each AGENTS.md is read by API, and the report buckets
@@ -82,8 +84,8 @@ them, for terminals where the user's SSH agent is live.
         # leaves it true. It names which rows to re-sweep, and why each one.
 
 Exit: 0 = fresh / regenerated / swept / admitted / nothing stale · 2 = cannot
-run (no workspace section, no gh) · 3 = --check found it stale, --admit refused
-the store, or --stale found rows to re-read.
+run (no workspace section, no gh, a clone of another repository) · 3 = --check
+found it stale, --admit refused the store, or --stale found rows to re-read.
 """
 import argparse
 import datetime
@@ -94,6 +96,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
+import daw_family                                             # noqa: E402
 import forge                                                  # noqa: E402
 
 BEGIN = "<!-- BEGIN DAW CATALOG -->"
@@ -163,6 +166,25 @@ def fetch_local(base, name):
         return None, "no clone (or no AGENTS.md) under %s" % base
     import hashlib
     return text, "local:" + hashlib.sha1(text.encode()).hexdigest()[:12]
+
+
+def _slug(owner, name):
+    """The repository a name of the map or of the list stands for."""
+    return name if "/" in name else "%s/%s" % (owner, name)
+
+
+def _all_theirs(local, owner, names):
+    """Is each clone under `local` the repository its name stands for? Asked of
+    every one before anything is written; each that is not is said on stderr."""
+    wrong = []
+    for name in names:
+        try:
+            daw_family.checked(os.path.join(local, name), _slug(owner, name))
+        except daw_family.Refused as why:
+            wrong.append(why)
+    for why in wrong:
+        print("family_catalog: nothing was written: %s." % why, file=sys.stderr)
+    return not wrong
 
 
 def candidate_repos(owner, explicit, prior_names):
@@ -283,8 +305,9 @@ def _section_text(fields, family, ws_slug):
 def write_members(root, local, ws_slug, push=False):
     """Stamp each member clone's `## Repo family` from the workspace's map.
 
-    Returns how many members changed, or -1 when the map cannot be read. Only
-    the section is touched; a clone with no AGENTS.md gets a minimal one whose
+    Returns how many members changed, or -1 when the map cannot be read or a
+    clone is another repository's: every clone is looked at before the first
+    one is written. Only the section is touched; a clone with no AGENTS.md gets a minimal one whose
     only content is the section — the rest of the file is that repo's to grow.
     Each change is committed IN THAT CLONE under the user's git identity, and
     the push is printed rather than taken unless --push: an unpushed commit is
@@ -298,6 +321,9 @@ def write_members(root, local, ws_slug, push=False):
     own = family_section(open(os.path.join(root, "AGENTS.md"), encoding="utf-8").read())
     family = (own or {}).get("family", "familia")
     ws_name = ws_slug.split("/", 1)[-1]
+    if not _all_theirs(local, ws_slug.split("/", 1)[0],
+                       [r["name"] for r in rows if r["name"] != ws_name]):
+        return -1
     changed = 0
     for r in rows:
         if r["name"] == ws_name:
@@ -1164,25 +1190,34 @@ def main():
               file=sys.stderr)
         sys.exit(2)
 
-    if args.write_members:
-        if not args.local:
-            print("family_catalog: --write-members needs --local <dir> — the sections "
-                  "are written in the member CLONES, committed under your own git "
-                  "identity, and pushed only when you say --push.", file=sys.stderr)
-            sys.exit(2)
-        n = write_members(root, args.local, ws_slug, push=args.push)
-        if n < 0:
-            sys.exit(2)
-
     cat_path = os.path.join(root, CATALOG_REL)
     try:
         current = open(cat_path, encoding="utf-8").read()
     except OSError:
         current = ""
 
+    if args.write_members:
+        if not args.local:
+            print("family_catalog: --write-members needs --local <dir> — the sections "
+                  "are written in the member CLONES, committed under your own git "
+                  "identity, and pushed only when you say --push.", file=sys.stderr)
+            sys.exit(2)
+    names = candidate_repos(owner, args.repos, prior_rows(current))
+    # A plain folder, with no `.git`, is read as it is; and this repository is
+    # the workspace, whatever its own origin says.
+    if args.local and not _all_theirs(args.local, owner, [
+            name for name in names
+            if os.path.lexists(os.path.join(args.local, name, ".git"))
+            and os.path.realpath(os.path.join(args.local, name)) != os.path.realpath(root)]):
+        sys.exit(2)
+    if args.write_members:
+        n = write_members(root, args.local, ws_slug, push=args.push)
+        if n < 0:
+            sys.exit(2)
+
     ws_name = ws_slug.split("/", 1)[-1]
     rows, gone = [], []
-    for name in candidate_repos(owner, args.repos, prior_rows(current)):
+    for name in names:
         if args.local:
             text, sha = fetch_local(args.local, name)
         else:

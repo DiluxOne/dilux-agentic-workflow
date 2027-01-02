@@ -9,7 +9,8 @@ It adds no reader and no rule of its own:
 
 - **The repository of a part** is the current repository when the part names
   it, else the sibling clone next to it, `<parent>/<name>`: never a clone made
-  for the list. A name that is not one path segment is refused.
+  for the list. A name that is not one path segment is refused, and so is the
+  clone of another repository when the part is written `owner/repo` (#293).
 - **A part of a split ticket** (#156) is a ticket of its own: its row has its own
   ID (`FEAT-009a`), and the phase, the owner and the blockers of that ticket's
   branch. Its parent has no row.
@@ -44,6 +45,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_blockers  # noqa: E402
+import daw_family  # noqa: E402
 import daw_lease  # noqa: E402
 import daw_state  # noqa: E402
 import daw_tickets  # noqa: E402
@@ -88,7 +90,9 @@ def _unknown(row, reason):
 
 
 def clone_of(root, repo):
-    """(the local clone of the part's repository, None) or (None, the reason)."""
+    """(the local clone of the part's repository, None) or (None, the reason).
+    A part written as a slug says whose repository it is, so a clone of another
+    one of the same name is no clone of it; a bare name says nobody's."""
     name = (repo or "").rsplit("/", 1)[-1]
     if not _SEGMENT.match(name) or name in (".", ".."):
         return None, "`%s` is not a repository name DAW can look for next to this one" % _o(repo)
@@ -98,8 +102,12 @@ def clone_of(root, repo):
         path = os.path.join(os.path.dirname(os.path.abspath(root)), name)
         if not is_clone(path):
             return None, "there is no clone of %s at %s to read it from" % (_o(repo), _o(path))
+        if "/" in repo:
+            daw_family.checked(path, repo)
         if not daw_lease.has_origin(path):
             return None, "the clone of %s at %s has no remote `origin`" % (_o(repo), _o(path))
+    except daw_family.Refused as why:
+        return None, str(why)                  # whole: its end is how to fix it
     except (daw_tickets.Failed, ask.CouldNotAsk) as why:
         return None, "whether there is a clone of %s to read it from is not known: %s" % (
             _o(repo), _o(why))

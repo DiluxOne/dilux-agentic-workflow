@@ -51,6 +51,7 @@ import test_parallel_blocks as blocks_of  # noqa: E402
 import test_specs_apply as specs_of  # noqa: E402
 import test_specs_merge as merge_of  # noqa: E402
 import test_ticket_lease as lease_of  # noqa: E402
+import family_kit  # noqa: E402
 from blockers_kit import raw  # noqa: E402
 from registry_seed import seed  # noqa: E402
 
@@ -330,7 +331,7 @@ def family(top):
     for name in ("ws", "repo"):
         git(top / name, "add", "-A")
         git(top / name, "commit", "-q", "-m", "init")
-    git(top / "ws", "remote", "add", "origin", str(origin))
+    family_kit.repoint(top / "ws", "acme/ws", origin)
     git(top / "ws", "push", "-q", "-u", "origin", "main")
 
 
@@ -773,8 +774,12 @@ def members(world):
     (root / "daw-family.md").write_text(
         "| Repo | Provides | Consumed by | Consumes |\n|---|---|---|---|\n"
         "| repo | an API | none | none |\n")
+    family_kit.repoint(world / "repo", "acme/repo", world / "origin.git")
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        done = catalog.write_members(str(root), str(world), "acme/ws")
+        try:
+            done = catalog.write_members(str(root), str(world), "acme/ws")
+        except ask.CouldNotAsk as why:          # whose clone it is: nothing is written
+            return str(why)
     return out.getvalue() if done < 1 else None
 
 
@@ -1150,6 +1155,7 @@ SHARES = {
                         "_stage _index_as _not_ignored _in_index _not_by_hand _way_back "
                         "_merge_head _base_now _as_staged _in_conflict _files_sealed _files_at "
                         "_changed _described_at",
+        "daw_family.py": "checked",
         "daw_tickets.py": "_workspace_clone",
         "daw_verify.py": "_registry",
         "daw_whole.py": "_at_the_tip _on_the_branch whole",

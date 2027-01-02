@@ -65,7 +65,7 @@ def test_el_recibo_cae_en_el_repo_del_veredicto_no_en_el_cwd(tmp_path):
 
 
 def _clone_of(tmp_path, name, files):
-    """A clone `name`, with an origin of its own that holds `files`."""
+    """A clone `name` of `acme/<name>`, with an origin of its own that holds `files`."""
     seed = tmp_path / (name + "-seed")
     seed.mkdir()
     for rel, txt in files.items():
@@ -84,6 +84,7 @@ def _clone_of(tmp_path, name, files):
                    check=True)
     clone = tmp_path / name
     subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
+    family_kit.repoint(clone, "acme/" + name, bare)
     return clone
 
 
@@ -131,6 +132,7 @@ def test_find_family_map_prefiere_el_nombre_nuevo_y_lee_el_viejo(tmp_path):
 # ── #90: every member read through the forge layer, on GitHub and on Azure ───
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import family_kit  # noqa: E402
 from fakecli import FakeCLI  # noqa: E402
 
 WS_PATHS = ("daw-family.md", "familia.md", "docs/daw/store/renglones.md")
