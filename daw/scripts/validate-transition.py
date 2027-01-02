@@ -3754,9 +3754,8 @@ def sensitive_write_denied(target, root, state, state_path, graph_path):
     Nothing is read while no `threat` was passed, and git is asked only when the
     write would be stopped: what DAW writes by itself and what git ignores is
     no change of the ticket's, as in `daw_steps.changed`."""
-    if (state.get("phase") not in ADDED_IN or graph_of_type(_run_tier(state)) != "2"
-            or _outside_repo(target, root)):
-        return None
+    if not state.get("graph") or _outside_repo(target, root):
+        return None                     # a ticket of version 1, or none open
     graph = graph_for(graph_path, state)
     unearned = _unearned(state, graph)
     if "threat" not in unearned:

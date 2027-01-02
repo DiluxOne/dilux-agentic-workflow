@@ -651,21 +651,37 @@ def lost_tests(world):
     return next((said for _, level, said in found if level == "fail"), None)
 
 
-def added_steps(world):
-    """The block marker of a ticket in CODE whose branch changed plain code, and
-    `.gitignore` as a hook does: it moves only once git said which files."""
-    root = world / "repo"
+def passed_threat(world):
+    """The state of a ticket in CODE whose named file is plain code: its edge
+    passed `threat`."""
     state = json.loads(state_of(world).read_text())
     run = {key: state[key] for key in ("ticket", "tier", "graph")}
     state.update(phase="CODE", steps={"files": ["src/a.py"], "added": []}, history=[
         dict(run, **{"from": "CLASSIFY", "to": "DEFINE"}),
         dict(run, **{"from": "PLAN", "to": "CODE", "passed": [{
             "gate": "threat", "reason": "a FEAT owes no `threat` for the files it names"}]})])
+    return state
+
+
+def added_steps(world):
+    """The block marker of a ticket in CODE whose branch changed plain code, and
+    `.gitignore` as a hook does: it moves only once git said which files."""
+    root, state = world / "repo", passed_threat(world)
     (root / "src").mkdir(exist_ok=True)
     (root / "src" / "a.py").write_text("A = 1\n")
     with open(root / ".gitignore", "a", encoding="utf-8") as fh:
         fh.write(".daw-paused/\n")
     return vt.added_refusal(str(root), state, vt.graph_for(GRAPH, state))
+
+
+def sensitive_write(world):
+    """A write in CODE to a file git ignores, by a name that owes a threat model:
+    it goes through only once git said that it is no change of the ticket's."""
+    root = os.path.realpath(world / "repo")
+    with open(os.path.join(root, ".gitignore"), "a", encoding="utf-8") as fh:
+        fh.write("build/\n")
+    return vt.sensitive_write_denied(os.path.join(root, "build", "auth", "login.py"), root,
+                                     passed_threat(world), str(state_of(world)), GRAPH)
 
 
 def credentials(world):
@@ -1045,6 +1061,7 @@ STEPS = [
     (GUARDS, "the coverage's floor", in_define, floor, ()),
     (GUARDS, "the tests a change lost", in_define, lost_tests, None),
     (GUARDS, "the steps the branch's files add", in_define, added_steps, None),
+    (GUARDS, "the write of a sensitive file", in_define, sensitive_write, None),
     (GUARDS, "the credentials a run left", in_define, credentials, None),
     (GUARDS, "a run's start", in_define, start_a_run, ()),
     (GUARDS, "a park", in_define, park, ()),
@@ -1088,7 +1105,7 @@ SHARES = {
         "daw_lease.py": "ticket_ref",
         "daw_levels.py": "_changed _tests",
         "daw_run.py": "scrub_changes",
-        "daw_steps.py": "changed _differ _gained",
+        "daw_steps.py": "changed _differ _gained left_out",
         "hook-gate.py": "staged_ticket_folder_altered",
         "ticket_worktree.py": "_toplevel _worktrees _default_ref open_wt close_wt",
         "validate-transition.py": "_branch_insertions _commit_evidence_missing "

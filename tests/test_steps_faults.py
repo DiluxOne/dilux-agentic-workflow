@@ -24,6 +24,11 @@ RULES = {
              "marker": "the block marker does not move over a step that came up",
              "verify": "`daw verify` asks the commits alone",
              "blocks": "a Spec that came to be owed is asked for by its step and its file"},
+    "#285": {"stop": "a file that owes a threat model nobody made is not written",
+             "record": "the journal says once which file added which step, and it counts from then on",
+             "claim": "only a gate an edge passed and the ticket owes now is claimed after its phase",
+             "earned": "a gate is earned late by its claim and its state, after its edge",
+             "history": "`history.md` says each step added, in its place and on one line"},
 }
 
 
