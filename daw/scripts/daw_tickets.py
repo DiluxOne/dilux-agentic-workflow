@@ -108,6 +108,9 @@ WHOLE_COLUMNS = ("Criterion", "Test", "Result", "Repo", "Commit", "Merges")
 MET, NOT_MET = "met", "not met: "
 WHY_NOT = ("missing", "skipped", "failed", "timed out", "nothing ran")
 NO_TEST = "-"
+# How many parts `daw whole` may open for what is not met, in a ticket's life. Their
+# letters stay in the header, which is the count.
+OPENED_MAX = 2
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _MERGE = re.compile(r"^([a-z])#([1-9][0-9]{0,9})$")
 _LETTER = re.compile(r"^[a-z]$")
@@ -126,7 +129,8 @@ _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _URL = re.compile(r"^https?://\S+$")
 _FIELDS = (("Tier", "tier"), ("Created by", "created-by"), ("Created", "created"),
            ("Issue", "issue"), ("Autonomy", "autonomy"), ("Blocked by", "blocked-by"),
-           ("Criteria", "criteria"), ("Split", "split"), ("Closed", "closed"))
+           ("Criteria", "criteria"), ("Split", "split"),
+           ("Opened by the check", "opened"), ("Closed", "closed"))
 # What `daw new --autonomy` records (#112): the person's choice, which CLASSIFY
 # then takes instead of asking again.
 AUTONOMIES = ("step-by-step", "autopilot")
@@ -380,6 +384,7 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
         raise Invalid("%s: `Closed` is not a UTC ISO stamp (YYYY-MM-DDTHH:MM:SSZ)" % where)
     if not by_part(rec):
         for key, label in (("criteria", "Criteria"), ("split", "Split"), ("closed", "Closed"),
+                           ("opened", "Opened by the check"),
                            ("contracts", "## Contracts"), ("reasons", "## Reasons"),
                            ("whole", "## Whole")):
             if rec.get(key):
@@ -398,8 +403,11 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
                 for row, line in zip(found, lines or range(1, len(found) + 1))]
 
     taken, letters = {}, {p["part"]: p for p in rec["parts"]}
+    _check_opened(rec.get("opened") or [], letters, where)
+    # Another part, opened by the check, took what a done one did not meet.
+    emptied = ("done",) if rec.get("opened") else ()
     for part, at in rows("parts", rows_at):
-        if not part["criteria"] and not part["status"].startswith("dropped: "):
+        if not (part["criteria"] or is_dropped(part) or part["status"] in emptied):
             raise Invalid("%s: the part `%s` takes no criterion" % (at, part["part"]))
         for name in part["criteria"]:
             m = _CRITERION.match(name)
@@ -452,6 +460,20 @@ def _check_split(rec, where, rows_at=None, contracts_at=None, reasons_at=None, w
         raise Invalid("%s: the header says %d criteria, and the parts take %d and %d were dropped"
                       % (where, rec["criteria"], len(taken), len(dropped)))
     _check_whole(rows("whole", whole_at), letters)
+
+
+def _check_opened(opened, letters, where):
+    """The letters of `Opened by the check`: parts of the record, and no more of them
+    than `daw whole` may open."""
+    for n, letter in enumerate(opened):
+        if letter not in letters:
+            raise Invalid("%s: `Opened by the check` is a comma list of parts, and `%s` is not a "
+                          "part" % (where, letter))
+        if letter in opened[:n]:
+            raise Invalid("%s: `Opened by the check` names `%s` twice" % (where, letter))
+    if len(opened) > OPENED_MAX:
+        raise Invalid("%s: `Opened by the check` names %d parts, and the check opens at most %d"
+                      % (where, len(opened), OPENED_MAX))
 
 
 def _check_whole(rows, letters):
@@ -620,6 +642,8 @@ def render(rec, where="the record"):
         header["autonomy"] = rec["autonomy"]
     if rec.get("blocked-by"):
         header["blocked-by"] = ", ".join(rec["blocked-by"])
+    if rec.get("opened"):
+        header["opened"] = ", ".join(rec["opened"])
     for key in ("criteria", "split", "closed"):
         if rec.get(key) is not None:
             header[key] = rec[key]
@@ -695,6 +719,8 @@ def parse(text, where="the record"):
         if key == "criteria" and re.match(r"^[1-9][0-9]{0,5}$", header[key]):
             header[key] = int(header[key])
     _check_header(header, where)
+    if "opened" in header:
+        header["opened"] = [letter.strip() for letter in header["opened"].split(",")]
     _check_id(header["id"], header["tier"], "%s:1" % where)
     why = title_problem(header["title"])
     if why:

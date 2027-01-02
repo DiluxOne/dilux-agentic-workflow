@@ -5,7 +5,8 @@ VERIFY checks a part against its own criteria, on its own branch. Once every
 part is merged, `daw whole <ID>` runs the test of each criterion of this
 repository's parts on the default branch, and writes what came of it in the
 record: a row of `## Whole` for each and, when this one run answers every
-criterion of the ticket `met`, `Closed`.
+criterion of the ticket `met`, `Closed`. The criteria that are not met go to one
+more part (`reopen`), at most twice in a ticket's life.
 
 Three ends, never two. Every criterion here is met (exit 0); one is not, and it
 is recorded (exit 1); or something could not be looked at, and then nothing is
@@ -84,6 +85,31 @@ def standing(rec, merges):
                 continue
             out.append({"kind": kind, "what": name, "repo": part["repo"], "text": text})
     return out
+
+
+# ── What is not met opens one more part ──────────────────────────────────────
+
+def reopen(rec, failed, commit):
+    """`(the record, the letter of its new part or None)`: the criteria of `failed`,
+    `{criterion: why}`, leave the parts that have them for one new part, `active`, in
+    their repository and waiting on nobody, with the reason `daw notes` prints. None,
+    and no part, when the check opened two already or no letter is left. Pure: `rec`
+    stays as it is."""
+    last, was = max(p["part"] for p in rec["parts"]), rec.get("opened") or []
+    if len(was) >= daw_tickets.OPENED_MAX or last == "z":
+        return rec, None
+    names = sorted(failed, key=_number)
+    why = "; ".join("%s %s" % (name, failed[name]) for name in names)
+    letter = chr(ord(last) + 1)
+    repo = next(p["repo"] for p in rec["parts"] if set(p["criteria"]) & set(names))
+    parts = [dict(p, criteria=[c for c in p["criteria"] if c not in failed])
+             for p in rec["parts"]]
+    parts.append({"part": letter, "repo": repo, "ticket": rec["id"] + letter, "criteria": names,
+                  "depends": [], "status": "active"})
+    reason = {"about": letter, "by": "daw whole", "reason": "not met with the parts together at "
+              "%s: %s" % (commit[:12], why)}
+    return dict(rec, parts=parts, opened=was + [letter],
+                reasons=(rec.get("reasons") or []) + [reason]), letter
 
 
 # ── What came of one test ────────────────────────────────────────────────────
@@ -351,15 +377,19 @@ def _shape(rec):
     return [(p["part"], p["repo"], p["criteria"], p["depends"], p["status"]) for p in rec["parts"]]
 
 
-def _write(root, rec, rows, mine, numbers):
-    """Put `rows` in the record, in place of those of this repository's parts
-    `mine`, and close it when they are all it has and nothing stands. The record
-    written. Refused when it is no longer the one that was looked at."""
+def _write(root, rec, rows, mine, numbers, commit):
+    """Put `rows`, of the code at `commit`, in the record, in place of those of this
+    repository's parts `mine`. What is not met opens one more part; and the record is
+    closed when they are all it has and nothing stands. `(the record written, the
+    letter opened or None)`. Refused when it is no longer the one that was looked at."""
     # With a part elsewhere, a row of it is another run's answer, not this one's.
     alone = len(mine) == len(_alive(rec))
     here = {p["repo"].lower() for p in mine}
     answered = {_number(row["criterion"]) for row in rows}
     asked = {_number(name) for p in _alive(rec) for name in p["criteria"]}
+    failed = {row["criterion"]: "%s (%s)" % (row["result"][len(NOT_MET):], row["test"])
+              for row in rows if row["result"] != MET}
+    opened = []
 
     def change(now):
         if now.get("closed"):
@@ -371,21 +401,25 @@ def _write(root, rec, rows, mine, numbers):
         kept = [row for row in now.get("whole") or [] if row["repo"].lower() not in here
                 and _number(row["criterion"]) in asked - answered]
         new = dict(now, whole=sorted(kept + rows, key=lambda row: _number(row["criterion"])))
+        if failed:
+            # Asked again on each tip: a push that lost its race opens it on the new one.
+            new, letter = reopen(new, failed, commit)
+            opened[:] = [letter]
         if alone and not standing(new, numbers):
             new["closed"] = daw_receipt.now_iso()
         return new
 
-    met = sum(row["result"] == MET for row in rows)
-    return daw_tickets._rewrite(root, rec["id"], change, "daw: %s whole: %d of %d criteria met"
-                                % (rec["id"], met, len(rows)))
+    written = daw_tickets._rewrite(root, rec["id"], change, "daw: %s whole: %d of %d criteria met"
+                                   % (rec["id"], len(rows) - len(failed), len(rows)))
+    return written, opened[0] if opened else None
 
 
 def whole(root, ticket):
     """Look at `ticket` with its parts together, and write what was found.
-    `{"rec", "ran": [(the row, its tail)], "slug", "branch", "commit",
-    "standing"}`; only `rec` for one that was closed before, where nothing runs.
-    Raises `Failed`, `NoVerdict` or `Invalid` with the reason, and nothing is
-    written then."""
+    `{"rec", "ran": [(the row, its tail)], "slug", "branch", "commit", "opened",
+    "standing"}`, `opened` the letter of the part it opened, or None; only `rec`
+    for one that was closed before, where nothing runs. Raises `Failed`,
+    `NoVerdict` or `Invalid` with the reason, and nothing is written then."""
     root = os.path.abspath(root)
     rec = _record(root, ticket)
     if rec["closed"]:
@@ -412,9 +446,9 @@ def whole(root, ticket):
     if ask.head(root) != commit:
         raise Failed("this checkout moved from %s while the tests ran, so what they answered is "
                      "of no one commit. Run it again" % commit[:12])
-    rec = _write(root, rec, [row for row, _ in ran], mine, numbers)
+    rec, letter = _write(root, rec, [row for row, _ in ran], mine, numbers, commit)
     return {"rec": rec, "ran": ran, "slug": slug, "branch": branch, "commit": commit,
-            "standing": standing(rec, numbers)}
+            "opened": letter, "standing": standing(rec, numbers)}
 
 
 def _shown(text):
@@ -455,4 +489,10 @@ def main_whole(root, ticket, out=None, err=None):
     if not got["standing"]:
         out.write("- every criterion has a row that is met, and the rows are of more than one "
                   "repository: closing from recorded rows is not done by this command yet\n")
+    if got["opened"]:
+        part = rec["parts"][-1]
+        out.write("daw whole: the part `%s`, %s, is open and takes %s. `daw notes %s` says why, and "
+                  "`family_next.py %s` what is next.\n"
+                  % (part["part"], part["ticket"], ", ".join(part["criteria"]), part["ticket"],
+                     ticket))
     return 0 if all(row["result"] == MET for row, _ in got["ran"]) else 1
