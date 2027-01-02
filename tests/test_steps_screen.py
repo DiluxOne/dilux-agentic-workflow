@@ -370,11 +370,16 @@ def test_the_levels_are_the_ones_the_ticket_recorded(web):
     edited(web)
     P.write(web, ".daw/config.yml", "version: 2\n")
     assert SAID in missing(web, state)
-    # A record that is not the one the state sealed is no answer.
-    for broken in (dict(state, config=None), dict(state, config={"digest": "0" * 64,
-                                                                 "workspace_sha": None})):
-        why = missing(web, broken)
-        assert why.startswith("whether a changed screen owes an e2e test is not known"), why
+    # A state that lost its `config` has the one its journal witnessed.
+    lost = dict(state, config=None)
+    assert SAID in missing(web, lost)
+    # A record that is not the one the state sealed is no answer, nor is one nobody
+    # witnessed.
+    unknown = "whether a changed screen owes an e2e test is not known"
+    other = dict(state, config={"digest": "0" * 64, "workspace_sha": None})
+    assert missing(web, other).startswith(unknown)
+    os.unlink(web / ".daw-journal.jsonl")
+    assert missing(web, lost).startswith(unknown) and SAID in missing(web, state)
 
 
 def test_a_closed_ticket_is_asked_by_what_its_last_entry_left(web):

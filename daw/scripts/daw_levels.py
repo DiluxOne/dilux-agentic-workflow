@@ -467,8 +467,11 @@ def screen_missing(root, state, commits=False):
     import daw_steps  # it imports this module at its top
     import daw_tests
     root, ticket = os.path.abspath(root), daw_steps.carried(state).get("ticket")
+    # A resume can leave an open ticket with no `config` (one whose state is outside
+    # its folder): its record is then the one its journal witnessed, as at IDLE.
+    sealed = state if state.get("config") is not None else dict(state, phase="IDLE")
     try:
-        data = daw_steps._recorded(root, ticket, state)
+        data = daw_steps._recorded(root, ticket, sealed)
     except ValueError as why:
         return "whether a changed screen owes an e2e test is not known: %s" % daw_steps.shown(
             str(why))

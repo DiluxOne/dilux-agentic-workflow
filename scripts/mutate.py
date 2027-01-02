@@ -12530,7 +12530,7 @@ MUTATIONS = [
           "    if not asks:\n")),
     ("#286 setup: the levels are the checkout's and not the ticket's",
      edit("daw/scripts/daw_levels.py",
-          "        data = daw_steps._recorded(root, ticket, state)\n"
+          "        data = daw_steps._recorded(root, ticket, sealed)\n"
           "    except ValueError as why:\n"
           "        return \"whether",
           "        data = daw_config.load(root)\n"
@@ -12541,6 +12541,10 @@ MUTATIONS = [
           "        return \"whether a changed screen owes an e2e test is not known: %s\" % daw_steps.shown(\n"
           "            str(why))\n",
           "        return None\n")),
+    ("#286 setup: a state that lost its `config` is not told the one it recorded",
+     edit("daw/scripts/daw_levels.py",
+          "    sealed = state if state.get(\"config\") is not None else dict(state, phase=\"IDLE\")\n",
+          "    sealed = state\n")),
     ("#286 edge: VERIFY closes on a screen with no test",
      edit("daw/scripts/validate-transition.py",
           "        why = _daw_module(\"daw_levels\").screen_missing(root, state)\n",

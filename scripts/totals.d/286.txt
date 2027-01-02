@@ -1,2 +1,2 @@
 # #286: a changed screen owes an e2e test before VERIFY closes. One fault for each thing that is taken for a screen or for a test and is not, for a level that is not set up, for the edge that asks, and for what `daw verify` reads (tests/test_steps_screen.py).
-mutations +30
+mutations +31

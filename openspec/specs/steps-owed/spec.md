@@ -282,7 +282,7 @@ A screen SHALL be a file the ticket really changed that `tests.levels.e2e.asks` 
 
 #### Scenario: The config changed after the ticket was opened
 - **WHEN** the project's config no longer asks for the level, or the recorded one is not the one the state sealed
-- **THEN** the recorded levels are the ones asked, and a record that does not hold is a refusal
+- **THEN** the recorded levels are the ones asked, a state that lost its `config` has the record its journal witnessed, and a record that does not hold is a refusal
 - **TEST** tests/test_steps_screen.py::test_the_levels_are_the_ones_the_ticket_recorded
 
 ### Requirement: A test goes with a screen only when it is there and not skipped
