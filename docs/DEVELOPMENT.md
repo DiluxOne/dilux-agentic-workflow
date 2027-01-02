@@ -879,8 +879,11 @@ What a script does when it could not ask is one rule:
 `tests/test_ask_rule.py` reads the syntax tree of every script and names the file, the line and what to
 use. A program it cannot read from the source is refused too; the calls that stay are in its `EXCEPTIONS`,
 each with its reason. Its list `ASKS` says of every function that asks whether it `protects`, `reports` or
-is a `notice`. A new one that protects also needs a step in `tests/test_ask_guards.py`, which makes each of
-its questions fail in turn and checks that nothing went on.
+is a `notice`. A new one that protects also needs a step in `tests/ask_guards_kit.py`, marked with the
+file that runs it, and its name in that file's share: `tests/test_ask_guards.py`,
+`test_ask_guards_tickets.py` and `test_ask_guards_specs.py` make each of its questions fail in turn and
+check that nothing went on. They are three because one took six minutes on macOS (#275), and
+`tests/test_ask_guards_split.py` fails when a step or a function is in none of them, or in two.
 
 ### Declaring a check or a mutation
 

@@ -1209,7 +1209,8 @@ def test_c7_every_rule_of_asking_has_a_mutation_and_the_test_that_kills_it():
     mine = {name[len("#236 "):] for name in listed if name.startswith("#236 ")}
     assert mine == set(RULES_236), "only in one of the two lists: %s" % (mine ^ set(RULES_236))
     source = "".join(_source(f) for f in (
-        "test_ask.py", "test_ask_answers.py", "test_ask_guards.py", "test_ask_rule.py",
+        "test_ask.py", "test_ask_answers.py", "test_ask_guards.py",
+        "test_ask_guards_tickets.py", "test_ask_guards_specs.py", "test_ask_rule.py",
         "test_forge.py", "test_family_index_pr.py", "test_family_impact.py",
         "test_family_next.py", "test_ticket_blockers.py"))
     for name, test in RULES_236.items():
