@@ -71,7 +71,7 @@
 #157: write: rows that changed are written over	test	tests/test_split_whole.py::test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over
 #157: write: what a part waits on may change under it	test	tests/test_split_whole.py::test_c1_rows_that_changed_while_the_tests_ran_are_not_written_over
 #157: write: one another run closed is written over	test	tests/test_split_whole.py::test_c1_a_record_closed_meanwhile_is_left_as_it_is
-#157: write: it closes with a part in another repository	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
+#157: write: the last repository to check leaves it open	test	tests/test_split_whole.py::test_c5_the_last_repository_checked_closes_it
 #157: write: it closes with a criterion not met	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
 #157: write: the results of another repository are lost	test	tests/test_split_whole.py::test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_close
 #157: write: the result of a criterion nobody has is kept	test	tests/test_split_whole.py::test_c1_the_rows_of_criteria_no_part_has_go
@@ -79,3 +79,29 @@
 #157: write: a closed one is looked at again	test	tests/test_split_whole.py::test_c1_every_criterion_met_closes_the_parent_and_records_each
 #157: said: what a test prints drives the terminal	test	tests/test_split_whole.py::test_c1_what_a_test_prints_cannot_drive_the_terminal
 #157: said: a criterion not met exits 0	test	tests/test_split_whole.py::test_c1_a_criterion_that_fails_is_recorded_and_the_parent_stays_open
+#157: standing: a result from before a later merge stands	test	tests/test_split_whole.py::test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge
+#157: standing: an old result that is not met is no older	test	tests/test_split_whole.py::test_c6_standing_says_each_merge_a_result_did_not_have
+#157: standing: the merge of another part makes no result old	test	tests/test_split_whole.py::test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge
+#157: standing: a part a result did not know of is no news	test	tests/test_split_whole.py::test_c6_standing_says_each_merge_a_result_did_not_have
+#157: merges: what a dropped part merged is asked	test	tests/test_split_parts.py::test_c5_the_walk_ends_when_every_part_is_done_or_dropped
+#157: close: one with a part open closes	test	tests/test_split_whole.py::test_c5_what_has_nothing_to_close_is_refused
+#157: close: one whose parts were all dropped closes	test	tests/test_split_whole.py::test_c5_what_has_nothing_to_close_is_refused
+#157: close: a closed one is asked about again	test	tests/test_split_whole.py::test_c5_a_close_from_what_is_recorded_runs_nothing
+#157: close: the forge is not asked again what merged	test	tests/test_split_whole.py::test_c5_a_forge_that_does_not_answer_closes_nothing
+#157: close: what is missing does not stop it	test	tests/test_split_whole.py::test_c5_a_close_is_refused_naming_the_repository_with_no_result
+#157: close: one thing that is missing is named, and not the rest	test	tests/test_split_whole.py::test_c5_a_close_is_refused_naming_the_repository_with_no_result
+#157: close: a record whose parts changed is closed	test	tests/test_split_whole.py::test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed
+#157: close: what it asks is the record it read first	test	tests/test_split_whole.py::test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed
+#157: close: stopped stays in what is closed	test	tests/test_split_whole.py::test_c5_a_close_takes_off_why_it_was_stopped
+#157: close: the flag runs the tests	test	tests/test_split_whole.py::test_c5_a_close_from_what_is_recorded_runs_nothing
+#157: unchecked: a closed one still waits for its check	test	tests/test_split_whole.py::test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check
+#157: unchecked: one with a part open waits for its check	test	tests/test_split_whole.py::test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check
+#157: unchecked: one whose parts were all dropped waits for its check	test	tests/test_split_whole.py::test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check
+#157: unchecked: what is missing nowhere is asked of a repository	test	tests/test_split_whole.py::test_c5_a_reason_of_no_repository_names_none
+#157: walk: what nobody checked is ready to close	test	tests/test_family_next.py::test_280_parts_all_over_and_not_closed_are_unchecked_and_nothing_else_is
+#157: walk: it does not ask whether a split was checked	test	tests/test_split_whole.py::test_c5_until_it_is_closed_every_reader_says_what_is_missing
+#157: walk: a forge silent on the merges is no later merge	test	tests/test_split_whole.py::test_c5_the_walk_gives_no_verdict_when_the_merges_cannot_be_read
+#157: walk: a later merge is not said	test	tests/test_split_whole.py::test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge
+#157: walk: a part with no merge is not said	test	tests/test_split_whole.py::test_c5_the_walk_says_a_part_the_forge_has_no_merge_of
+#157: parent: merged and not checked, it ends	test	tests/test_split_parts.py::test_c5_until_its_parts_are_checked_together_the_parent_takes_its_pause_alone
+#157: run: merged and not checked, a part is next	test	tests/test_split_whole.py::test_c5_until_it_is_closed_every_reader_says_what_is_missing

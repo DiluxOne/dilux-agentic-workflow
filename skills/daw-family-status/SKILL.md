@@ -5,7 +5,7 @@ description: >
   record's parts on the registry branch (or, for an initiative opened before, the index at the
   workspace's origin), asks the forge which children actually merged, and puts exactly one
   verdict on screen — the stale row to correct first, the next repo to walk to with its command,
-  the blockers by name, or all-done. A ticket split by part is walked part by part, also in one
+  the blockers by name, merged and not checked yet, or all-done. A ticket split by part is walked part by part, also in one
   repository. Read-only on every repo. Trigger: /daw-family-status
   [TICKET], in any repo that declares `## Repo family`.
 ---
@@ -62,6 +62,10 @@ travels through the registry branch or the forge.
      `ticket_worktree.py open` line each: run it, and work each part in its own checkout.
    - **waiting** — every blocker by name, and whose merge each part waits on. Nothing to force;
      the answer is a fact.
+   - **unchecked** — every part of a ticket split by part is over, and its PRD was not checked with
+     them together: "merged, not checked yet". Name what is missing and its repository, and offer
+     the command it prints: `daw.py whole <TICKET>` in each repository it names, on its default
+     branch, or `daw.py whole <TICKET> --close` when nothing is missing. Run it with the user's ok.
    - **all-done** — the initiative is ready to close in the workspace.
 
 4. **Never improvise a verdict.** If the script cannot answer (no workspace clone, no index at

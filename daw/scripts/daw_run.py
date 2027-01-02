@@ -64,6 +64,7 @@ import daw_split  # noqa: E402  (when a ticket is too big for one, #156)
 import daw_state  # noqa: E402
 import daw_tickets  # noqa: E402
 import daw_verify  # noqa: E402  (it loads the hooks' judge once)
+import daw_whole  # noqa: E402  (what a split ticket waits on once its parts are over, #157)
 import daw_worker  # noqa: E402
 import headless  # noqa: E402
 
@@ -187,7 +188,8 @@ def _phase(wt, ticket):
 
 def ended(wt, ticket):
     """How a run that finds its ticket in IDLE says it ended: split by part, its
-    work is its parts' and goes on; any other is closed."""
+    work is its parts' and goes on, or waits for the check of them together
+    (`daw_whole.unchecked`); any other is closed."""
     try:
         rec = daw_tickets.load(wt, ticket)
     except (daw_tickets.Failed, daw_tickets.Invalid) as why:
@@ -195,6 +197,9 @@ def ended(wt, ticket):
                 % (ticket, why))
     if not daw_tickets.by_part(rec):
         return "%s is closed; the run ends." % ticket
+    said = daw_whole.unchecked(rec)
+    if said:
+        return "%s The run ends." % said
     return ("%s is split by part (%s), and its work is theirs; the run ends. "
             "`python3 .daw/scripts/family_next.py %s` says which part is next."
             % (ticket, ", ".join(p["part"] for p in rec["parts"]), ticket))

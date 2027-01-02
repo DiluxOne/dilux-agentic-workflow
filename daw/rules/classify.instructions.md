@@ -1,6 +1,6 @@
 ---
 applyTo: '**'
-version: 2.28.0
+version: 2.29.0
 ---
 
 # CLASSIFY Phase (Recognition and Classification)
@@ -176,7 +176,8 @@ detail to discover in integration.
 **The walk continues from the session you are in.** When a child's closeout ends (its PR open or
 merged), offer the initiative's next step instead of parking the user at a table: run
 `python3 .daw/scripts/family_next.py --ticket <TICKET>` and put its one verdict on screen — the
-stale row to correct, the next repo or part to walk to, the blockers by name, or all-done
+stale row to correct, the next repo or part to walk to, the blockers by name, merged and not checked
+yet (`daw whole`, for a ticket split by part), or all-done
 (`/daw-family-status` is this step as a skill, callable from any member at any time). With the
 user's ok, MOVE to the next child's sibling clone and open its run THERE: each repository's own
 state, hooks and gates rule in its own directory, and the session carries nothing across but the

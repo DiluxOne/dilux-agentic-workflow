@@ -1,10 +1,13 @@
-"""#157 (P1, #279; P3, #281): `daw whole <ID>` asks a split ticket's PRD of the parts together.
+"""#157 (P1, #279; P2, #280; P3, #281): `daw whole <ID>` asks a split ticket's PRD of the
+parts together.
 
 On the default branch, with every part merged, it runs the test of each criterion,
-writes what came of it in `## Whole` of the record and, when that one run answers
-every criterion met, `Closed`. What is not met opens one more part, twice at most, and
-then the ticket is parked. Every test runs on local bare repositories and the
-fake `gh` of `fakecli.py`, with no model and no network.
+writes what came of it in `## Whole` of the record and, when every criterion has a
+result that is met, `Closed`. `--close` closes from what is recorded, and until then
+the ticket is merged, not checked yet, for the gate, the walk and `daw run`. What is
+not met opens one more part, twice at most, and then the ticket is parked. Every test
+runs on local bare repositories and the fake `gh` of `fakecli.py`, with no model and
+no network.
 """
 import importlib
 import io
@@ -152,21 +155,21 @@ class Shop:
                 "merges", {"out": json.dumps(listed)})
         self.cli.add("gh", routes)
 
-    def whole(self, ticket=TICKET):
-        """`daw whole`, as a person runs it."""
-        return subprocess.run([sys.executable, DAW, "whole", ticket], capture_output=True,
+    def whole(self, ticket=TICKET, *more):
+        """`daw whole`, as a person runs it; `more` is `--close`."""
+        return subprocess.run([sys.executable, DAW, "whole", ticket, *more], capture_output=True,
                               text=True, cwd=str(self.root))
 
-    def here(self):
+    def here(self, **how):
         """The same, in this process: `(exit code, stdout, stderr)`."""
         out, err = io.StringIO(), io.StringIO()
-        code = module().main_whole(str(self.root), TICKET, out=out, err=err)
+        code = module().main_whole(str(self.root), TICKET, out=out, err=err, **how)
         return code, out.getvalue(), err.getvalue()
 
-    def refused(self, *said, ticket=TICKET):
+    def refused(self, *said, ticket=TICKET, more=()):
         """It is exit 2, it says each of `said`, and the registry did not move."""
         before = registry_tip(self.root)
-        r = self.whole(ticket)
+        r = self.whole(ticket, *more)
         assert r.returncode == 2 and r.stdout == "", r
         for words in said:
             assert words in r.stderr, "%r is not in: %s" % (words, r.stderr)
@@ -268,7 +271,7 @@ def test_c1_the_rows_of_criteria_no_part_has_go(shop):
     assert "x.py::" not in shop.text() and shop.text().count(shop.head) == 3
 
 
-# ── With parts in other repositories it records its own rows and does not close
+# ── With parts in other repositories it records its own rows, and says what is missing
 
 ACROSS = (("a", HERE, "AC-01, AC-02", "-", "done"), ("b", HERE, "AC-03", "a", "done"),
           ("c", THERE, "AC-04", "a", "done"))
@@ -284,14 +287,6 @@ def test_c1_with_a_part_in_another_repository_it_records_its_own_and_does_not_cl
                    for c, t in (("AC-01", A), ("AC-02", A2), ("AC-03", B)))
     assert shop.text() == parts_record(*ACROSS) + WHOLE + mine
     assert "FEAT-009 stays open" in r.stdout and "AC-04" in r.stdout and THERE in r.stdout
-
-    # The rows of the other repository are kept, and with all there it is still not closed.
-    theirs = row("AC-04", "web.test.js::page", "met", "d" * 40, "a#40, b#41, c#40", THERE)
-    raw(shop.root, TICKET, parts_record(*ACROSS) + WHOLE + theirs)
-    r = shop.whole()
-    assert r.returncode == 0, r
-    assert shop.text() == parts_record(*ACROSS) + WHOLE + mine + theirs
-    assert "FEAT-009 stays open" in r.stdout and "not done by this command yet" in r.stdout
 
 
 def test_c1_the_repository_is_compared_without_case(shop):
@@ -689,6 +684,298 @@ def test_c1_every_other_writer_keeps_them(shop):
     daw("block", TICKET, "--by", "FEAT-001")
     assert module("daw_tickets").set_parked(str(shop.root), "FEAT-009b", None, "question") is None
     daw("part", TICKET, "c", "--status", "dropped: no time", "--give", "AC-04=b")
+
+
+# ── C5: parts in two repositories and one checked: refused, naming the other ─
+
+ALL = "a#40, b#41, c#40"
+
+
+def theirs(result="met", merges=ALL):
+    """The row of the part that is in the other repository."""
+    return row("AC-04", "web.test.js::page", result, "d" * 40, merges, THERE)
+
+
+def ours(commit, merges=ALL):
+    return "".join(row(c, t, "met", commit, merges)
+                   for c, t in (("AC-01", A), ("AC-02", A2), ("AC-03", B)))
+
+
+@pytest.fixture()
+def across(shop):
+    """The shop with its part `c` merged in the other repository, and no result yet."""
+    shop.merged("feat/FEAT-009c-page", "c" * 40, THERE)
+    shop.forge()
+    raw(shop.root, TICKET, parts_record(*ACROSS))
+    return shop
+
+
+def seed(shop, rows, parts=ACROSS):
+    raw(shop.root, TICKET, parts_record(*parts) + (WHOLE + rows if rows else ""))
+
+
+def all_dropped():
+    """The record of a ticket every part of which was dropped, each criterion with its reason."""
+    parts = [(r[0], r[1], "-", "-", "dropped: no time") for r in ACROSS]
+    why = "".join("| AC-0%d | nobody asked | T <t@t> |\n" % n for n in (1, 2, 3, 4))
+    return parts_record(*parts).replace("Criteria: 0", "Criteria: 4") + (
+        "\n## Reasons\n\n| About | Reason | By |\n|-------|--------|----|\n" + why)
+
+
+def stamp(text):
+    """`text` without its `Closed`, and the stamp."""
+    closed = re.search(r"^- Closed: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\n", text, re.M)
+    assert closed, text
+    return text.replace(closed.group(0), ""), closed.group(1)
+
+
+def test_c5_a_close_is_refused_naming_the_repository_with_no_result(across):
+    assert across.whole().returncode == 0
+    before = across.text()
+    err = across.refused("FEAT-009 stays open", "AC-04 has no result from acme/web yet",
+                         "`daw whole FEAT-009` there", "Nothing was written", more=["--close"])
+    assert "AC-01" not in err and HERE not in err, err
+    assert across.text() == before
+
+    # Nobody checked either: every criterion is named, one line each.
+    seed(across, "")
+    err = across.refused("AC-01 has no result from acme/shop", "AC-04 has no result from acme/web",
+                         more=["--close"])
+    assert len([line for line in err.splitlines() if line.startswith("- AC-")]) == 4, err
+
+
+def test_c5_a_close_from_what_is_recorded_runs_nothing(across):
+    """Each repository answered: it closes from the rows, on a checkout it does not look at."""
+    seed(across, ours("1" * 40) + theirs())
+    write(across.root, {"tests/test_orders.py": BAD % "test_order"})
+    before, origin = registry_tip(across.root), git(across.root, "config", "remote.origin.url")
+    r = across.whole(TICKET, "--close")
+    assert r.returncode == 0 and "FEAT-009 is closed" in r.stdout, r
+    text, closed = stamp(across.text())
+    assert text == parts_record(*ACROSS) + WHOLE + ours("1" * 40) + theirs()
+    assert git(origin, "rev-list", "--count", "%s..daw/tickets" % before) == "1"
+    # Of each part, in its own repository: what merged is asked again.
+    asked = [c for c in across.cli.calls("gh") if c[:2] == ["pr", "list"]]
+    assert {c[3] for c in asked} == {HERE, THERE}, asked
+
+    # Closed once: the forge is asked nothing more.
+    across.cli.add("gh", {})
+    before, asked = registry_tip(across.root), len(across.cli.calls("gh"))
+    r = across.whole(TICKET, "--close")
+    assert r.returncode == 0 and closed in r.stdout, r
+    assert registry_tip(across.root) == before and len(across.cli.calls("gh")) == asked
+
+
+def test_c5_the_last_repository_checked_closes_it(across):
+    seed(across, theirs())
+    r = across.whole()
+    assert r.returncode == 0 and "FEAT-009 is closed" in r.stdout, r
+    assert stamp(across.text())[0] == (
+        parts_record(*ACROSS) + WHOLE + ours(across.head) + theirs())
+
+
+def test_c5_a_result_of_the_other_repository_that_is_not_met_keeps_it_open(across):
+    seed(across, theirs("not met: failed"))
+    r = across.whole()
+    assert r.returncode == 0 and "AC-04 is not met in acme/web: failed" in r.stdout, r
+    assert "- Closed:" not in across.text()
+    across.refused("AC-04 is not met in acme/web: failed", more=["--close"])
+
+
+def test_c5_it_may_be_closed_from_a_repository_with_no_part(across):
+    parts = [("a", THERE, "AC-04", "-", "done")]
+    across.merged("feat/FEAT-009a-page", "a" * 40, THERE)
+    across.forge()
+    seed(across, theirs(merges="a#41"), parts)
+    assert across.whole(TICKET, "--close").returncode == 0
+    assert stamp(across.text())[0] == parts_record(*parts) + WHOLE + theirs(merges="a#41")
+
+
+def test_c5_a_close_takes_off_why_it_was_stopped(across):
+    """What stopped it was given up by a person, who dropped the part: nothing is not met any more,
+    and the row the drop left behind is of a criterion nobody has."""
+    def record(*said):
+        return parts_record(*ACROSS, ("d", HERE, "-", "-", "dropped: no time"),
+                            said="".join(said)).replace("Criteria: 4", "Criteria: 5") + (
+            REASON + "| AC-05 | no time | T <t@t> |\n") + WHOLE + ours("1" * 40) + theirs() + row(
+            "AC-05", B, "not met: failed", "1" * 40, ALL)
+    raw(across.root, TICKET, record("- Opened by the check: b, d\n", "- Stopped: it failed\n"))
+    r = across.whole(TICKET, "--close")
+    assert r.returncode == 0, r
+    assert stamp(across.text())[0] == record("- Opened by the check: b, d\n")
+
+
+def test_c5_what_has_nothing_to_close_is_refused(across):
+    for status in ("pending", "active"):
+        seed(across, ours("1" * 40) + theirs(), ACROSS[:2] + (ACROSS[2][:4] + (status,),))
+        across.refused("`c` is %s" % status, "daw part FEAT-009 c --status done", more=["--close"])
+    raw(across.root, TICKET, all_dropped())
+    across.refused("every part of FEAT-009 was dropped", more=["--close"])
+    across.refused("no record", ticket="FEAT-010", more=["--close"])
+    seed(across, ours("1" * 40) + theirs())
+    across.merges[THERE] = []
+    across.forge()
+    across.refused("no merged pull request names FEAT-009c in acme/web", more=["--close"])
+
+
+def test_c5_a_forge_that_does_not_answer_closes_nothing(across):
+    seed(across, ours("1" * 40) + theirs())
+    across.forge(merges={"rc": 1, "err": "HTTP 502\n"})
+    across.refused("no verdict", "HTTP 502", more=["--close"])
+    assert "- Closed:" not in across.text()
+
+
+@pytest.mark.parametrize("moved, said", [
+    (lambda text: text.replace("| a | done |\n\n", "| b | done |\n\n"), "its parts changed"),
+    (lambda text: text.replace("too big\n", "too big\n- Closed: 2026-12-30T00:00:00Z\n"),
+     "was closed by another run"),
+    (lambda text: text.replace(theirs(), theirs("not met: failed")), "AC-04 is not met"),
+])
+def test_c5_a_record_that_changed_while_the_forge_was_asked_is_not_closed(across, moved, said):
+    """What keeps it open is asked of the record the write lands on."""
+    seed(across, ours("1" * 40) + theirs())
+    whole, text = module(), across.text()
+    real, after = whole._merges, moved(text)
+    assert after != text
+
+    def merges(*args):
+        raw(across.root, TICKET, after)
+        return real(*args)
+    across.mp.setattr(whole, "_merges", merges)
+    code, out, err = across.here(close=True)
+    assert (code, out) == (2, "") and said in err, err
+    assert across.text() == after
+
+
+# Until it is closed, whoever is asked says so: the gate, the walk and `daw run`
+
+UNCHECKED = "FEAT-009 is merged, not checked yet"
+
+
+def walk(shop):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, "family_next.py"), TICKET,
+                           "--root", str(shop.root)], capture_output=True, text=True)
+
+
+def judge(shop, to=None):
+    """What the gate says of the parent going to `to`, or to work at all."""
+    return module("daw_verify")._vt().split_parent_reason(str(shop.root), TICKET, to)
+
+
+def test_c5_until_it_is_closed_every_reader_says_what_is_missing(across):
+    daw_run = module("daw_run")
+    seed(across, ours("1" * 40))
+    missing = "AC-04 has no result from acme/web yet"
+    r = walk(across)
+    assert r.returncode == 0 and "ready to close" not in r.stdout, r
+    says = [r.stdout, daw_run.ended(str(across.root), TICKET)]
+    says += [judge(across, to) for to in (None, "IDLE", "DEFINE", "PLAN", "CODE")]
+    for said in says:
+        assert said and UNCHECKED in said and missing in said, said
+        assert "daw.py whole FEAT-009`, in acme/web" in said, said
+        assert "daw.py whole FEAT-009 --close`" in said, said
+
+    # Every result is there and met: what is left is the close.
+    seed(across, ours("1" * 40) + theirs())
+    for said in (walk(across).stdout, daw_run.ended(str(across.root), TICKET), judge(across)):
+        assert UNCHECKED in said and "AC-0" not in said, said
+        assert "daw.py whole FEAT-009 --close`" in said, said
+
+    # Closed: what it always said.
+    assert across.whole(TICKET, "--close").returncode == 0
+    assert "ready to close" in walk(across).stdout
+    assert UNCHECKED not in daw_run.ended(str(across.root), TICKET)
+    assert judge(across, "DEFINE") is None and judge(across, "IDLE") is None
+    assert "its work was theirs" in judge(across, "PLAN")
+
+
+def test_c5_the_walk_says_a_part_the_forge_has_no_merge_of(across):
+    seed(across, ours("1" * 40) + theirs())
+    across.merges[THERE] = []
+    across.forge()
+    r = walk(across)
+    assert r.returncode == 0 and UNCHECKED in r.stdout, r
+    assert "- no merged pull request names FEAT-009c in acme/web" in r.stdout, r.stdout
+
+
+def test_c5_the_walk_gives_no_verdict_when_the_merges_cannot_be_read(across):
+    """One merge has no commit: that there is one is known, and not what it left."""
+    seed(across, ours("1" * 40) + theirs())
+    across.merges[THERE][0]["mergeCommit"] = None
+    across.forge()
+    r = walk(across)
+    assert r.returncode == 2 and "no verdict" in r.stderr and "#40" in r.stderr, r
+    assert UNCHECKED not in r.stdout
+
+
+def test_c5_only_a_ticket_whose_parts_are_over_waits_for_its_check():
+    dt, whole = module("daw_tickets"), module()
+    for text, waits in ((parts_record(*ACROSS), True), (all_dropped(), False),
+                        (parts_record(*ACROSS).replace("| a | done |", "| a | active |"), False)):
+        rec = dt.parse(text, "r.md")
+        assert (whole.unchecked(rec) is not None) == waits, text
+        assert whole.unchecked(dict(rec, closed="2026-12-30T00:00:00Z")) is None
+
+
+def test_c5_a_reason_of_no_repository_names_none(monkeypatch):
+    """Whoever says it prints each text as it is, whatever its kind."""
+    dt, whole = module("daw_tickets"), module()
+    monkeypatch.setattr(whole, "standing", lambda *_: [
+        {"kind": "another", "what": "FEAT-009", "repo": None, "text": "it was stopped"},
+        {"kind": "missing", "what": "AC-04", "repo": THERE, "text": "AC-04 has none"}])
+    said = whole.unchecked(dt.parse(parts_record(*ACROSS), "r.md"))
+    assert "\n- it was stopped\n- AC-04 has none\n" in said
+    assert "`, in acme/web, checks it" in said and "None" not in said, said
+
+
+# ── C6: a later merge of a part makes a result old, and it is asked again ────
+
+def test_c6_a_close_is_refused_for_what_was_checked_before_a_later_merge(across):
+    """`c` merged again once both were checked: no result is of the code of today."""
+    seed(across, ours("1" * 40) + theirs())
+    across.merged("fix/FEAT-009c-again", "e" * 40, THERE)
+    across.forge()
+    err = across.refused("FEAT-009 stays open", "AC-01 was checked in acme/shop before c#41 merged",
+                         "AC-04 was checked in acme/web before c#41 merged",
+                         "`daw whole FEAT-009` there again", more=["--close"])
+    assert len([line for line in err.splitlines() if line.startswith("- AC-")]) == 4, err
+    # The walk asks the forge, and says the same.
+    r = walk(across)
+    assert r.returncode == 0 and UNCHECKED in r.stdout, r
+    assert "AC-04 was checked in acme/web before c#41 merged" in r.stdout, r.stdout
+
+    # Asked again here, the results of this repository are of today, and the other's still old.
+    r = across.whole()
+    again = "a#40, b#41, c#40, c#41"
+    assert r.returncode == 0 and "AC-04 was checked in acme/web before c#41" in r.stdout, r
+    assert across.text() == (parts_record(*ACROSS) + WHOLE + ours(across.head, again) + theirs())
+    err = across.refused("AC-04", "c#41", more=["--close"])
+    assert "AC-01" not in err, err
+
+    # And once it is asked there too, it closes.
+    seed(across, ours(across.head, again) + theirs(merges=again))
+    assert across.whole(TICKET, "--close").returncode == 0
+
+
+def test_c6_standing_says_each_merge_a_result_did_not_have():
+    dt, whole = module("daw_tickets"), module()
+    rec = dt.parse(parts_record(*ACROSS) + WHOLE + ours("1" * 40) + theirs("not met: failed"), "r.md")
+    had = {"a": [40], "b": [41], "c": [40]}
+    assert [s["kind"] for s in whole.standing(rec, had)] == ["not-met"]
+    # One entry for each criterion: what an older code answered says nothing of today's.
+    got = whole.standing(rec, {"a": [40, 42], "b": [41], "c": [40, 43, 44]})
+    assert [(s["kind"], s["what"], s["repo"]) for s in got] == [
+        ("old", "AC-01", HERE), ("old", "AC-02", HERE), ("old", "AC-03", HERE),
+        ("old", "AC-04", THERE)]
+    assert all("a#42, c#43, c#44 merged" in s["text"] for s in got), got
+    # A merge the row has and the forge no longer names takes nothing from it, and a part
+    # the row knew nothing of is all news.
+    assert [s["kind"] for s in whole.standing(rec, {"a": [40]})] == ["not-met"]
+    rec["whole"][0]["merges"] = {"a": [40]}
+    assert [(s["kind"], s["what"]) for s in whole.standing(rec, had)] == [
+        ("old", "AC-01"), ("not-met", "AC-04")]
+    # Who did not ask the forge gives no merges, and nothing reads as old.
+    assert [s["kind"] for s in whole.standing(rec, {})] == ["not-met"]
 
 
 # ── C2: what is not met opens one more part, with that and no more ───────────
