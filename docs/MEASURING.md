@@ -20,6 +20,7 @@ to the second (`2026-03-02T09:40:00Z`), from the same clock the transitions use
 |---|---|---|
 | transition (`from`, `to`) | `transition.py`, copied by the post hook | the edge, its `timestamp`, and `by`: the session's git identity, `user.name <user.email>` as git reports it (`unknown` when git has none) |
 | `block`, `gates`, `spent` | the post hook | the block being worked on, the gates held, and the gates a corrective loop took back |
+| `step-added` | `transition.py` and both hooks | a file (`path`) made `steps` owed after the edges of their phases passed them: the `rule` that asks for them and the `phase` it came up in, once for each file |
 | `receipt` | every document validator | that a validator wrote this receipt |
 | `notice` | the post hook | a shell write to product source in a phase that forbids it |
 | `session` | the session-start hook | the tool, the model its hook input names (`unknown` otherwise) and what its hooks can measure (`measures`) |

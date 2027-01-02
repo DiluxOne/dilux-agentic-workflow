@@ -779,15 +779,35 @@ On each edge, the gates the ticket passed are in the history entry, in the journ
 `history.md`, with the reason: `passed: define (a DOC owes no `change` for the files it names)`. The
 hooks and `daw verify` compute them again, so an entry written by hand is refused. When a Spec names,
 or the branch changes, a file that makes an earlier step owed, the next edge is refused, and so is the
-next move of the block marker (`--block`): the refusal names the step, the rule, the file and the phase
-to go back to, and the step is earned there. `daw verify` asks the same of the commits alone, so what
-no hook saw fails the pull request by name.
+next move of the block marker (`--block`): the refusal names the step, the rule and the file. `daw
+verify` asks the same of the commits alone, so what no hook saw fails the pull request by name.
+
+**A sensitive file is not written before its threat model.** When the ticket passed that step, the
+write hook refuses the first write of the file, in CODE or CLOSEOUT, and names the step and its
+commands. No other step stops a write.
+
+**The step is earned where the ticket stands**, in CODE, VERIFY or CLOSEOUT, with its document, its
+validator and the claim:
+
+```bash
+python3 .daw/scripts/validate_threat.py docs/daw/security/threat-<ID>.md --tier <TYPE>
+python3 .daw/scripts/transition.py --claim threat --write
+```
+
+The ticket, its branch, its commits, its receipts and its block marker stay as they were. Any gate an
+earlier edge passed and the ticket owes now is claimed so; `spec` needs the impact scan too. Going back
+to the phase of the step, one phase at a time, earns it as well.
+
+`history.md` says which file asked for it, once for each file:
+`- <when> · step added in CODE · spec, threat · <rule> [src/auth/login.py]`. It is written when a write
+is refused, and when the marker or an edge finds a file git tracks. From then on the step is owed,
+also if the file is put back or was never written.
 
 What DAW writes by itself is not the ticket's: its folder `daw/tickets/`, its runtime, the `.md`
 documents under `docs/daw/`, `openspec/changes/` and `openspec/specs/`, and the lines its hooks add to
 `.gitignore`. Anything else there counts, a script under `docs/daw/` too.
 
-Three limits, on purpose:
+Four limits, on purpose:
 
 - **A file no rule knows owes every step**, named or changed: a `package.json`, or a coverage report
   nobody ignores. Before the ticket is opened, say what it is in `steps.paths`, or ignore what nobody
@@ -795,7 +815,10 @@ Three limits, on purpose:
 - A `DOC` or a `TASK` that owes `spec` and not `change` (a `SKILL.md`, say) still needs an OpenSpec
   change, because the Spec's validator asks for one.
 - A threat model is checked against the Spec. Only a `BUG` with no Spec has it checked against the
-  files of its cause: a `TASK` with `--owe threat` and no Spec cannot earn that gate.
+  files of its cause: a `TASK` with `--owe threat` and no Spec cannot earn that gate. So when a
+  sensitive file comes up in a ticket of another type, its Spec is claimed first.
+- The write hook does not see a file that a shell command writes. The block marker, the next edge and
+  `daw verify` ask for its steps.
 
 ## A required pull request check: `daw verify`
 

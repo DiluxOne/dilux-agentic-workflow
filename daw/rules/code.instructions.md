@@ -250,8 +250,7 @@ start):
 
    They refuse it too when a file the branch changed owes a step the ticket passed (a threat model, for
    a file in an authentication path no document named). The refusal names the step, the file and the
-   phase. Put the file back if it was not meant to change; if it was, go back to that phase, one at a
-   time, and earn the step there.
+   commands that earn it here, in CODE: see "A step that comes up halfway", below.
 
 9. **Report progress:** "Block N completed (N/M)."
 
@@ -328,14 +327,38 @@ state's `block`. On resume, work continues from the last incomplete block.
 
 ---
 
+## A step that comes up halfway
+
+The ticket passed the gate of a step because no file it named owed it, and now a file does. Two things
+stop you, and both give the commands:
+
+- **The write of a sensitive file** (an authentication path, a migration, a secret) is refused until
+  its threat model is made. Nothing is written. Do not look for another way to write the file: a shell
+  that writes it is stopped at the marker and at the edge, and `daw verify` fails the pull request.
+- **The block marker and the next edge** are refused for any other step too (a Spec, a change).
+
+Earn it where you are, in CODE, VERIFY or CLOSEOUT: write the document, show it to the user as its
+phase would, run its validator, and `python3 .daw/scripts/transition.py --claim <gate> --write`. The
+ticket, the branch, the commits, the receipts and the block marker stay as they are. A `spec` needs the
+impact scan too (`daw-impact-scanner`, then `impact_scan.py --validate`). Except in a BUG, the Spec
+comes before the threat model, which is checked against it. Go back a phase instead only when what was
+decided there has to change.
+
+`history.md` says which file added which step, and it holds: from a refused write on, and for a file
+git tracks from the marker or the edge on, putting the file back does not take the step away. A
+`--claim define` in CLOSEOUT comes after the change was applied: go back to VERIFY and take the edge
+again.
+
+---
+
 ## Closeout Sequence (MANDATORY, every tier that reaches CODE)
 
 > **Where it goes next.** Every type goes to **VERIFY**; a QUICK-FIX opened before has none: it
 > transitions straight to **CLOSEOUT** (`CODE → CLOSEOUT`, gates `define`, `tests`,
 > `sast`). The types take `CODE → VERIFY`, with the gates `tests` and `sast`
 > when the ticket owes them (`daw steps <ID>`). What the branch really changed counts now, and not
-> only what the documents named: run `daw steps <ID>` before the edge, and a step it lists that an
-> earlier edge passed is earned by going back to its phase. The graph is the authority; taking the other edge is a refused write,
+> only what the documents named: run `daw steps <ID>` before the edge, and earn here a step it lists
+> that an earlier edge passed ("A step that comes up halfway", below). The graph is the authority; taking the other edge is a refused write,
 > not a detour.
 
 Once the WHOLE implementation is complete (all blocks or all steps):

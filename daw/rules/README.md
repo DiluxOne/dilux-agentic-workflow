@@ -59,7 +59,9 @@ and closes by its own rules (`DISCOVERY → IDLE`).
 The type says what the work is, never its size. **What a ticket owes is computed** from its type and
 from the files it changes: `daw steps --type <TYPE> --file <path>` before it is opened, `daw steps
 <ID>` after, and it is asked again when the cause or the Spec names more files, and from CODE on with
-every file the branch really changed. A gate nobody owes is passed, and the history says so. The path is in `transition-graph-2.json`, version 2 of the graph,
+every file the branch really changed. A gate nobody owes is passed, and the history says so. One that
+comes to be owed later is earned where the ticket stands, and a sensitive file is not written before
+its threat model. The path is in `transition-graph-2.json`, version 2 of the graph,
 and the ticket's state says so in `graph`.
 
 **Tickets opened before the types (#261).** `FEATURE`, `FIX` and `QUICK-FIX` open no new ticket: what

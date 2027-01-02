@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Which steps a ticket opened with a type owes by what its branch really changed, beside what its box, its cause and its Spec name, and who asks for them.
+Which steps a ticket opened with a type owes by what its branch really changed, beside what its box, its cause and its Spec name, and who asks for them, and how one that comes up halfway is earned.
 
 ## Requirements
 
@@ -118,3 +118,108 @@ When a ticket with no Spec comes to owe one, `daw blocks` SHALL refuse to start 
 - **WHEN** a ticket with no Spec changed a file that owes one
 - **THEN** the blocks are refused naming the file, and not as a document that cannot be read
 - **TEST** tests/test_steps_real.py::test_the_blocks_say_which_step_wants_the_spec_that_is_not_there
+
+### Requirement: A sensitive file is not written before its threat model
+While an edge the ticket stands on passed the threat model and nobody earned it since, the write hook SHALL refuse a write to a file that owes one, naming the file, the rule, the step, the other passed steps the file owes and the commands that earn it. It SHALL ask nothing of a file DAW writes by itself, of one git ignores, nor of a ticket of version 1 of the graph, and it SHALL refuse the write when git does not say whether the file is ignored or the recorded rules cannot be read.
+
+#### Scenario: A bug goes to write an authentication file
+- **WHEN** a BUG in CODE that passed the threat model goes to write a file in an authentication path
+- **THEN** the write is refused naming the step and its commands, and it goes through once the threat model is claimed, in the same ticket, branch and phase
+- **TEST** tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
+
+#### Scenario: The write is none of its business
+- **WHEN** the file is DAW's own, ignored by git, plain code, one that owes a Spec and no threat model, or outside the repository, or the tool only reads
+- **THEN** the write hook does not refuse it for this reason
+- **TEST** tests/test_steps_added.py::test_what_the_stop_does_not_ask_about
+
+#### Scenario: The ticket is not past the edge that passes it
+- **WHEN** the ticket is in PLAN, or it is closed
+- **THEN** no write is refused for this reason, and in CODE and in CLOSEOUT it is
+- **TEST** tests/test_steps_added.py::test_the_stop_is_for_a_ticket_past_the_edge_that_passed_it
+
+#### Scenario: The ticket is no bug
+- **WHEN** a TASK that passed its Spec and its threat model goes to write such a file
+- **THEN** the refusal says that the Spec comes first, and gives its commands before the threat model's
+- **TEST** tests/test_steps_added.py::test_a_type_with_no_cause_is_told_that_the_spec_comes_first
+
+#### Scenario: The rules cannot be read
+- **WHEN** the config the ticket recorded does not hold
+- **THEN** every step is owed, and the write is refused saying so
+- **TEST** tests/test_steps_added.py::test_rules_nobody_can_read_stop_the_write
+
+### Requirement: A step that came up after its phase is earned where the ticket stands
+In CODE, VERIFY and CLOSEOUT, `transition.py --claim` SHALL take a gate that an edge the ticket stands on passed and that the ticket owes now, with its receipt and, for a Spec, the impact scan. It SHALL set the gate and add its claim event, and SHALL leave the phase, the commits, the receipts, the spent records and the block marker as they are. Both hooks SHALL refuse any other such claim. From then on the edge, the block marker and `daw verify` SHALL take the gate as earned, by the event and the gate together while the ticket is open. A refusal of the edge or of the marker SHALL give those commands beside the phase to go back to.
+
+#### Scenario: The ticket closes with a step added halfway
+- **WHEN** a BUG earned a threat model and a Spec in CODE and closes
+- **THEN** its earlier commits, its receipts and its block marker are the same ones, and it never went back a phase
+- **TEST** tests/test_steps_added.py::test_c2_its_earlier_commits_receipts_and_marker_are_the_same_ones
+
+#### Scenario: The pull request is checked
+- **WHEN** `daw verify` runs on a clone of that closed ticket
+- **THEN** it passes, with the impact scan in the ticket's evidence, and it fails when the record of the step is taken out of the journal
+- **TEST** tests/test_steps_added.py::test_c2_daw_verify_passes_it_on_a_clone
+
+#### Scenario: The claim is not due
+- **WHEN** the gate has no receipt, the ticket does not owe it, no edge passed it, or it is a Spec with no impact scan
+- **THEN** the claim is refused and the state does not move
+- **TEST** tests/test_steps_added.py::test_the_helper_claims_only_what_was_passed_and_is_owed
+
+#### Scenario: The claim is written by hand
+- **WHEN** the state is written with such a claim, before or after the write lands
+- **THEN** each hook takes it from CODE on when the step is owed, and refuses it when it is not
+- **TEST** tests/test_steps_added.py::test_both_hooks_take_the_claim_from_code_on
+
+#### Scenario: The ticket is still before CODE
+- **WHEN** a gate its edge passed is claimed in PLAN
+- **THEN** it is refused, and an event left there earns nothing
+- **TEST** tests/test_steps_added.py::test_a_gate_is_claimed_late_only_from_code_on_and_if_an_edge_passed_it
+
+#### Scenario: Half of a claim
+- **WHEN** the state holds the gate with no event after the edge, or the event with no gate
+- **THEN** the step is still owed
+- **TEST** tests/test_steps_added.py::test_an_event_or_a_gate_alone_earns_nothing
+
+#### Scenario: A change is claimed in CLOSEOUT
+- **WHEN** a DOC claims its OpenSpec change after the edge into CLOSEOUT
+- **THEN** the claim is taken, what the change was approved against is recorded, and the helper says to go back to VERIFY and take that edge again
+- **TEST** tests/test_steps_added.py::test_a_change_claimed_in_closeout_is_applied_by_the_edge_taken_again
+
+### Requirement: The record says which file added a step
+The journal SHALL hold one `step-added` line for each file that made a step owed after its edge passed it, with the steps, the rule, the phase and the moment: written when a write is refused, and, for a file git tracks, when the block marker or a forward edge is asked for, before its verdict. `history.md` SHALL show it among the transitions. From then on its file SHALL count in what the ticket owes, whether it is there or not.
+
+#### Scenario: The step was added at a refused write
+- **WHEN** the ticket of that write closes
+- **THEN** the journal and `history.md` name the steps, the moment and the file, after the edge that passed them and before the claim that earned them
+- **TEST** tests/test_steps_added.py::test_c2_the_record_says_which_file_asked_for_it
+
+#### Scenario: The file asks again
+- **WHEN** the same write is refused again, and the marker and the edge find the file
+- **THEN** there is still one line for it
+- **TEST** tests/test_steps_added.py::test_a_path_has_one_line_however_often_it_asks
+
+#### Scenario: A command wrote the file
+- **WHEN** the block marker or the edge finds a file no hook saw
+- **THEN** it is recorded once git tracks it, and a preview records nothing
+- **TEST** tests/test_steps_added.py::test_the_marker_and_the_edge_record_a_tracked_file_and_a_preview_nothing
+- **TEST** tests/test_steps_added.py::test_both_hooks_record_the_file_at_the_marker_and_at_the_edge
+
+#### Scenario: The file is committed after its step was earned
+- **WHEN** the next forward edge is taken
+- **THEN** the record names it before that edge
+- **TEST** tests/test_steps_added.py::test_a_file_committed_after_its_step_was_earned_is_named_too
+
+#### Scenario: The file is not there
+- **WHEN** the refused file was never written
+- **THEN** its steps are owed, of the working tree and of the commits alone
+- **TEST** tests/test_steps_added.py::test_a_recorded_path_counts_though_the_file_is_not_there
+
+#### Scenario: A file name with a line break
+- **WHEN** the refused file has one in its name
+- **THEN** `history.md` shows it escaped, on one line
+- **TEST** tests/test_steps_added.py::test_a_path_cannot_write_a_line_of_its_own
+
+#### Scenario: A block's own run
+- **WHEN** the write is refused in the worktree of one block of several
+- **THEN** nothing is recorded there
+- **TEST** tests/test_steps_added.py::test_a_blocks_own_run_is_refused_and_writes_no_record

@@ -96,5 +96,8 @@ reviewer, date, justification, compensating control/review).
 
 - Apply these practices automatically while writing code. Do not wait for the scan.
 - If you spot an unsafe pattern in existing code, report it as part of `daw-validate-arch`.
+- A file in a sensitive path is not written before its threat model. When the ticket passed that step,
+  the hook refuses the write and names the commands: make the model in the phase you are in
+  (`code.instructions.md`, "A step that comes up halfway"), and write the file after.
 - Security reports are stored in `docs/daw/security/` as evidence (threat models, SAST).
 - Never disable security checks without the user's explicit approval.

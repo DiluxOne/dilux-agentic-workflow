@@ -1256,7 +1256,9 @@ def main():
     ap.add_argument("--action", default=None, help="Description of the transition, for the history entry.")
     ap.add_argument("--claim", action="append", default=[],
                     help="Mark a gate true WITHOUT moving phase (repeatable). This is how a gate is "
-                         "earned: in the phase that owns it, before the edge that demands it. Without "
+                         "earned: in the phase that owns it, before the edge that demands it; or, in "
+                         "CODE, VERIFY or CLOSEOUT, one an earlier edge passed and the ticket owes "
+                         "now (`daw steps <ID>`). Without "
                          "it the helper could not close a ticket in ANY tier — CLOSEOUT->IDLE wants "
                          "`commit` and `pr`, reaching IDLE wipes the gates, so --gate on that edge was "
                          "silently discarded and the only way through was a hand-written Write."),
