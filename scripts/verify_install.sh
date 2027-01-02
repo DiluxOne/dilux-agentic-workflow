@@ -125,8 +125,13 @@ PYEOF
 # unit runs, in order, as it always did: `make pre-pr` asks the whole suite, and
 # so does `mutate.py` for a fault nothing is known to catch.
 #
-#   bash scripts/verify_install.sh --shard I/N [--report FILE]
+#   bash scripts/verify_install.sh --shard I/N [--report FILE] [--costs FILE --costs-key KEY]
 #   bash scripts/verify_install.sh --unit ID
+#
+# `--costs` and `--costs-key` are the minutes the run's plan weighed with (#275):
+# the shard has to weigh with the same, or it would run another slice. They are
+# arguments and never a variable, because a variable reaches the suites the
+# tests start.
 #
 # `--unit` runs one unit alone, settled against its own pin: `mutate.py` asks a
 # fault's catcher that way, instead of the whole suite (#233).
@@ -140,19 +145,30 @@ SUITE_SHARDS="$SELF/scripts/suite_shards.py"
 SHARD=""
 REPORT=""
 ONLY_UNIT=""
+COSTS=""
+COSTS_KEY=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --shard|--report|--unit)
+    --shard|--report|--unit|--costs|--costs-key)
       [ "$#" -ge 2 ] || { printf 'verify_install.sh: %s needs a value\n' "$1" >&2; exit 2; }
-      case "$1" in --shard) SHARD="$2" ;; --report) REPORT="$2" ;; *) ONLY_UNIT="$2" ;; esac
+      case "$1" in --shard) SHARD="$2" ;; --report) REPORT="$2" ;; --unit) ONLY_UNIT="$2" ;;
+                   --costs) COSTS="$2" ;; *) COSTS_KEY="$2" ;; esac
       shift 2 ;;
-    *) printf 'verify_install.sh: unknown argument %s (expected --shard I/N, --unit ID, --report FILE)\n' "$1" >&2
+    *) printf 'verify_install.sh: unknown argument %s (expected --shard I/N, --unit ID, --report FILE, --costs FILE, --costs-key KEY)\n' "$1" >&2
        exit 2 ;;
   esac
 done
 if [ -n "$SHARD" ] && [ -n "$ONLY_UNIT" ]; then
   printf 'verify_install.sh: --shard and --unit both pick the units; use one\n' >&2; exit 2
 fi
+# What `suite_shards.py` is asked, always with the costs this run was handed.
+ask_shards() {
+  if [ -n "$COSTS$COSTS_KEY" ]; then
+    python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --costs "$COSTS" --costs-key "$COSTS_KEY" "$@"
+  else
+    python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" "$@"
+  fi
+}
 UNIT_IDS=""
 for _u in $UNITS; do
   case " $UNIT_IDS " in *" ${_u%%:*} "*)
@@ -167,7 +183,7 @@ pin_of() { local u; for u in $UNITS; do [ "${u%%:*}" = "$1" ] && { echo "${u#*:}
 if [ -n "$ONLY_UNIT" ]; then
   RUN_UNITS="$ONLY_UNIT"   # one with no pin is refused below, like any other
 elif [ -n "$SHARD" ]; then
-  RUN_UNITS="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --slice "$SHARD")" \
+  RUN_UNITS="$(ask_shards --slice "$SHARD")" \
     || { printf 'verify_install.sh: no slice for --shard %s\n' "$SHARD" >&2; exit 2; }
 else
   RUN_UNITS="$UNIT_IDS"
@@ -245,7 +261,7 @@ suite_tests() {
     return 0
   fi
   local PYTEST_OUT PYTEST_RC PYTEST_PASSED
-  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"
+  PYTEST_OUT="$(ask_shards --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"
   PYTEST_RC=$?
   # Every file of the part ran a test and none failed: the count is the
   # part's own, and a part that collects nothing is not one that passes.
@@ -269,7 +285,7 @@ suite_tests() {
 # going red, because weakening a CHECK does not make the suite fail. Read as
 # source, which is the only place the question can be asked.
 suite_guards() {
-python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --guards "$1" --record "${WORK:-}/parts.txt" -- "$SELF" <<'PYMETA'
+ask_shards --guards "$1" --record "${WORK:-}/parts.txt" -- "$SELF" <<'PYMETA'
 import importlib.util, os, re, shutil, signal, subprocess, sys, tempfile
 src = sys.argv[1]
 suite = open(os.path.join(src, "scripts/verify_install.sh"), encoding="utf-8").read()

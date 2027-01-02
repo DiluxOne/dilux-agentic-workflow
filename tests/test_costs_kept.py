@@ -171,6 +171,33 @@ def kept_text(run=RUN, **minutes):
         "test tests/test_%s.py %.2f\n" % (c, minutes.get(c, 0.2)) for c in "abcdef")
 
 
+def small_suite():
+    """The suite's own lines (its totals, its units, how it runs a part of `tests/`) over
+    one unit of one check, two parts of `tests/` and a guard."""
+    with open(os.path.join(SCRIPTS, "verify_install.sh"), encoding="utf-8") as fh:
+        real = fh.read()
+
+    def block(name):
+        start = real.index("# ── %s: begin ──" % name)
+        return real[start:real.index("# ── %s: end ──" % name, start)]
+    parts = block("parts")
+    return "\n".join([
+        "#!/usr/bin/env bash", "set -uo pipefail",
+        'SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"', block("totals"),
+        'export WORK="$(mktemp -d)"; trap \'rm -rf "$WORK"\' EXIT', "FAILS=0; CHECKS=0",
+        'ok()  { CHECKS=$((CHECKS+1)); echo "ok $1"; }',
+        'bad() { CHECKS=$((CHECKS+1)); FAILS=$((FAILS+1)); echo "bad $1"; }',
+        'SUITE_SHARDS="$SELF/scripts/suite_shards.py"', block("units"), parts,
+        "suite_guards() {",
+        'ask_shards --guards "$1" --record "$WORK/parts.txt" -- "$SELF" <<\'PYMETA\'',
+        "import sys", "# ── guard: g ──", "assert sys.argv[1]", "PYMETA", "}",
+        "if unit gate; then", "ok gate", "fi",
+        "if unit tests-1; then", "suite_tests 1/2", "fi",
+        "if unit tests-2; then", "suite_tests 2/2", "fi",
+        "if unit guards-1; then", "suite_guards 1/1 && ok guards || bad guards", "fi",
+        "settle_units", "exit $(( FAILS > 0 ))", ""])
+
+
 def small_tree(tmp_path, costs=TREE_COSTS):
     """A tree the real `suite_shards.py` plans: one unit, `tests/` in two parts, one guard."""
     scripts = tmp_path / "scripts"
@@ -179,7 +206,7 @@ def small_tree(tmp_path, costs=TREE_COSTS):
         shutil.copy(os.path.join(SCRIPTS, name), scripts / name)
     (scripts / "totals.d" / "base.txt").write_text(
         "mutations 0\nchecks gate 1\nchecks tests-1 1\nchecks tests-2 1\nchecks guards-1 1\n")
-    (scripts / "verify_install.sh").write_text("# ── guard: g ──\n")
+    (scripts / "verify_install.sh").write_text(small_suite())
     (scripts / "suite_costs.txt").write_text(costs)
     for rel in TESTS:
         (tmp_path / rel).parent.mkdir(exist_ok=True)
@@ -316,3 +343,104 @@ def test_c3_the_trees_own_list_still_has_to_be_right(tmp_path):
     small_tree(tmp_path, costs=TREE_COSTS + "unit gate 0.60\n")
     done, _out = plan_step(tmp_path, "")
     assert done.returncode != 0 and "suite_costs.txt:9" in done.stderr, done.stderr
+
+
+# ── C4: the plan, the shards and the gate of a run weigh with the same costs ─
+
+def shard_step():
+    step, = steps_running(jobs()["shard"], "scripts/verify_install.sh")
+    return step
+
+
+def cover_step():
+    step, = steps_running(jobs()["suite"], "suite_shards.py --cover")
+    return step
+
+
+def planned_by(out, i=1):
+    return {"matrix.shard": i, "needs.plan.outputs.suite-count": out["suite-count"],
+            "needs.plan.outputs.suite-costs-key": out["suite-costs-key"]}
+
+
+@pytest.fixture(autouse=True)
+def pytest_is_found_from_another_folder(monkeypatch):
+    """The steps run in a small tree: a relative PYTHONPATH would point nowhere there."""
+    if os.environ.get("PYTHONPATH"):
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
+            os.path.abspath(p) for p in os.environ["PYTHONPATH"].split(os.pathsep) if p))
+
+
+def whole_run(tmp_path, key):
+    """Every shard of the plan made with KEY, then the gate. What each shard ran."""
+    done, out = plan_step(tmp_path, key)
+    assert done.returncode == 0, done.stderr
+    (tmp_path / "reports").mkdir(exist_ok=True)
+    ran = {}
+    for i in range(1, int(out["suite-count"]) + 1):
+        shard = run_step(shard_step(), tmp_path, planned_by(out, i))
+        assert shard.returncode == 0, shard.stdout + shard.stderr
+        report = "suite-report-%d.txt" % i
+        text = (tmp_path / report).read_text()
+        ran[i] = re.findall(r"(tests/\w+\.py)=1\b", " ".join(
+            ln for ln in text.splitlines() if ln.startswith("tests ran:")))
+        os.replace(tmp_path / report, tmp_path / "reports" / report)
+    return out, ran, run_step(cover_step(), tmp_path, planned_by(out))
+
+
+@pytest.mark.parametrize("key", ["", KEY])
+def test_c4_every_test_file_runs_in_one_shard_of_a_run_and_the_gate_agrees(tmp_path, key):
+    small_tree(tmp_path)
+    keep(tmp_path, kept_text(b=2.9, e=2.9))
+    out, ran, gate = whole_run(tmp_path, key)
+    assert out["suite-costs-key"] == key and int(out["suite-count"]) == (3 if key else 1)
+    assert sorted(f for files in ran.values() for f in files) == TESTS, ran
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    # By the kept costs the two heavy files are apart: the shards did weigh with them.
+    if key:
+        assert not any({"tests/test_b.py", "tests/test_e.py"} <= set(f) for f in ran.values()), ran
+
+
+def test_c4_the_shards_and_the_gate_restore_the_recorded_key_and_never_the_newest():
+    for name in ("shard", "suite"):
+        job = jobs()[name]
+        assert "plan" in job["needs"], name
+        restore, = steps_using(job, "actions/cache/restore")
+        assert restore["with"] == {
+            "path": KEPT, "key": "${{ needs.plan.outputs.suite-costs-key }}"}, (name, restore)
+        assert restore["if"] == "needs.plan.outputs.suite-costs-key != ''", (name, restore)
+        user = shard_step() if name == "shard" else cover_step()
+        assert job["steps"].index(restore) < job["steps"].index(user)
+        assert "--costs %s " % KEPT in user["run"] and '--costs-key "$COSTS_KEY"' in user["run"]
+
+
+@pytest.mark.parametrize("found", [None, kept_text(RUN + "1", b=2.9, e=2.9), "run x\n"],
+                         ids=["nothing", "another run's", "broken"])
+def test_c4_a_shard_or_a_gate_that_cannot_read_the_recorded_costs_stops_and_says_so(
+        tmp_path, found):
+    small_tree(tmp_path)
+    keep(tmp_path, kept_text(b=2.9, e=2.9))
+    out, _ran, _gate = whole_run(tmp_path, KEY)
+    (tmp_path / KEPT).unlink()
+    if found is not None:
+        keep(tmp_path, found)
+    shard = run_step(shard_step(), tmp_path, planned_by(out))
+    gate = run_step(cover_step(), tmp_path, planned_by(out))
+    for done in (shard, gate):
+        assert done.returncode != 0, done.stdout
+        assert KEY in done.stderr and "cannot be read here" in done.stderr, done.stderr
+    assert "ok " not in shard.stdout, shard.stdout
+
+
+@pytest.mark.parametrize("ask", [("--slice", "1/2"), ("--tests", "1/2"), ("--run-tests", "1/2"),
+                                 ("--guards", "1/1")])
+def test_c4_every_question_a_shard_asks_is_strict(tmp_path, ask):
+    script = small_tree(tmp_path)
+    out = cli(*ask, "--costs", tmp_path / KEPT, "--costs-key", KEY, script=script)
+    assert out.returncode != 0 and KEY in out.stderr and not out.stdout, out.stdout + out.stderr
+
+
+def test_c4_costs_with_no_key_are_refused(tmp_path):
+    """Whose costs they are is what the key says."""
+    script = small_tree(tmp_path)
+    out = cli("--slice", "1/1", "--costs", keep(tmp_path, kept_text()), script=script)
+    assert out.returncode != 0 and "--costs needs --costs-key" in out.stderr, out.stderr

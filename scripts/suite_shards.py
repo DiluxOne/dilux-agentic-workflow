@@ -206,6 +206,21 @@ def kept_costs(path, key):
     return costs
 
 
+def recorded_costs(suite, path, key):
+    """What a shard or the gate weighs with: the costs its plan recorded, by
+    their `key`, or the tree's list when it recorded none (#275). With a key
+    and no costs to read it stops: weighing with any others is another split,
+    where a test file runs twice or nowhere."""
+    if not key:
+        return read_costs(suite)
+    try:
+        return kept_costs(path, key)
+    except Unreadable as err:
+        raise SystemExit("the plan of this run weighed with the costs kept as %s, and they cannot "
+                         "be read here: %s. Any other costs give another split, so nothing runs: "
+                         "run the whole workflow again, which plans again." % (key, err))
+
+
 def item_cost(kind, name, costs, notes):
     """What one test file or guard weighs, in thousandths of a minute: measured,
     or the largest measured cost of its kind (a fixed half minute when none
@@ -491,14 +506,14 @@ def items_cover(kind, expected, ran_in, problems):
         problems.append("%s %s ran, and the tree has no such %s" % (kind, name, kind))
 
 
-def cover(table, reports, suite=SUITE, warnings=None):
+def cover(table, reports, suite=SUITE, warnings=None, costs=None):
     """Every unit ran in exactly one report, with its pinned count, every shard
     ran the slice the table assigns it, and every test file of `tests/` and
     every guard ran in exactly one part (#173). Returns the problems found; a
     shard past two thirds of its limit goes to `warnings`, never to them."""
     warnings = [] if warnings is None else warnings
     pins = dict(table)
-    weights = unit_weights(table, suite)
+    weights = unit_weights(table, suite, costs=costs)
     seen, problems, shards = {}, [], {}
     tests_in, guards_in = {}, {}
     for path in reports:
@@ -590,7 +605,7 @@ def measure(run, reports):
 
 # ── The parts, as the suite runs them (#173) ─────────────────────────────────
 
-def run_tests(spec, suite, record):
+def run_tests(spec, suite, record, costs=None):
     """Run part I of P of `tests/` with pytest, its files as an argument list,
     and append what ran to `record`. 0 when no test failed or errored and every
     file of the part reported at least one test. A skipped test counts as
@@ -599,7 +614,8 @@ def run_tests(spec, suite, record):
     did in the one pytest run; a file pytest collected nothing from fails."""
     i, p = parse_shard(spec)
     root = os.path.dirname(os.path.dirname(os.path.abspath(suite)))
-    files = parts_of("test", test_files(suite), p, read_costs(suite), [])[i - 1]
+    costs = read_costs(suite) if costs is None else costs
+    files = parts_of("test", test_files(suite), p, costs, [])[i - 1]
     if not files:
         print("part %s of tests/ holds no test file" % spec)
         return 1
@@ -650,7 +666,7 @@ def run_tests(spec, suite, record):
     return 0 if passed and not bad and not empty else 1
 
 
-def run_guards(spec, suite, record, argv, source):
+def run_guards(spec, suite, record, argv, source, costs=None):
     """Run part I of M of the guards in `source`: the text before the first
     marker, then the guards of the part, in their order, in one namespace, as
     `python3 - ARGV` ran the whole heredoc. Appends their seconds to `record`."""
@@ -661,7 +677,8 @@ def run_guards(spec, suite, record, argv, source):
     if not names:
         print("the guards carry no `# ── guard: <name> ──` marker")
         return 1
-    mine = parts_of("guard", names, m, read_costs(suite), [])[i - 1]
+    costs = read_costs(suite) if costs is None else costs
+    mine = parts_of("guard", names, m, costs, [])[i - 1]
     if not mine:
         print("part %s of the guards holds no guard" % spec)
         return 1
@@ -715,14 +732,6 @@ def main(argv=None):
         ap.error("unexpected arguments: %s" % " ".join(args.reports))
     if args.costs and args.costs_key is None:
         ap.error("--costs needs --costs-key, the key it was restored from")
-    if args.tests:
-        i, p = parse_shard(args.tests)
-        print("\n".join(parts_of("test", test_files(args.suite), p, read_costs(args.suite), [])[i - 1]))
-        return 0
-    if args.run_tests:
-        return run_tests(args.run_tests, args.suite, args.record)
-    if args.guards:
-        return run_guards(args.guards, args.suite, args.record, rest, sys.stdin.read())
     if args.measure:
         if not args.run or not args.reports:
             ap.error("--measure needs --run <url> and the reports")
@@ -736,11 +745,20 @@ def main(argv=None):
         print("%d costs measured by %s read back" % (
             sum(len(costs[kind]) for kind in ("unit", "test", "guard")), costs["run"]))
         return 0
-    table = units(args.suite)
     if args.plan:
-        return print_plan(table, args.suite, args.costs, args.costs_key)
+        return print_plan(units(args.suite), args.suite, args.costs, args.costs_key)
+    costs = recorded_costs(args.suite, args.costs, args.costs_key)
+    if args.tests:
+        i, p = parse_shard(args.tests)
+        print("\n".join(parts_of("test", test_files(args.suite), p, costs, [])[i - 1]))
+        return 0
+    if args.run_tests:
+        return run_tests(args.run_tests, args.suite, args.record, costs)
+    if args.guards:
+        return run_guards(args.guards, args.suite, args.record, rest, sys.stdin.read(), costs)
+    table = units(args.suite)
     notes = []
-    weights = unit_weights(table, args.suite, notes)
+    weights = unit_weights(table, args.suite, notes, costs=costs)
     if args.slice:
         for note in notes:
             say(note)
@@ -748,7 +766,7 @@ def main(argv=None):
         print(" ".join(assign(table, n, weights)[i - 1]))
         return 0
     warnings = []
-    problems = cover(table, args.cover, args.suite, warnings)
+    problems = cover(table, args.cover, args.suite, warnings, costs)
     for w in warnings:
         print("::warning::%s" % w)
     for p in problems:

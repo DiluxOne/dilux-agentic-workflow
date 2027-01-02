@@ -4287,7 +4287,7 @@ MUTATIONS = [
           r'rf"^\s*(?:[-*]\s*)?\|?\s*\*{{0,2}}{name}\*{{0,2}}\s*[:|]\s*(.+?)\s*\|?\s*$"')),
     ("the fast layer over the enforcement core stops being run, so it rots unnoticed",
      edit("scripts/verify_install.sh",
-          '  PYTEST_OUT="$(python3 "$SUITE_SHARDS" --suite "${BASH_SOURCE[0]}" --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
+          '  PYTEST_OUT="$(ask_shards --run-tests "$1" --record "${WORK:-}/parts.txt" 2>&1)"',
           '  PYTEST_OUT="$(true)"')),
     ("a run that owes evidence and names no ticket is read as owing nothing again",
      edit("daw/scripts/validate-transition.py",
