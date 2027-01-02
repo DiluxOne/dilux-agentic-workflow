@@ -142,6 +142,27 @@ def test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch(bug):
     assert P.git(bug, "branch", "--show-current") == BRANCH
 
 
+PATCH = "*** Begin Patch\n*** Add File: %s\n+x = 1\n*** End Patch\n" % LOGIN
+WRITE = {"file_path": LOGIN, "content": "x = 1\n"}
+# The write of the login as each tool's hook gets it; OpenCode's has no dialect of its own.
+ENVELOPES = {
+    "standard": {"tool_name": "Write", "tool_input": WRITE},
+    "copilot": {"toolName": "create", "toolArgs": json.dumps({"path": LOGIN, "content": "x = 1"})},
+    "cursor": {"tool_name": "Write", "tool_input": WRITE},
+    "gemini": {"tool_name": "write_file", "tool_input": WRITE},
+    "codex": {"tool_name": "apply_patch", "tool_input": {"command": PATCH}},
+    "opencode": {"tool_name": "apply_patch", "tool_input": {"patchText": PATCH}}}
+
+
+@pytest.mark.parametrize("tool", sorted(ENVELOPES))
+def test_each_tool_is_stopped_through_the_one_hook(bug, tool):
+    r = P.run(bug, P.GATE, "--dialect", "standard" if tool == "opencode" else tool, "--mode", "pre",
+              "--graph", P.GRAPH, "--repo", str(bug), stdin=json.dumps(ENVELOPES[tool]))
+    assert r.returncode == 2 and "owes a threat model" in r.stderr, r.stderr
+    assert "--claim threat --write" in r.stderr, r.stderr
+    assert [e["path"] for e in added(bug)] == [LOGIN]
+
+
 # ── C2: what was done before it stays, and the record names the file ─────────
 
 def receipts(repo):

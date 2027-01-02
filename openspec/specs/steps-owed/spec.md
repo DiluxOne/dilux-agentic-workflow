@@ -127,6 +127,11 @@ While an edge the ticket stands on passed the threat model and nobody earned it 
 - **THEN** the write is refused naming the step and its commands, and it goes through once the threat model is claimed, in the same ticket, branch and phase
 - **TEST** tests/test_steps_added.py::test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch
 
+#### Scenario: Any of the tools goes to write it
+- **WHEN** the write reaches the hook as Claude Code, Copilot, Cursor, Gemini, Codex or OpenCode sends it
+- **THEN** it is refused with the same commands, and recorded
+- **TEST** tests/test_steps_added.py::test_each_tool_is_stopped_through_the_one_hook
+
 #### Scenario: The write is none of its business
 - **WHEN** the file is DAW's own, ignored by git, plain code, one that owes a Spec and no threat model, or outside the repository, or the tool only reads
 - **THEN** the write hook does not refuse it for this reason
