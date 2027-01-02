@@ -71,7 +71,6 @@ import ask  # noqa: E402  (the one place that starts git and the forges, #236)
 import daw_config  # noqa: E402  (the one reader of the settings)
 import daw_receipt  # noqa: E402
 import daw_state  # noqa: E402  (the one resolver)
-import daw_test_names  # noqa: E402  (which tests a file's text defines)
 import daw_tickets  # noqa: E402  (the one reader of a ticket's record)
 import forge  # noqa: E402
 
@@ -648,25 +647,8 @@ def _check_contracts(run, root, ticket):
 def _test_there(root, test):
     """(verdict, why): is the test `path::name` in this checkout, and not skipped?"""
     import daw_tests
-    path, _, _ = test.partition("::")
-    top = os.path.realpath(root)
-    full = os.path.realpath(os.path.join(top, path))
-    if os.path.commonpath([top, full]) != top:
-        return FAIL, "is outside this checkout"
-    if not daw_tests.holds_test(root, path, test):
-        return FAIL, "is not there"
-    name = test.rsplit("::", 1)[-1].split("[", 1)[0]
-    try:
-        with open(full, encoding="utf-8", errors="replace") as fh:
-            tests = daw_test_names.tests_of(path, fh.read())
-    except OSError as why:
-        return NO_VERDICT, "could not be read (%s)" % type(why).__name__
-    except daw_test_names.Unreadable as why:
-        return FAIL, "cannot be parsed: %s" % why
-    runs = [not skipped for found, skipped in tests or [] if found == name]
-    if runs and not any(runs):
-        return FAIL, "is skipped"
-    return PASS, "is there"
+    what, why = daw_tests.looked_up(root, test)
+    return {daw_tests.THERE: PASS, daw_tests.UNREAD: NO_VERDICT}.get(what, FAIL), why
 
 
 def verify(root, branch, as_json=False, today=None):

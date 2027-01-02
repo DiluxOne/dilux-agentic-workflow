@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/DiluxOne/dilux-agentic-workflow/blob/main/daw/ticket-record.schema.json",
   "title": "The header of a ticket record: daw/tickets/<ID>.md on the branch daw/tickets",
-  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`, with a fourth column `Parked` while a part is parked, #109; or, once it is split by part, `| Part | Repo | Ticket | Criteria | Depends on | Status |` and the tables `## Contracts` and `## Reasons`, #156) is checked in code. docs/TICKET-RECORDS.md describes the record.",
+  "description": "Written only by daw_tickets.render (`daw new`) and read only by daw_tickets.parse, which both check it with daw_config.validate; the table of parts (`| Repo | Depends on | Status |`, with a fourth column `Parked` while a part is parked, #109; or, once it is split by part, `| Part | Repo | Ticket | Criteria | Depends on | Status |` and the tables `## Contracts`, `## Reasons`, #156, and `## Whole`, #157) is checked in code. docs/TICKET-RECORDS.md describes the record.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "tier", "created-by", "created"],
@@ -46,6 +46,10 @@
     },
     "split": {
       "description": "How a split by part was approved and why it was made (#156): `approved`, `autopilot` or `headless`, a colon and the reason. Only a record by part has it.",
+      "type": "string"
+    },
+    "closed": {
+      "description": "When `daw whole` found every criterion of a ticket split by part met with its parts together (#157), UTC, `YYYY-MM-DDTHH:MM:SSZ`. Only a record by part has it.",
       "type": "string"
     }
   }

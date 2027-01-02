@@ -799,7 +799,8 @@ def file_at_commit(slug, path, sha, cwd=None, env=None):
 # A family's part is `done` only once the forge says a pull request whose
 # branch names the ticket merged in that part's repository. Three answers: its
 # number, None when the forge answered and none did, or NO_VERDICT (the CLI's
-# reason appended to `why`). A failure is never read as "none".
+# reason appended to `why`). A failure is never read as "none". `merges_of` (#157)
+# lists them all, each with the commit it left, for what has to look at every one.
 
 _TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Listing up to 1000 merged pull requests takes longer than a single read.
@@ -817,9 +818,11 @@ def _names(ticket, head):
     return daw_branch.ticket_names_branch(ticket, head)
 
 
-def _gh_merged_page(slug, ticket, narrowing, cwd, why):
+def _gh_merged_page(slug, narrowing, cwd, why, more=""):
+    """One page of the merged pull requests of `slug`, as gh gives them, or
+    NO_VERDICT. `more` is what else is asked of each, as `,mergeCommit`."""
     out, err = _gh_call(["gh", "pr", "list", "--repo", slug, "--state", "merged", *narrowing,
-                         "--json", "number,headRefName,state"], cwd, MERGED_TIMEOUT)
+                         "--json", "number,headRefName,state" + more], cwd, MERGED_TIMEOUT)
     if err:
         return _say(why, err)
     try:
@@ -828,27 +831,48 @@ def _gh_merged_page(slug, ticket, narrowing, cwd, why):
         return _say(why, "gh answered something that is not JSON.")
     if not isinstance(prs, list) or not all(isinstance(p, dict) for p in prs):
         return _say(why, "gh answered something that is not a list of pull requests.")
-    for pr in prs:
-        if str(pr.get("state") or "").upper() == "MERGED" \
-                and _names(ticket, pr.get("headRefName")):
+    return prs
+
+
+def _gh_naming(prs, ticket):
+    """Those of `prs` that merged, from a branch that names `ticket`."""
+    return [pr for pr in prs if str(pr.get("state") or "").upper() == "MERGED"
+            and _names(ticket, pr.get("headRefName"))]
+
+
+def _gh_pages(ticket):
+    # Narrowed by `head:` first; GitHub does not promise that `head:` matches a
+    # prefix of the branch, so the last 1000 merged pull requests are the second
+    # page. The matcher has the last word.
+    return (["--search", "head:%s" % ticket, "--limit", "100"], ["--limit", "1000"])
+
+
+def _gh_merged_for(slug, ticket, cwd, why):
+    for narrowing in _gh_pages(ticket):      # the second only when the first has none
+        prs = _gh_merged_page(slug, narrowing, cwd, why)
+        if prs is NO_VERDICT:
+            return NO_VERDICT
+        for pr in _gh_naming(prs, ticket):
             if not isinstance(pr.get("number"), int):
                 return _say(why, "gh answered a pull request with no number.")
             return pr["number"]
     return None
 
 
-def _gh_merged_for(slug, ticket, cwd, why):
-    # Narrowed by `head:` first; GitHub does not promise that `head:` matches a
-    # prefix of the branch, so a search that finds none is asked once more over
-    # the last 1000 merged pull requests. The matcher has the last word.
-    got = _gh_merged_page(slug, ticket, ["--search", "head:%s" % ticket, "--limit", "100"],
-                          cwd, why)
-    if got is not None:
-        return got
-    return _gh_merged_page(slug, ticket, ["--limit", "1000"], cwd, why)
+def _gh_merges_of(slug, ticket, cwd, why):
+    found = {}
+    for narrowing in _gh_pages(ticket):      # both: one alone may lack a merge
+        prs = _gh_merged_page(slug, narrowing, cwd, why, ",mergeCommit")
+        if prs is NO_VERDICT:
+            return NO_VERDICT
+        for pr in _gh_naming(prs, ticket):
+            if not isinstance(pr.get("number"), int):
+                return _say(why, "gh answered a pull request with no number.")
+            found[pr["number"]] = pr.get("mergeCommit")
+    return _with_commits(found, "oid", "gh", why)
 
 
-def _az_merged_for(slug, ticket, cwd, why):
+def _az_merged_page(slug, ticket, cwd, why):
     # `--source-branch` matches a whole ref, never a prefix, so the completed
     # pull requests are listed and filtered here: a merge that succeeded, from
     # a branch the matcher says names the ticket.
@@ -867,13 +891,62 @@ def _az_merged_for(slug, ticket, cwd, why):
         return _say(why, "az answered something that is not JSON.")
     if not isinstance(prs, list):
         return _say(why, "az answered something that is not a list of pull requests.")
+    return prs
+
+
+def _az_naming(prs, ticket, why):
+    """`(number, the pull request)` of each of `prs` that merged, from a branch
+    that names `ticket`; NO_VERDICT in its place, and no more, at one of a
+    shape it should not have."""
     for pr in prs:
         norm = _az_pr(pr)
         if norm is None:
-            return _say(why, "az answered a pull request of a shape it should not.")
+            yield _say(why, "az answered a pull request of a shape it should not."), None
+            return
         if norm["state"] == "MERGED" and _names(ticket, norm["head"]):
-            return norm["number"]
-    return None
+            yield norm["number"], pr
+
+
+def _az_merged_for(slug, ticket, cwd, why):
+    prs = _az_merged_page(slug, ticket, cwd, why)
+    if prs is NO_VERDICT:
+        return NO_VERDICT
+    return next((number for number, _ in _az_naming(prs, ticket, why)), None)
+
+
+def _az_merges_of(slug, ticket, cwd, why):
+    prs = _az_merged_page(slug, ticket, cwd, why)
+    if prs is NO_VERDICT:
+        return NO_VERDICT
+    found = {}
+    for number, pr in _az_naming(prs, ticket, why):
+        if number is NO_VERDICT:
+            return NO_VERDICT
+        found[number] = pr.get("lastMergeCommit")
+    return _with_commits(found, "commitId", "az", why)
+
+
+def _with_commits(found, key, cli, why):
+    """`{number: what the forge says of its merge commit}` as `merges_of` gives
+    it, the commit being under `key`; NO_VERDICT when one names none."""
+    out = []
+    for number, commit in sorted(found.items()):
+        sha = commit.get(key) if isinstance(commit, dict) else None
+        if not isinstance(sha, str) or not _SHA.match(sha):
+            return _say(why, "%s named no merge commit of the merged pull request #%s."
+                        % (cli, number))
+        out.append({"number": number, "commit": sha})
+    return out
+
+
+def _merged_asked(slug, ticket, cwd, why, gh, az):
+    """What `gh` or `az`, picked by the shape of `slug`, says of the merges of
+    `ticket`. A slug or a ticket of another shape is NO_VERDICT, and asks nothing."""
+    if not _slug_ok(slug):
+        return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
+    if not (isinstance(ticket, str) and _TICKET.match(ticket)):
+        return _say(why, "`%s` is not a ticket ID" % (ticket,))
+    return (gh if len(slug.split("/")) == 2 else az)(slug, ticket, cwd or os.getcwd(), why)
 
 
 def merged_pr_for(slug, ticket, cwd=None, why=None):
@@ -884,14 +957,18 @@ def merged_pr_for(slug, ticket, cwd=None, why=None):
     `slug` picks the forge, as `file_at_default` does: `owner/repo` is GitHub
     (`gh pr list --repo`), `org/project/repo` is Azure DevOps (`az repos pr
     list`)."""
-    if not _slug_ok(slug):
-        return _say(why, "`%s` is not owner/repo or org/project/repo" % (slug,))
-    if not (isinstance(ticket, str) and _TICKET.match(ticket)):
-        return _say(why, "`%s` is not a ticket ID" % (ticket,))
-    cwd = cwd or os.getcwd()
-    if len(slug.split("/")) == 2:
-        return _gh_merged_for(slug, ticket, cwd, why)
-    return _az_merged_for(slug, ticket, cwd, why)
+    return _merged_asked(slug, ticket, cwd, why, _gh_merged_for, _az_merged_for)
+
+
+def merges_of(slug, ticket, cwd=None, why=None):
+    """Every merged pull request in repository `slug` whose branch names
+    `ticket`, as `[{"number": int, "commit": <40 hex>}]` by number: [] when the
+    forge says there is none, or NO_VERDICT, with the reason appended to `why`.
+
+    `slug` picks the forge, and the branch is matched, as in `merged_pr_for`.
+    `commit` is the one the merge left on its target branch; a merge the forge
+    gives no commit for is NO_VERDICT, never a shorter list."""
+    return _merged_asked(slug, ticket, cwd, why, _gh_merges_of, _az_merges_of)
 
 
 # ── a repository's head, the repositories of an owner, a whole tree (#90) ────

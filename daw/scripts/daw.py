@@ -22,6 +22,7 @@
                                      [--reason "<text>"]
     python3 .daw/scripts/daw.py contract <ID> "<name>" [--shape "<text>"] [--owner <part>]
                                          [--test <path>::<name>] --reason "<text>" [--root .]
+    python3 .daw/scripts/daw.py whole <ID> [--root .]
     python3 .daw/scripts/daw.py park <TICKET> (--question "<text>" | --go-back
                                                | --approval arrow|commit|merge) [--repo .]
     python3 .daw/scripts/daw.py unpark <TICKET> (--answer "<text>" | --approve) [--repo .]
@@ -108,6 +109,14 @@ owner or its test, in the row every part reads, with the reason beside it, and
 prints the parts that own or use it. It is a person's: a run is refused. The
 rules of both are `daw_split.py`'s. Exit: 0 = written · 2 = refused (the reason
 on stderr).
+
+`whole` looks at a split ticket's PRD with its parts together (#157): at the tip
+of the default branch, with every part merged, it runs the test of each criterion
+of this repository's parts and writes the result in the record, with `Closed`
+when this one run answers every criterion met. With parts in other repositories
+it records its own rows and does not close. The rules are `daw_whole.py`'s. Exit:
+0 = every criterion here is met · 1 = one is not, and it is recorded · 2 =
+refused or no verdict (the reason on stderr), and nothing is written.
 
 `park` records why a ticket waits on a person (#109): a DEFINE question, or the
 go-back proposal in `.daw-work/goback-proposal.txt`. It writes `parked` in the
@@ -900,6 +909,10 @@ def main(argv=None):
     con.add_argument("--test", default=None, metavar="PATH::NAME", help="the test that holds it now")
     con.add_argument("--reason", default=None, help="why, written in the record")
     con.add_argument("--root", default=".", help="the repository (default: .)")
+    whl = sub.add_parser("whole", help="run the test of each criterion of a split ticket with its "
+                                       "parts together, and close it when all are met (#157)")
+    whl.add_argument("ticket")
+    whl.add_argument("--root", default=".", help="the repository (default: .)")
     park = sub.add_parser("park", help="record why a ticket waits on a person (#109)")
     park.add_argument("ticket")
     why = park.add_mutually_exclusive_group(required=True)
@@ -1028,6 +1041,10 @@ def main(argv=None):
         return daw_split.main_contract(
             args.root, args.ticket, args.name,
             {"shape": args.shape, "owner": args.owner, "test": args.test}, args.reason)
+    if args.cmd == "whole":
+        sys.path.insert(0, _HERE)
+        import daw_whole  # same directory
+        return daw_whole.main_whole(args.root, args.ticket)
     sys.path.insert(0, _HERE)
     if args.cmd == "test":
         import daw_tests  # same directory

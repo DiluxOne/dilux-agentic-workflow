@@ -1103,6 +1103,113 @@ def test_c3_github_never_reads_a_substring_or_a_row_branch_as_the_merge(tmp_path
     assert len(calls) == 2 and "head:FEAT-009" in calls[0] and "1000" in calls[1]
 
 
+# ── #157: merges_of, every merge of a ticket with the commit it left ─────────
+
+_ONE, _TWO, _THREE = "1" * 40, "2" * 40, "3" * 40
+_GH_MERGES = "pr list --repo owner/api --state merged"
+_GH_NAMED = _GH_MERGES + " --search head:FEAT-009a --limit 100"
+_GH_LAST = _GH_MERGES + " --limit 1000"
+
+
+def need_merges():
+    assert hasattr(forge, "merges_of"), "forge.merges_of is missing"
+
+
+def _gh_pr(number, head, commit, state="MERGED"):
+    return {"number": number, "headRefName": head, "state": state,
+            "mergeCommit": commit if commit is None else {"oid": commit}}
+
+
+def _az_done(number, head, commit, merge="succeeded"):
+    return dict(_az_completed(number, head, merge),
+                lastMergeCommit=commit if commit is None else {"commitId": commit})
+
+
+def test_157_github_lists_every_merge_of_the_ticket_from_both_pages(tmp_path, monkeypatch):
+    need_merges()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {}).add("gh", {
+        _GH_NAMED: {"out": json.dumps([_gh_pr(44, "fix/FEAT-009a-again", _TWO),
+                                       _gh_pr(45, "feat/FEAT-009ab-x", _THREE),
+                                       _gh_pr(46, "feat/FEAT-009-x", _THREE)])},
+        _GH_LAST: {"out": json.dumps([_gh_pr(44, "fix/FEAT-009a-again", _TWO),
+                                      _gh_pr(41, "feat/FEAT-009a-x", _ONE),
+                                      _gh_pr(47, "feat/FEAT-009a-y", None, "CLOSED"),
+                                      _gh_pr(48, "feat/FEAT-010-x", None)])}})
+    assert forge.merges_of("owner/api", "FEAT-009a", str(tmp_path)) == [
+        {"number": 41, "commit": _ONE}, {"number": 44, "commit": _TWO}]
+    calls = fakes.calls("gh")
+    assert [c[-1] for c in calls] == ["number,headRefName,state,mergeCommit"] * 2
+    assert fakes.calls("az") == []
+
+
+def test_157_azure_lists_every_merge_that_succeeded(tmp_path, monkeypatch):
+    need_merges()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("gh", {}).add("az", {_AZ_LIST: {
+        "out": json.dumps([_az_done(43, "fix/FEAT-009-y", _TWO), _az_done(42, "feat/FEAT-009-x", _ONE),
+                           _az_done(41, "feat/FEAT-009-z", None, "conflicts"),
+                           _az_done(40, "feat/FEAT-0091-z", None)])}})
+    assert forge.merges_of("org/proj/api", "FEAT-009", str(tmp_path)) == [
+        {"number": 42, "commit": _ONE}, {"number": 43, "commit": _TWO}]
+    assert len(fakes.calls("az")) == 1 and fakes.calls("gh") == []
+
+
+def test_157_none_is_an_answer_on_both_forges(tmp_path, monkeypatch):
+    need_merges()
+    FakeCLI(tmp_path, monkeypatch).add("gh", {_GH_MERGES: {"out": "[]"}}).add(
+        "az", {_AZ_LIST: {"out": "[]"}})
+    why = []
+    assert forge.merges_of("owner/api", "FEAT-009", str(tmp_path), why) == []
+    assert forge.merges_of("org/proj/api", "FEAT-009", str(tmp_path), why) == []
+    assert why == []
+
+
+_A_MERGE = {"out": json.dumps([_gh_pr(41, "feat/FEAT-009a-x", _ONE)])}
+
+
+@pytest.mark.parametrize("named, last, said", [
+    ({"rc": 1, "err": "HTTP 502\n"}, _A_MERGE, "HTTP 502"),
+    # One page is not every merge, whatever it found.
+    (_A_MERGE, {"rc": 1, "err": "HTTP 502\n"}, "HTTP 502"),
+    (_A_MERGE, {"out": "not json"}, "not JSON"),
+    (_A_MERGE, {"out": "{}"}, "not a list"),
+    (_A_MERGE, {"out": json.dumps([_gh_pr(42, "feat/FEAT-009a-x", None)])}, "#42"),
+    (_A_MERGE, {"out": json.dumps([_gh_pr(42, "feat/FEAT-009a-x", "abc")])}, "#42"),
+    (_A_MERGE, {"out": json.dumps([_gh_pr("42", "feat/FEAT-009a-x", _ONE)])}, "no number"),
+])
+def test_157_github_a_failure_or_a_merge_with_no_commit_is_no_verdict(tmp_path, monkeypatch, named,
+                                                                      last, said):
+    need_merges()
+    FakeCLI(tmp_path, monkeypatch).add("gh", {_GH_NAMED: named, _GH_LAST: last})
+    why = []
+    assert forge.merges_of("owner/api", "FEAT-009a", str(tmp_path), why) is forge.NO_VERDICT
+    assert said in why[0], why
+
+
+@pytest.mark.parametrize("route, said", [
+    ({"rc": 1, "err": "ERROR: TF400813: not authorized\n"}, "TF400813"),
+    ({"out": "not json"}, "not JSON"), ({"out": "{}"}, "not a list"),
+    ({"out": json.dumps([_az_done(42, "feat/FEAT-009-x", _ONE), {"pullRequestId": "43"}])}, "shape"),
+    ({"out": json.dumps([_az_done(42, "feat/FEAT-009-x", None)])}, "#42"),
+])
+def test_157_azure_a_failure_or_a_merge_with_no_commit_is_no_verdict(tmp_path, monkeypatch, route,
+                                                                     said):
+    need_merges()
+    FakeCLI(tmp_path, monkeypatch).add("az", {_AZ_LIST: route})
+    why = []
+    assert forge.merges_of("org/proj/api", "FEAT-009", str(tmp_path), why) is forge.NO_VERDICT
+    assert said in why[0], why
+
+
+@pytest.mark.parametrize("slug,ticket", [
+    ("org/-proj/api", "FEAT-009"), ("org", "FEAT-009"), ("owner/api", "-FEAT-009"), (None, "FEAT-9")])
+def test_157_a_slug_or_ticket_of_the_wrong_shape_asks_nothing(tmp_path, monkeypatch, slug, ticket):
+    need_merges()
+    fakes = FakeCLI(tmp_path, monkeypatch).add("az", {}).add("gh", {})
+    why = []
+    assert forge.merges_of(slug, ticket, str(tmp_path), why) is forge.NO_VERDICT and why
+    assert fakes.calls("az") == [] and fakes.calls("gh") == []
+
+
 # ── #90: a repository's head, an owner's repositories, a whole tree ──────────
 #
 # The family's reads on Azure DevOps, checked against the fake `az` (and the
