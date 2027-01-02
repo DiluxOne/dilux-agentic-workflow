@@ -641,10 +641,12 @@ def _unchanged(state, root):
 
 def _added(vt, args, state, graph, block):
     """Why the marker may not move to `block`, for a step that what CODE changed
-    brought (#284), or None: the question both hooks ask."""
+    brought (#284), or None: the question both hooks ask. The file that brought
+    it is recorded first (#285): only `--write` asks."""
     if block == state.get("block"):
         return None
     try:
+        vt.record_added(args.state, state, graph)
         return vt.added_refusal(daw_state.root_of(args.state), state, graph)
     except vt.Block as why:
         return str(why)
@@ -1749,6 +1751,8 @@ def main():
     # again. It names the ticket's files, so it waits for the config above.
     _root, _entry = daw_state.root_of(args.state), _appended[-1]
     try:
+        if args.write:
+            vt.record_edge(args.state, old_state, new_state, graph, _appended)
         _passed = vt.passed_on(_root, new_state, graph, _entry)
         if _passed:
             _entry["passed"] = _passed

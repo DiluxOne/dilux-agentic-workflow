@@ -140,3 +140,123 @@ def test_c1_the_write_is_stopped_and_goes_on_in_the_same_ticket_and_branch(bug):
     assert (event["from"], event["to"], event["action"]) == ("CODE", "CODE", "claim: threat")
     assert now == dict(before, gates=dict(before["gates"], threat=True))
     assert P.git(bug, "branch", "--show-current") == BRANCH
+
+
+# ── C2: what was done before it stays, and the record names the file ─────────
+
+def receipts(repo):
+    folder = P.folder(repo) / "receipts"
+    return {name: (folder / name).read_bytes() for name in P.receipt_names(repo)}
+
+
+def committed(repo):
+    return P.git(repo, "rev-list", "--reverse", "HEAD").split()
+
+
+def the_spec(repo):
+    """The fix-plan of the login, validated and scanned."""
+    P.write(repo, F.PLAN, F.fix_plan().replace("src/config/loader.ts", LOGIN))
+    P.ok(F.validate(repo, "validate_spec.py", F.PLAN))
+    F.scan(repo)
+
+
+@pytest.fixture(scope="module")
+def closed(built, tmp_path_factory):
+    """The BUG walked to its close: the login asked for, in CODE, a threat model
+    and then a Spec. With what it held before the step came up."""
+    base = tmp_path_factory.mktemp("steps-added-closed")
+    with pytest.MonkeyPatch.context() as mp:
+        repo = V.copy_of(built, base, mp)
+        _load("test_specs_flow").stand_ins(base, mp, (BRANCH,))
+        P.write(repo, ".daw-work/review-block-1.md", "verifier: PASS\narch: PASS\n")
+        P.ok(P.transition(repo, "--block", "1/2", "--write"))
+        before = {"state": V.state(repo), "commits": committed(repo), "receipts": receipts(repo),
+                  "journal": P.journal(repo)}
+        assert "owes a threat model" in writes(repo, LOGIN)
+        threat_model(repo)
+        P.ok(claim(repo, "threat"))
+        P.write(repo, LOGIN, "def login():\n    return 1\n")
+        V.commit_mine(repo, "fix: the login")
+        before["asked"] = to(repo, "VERIFY")
+        the_spec(repo)
+        P.ok(claim(repo, "spec"))
+        before["after"] = V.state(repo)
+        G.hooks_pass(repo)
+        V.commit_mine(repo, "docs: the fix-plan")
+        P.ok(to(repo, "VERIFY"))
+        P.write(repo, "docs/daw/reports/verify-%s.md" % TICKET, VERDICT)
+        P.ok(F.validate(repo, "validate_verify.py", "docs/daw/reports/verify-%s.md" % TICKET))
+        V.commit_mine(repo, "docs: the verdict")
+        P.ok(claim(repo, "verify"))
+        P.ok(to(repo, "CLOSEOUT"))
+        if P.git(repo, "status", "--porcelain"):
+            P.git(repo, "commit", "-q", "-a", "-m", "fix: the header")
+        P.ok(claim(repo, "commit"))
+        P.git(repo, "push", "-q", "origin", "HEAD")
+        P.ok(claim(repo, "pr"))
+        P.ok(to(repo, "IDLE"))
+        G.hooks_pass(repo)
+        P.git(repo, "push", "-q", "origin", "HEAD")
+    return base, before
+
+
+def test_c2_its_earlier_commits_receipts_and_marker_are_the_same_ones(closed):
+    base, before = closed
+    repo = base / "w" / "first"
+    assert V.state(repo)["phase"] == "IDLE"
+    assert committed(repo)[:len(before["commits"])] == before["commits"]
+    held = receipts(repo)
+    assert before["receipts"] and {n: held[n] for n in before["receipts"]} == before["receipts"]
+    assert P.journal(repo)[:len(before["journal"])] == before["journal"]
+    assert not [e for e in P.journal(repo) if e.get("record") == "spent"]
+    # It never went back, and the claims moved the gates and nothing else.
+    saved = V.state(repo)
+    assert G.phases(saved) == G.FULL
+    was, now = before["state"], dict(before["after"])
+    assert now.pop("history")[:len(was["history"])] == was["history"] and was["block"] == "1/2"
+    assert now == dict({k: v for k, v in was.items() if k != "history"},
+                       gates=dict(was["gates"], spec=True, threat=True))
+
+
+def test_c2_the_record_says_which_file_asked_for_it(closed):
+    base, before = closed
+    repo = base / "w" / "first"
+    record, = added(repo)
+    at = record.pop("at")
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at)
+    assert record == {"record": "step-added", "steps": ["spec", "threat"], "path": LOGIN,
+                      "rule": "sensitive: the built-in rule `**/*auth*/**`", "phase": "CODE",
+                      "ticket": TICKET}
+    lines = [ln for ln in (P.folder(repo) / "history.md").read_text(encoding="utf-8").splitlines()
+             if ln.startswith("- ")]
+    line = "- %s · step added in CODE · spec, threat · %s [%s]" % (at, record["rule"], LOGIN)
+    assert line in lines
+    # In its place: after the edge that passed it, and before the claim that earned it.
+    edge, = [i for i, ln in enumerate(lines) if " · PLAN → CODE · " in ln]
+    claims = [i for i, ln in enumerate(lines) if " · CODE → CODE · " in ln]
+    assert edge < claims[0] < lines.index(line) < claims[1], lines
+    assert "· passed: spec (" in lines[edge]
+    # The edge out of CODE asked for the Spec, and said how to earn it there.
+    asked = before["asked"]
+    assert asked.returncode == 2
+    for word in ("PLAN->CODE was taken", "owes `spec`", "[%s]" % LOGIN, "Earn it in CODE",
+                 "validate_spec.py %s --tier BUG" % F.PLAN, "impact_scan.py --validate",
+                 "--claim spec --write", "Go back to PLAN"):
+        assert word in asked.stderr, asked.stderr
+
+
+def test_c2_daw_verify_passes_it_on_a_clone(closed, tmp_path, monkeypatch):
+    base, _ = closed
+    D._set_env(base / "w" / "home", monkeypatch)
+    there = tmp_path / "ci"
+    P.git(tmp_path, "clone", "-q", "--branch", BRANCH, str(base / "w" / "origin.git"), str(there))
+    r = D.verify(there, branch=BRANCH, today=None)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+    # The scan that the claim of the Spec read is in its evidence, as its edge leaves it.
+    assert (P.folder(there) / "evidence" / ("impact-scan-%s.md" % TICKET)).is_file()
+    # A record nobody wrote in the journal is one `history.md` does not say.
+    path = P.folder(there) / "journal.jsonl"
+    path.write_text("".join(ln for ln in path.read_text(encoding="utf-8").splitlines(True)
+                            if "step-added" not in ln), encoding="utf-8")
+    r = D.verify(there, branch=BRANCH, today=None)
+    assert r.returncode == 1 and "history.md" in r.stdout
