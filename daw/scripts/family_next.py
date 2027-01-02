@@ -17,6 +17,8 @@ exactly one verdict:
   update   — a row's child PR IS merged but the index still says otherwise:
              the truthful next step is the row update, and it is named first
              (an index behind the forge misleads every later question).
+  unchecked — every part is over, and nobody checked them together (#157): what
+             is missing, by name, with the command.
   all-done — every row done or declared out: the initiative is ready to close.
 
 The decision is a pure function over (rows, forge answers) — tested and
@@ -57,12 +59,14 @@ _vt = _load("daw_vt", "validate-transition.py")
 _fip = _load("daw_fip", "family_index_pr.py")
 
 
-def decide(rows, merged):
+def decide(rows, merged, closed=True):
     """The verdict, as a pure function.
 
     `rows`: parse_family_rows output, in index order. `merged`: {short_name:
-    pr_number_or_None} — the forge's answer per row's repo. Returns a dict
-    with `kind` in (next | update | waiting | all-done) and its payload.
+    pr_number_or_None} — the forge's answer per row's repo. `closed`: whether
+    nothing is owed once the rows are over; False for a ticket split by part
+    that nobody checked with its parts together. Returns a dict with `kind` in
+    (next | update | waiting | unchecked | all-done) and its payload.
 
     Order of questions, and why:
       1. An index row behind the forge (child merged, row not done) is
@@ -72,7 +76,7 @@ def decide(rows, merged):
          the forge — dependencies are satisfied by MERGES, never by another
          row's recorded status.
       3. Nothing unblocked → waiting, each blocker named.
-      4. Nothing pending at all → all-done.
+      4. Nothing pending at all → all-done, or unchecked when not `closed`.
     """
     def short(name):
         return name.rsplit("/", 1)[-1]
@@ -88,7 +92,7 @@ def decide(rows, merged):
 
     pending = [r for r in rows if not out_of_play(r)]
     if not pending:
-        return {"kind": "all-done"}
+        return {"kind": "all-done" if closed else "unchecked"}
 
     for r in pending:
         blockers = [d for d in r["deps"] if not merged.get(short(d))]
@@ -280,6 +284,7 @@ def walk_parts(root, rec, note=None):
     `ready()` read are keyed by letter, and each part not dropped is asked of the
     forge by its repository and its own ticket. Exit code."""
     import daw_tickets
+    import daw_whole
     import forge
     ticket = rec["id"]
     rows = [{"repo": p["part"], "ticket": p["ticket"], "slug": p["repo"], "scope": "",
@@ -302,6 +307,15 @@ def walk_parts(root, rec, note=None):
                   file=sys.stderr)
             return 2
         merged[r["repo"]] = pr
+    verdict = decide(rows, merged, closed=daw_whole.unchecked(rec) is None)
+    said = None
+    if verdict["kind"] == "unchecked":
+        try:
+            merges, unmerged = daw_whole.asked(root, rec)
+        except daw_whole.NoVerdict as why:
+            print("family_next: no verdict: %s" % why, file=sys.stderr)
+            return 2
+        said = daw_whole.unchecked(rec, daw_whole.numbers_of(merges), unmerged)
 
     print("Ticket %s — %d part(s), per the forge:" % (ticket, len(rows)))
     for r in rows:
@@ -311,7 +325,6 @@ def walk_parts(root, rec, note=None):
 
     by_letter = {r["repo"]: r for r in rows}
     siblings = os.path.dirname(os.path.abspath(root))
-    verdict = decide(rows, merged)
     if verdict["kind"] == "update":
         print("\n➡ FIRST the record's truth: part `%s` merged (PR #%s) and its row does not say so."
               % (verdict["repo"], verdict["pr"]))
@@ -335,6 +348,8 @@ def walk_parts(root, rec, note=None):
         print("\n⏳ Nothing is unblocked:")
         for w in verdict["waits"]:
             print("  · %s waits for the merge of %s" % (w["repo"], ", ".join(w["on"])))
+    elif verdict["kind"] == "unchecked":
+        print("\n⏳ " + said)
     else:
         print("\n✅ Every part is done or dropped: the ticket is ready to close.")
     return 0

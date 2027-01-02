@@ -66,6 +66,19 @@ def test_dropped_esta_fuera_de_juego_y_todo_cerrado_es_all_done():
     assert v["kind"] == "all-done"
 
 
+def test_280_parts_all_over_and_not_closed_are_unchecked_and_nothing_else_is():
+    over = rows(("pagos", "none", "done"), ("extra", "none", "dropped: no"))
+    merged = {"pagos": 7, "extra": None}
+    assert fnx.decide(over, merged, closed=False) == {"kind": "unchecked"}
+    assert fnx.decide(over, merged, closed=True) == {"kind": "all-done"}
+    # What comes before the end is answered first, closed or not.
+    for status, forge, kind in (("active", None, "next"), ("active", 7, "update")):
+        rs = rows(("pagos", "none", status))
+        assert fnx.decide(rs, {"pagos": forge}, closed=False)["kind"] == kind
+    rs = rows(("pagos", "none", "done"), ("back", "pagos", "pending"))
+    assert fnx.decide(rs, {"pagos": None, "back": None}, closed=False)["kind"] == "waiting"
+
+
 def test_el_set_paralelo_es_solo_lo_que_el_forge_desbloqueo():
     # Two independents plus one blocked: the parallel set carries exactly the
     # two whose dependencies are ALL merged — a blocked row never rides along,

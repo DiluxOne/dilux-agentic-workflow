@@ -702,6 +702,11 @@ def test_c4_the_whole_flow_from_one_prd_to_the_end_of_its_parent(shop, tmp_path,
     refused(resume(), "FEAT-009b")
     forge(tmp_path, monkeypatch, "feat/FEAT-009a-the-page", "feat/FEAT-009b-the-page")
     assert daw(shop, "part", TICKET, "b", "--status", "done").returncode == 0
+    # Merged, it waits for the check of its parts together (#280).
+    refused(resume(), "merged, not checked yet", "daw.py whole FEAT-009")
+    import daw_tickets
+    daw_tickets._rewrite(str(shop), TICKET, lambda rec: dict(rec, closed="2026-12-30T00:00:00Z"),
+                         "checked")
     assert "ready to close" in family_next(shop).stdout
     r = resume()
     assert r.returncode == 0 and state_of(shop, TICKET)["phase"] == "DEFINE", r.stderr

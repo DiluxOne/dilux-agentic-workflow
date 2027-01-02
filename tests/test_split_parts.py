@@ -1021,7 +1021,14 @@ C_DROPPED = ("| AC-09, AC-10, AC-11 | a | pending |", "| - | a | dropped: no tim
 C_GAVE = ("AC-05, AC-06, AC-07, AC-08", "AC-05, AC-06, AC-07, AC-08, AC-09, AC-10, AC-11")
 B_ALONE = (C_DROPPED, C_GAVE)                # `c` was dropped, and `b` took what it had
 C_AFTER_B = ("| AC-09, AC-10, AC-11 | a |", "| AC-09, AC-10, AC-11 | b |")
+CLOSED = ("of a ticket\n\n", "of a ticket\n- Closed: 2026-12-30T00:00:00Z\n\n")
 ALL_DONE = (A_DONE, ("| a | pending |", "| a | done |"), ("| a | pending |", "| a | done |"))
+
+
+# Every part dropped, each criterion with its reason.
+NO_PART_LEFT = re.sub(r"\| (acme/shop \| FEAT-009[abc]) \| .*", r"| \1 | - | - | dropped: no time |",
+                      SPLIT_RECORD.split("\n\n## Contracts")[0]) + REASON + "".join(
+    "| AC-%02d | nobody asked | T <t@t> |\n" % n for n in range(1, 12))
 
 
 def forge(tmp_path, monkeypatch, *heads, **more):
@@ -1108,11 +1115,30 @@ def test_c5_the_walk_gives_no_verdict_when_the_forge_does_not_answer(shop, tmp_p
 
 
 def test_c5_the_walk_ends_when_every_part_is_done_or_dropped(shop, tmp_path, monkeypatch):
-    record_by_part(shop, A_DONE, ("| a | pending |", "| a | done |"), *B_ALONE)
+    over = (A_DONE, ("| a | pending |", "| a | done |"), *B_ALONE)
+    record_by_part(shop, CLOSED, *over)
     cli = forge(tmp_path, monkeypatch, "feat/FEAT-009a-x", "feat/FEAT-009b-x")
     r = family_next(shop)
     assert r.returncode == 0 and "ready to close" in r.stdout, r.stdout
     assert "head:FEAT-009c" not in [a for c in cli.calls("gh") for a in c], "a dropped part is asked"
+
+    # Not closed yet, its PRD is still to check, and the dropped part is asked no more than before.
+    record_by_part(shop, *over)
+    heads = ("feat/FEAT-009a-x", "feat/FEAT-009b-x")
+    cli = FakeCLI(tmp_path, monkeypatch).add("gh", {ASKED: {"out": json.dumps(
+        [dict(pr, mergeCommit={"oid": "a" * 40}) for pr in json.loads(merged(*heads))])}})
+    r = family_next(shop)
+    assert r.returncode == 0 and "merged, not checked yet" in r.stdout, r.stdout + r.stderr
+    assert "ready to close" not in r.stdout
+    assert "head:FEAT-009c" not in [a for c in cli.calls("gh") for a in c], "a dropped part is asked"
+
+
+def test_c5_the_walk_of_a_ticket_whose_parts_were_all_dropped_ends(shop, tmp_path, monkeypatch):
+    """Nothing was left to check together."""
+    raw(shop, TICKET, NO_PART_LEFT)
+    forge(tmp_path, monkeypatch)
+    r = family_next(shop)
+    assert r.returncode == 0 and "ready to close" in r.stdout, r.stdout + r.stderr
 
 
 # What a part waits on
@@ -1575,12 +1601,27 @@ def test_c5_the_parent_makes_no_move_but_its_pause_while_a_part_is_open(shop):
 
 
 def test_c5_once_no_part_is_open_the_parent_ends_and_has_no_code(shop):
-    record_by_part(shop, *ALL_DONE)
+    record_by_part(shop, CLOSED, *ALL_DONE)
     assert edge_of(shop, TICKET, "IDLE", "DEFINE", "resume: FEAT-009") is None
     assert edge_of(shop, TICKET, "DEFINE", "IDLE", "abandon: its parts are done") is None
     for frm, to in (("DEFINE", "PLAN"), ("PLAN", "CODE"), ("DEFINE", "CODE")):
         said = edge_of(shop, TICKET, frm, to, "on")
         assert said and "its parts" in said, said
+
+
+def test_c5_until_its_parts_are_checked_together_the_parent_takes_its_pause_alone(shop):
+    """#280: with no `Closed` its parts are over, and its PRD is still to check."""
+    record_by_part(shop, *ALL_DONE)
+    for frm, to, action in (("IDLE", "DEFINE", "resume: FEAT-009"),
+                            ("DEFINE", "IDLE", "abandon: its parts are over"),
+                            ("DEFINE", "PLAN", "defined"), ("PLAN", "CODE", "on")):
+        said = edge_of(shop, TICKET, frm, to, action)
+        assert said and "merged, not checked yet" in said, (frm, to, said)
+        assert "AC-11 has no result from acme/shop" in said, said
+    assert edge_of(shop, TICKET, "DEFINE", "IDLE", "pause: split into a/b/c") is None
+    # With every part dropped there is nothing to check, and it ends as it did.
+    raw(shop, TICKET, NO_PART_LEFT)
+    assert edge_of(shop, TICKET, "DEFINE", "IDLE", "abandon: its parts are over") is None
 
 
 def test_c5_a_ticket_not_split_by_part_moves_as_before(shop, tmp_path, env, monkeypatch):
@@ -1634,11 +1675,12 @@ def test_c5_no_run_starts_on_the_parent(shop, tmp_path, monkeypatch):
     import daw_run
     monkeypatch.setattr(daw_run, "check_tool", lambda root, tool, env: "claude")
     branch(shop, TICKET, "DEFINE")
-    for changes in ((), ALL_DONE):
+    for changes, said in (((), "its parts"), (ALL_DONE, "merged, not checked yet"),
+                          ((CLOSED,) + ALL_DONE, "its parts are over")):
         record_by_part(shop, *changes)
         with pytest.raises(daw_run.Refused) as why:
             daw_run.run(str(shop), TICKET)
-        assert "its parts" in str(why.value), why.value
+        assert said in str(why.value), why.value
 
 
 # ── C6: a part is dropped once each of its criteria has a part or a reason ───

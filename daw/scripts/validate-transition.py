@@ -1274,8 +1274,9 @@ def split_parent_reason(root, ticket, to=None):
     """Why `ticket` does not go to the phase `to`, or to work at all when none is
     named (`daw run`), because it is split by part; None for any other ticket.
 
-    While a part is open nothing moves it: it stays open until its parts end.
-    Once they have, it may come back and be abandoned, and never reaches PLAN or
+    While a part is open nothing moves it: it stays open until its parts end, and
+    then until they are checked together, as `daw_whole.unchecked` says (#157).
+    Once it is closed it may come back and be abandoned, and never reaches PLAN or
     CODE: its work was its parts'. Offline, as every gate. A registry that could
     not be asked is a reason; a record that breaks its schema is `daw_blockers`'
     to refuse, and none here."""
@@ -1298,6 +1299,9 @@ def split_parent_reason(root, ticket, to=None):
                 "while its parts are, so only its pause is taken. "
                 "`python3 .daw/scripts/family_next.py %s` says which part is next."
                 % (ticket, ", ".join(still), "is" if len(still) == 1 else "are", ticket))
+    said = _daw_module("daw_whole").unchecked(rec)
+    if said:
+        return said + " Until then only its pause is taken."
     if to in (None, "PLAN", "CODE"):
         return ("%s is split by part, and its parts are over: its work was theirs, so it has none "
                 "of its own%s. What ends it is an entry whose action is `abandon: its parts are "
