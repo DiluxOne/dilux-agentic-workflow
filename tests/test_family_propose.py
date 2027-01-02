@@ -647,6 +647,13 @@ def test_a_map_that_came_while_it_cloned_is_not_written_over(home):
     assert home.branches() == ["main"] and os.listdir(home.scratch) == []
 
 
+def test_a_clone_that_cannot_be_written_is_a_reason(home):
+    home.github()
+    home.patch.setattr("tempfile.tempdir", str(home.tmp / "not-there"))
+    assert "could not be written here" in refused(GH_MAP, MAP, "docs: the map", "Why")
+    home.untouched()
+
+
 def test_write_prints_the_map_opens_it_and_cites_both_lines(home):
     home.github(**dict(served(SHOP)))
     one = use("acme/web", "acme/orders", "orders.created")

@@ -1805,13 +1805,18 @@ def open_map_pr(slug, text, title, body):
                              "propose" % (slug, there["sha"][:7]))
         raise SystemExit("%s holds a different families.yml already, at %s: change that one in a "
                          "pull request of your own" % (slug, there["sha"][:7]))
-    folder = tempfile.mkdtemp(prefix="daw-map-")         # this user's alone
+    folder = None
     try:
+        folder = tempfile.mkdtemp(prefix="daw-map-")     # this user's alone
         clone = os.path.join(folder, "map")
         branch = _push_map(slug, text, title, clone)
         return _map_pull_request(slug, branch, title, body, clone)
+    except OSError as exc:
+        raise _NoAnswer("the map is not proposed in %s: its clone could not be written here (%s)"
+                        % (slug, exc.strerror or type(exc).__name__))
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _azure_url(slug):
